@@ -1,3 +1,11 @@
+// ========================================================
+// STREET CONQUESTERS — VERSION CONTROL
+// ========================================================
+
+const SC_VERSION = "1a";
+
+//////////////////////////////////////////////////////////
+
 import express from "express";
 import bodyParser from "body-parser";
 import cors from "cors";
@@ -5593,6 +5601,10 @@ app.get("/faction/web/factions", (req, res) => {
 });
 
 //////////////////////////////////////////////////////////////////////////////////////////
+
+app.get("/faction/version", (req, res) => {
+  res.json({ status: "OK", version: SC_VERSION });
+});
 
 app.get("/", (req, res) => res.json({ status: "ok" }));
 app.listen(PORT, () => console.log("API running on port", PORT));
