@@ -11,6 +11,8 @@ import bodyParser from "body-parser";
 import cors from "cors";
 import pkg from "pg";
 import crypto from "crypto";
+import http from "http";
+import { attachSC2D } from "./sc2d/gameServer.js";
 
 const { Pool } = pkg;
 
@@ -5607,4 +5609,6 @@ app.get("/faction/version", (req, res) => {
 });
 
 app.get("/", (req, res) => res.json({ status: "ok" }));
-app.listen(PORT, () => console.log("API running on port", PORT));
+const server = http.createServer(app);
+attachSC2D(app, server);
+server.listen(PORT, () => console.log("API + SC2D running on port", PORT));
