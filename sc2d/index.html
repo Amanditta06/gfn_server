@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Street Conquesters 3D — Online</title>
+<title>Street Conquesters 3D — Night City</title>
 <style>
   * {
     box-sizing: border-box;
@@ -16,7 +16,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #0f141a;
+    background: #060a12;
     color: #fff;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
@@ -28,20 +28,67 @@
     cursor: crosshair;
   }
 
+  /* FIXED CENTER CROSSHAIR */
+  #crosshair {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 24px;
+    height: 24px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 18;
+  }
+  #crosshair::before, #crosshair::after {
+    content: "";
+    position: absolute;
+    background: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 3px #000;
+  }
+  #crosshair::before {
+    top: 11px; left: 2px; width: 20px; height: 2px;
+  }
+  #crosshair::after {
+    left: 11px; top: 2px; height: 20px; width: 2px;
+  }
+  #crosshairDot {
+    position: absolute;
+    top: 10px; left: 10px;
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    background: #f5b319;
+    box-shadow: 0 0 4px #000;
+  }
+
+  #lockPrompt {
+    position: fixed;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(10, 14, 22, 0.85);
+    border: 1.5px solid #f5b319;
+    color: #fef08a;
+    padding: 5px 14px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    pointer-events: none;
+    z-index: 16;
+  }
+
   .hud-box {
     position: fixed;
-    background: rgba(10, 12, 14, 0.86);
+    background: rgba(8, 11, 17, 0.86);
     border: 2px solid #000;
-    outline: 1px solid rgba(255, 255, 255, 0.18);
+    outline: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 6px;
     padding: 10px 14px;
-    backdrop-filter: blur(4px);
     z-index: 5;
   }
 
-  #hudTopLeft { top: 12px; left: 12px; width: 280px; }
+  #hudTopLeft { top: 12px; left: 12px; width: 282px; }
   .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; }
-  .hud-sub { font-size: 0.75rem; color: #94a3b8; margin-bottom: 6px; }
+  .hud-sub { font-size: 0.74rem; color: #94a3b8; margin-bottom: 6px; }
 
   .role-badge {
     display: inline-block;
@@ -60,7 +107,7 @@
   .bar-label {
     display: flex;
     justify-content: space-between;
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 700;
     margin-bottom: 2px;
   }
@@ -71,9 +118,17 @@
     border-radius: 2px;
     overflow: hidden;
   }
-  .bar-fill { height: 100%; transition: width 0.12s linear; }
+  .bar-fill { height: 100%; transition: width 0.1s linear; }
   #hpFill { background: #22c55e; }
   #arFill { background: #38bdf8; }
+  #carHpFill { background: #f97316; }
+  #fuelFill { background: #facc15; }
+
+  #vehicleHud {
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
 
   .cash-line {
     font-size: 1.08rem;
@@ -86,7 +141,7 @@
   }
   .stats-mini { font-size: 0.72rem; color: #94a3b8; margin-top: 3px; }
   .regen-tag { font-size: 0.74rem; color: #34d399; font-weight: 700; margin-top: 3px; }
-  .wpn-line { font-size: 0.85rem; color: #fde047; font-weight: 700; margin-top: 4px; }
+  .wpn-line { font-size: 0.84rem; color: #fde047; font-weight: 700; margin-top: 4px; }
 
   .wpn-slots { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
   .slot-pill {
@@ -106,30 +161,31 @@
     top: 12px;
     right: 12px;
     padding: 6px;
-    background: rgba(10, 12, 14, 0.88);
+    background: rgba(8, 11, 17, 0.88);
     border: 2px solid #000;
     outline: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 6px;
     z-index: 5;
   }
   #minimap { display: block; width: 190px; height: 190px; border-radius: 3px; }
-  #districtTag { text-align: center; font-size: 0.76rem; font-weight: 700; color: #f5b319; margin-top: 4px; }
+  #districtTag { text-align: center; font-size: 0.75rem; font-weight: 700; color: #f5b319; margin-top: 4px; }
   .mm-legend {
     display: flex;
     justify-content: center;
-    gap: 6px;
-    font-size: 0.64rem;
+    gap: 5px;
+    font-size: 0.62rem;
     color: #94a3b8;
     margin-top: 4px;
     flex-wrap: wrap;
+    max-width: 190px;
   }
 
   #captureHud {
     position: fixed;
-    top: 68px;
+    top: 88px;
     left: 50%;
     transform: translateX(-50%);
-    width: 240px;
+    width: 245px;
     background: rgba(10, 12, 14, 0.9);
     border: 2px solid #000;
     outline: 1px solid #ec4899;
@@ -151,21 +207,21 @@
     align-items: center;
     gap: 5px;
     pointer-events: none;
-    z-index: 10;
+    z-index: 14;
   }
   .feed-item {
-    background: rgba(8, 10, 12, 0.9);
+    background: rgba(8, 10, 12, 0.92);
     border: 1.5px solid #000;
     padding: 5px 12px;
     border-radius: 4px;
-    font-size: 0.84rem;
+    font-size: 0.83rem;
     font-weight: 700;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
 
   #holdBarWrap {
     position: fixed;
-    bottom: 76px;
+    bottom: 78px;
     left: 50%;
     transform: translateX(-50%);
     width: 290px;
@@ -182,7 +238,7 @@
 
   #statusBanner {
     position: fixed;
-    top: 46%;
+    top: 40%;
     left: 50%;
     transform: translate(-50%, -50%);
     background: rgba(127, 29, 29, 0.92);
@@ -225,7 +281,7 @@
     color: #cbd5e1;
     padding: 7px 10px;
     border-radius: 5px;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     font-weight: 700;
   }
 
@@ -234,7 +290,7 @@
     border: 2px solid #000;
     border-radius: 5px;
     font-weight: 800;
-    font-size: 0.79rem;
+    font-size: 0.78rem;
     cursor: pointer;
     background: #1f2937;
     color: #fff;
@@ -244,6 +300,8 @@
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn-gold { background: #f5b319; color: #111; }
   .btn-gold:hover:not(:disabled) { background: #facc15; }
+  .btn-orange { background: #ea580c; color: #fff; }
+  .btn-orange:hover:not(:disabled) { background: #f97316; }
   .btn-cyan { background: #06b6d4; color: #041920; }
   .btn-cyan:hover:not(:disabled) { background: #22d3ee; }
   .btn-blue { background: #2563eb; color: #fff; }
@@ -261,7 +319,7 @@
   .overlay {
     position: fixed;
     inset: 0;
-    background: rgba(5, 7, 10, 0.8);
+    background: rgba(5, 7, 12, 0.82);
     display: flex;
     justify-content: center;
     align-items: center;
@@ -269,19 +327,19 @@
   }
   .modal {
     width: 92%;
-    max-width: 500px;
+    max-width: 520px;
     max-height: 86vh;
     overflow-y: auto;
-    background: #111519;
+    background: #10151d;
     border: 2px solid #000;
     outline: 1px solid #f5b319;
     border-radius: 8px;
     padding: 20px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.88);
   }
   .modal h2 { margin: 0 0 6px; color: #f5b319; }
-  .modal h3 { margin: 14px 0 6px; font-size: 0.85rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
-  .modal p { margin: 0 0 12px; font-size: 0.85rem; color: #cbd5e1; line-height: 1.4; }
+  .modal h3 { margin: 14px 0 6px; font-size: 0.84rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+  .modal p { margin: 0 0 12px; font-size: 0.84rem; color: #cbd5e1; line-height: 1.4; }
 
   .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
   .auth-tabs button { flex: 1; }
@@ -296,11 +354,25 @@
     margin-bottom: 10px;
   }
 
+  .logout-box {
+    margin-top: 16px;
+    padding: 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #171d27;
+  }
+  .logout-warn {
+    font-size: 0.78rem;
+    font-weight: 700;
+    margin-bottom: 10px;
+    line-height: 1.35;
+  }
+
   input[type="text"], input[type="password"] {
     width: 100%;
     padding: 10px;
     margin: 5px 0 12px;
-    background: #090c0f;
+    background: #090c12;
     border: 1.5px solid #334155;
     color: #fff;
     border-radius: 4px;
@@ -314,13 +386,13 @@
     justify-content: space-between;
     align-items: center;
     gap: 10px;
-    background: #1a2028;
+    background: #1a212d;
     padding: 9px 11px;
     border-radius: 5px;
     margin-bottom: 8px;
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
-  .item-row small { display: block; color: #94a3b8; font-size: 0.75rem; }
+  .item-row small { display: block; color: #94a3b8; font-size: 0.74rem; }
 
   .stash-grid {
     display: grid;
@@ -336,6 +408,12 @@
 
 <canvas id="gameCanvas"></canvas>
 
+<!-- CENTER CROSSHAIR -->
+<div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
+
+<!-- POINTER LOCK PROMPT -->
+<div id="lockPrompt" class="hidden">Click screen to lock mouse • Press ESC to unlock</div>
+
 <!-- TOP-LEFT HUD -->
 <div id="hudTopLeft" class="hud-box hidden">
   <div class="hud-title">STREET CONQUESTERS 3D</div>
@@ -348,6 +426,16 @@
   <div class="bar-row">
     <div class="bar-label"><span>🛡 ARMOR</span><span id="arText">0/100</span></div>
     <div class="bar-track"><div id="arFill" class="bar-fill" style="width:0%"></div></div>
+  </div>
+  <div id="vehicleHud" class="hidden">
+    <div class="bar-row">
+      <div class="bar-label"><span>🔧 VEHICLE</span><span id="carHpText">100/100</span></div>
+      <div class="bar-track"><div id="carHpFill" class="bar-fill" style="width:100%"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label"><span>⛽ FUEL</span><span id="fuelText">100%</span></div>
+      <div class="bar-track"><div id="fuelFill" class="bar-fill" style="width:100%"></div></div>
+    </div>
   </div>
   <div class="cash-line">
     <span id="cashText">$450</span>
@@ -368,6 +456,8 @@
     <span style="color:#f5b319;">■ Guns</span>
     <span style="color:#10b981;">■ Meds</span>
     <span style="color:#22d3ee;">■ Cars</span>
+    <span style="color:#ef4444;">■ Fuel</span>
+    <span style="color:#f97316;">■ Mech</span>
     <span style="color:#4ade80;">■ House</span>
   </div>
 </div>
@@ -395,6 +485,8 @@
   <button id="camModeBtn" class="btn" title="Switch 3D Camera">[V] 3rd Person</button>
   <button id="muteBtn" class="btn" title="Toggle Sound">🔊 SFX</button>
   <button id="invBtn" class="btn">[SHIFT] Inventory</button>
+  <button id="refuelBtn" class="btn btn-red hidden">[E] Refuel Vehicle</button>
+  <button id="repairBtn" class="btn btn-orange hidden">[E] Repair Vehicle</button>
   <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest Suspect (+$250)</button>
   <button id="reviveBtn" class="btn btn-emerald hidden">[E] Revive Player</button>
   <button id="healOtherBtn" class="btn btn-emerald hidden">[H] Bandage Player</button>
@@ -410,14 +502,14 @@
   <button id="houseBtn" class="btn btn-green hidden">[E] Rent House</button>
   <button id="gangBtn" class="btn btn-purple hidden">[G] Gangs</button>
   <button id="reloadBtn" class="btn hidden">[R] Reload</button>
-  <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer | Right-Drag orbits camera</span>
+  <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer | ESC unlocks mouse</span>
   <span id="driveHint" class="hint-chip hidden">Drive: [W/S] Gas/Reverse • Mouse Steers • [Space] Handbrake • [F] Exit</span>
 </div>
 
 <!-- LOGIN / REGISTER MODAL -->
 <div id="loginOverlay" class="overlay">
   <div class="modal">
-    <h2>Street Conquesters 3D</h2>
+    <h2>Street Conquesters 3D — Night City</h2>
     <p id="connStatus">Loading 3D engine &amp; city generator...</p>
     <div class="auth-tabs">
       <button id="tabLoginBtn" class="btn btn-gold">Sign In</button>
@@ -428,14 +520,14 @@
     <input type="text" id="nickInput" maxlength="18" placeholder="e.g. StreetKing" autocomplete="username" />
     <label for="passInput">Password</label>
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
-    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the 3D City</button>
+    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter Night City</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>WASD</b> walk • <b>Right-Drag / Edges</b> rotate camera • <b>V</b> switch camera • <b>Car:</b> W/S gas &amp; reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact / revive / arrest / house • <b>X</b> finish downed • <b>G</b> gangs
+      <b>Click screen</b> lock mouse (<b>ESC</b> unlock) • <b>WASD</b> walk • <b>Car:</b> W/S gas &amp; reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory &amp; logout • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> shops / fuel / mechanic / house / revive / arrest • <b>G</b> gangs
     </p>
   </div>
 </div>
 
-<!-- INVENTORY MODAL -->
+<!-- INVENTORY & LOGOUT MODAL -->
 <div id="invOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -453,7 +545,7 @@
       <h2>📦 House Storage Chest</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Store weapons and medical supplies safely inside your rented house.</p>
+    <p>Items stored here stay safe even if you log out outside your house. Daily rent is auto-charged every 24h.</p>
     <div id="stashContent" class="stash-grid"></div>
   </div>
 </div>
@@ -506,18 +598,19 @@
   </div>
 </div>
 
-<!-- GANGS MODAL -->
+<!-- GANGS & ALLIANCES MODAL -->
 <div id="gangOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <h2>🤝 Gangs &amp; Alliances</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Stand inside a district as a Bandit to capture turf and earn passive income every 10s.</p>
+    <p>Capture turf as a Bandit. Non-member spending in your districts pays 20% tax to the gang leader (and 10% to your 1 allied gang's leader). Alliances require mutual acceptance (max 1 ally).</p>
     <div style="display:flex; gap:6px; margin-bottom:14px;">
       <input type="text" id="newGangInput" maxlength="24" placeholder="Create or join a gang..." style="margin:0; flex:1;" />
       <button id="setGangBtn" class="btn btn-green">Save</button>
     </div>
+    <div id="gangInvitesBox"></div>
     <div id="gangList"></div>
   </div>
 </div>
@@ -553,14 +646,20 @@
   let savedPass = "";
   let world = null;
   let houseRoom = { w: 440, h: 300, doorX: 220, doorY: 266, stashX: 356, stashY: 74 };
+  let freeCarRecoveryFee = 100;
 
   let weaponsCatalog = {};
   let armorsCatalog = {};
   let medsCatalog = {};
   let carsCatalog = {};
   let gangsList = [];
+  let allianceInvites = [];
   let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
+
   let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 } };
+  let myCarCooldownUntil = {}; // modelId -> local Date.now() ms
+  let myCarFuel = {};          // modelId -> 0..100
+  let myNextRentAt = 0;
 
   let playersState = [];
   let carsState = [];
@@ -572,22 +671,24 @@
   let lastStateMs = performance.now();
   let avgStepMs = 40;
   let lastFrameMs = performance.now();
+  let lastMinimapMs = 0;
+  let lastLightUpdateMs = 0;
 
-  // Controls & 3D camera
+  // Pointer Lock & Controls
   const keys = { up: false, down: false, left: false, right: false, brake: false };
   let holdingF = false;
-  let mouseX = window.innerWidth * 0.5;
-  let mouseY = window.innerHeight * 0.42;
-  let mouseOnCanvas = true;
   let mouseDown = false;
+  let pointerLocked = false;
   let rightDragging = false;
   let lastDragX = 0;
+  let lastDragY = 0;
 
   let camX = 1900;
   let camZ = 1900;
   let camAngle = -Math.PI * 0.5;
+  let camPitch = 0.42; // Vertical tilt controlled smoothly by mouse Y when locked
   let cameraInitialized = false;
-  let camMode = "third"; // "third" (GTA 3rd person) or "high" (high angled 3D)
+  let camMode = "third"; // "third" or "high"
   let stepAccum = 0;
 
   let lastSlotsSig = "";
@@ -596,68 +697,69 @@
   let lastInvSig = "";
   let lastPharmSig = "";
   let lastStashSig = "";
+  let lastParkingRefreshSec = 0;
 
   try {
     document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
   } catch (e) {}
 
-  // ==================== THREE.JS SCENE SETUP ====================
+  // ==================== THREE.JS NIGHT SCENE (NO SHADOW MAPS = ZERO LAG) ====================
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = false; // Disabled for rock-solid 60+ FPS at night
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1f2d3d);
-  scene.fog = new THREE.FogExp2(0x1f2d3d, 0.00072);
+  scene.background = new THREE.Color(0x070b15);
+  scene.fog = new THREE.FogExp2(0x070b15, 0.00088);
 
-  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 4, 2400);
+  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 4, 2100);
   const raycaster = new THREE.Raycaster();
-  const ndcVec = new THREE.Vector2();
+  const centerNdc = new THREE.Vector2(0, 0);
   const hitVec = new THREE.Vector3();
   const groundPlaneFoot = new THREE.Plane(new THREE.Vector3(0, 1, 0), -18);
-  const groundPlaneCar = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const groundPlaneHouse = new THREE.Plane(new THREE.Vector3(0, 1, 0), -16);
 
-  // Golden-hour urban lighting
-  const hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x38322b, 0.85);
+  // Moonlight (cool night ambient so buildings remain readable while lights pop)
+  const hemiLight = new THREE.HemisphereLight(0x476899, 0x0b0f18, 0.72);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xffe7c2, 1.35);
-  sunLight.position.set(1900 + 360, 620, 1900 + 280);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  sunLight.shadow.camera.near = 100;
-  sunLight.shadow.camera.far = 1600;
-  const shadowHalf = 460;
-  sunLight.shadow.camera.left = -shadowHalf;
-  sunLight.shadow.camera.right = shadowHalf;
-  sunLight.shadow.camera.top = shadowHalf;
-  sunLight.shadow.camera.bottom = -shadowHalf;
-  sunLight.shadow.bias = -0.0008;
-  scene.add(sunLight);
-  scene.add(sunLight.target);
+  const moonLight = new THREE.DirectionalLight(0x9dc2f5, 0.52);
+  moonLight.position.set(400, 620, 300);
+  scene.add(moonLight);
 
-  // Groups for dynamic cleanup
+  // Pooled dynamic PointLights (jumps smoothly to the 8 closest streetlights around camera!)
+  const LAMP_LIGHT_POOL_SIZE = 8;
+  const lampLightPool = [];
+  for (let i = 0; i < LAMP_LIGHT_POOL_SIZE; i++) {
+    const pl = new THREE.PointLight(0xffb74d, 1.75, 290, 0);
+    pl.visible = false;
+    scene.add(pl);
+    lampLightPool.push(pl);
+  }
+
+  // Dedicated headlight pool light for player's own vehicle
+  const playerHeadlight = new THREE.PointLight(0xfff4cc, 2.2, 260, 0);
+  playerHeadlight.visible = false;
+  scene.add(playerHeadlight);
+
   let cityGroup = new THREE.Group();
   scene.add(cityGroup);
 
   const HOUSE_ORIGIN = new THREE.Vector3(-4000, 0, -4000);
   let houseGroup = null;
-  let houseLight = null;
 
-  const terrOverlayMeshes = new Map(); // terrId -> Mesh
-  const houseBuildingEntries = new Map(); // houseId -> { wallMesh, roofMesh, signSprite }
+  const terrOverlayMeshes = new Map();
+  const houseBuildingEntries = new Map();
   let activeMyHouseId = null;
 
-  const playerMeshes = new Map(); // playerId -> { group, legs, arms, vest, weapons, labelSprite, ... }
-  const carMeshes = new Map();    // carId -> { group, redLight, blueLight, hpSprite, ... }
-  const activeTracers = [];       // [{ line, born }]
+  const playerMeshes = new Map();
+  const carMeshes = new Map();
+  const activeTracers = [];
 
-  // ==================== PROCEDURAL PIXEL-ART 3D TEXTURES ====================
+  // ==================== PROCEDURAL NIGHT PIXEL TEXTURES ====================
   const TEX3D = {};
 
   function makeCanvasTex(size, repeatX, repeatY, paintFn) {
@@ -677,7 +779,7 @@
     return tex;
   }
 
-  function makeSignSprite(text, bgColor, borderColor, textColor, scaleW = 72, scaleH = 18) {
+  function makeSignSprite(text, bgColor, borderColor, textColor, scaleW = 74, scaleH = 18) {
     const c = document.createElement("canvas");
     c.width = 256;
     c.height = 64;
@@ -688,7 +790,7 @@
     g.lineWidth = 6;
     g.strokeRect(4, 4, 248, 56);
     g.fillStyle = textColor;
-    g.font = "bold 26px sans-serif";
+    g.font = "bold 25px sans-serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(text, 128, 34);
@@ -702,95 +804,128 @@
 
   function build3DTextures() {
     TEX3D.asphalt = makeCanvasTex(32, 95, 95, (g, s) => {
-      g.fillStyle = "#1d2128";
+      g.fillStyle = "#171b22";
       g.fillRect(0, 0, s, s);
-      const pts = [[3,5,"#272d36"],[12,8,"#15181d"],[21,4,"#2b323c"],[27,15,"#14171c"],[6,22,"#262c35"],[17,27,"#13161b"],[28,28,"#242932"],[15,15,"#232830"]];
+      const pts = [[3,5,"#222731"],[12,8,"#111419"],[21,4,"#252b36"],[27,15,"#101318"],[6,22,"#212730"],[17,27,"#0f1217"],[28,28,"#1f242d"],[15,15,"#1e232c"]];
       for (const [x, y, col] of pts) { g.fillStyle = col; g.fillRect(x, y, 2, 2); }
     });
 
     TEX3D.grass = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#2b3e2c";
+      g.fillStyle = "#1d2c20";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#364f37";
+      g.fillStyle = "#263a2a";
       g.fillRect(2, 4, 2, 4); g.fillRect(14, 18, 2, 4); g.fillRect(24, 8, 2, 4); g.fillRect(8, 26, 2, 4);
-      g.fillStyle = "#223123";
+      g.fillStyle = "#162218";
       g.fillRect(10, 6, 2, 2); g.fillRect(22, 22, 2, 2);
     });
 
     TEX3D.commercial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#353c47";
+      g.fillStyle = "#272d38";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#272c35";
+      g.fillStyle = "#1c2129";
       g.fillRect(0, 0, s, 2); g.fillRect(0, 16, s, 2);
       g.fillRect(0, 0, 2, s); g.fillRect(16, 0, 2, s);
-      g.fillStyle = "#404856";
+      g.fillStyle = "#313846";
       g.fillRect(4, 4, 4, 4); g.fillRect(20, 20, 4, 4);
     });
 
     TEX3D.industrial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#2b303a";
+      g.fillStyle = "#20252e";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#20242c";
+      g.fillStyle = "#161a21";
       g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
-      g.fillStyle = "#3b4250";
+      g.fillStyle = "#2f3644";
       g.fillRect(6, 10, 6, 2); g.fillRect(18, 22, 6, 2);
     });
 
     TEX3D.civic = makeCanvasTex(32, 0.02, 0.02, (g, s) => {
-      g.fillStyle = "#223149";
+      g.fillStyle = "#1b283f";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#2a3c59";
+      g.fillStyle = "#223350";
       g.fillRect(0, 0, 16, 16); g.fillRect(16, 16, 16, 16);
     });
 
-    // Building Facades (Windows!)
+    // Night Skyscraper / Apartment / Commercial glowing pixel windows
     TEX3D.wallApt = makeCanvasTex(32, 2, 3, (g, s) => {
-      g.fillStyle = "#475569";
+      g.fillStyle = "#384457";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#334155";
+      g.fillStyle = "#283242";
       g.fillRect(0, 0, s, 2);
       for (let r = 4; r < s; r += 10) {
         for (let c = 3; c < s; c += 10) {
-          g.fillStyle = ((r + c) % 20 === 7) ? "#fde68a" : "#1e293b";
+          const lit = ((r * 3 + c * 7) % 11) < 5;
+          g.fillStyle = lit ? "#fde68a" : "#111827";
           g.fillRect(c, r, 6, 6);
         }
       }
     });
 
-    TEX3D.wallComm = makeCanvasTex(32, 2, 2, (g, s) => {
-      g.fillStyle = "#3f3f46";
+    TEX3D.wallAptEmissive = makeCanvasTex(32, 2, 3, (g, s) => {
+      g.fillStyle = "#000000";
       g.fillRect(0, 0, s, s);
-      for (let r = 3; r < s; r += 9) {
+      for (let r = 4; r < s; r += 10) {
+        for (let c = 3; c < s; c += 10) {
+          if (((r * 3 + c * 7) % 11) < 5) {
+            g.fillStyle = "#fbbf24";
+            g.fillRect(c, r, 6, 6);
+          }
+        }
+      }
+    });
+
+    TEX3D.wallComm = makeCanvasTex(32, 2, 3, (g, s) => {
+      g.fillStyle = "#2a3342";
+      g.fillRect(0, 0, s, s);
+      for (let r = 3; r < s; r += 8) {
         for (let c = 2; c < s; c += 8) {
-          g.fillStyle = "#38bdf8";
+          const roll = (r * 5 + c * 3) % 9;
+          g.fillStyle = roll < 3 ? "#7dd3fc" : roll === 3 ? "#fef08a" : "#0f172a";
           g.fillRect(c, r, 5, 5);
-          g.fillStyle = "rgba(255,255,255,0.28)";
-          g.fillRect(c, r, 5, 2);
+        }
+      }
+    });
+
+    TEX3D.wallCommEmissive = makeCanvasTex(32, 2, 3, (g, s) => {
+      g.fillStyle = "#000000";
+      g.fillRect(0, 0, s, s);
+      for (let r = 3; r < s; r += 8) {
+        for (let c = 2; c < s; c += 8) {
+          const roll = (r * 5 + c * 3) % 9;
+          if (roll < 3) { g.fillStyle = "#38bdf8"; g.fillRect(c, r, 5, 5); }
+          else if (roll === 3) { g.fillStyle = "#fde047"; g.fillRect(c, r, 5, 5); }
         }
       }
     });
 
     TEX3D.wallInd = makeCanvasTex(32, 3, 2, (g, s) => {
-      g.fillStyle = "#334155";
+      g.fillStyle = "#2d3748";
       g.fillRect(0, 0, s, s);
       for (let x = 0; x < s; x += 4) {
-        g.fillStyle = x % 8 === 0 ? "#273344" : "#3e4e66";
+        g.fillStyle = x % 8 === 0 ? "#1f2937" : "#3a475c";
         g.fillRect(x, 0, 2, s);
       }
-      g.fillStyle = "#64748b";
-      g.fillRect(0, 12, s, 3);
+      g.fillStyle = "#f59e0b";
+      g.fillRect(4, 10, 6, 4);
+      g.fillRect(20, 10, 6, 4);
     });
 
     TEX3D.wallHouse = makeCanvasTex(32, 2, 1, (g, s) => {
-      g.fillStyle = "#d6c5b3";
+      g.fillStyle = "#c8b8a6";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#bfa993";
+      g.fillStyle = "#a89582";
       g.fillRect(0, 26, s, 6);
-      // Pixel windows
       g.fillStyle = "#1e293b";
       g.fillRect(5, 8, 7, 9);
       g.fillRect(20, 8, 7, 9);
-      g.fillStyle = "#fef08a";
+      g.fillStyle = "#fde047";
+      g.fillRect(6, 9, 5, 7);
+      g.fillRect(21, 9, 5, 7);
+    });
+
+    TEX3D.wallHouseEmissive = makeCanvasTex(32, 2, 1, (g, s) => {
+      g.fillStyle = "#000000";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#f59e0b";
       g.fillRect(6, 9, 5, 7);
       g.fillRect(21, 9, 5, 7);
     });
@@ -841,34 +976,101 @@
       g.fillStyle = "#1e3a8a";
       g.fillRect(0, 0, 12, 12); g.fillRect(12, 12, 12, 12);
     });
+
+    TEX3D.lampGlow = makeCanvasTex(64, 1, 1, (g, s) => {
+      const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, "rgba(255, 210, 130, 0.42)");
+      grad.addColorStop(0.5, "rgba(255, 180, 90, 0.16)");
+      grad.addColorStop(1, "rgba(255, 180, 90, 0.0)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, s, s);
+    });
   }
   build3DTextures();
 
-  // Shared materials
+  // Shared materials & cached tinted materials
   const MAT = {
     asphalt: new THREE.MeshLambertMaterial({ map: TEX3D.asphalt }),
     grass: new THREE.MeshLambertMaterial({ map: TEX3D.grass, side: THREE.DoubleSide }),
     commercial: new THREE.MeshLambertMaterial({ map: TEX3D.commercial, side: THREE.DoubleSide }),
     industrial: new THREE.MeshLambertMaterial({ map: TEX3D.industrial, side: THREE.DoubleSide }),
     civic: new THREE.MeshLambertMaterial({ map: TEX3D.civic, side: THREE.DoubleSide }),
-    wallApt: new THREE.MeshLambertMaterial({ map: TEX3D.wallApt }),
-    wallComm: new THREE.MeshLambertMaterial({ map: TEX3D.wallComm }),
-    wallInd: new THREE.MeshLambertMaterial({ map: TEX3D.wallInd }),
-    wallHouse: new THREE.MeshLambertMaterial({ map: TEX3D.wallHouse }),
-    wallMyHouse: new THREE.MeshLambertMaterial({ map: TEX3D.wallMyHouse }),
-    roofHouse: new THREE.MeshLambertMaterial({ map: TEX3D.roofHouse }),
+    wallMyHouse: new THREE.MeshLambertMaterial({ map: TEX3D.wallMyHouse, emissive: 0x22c55e, emissiveIntensity: 0.15 }),
     roofMyHouse: new THREE.MeshLambertMaterial({ map: TEX3D.roofMyHouse }),
-    roofFlat: new THREE.MeshLambertMaterial({ color: 0x334155 }),
-    shop: new THREE.MeshLambertMaterial({ color: 0xb45309 }),
-    dealer: new THREE.MeshLambertMaterial({ color: 0x0e7490 }),
-    pharmacy: new THREE.MeshLambertMaterial({ color: 0x047857 }),
-    policeWall: new THREE.MeshLambertMaterial({ color: 0x1e3a8a }),
+    roofFlat: new THREE.MeshLambertMaterial({ color: 0x26303d }),
+    shop: new THREE.MeshLambertMaterial({ color: 0xb45309, emissive: 0x451a03, emissiveIntensity: 0.35 }),
+    dealer: new THREE.MeshLambertMaterial({ color: 0x0e7490, emissive: 0x083344, emissiveIntensity: 0.35 }),
+    pharmacy: new THREE.MeshLambertMaterial({ color: 0x047857, emissive: 0x022c22, emissiveIntensity: 0.35 }),
+    gas: new THREE.MeshLambertMaterial({ color: 0xb91c1c, emissive: 0x450a0a, emissiveIntensity: 0.4 }),
+    mechanic: new THREE.MeshLambertMaterial({ color: 0xc2410c, emissive: 0x431407, emissiveIntensity: 0.35 }),
+    policeWall: new THREE.MeshLambertMaterial({ color: 0x1e3a8a, emissive: 0x0f172a, emissiveIntensity: 0.25 }),
     policeFloor: new THREE.MeshLambertMaterial({ map: TEX3D.policeFloor }),
-    parking: new THREE.MeshLambertMaterial({ color: 0x1e242d }),
-    policeParking: new THREE.MeshLambertMaterial({ color: 0x17223a })
+    parking: new THREE.MeshLambertMaterial({ color: 0x1a2028 }),
+    policeParking: new THREE.MeshLambertMaterial({ color: 0x142038 }),
+    fuelPad: new THREE.MeshLambertMaterial({ color: 0x29181b }),
+    mechBay: new THREE.MeshLambertMaterial({ color: 0x261f1a }),
+    detailDark: new THREE.MeshLambertMaterial({ color: 0x475569 }),
+    beaconRed: new THREE.MeshBasicMaterial({ color: 0xff2222 })
   };
 
-  // ==================== BUILD 3D CITY FROM worldGen.js ====================
+  const tintedMatCache = new Map();
+  function getBuildingMaterial(kind, tint) {
+    const key = `${kind}_${tint || ""}`;
+    if (tintedMatCache.has(key)) return tintedMatCache.get(key);
+    let m;
+    if (kind === "apartment") {
+      m = new THREE.MeshLambertMaterial({
+        map: TEX3D.wallApt,
+        color: tint || "#ffffff",
+        emissive: 0xffffff,
+        emissiveMap: TEX3D.wallAptEmissive,
+        emissiveIntensity: 0.72
+      });
+    } else if (kind === "commercial") {
+      m = new THREE.MeshLambertMaterial({
+        map: TEX3D.wallComm,
+        color: tint || "#ffffff",
+        emissive: 0xffffff,
+        emissiveMap: TEX3D.wallCommEmissive,
+        emissiveIntensity: 0.75
+      });
+    } else if (kind === "industry") {
+      m = new THREE.MeshLambertMaterial({ map: TEX3D.wallInd, color: tint || "#ffffff" });
+    } else if (kind === "house") {
+      m = new THREE.MeshLambertMaterial({
+        map: TEX3D.wallHouse,
+        color: tint || "#ffffff",
+        emissive: 0xffffff,
+        emissiveMap: TEX3D.wallHouseEmissive,
+        emissiveIntensity: 0.65
+      });
+    } else if (kind === "roof_house") {
+      m = new THREE.MeshLambertMaterial({ map: TEX3D.roofHouse, color: tint || "#ffffff" });
+    } else {
+      m = MAT.roofFlat;
+    }
+    tintedMatCache.set(key, m);
+    return m;
+  }
+
+  // Unit geometries shared across buildings for low draw overhead
+  const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+  const UNIT_HIP_ROOF = new THREE.ConeGeometry(1, 1, 4);
+  UNIT_HIP_ROOF.rotateY(Math.PI * 0.25);
+
+  // Unit triangular prism for pitched house roofs (width 1 along X, height 1 along Y, depth 1 along Z)
+  const UNIT_GABLE_ROOF = (() => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.5, 0);
+    shape.lineTo(0.5, 0);
+    shape.lineTo(0, 1);
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+    g.translate(0, 0, -0.5);
+    return g;
+  })();
+
+  // ==================== BUILD 3D NIGHT CITY ====================
   function build3DCity() {
     scene.remove(cityGroup);
     cityGroup = new THREE.Group();
@@ -880,17 +1082,14 @@
     if (!world) return;
 
     // 1. Base asphalt ground
-    const groundGeo = new THREE.PlaneGeometry(world.size, world.size);
-    const groundMesh = new THREE.Mesh(groundGeo, MAT.asphalt);
+    const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(world.size, world.size), MAT.asphalt);
     groundMesh.rotation.x = -Math.PI * 0.5;
     groundMesh.position.set(world.size * 0.5, 0, world.size * 0.5);
-    groundMesh.receiveShadow = true;
     cityGroup.add(groundMesh);
 
-    // Red city perimeter wall
+    // City perimeter red barrier
     const borderMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const bw = 12;
-    const bh = 28;
+    const bw = 12, bh = 28;
     const bordersSpec = [
       [world.size * 0.5, bh * 0.5, 0, world.size, bh, bw],
       [world.size * 0.5, bh * 0.5, world.size, world.size, bh, bw],
@@ -898,25 +1097,23 @@
       [world.size, bh * 0.5, world.size * 0.5, bw, bh, world.size]
     ];
     for (const [x, y, z, w, h, d] of bordersSpec) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), borderMat);
+      const m = new THREE.Mesh(UNIT_BOX, borderMat);
+      m.scale.set(w, h, d);
       m.position.set(x, y, z);
       cityGroup.add(m);
     }
 
-    // 2. Organic Voronoi districts + road center stripes
+    // 2. Organic Voronoi districts + road stripes
     const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.45 });
-    const curbLineMat = new THREE.LineBasicMaterial({ color: 0x64748b });
+    const curbLineMat = new THREE.LineBasicMaterial({ color: 0x475569 });
 
     for (const t of world.territories) {
-      // Road divider line on outer polygon
-      const outerPts = t.poly.map((p) => new THREE.Vector3(p.x, 0.5, p.y));
+      const outerPts = t.poly.map((p) => new THREE.Vector3(p.x, 0.4, p.y));
       outerPts.push(outerPts[0].clone());
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(outerPts);
-      const roadLine = new THREE.Line(lineGeo, roadLineMat);
+      const roadLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(outerPts), roadLineMat);
       roadLine.computeLineDistances();
       cityGroup.add(roadLine);
 
-      // Raised sidewalk / district block
       const shape = new THREE.Shape();
       shape.moveTo(t.innerPoly[0].x, t.innerPoly[0].y);
       for (let i = 1; i < t.innerPoly.length; i++) shape.lineTo(t.innerPoly[i].x, t.innerPoly[i].y);
@@ -927,22 +1124,15 @@
       const blockMesh = new THREE.Mesh(blockGeo, blockMat);
       blockMesh.rotation.x = Math.PI * 0.5;
       blockMesh.position.y = 1.6;
-      blockMesh.receiveShadow = true;
       cityGroup.add(blockMesh);
 
-      // Curb outline
       const innerPts = t.innerPoly.map((p) => new THREE.Vector3(p.x, 2.0, p.y));
       innerPts.push(innerPts[0].clone());
       cityGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(innerPts), curbLineMat));
 
-      // Gang ownership color overlay mesh (updated dynamically)
       if (!t.isCivic) {
         const ovMat = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.0,
-          side: THREE.DoubleSide,
-          depthWrite: false
+          color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false
         });
         const ovMesh = new THREE.Mesh(blockGeo, ovMat);
         ovMesh.rotation.x = Math.PI * 0.5;
@@ -950,8 +1140,7 @@
         cityGroup.add(ovMesh);
         terrOverlayMeshes.set(t.id, ovMesh);
 
-        // District center marker sign
-        const sign = makeSignSprite(t.name.toUpperCase(), "rgba(15,23,42,0.72)", "#64748b", "#e2e8f0", 78, 17);
+        const sign = makeSignSprite(t.name.toUpperCase(), "rgba(10,14,22,0.75)", "#475569", "#cbd5e1", 76, 17);
         sign.position.set(t.center.x, 16, t.center.y);
         cityGroup.add(sign);
       }
@@ -963,11 +1152,10 @@
       const pFloor = new THREE.Mesh(new THREE.PlaneGeometry(ps.w, ps.h), MAT.policeFloor);
       pFloor.rotation.x = -Math.PI * 0.5;
       pFloor.position.set(ps.x + ps.w * 0.5, 2.4, ps.y + ps.h * 0.5);
-      pFloor.receiveShadow = true;
       cityGroup.add(pFloor);
 
       const dpSign = makeSignSprite("★ POLICE HQ [F]", "#172554", "#60a5fa", "#dbeafe", 86, 20);
-      dpSign.position.set(ps.x + ps.w * 0.5, 62, ps.y + ps.h * 0.5);
+      dpSign.position.set(ps.x + ps.w * 0.5, 64, ps.y + ps.h * 0.5);
       cityGroup.add(dpSign);
     }
 
@@ -980,7 +1168,6 @@
       );
       lot.rotation.x = -Math.PI * 0.5;
       lot.position.set(pk.cx, 2.3, pk.cy);
-      lot.receiveShadow = true;
       cityGroup.add(lot);
 
       const slots = pk.isPoliceParking ? 4 : 3;
@@ -996,91 +1183,271 @@
         pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]",
         pk.isPoliceParking ? "#172554" : "#1e293b",
         pk.isPoliceParking ? "#60a5fa" : "#94a3b8",
-        "#f8fafc",
-        74,
-        17
+        "#f8fafc", 74, 17
       );
       pkSign.position.set(pk.cx, 24, pk.cy);
       cityGroup.add(pkSign);
     }
 
-    // 5. 3D Buildings
+    // 5. Gas Station Fuel Bays (Canopy + Pumps)
+    const pumpMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const pillarMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x991b1b, emissive: 0x450a0a, emissiveIntensity: 0.45 });
+    for (const gs of (world.gasStations || [])) {
+      const pad = gs.pad;
+      const padMesh = new THREE.Mesh(new THREE.PlaneGeometry(pad.w, pad.h), MAT.fuelPad);
+      padMesh.rotation.x = -Math.PI * 0.5;
+      padMesh.position.set(pad.cx, 2.4, pad.cy);
+      cityGroup.add(padMesh);
+
+      // Canopy above the fuel bay
+      const canopy = new THREE.Mesh(UNIT_BOX, canopyMat);
+      canopy.scale.set(pad.w + 4, 6, pad.h - 4);
+      canopy.position.set(pad.cx, 38, pad.cy);
+      cityGroup.add(canopy);
+
+      // 4 thin corner pillars
+      const pOffX = pad.w * 0.44;
+      const pOffZ = pad.h * 0.38;
+      const corners = [[-pOffX, -pOffZ], [pOffX, -pOffZ], [-pOffX, pOffZ], [pOffX, pOffZ]];
+      for (const [ox, oz] of corners) {
+        const pil = new THREE.Mesh(UNIT_BOX, pillarMat);
+        pil.scale.set(4, 36, 4);
+        pil.position.set(pad.cx + ox, 20, pad.cy + oz);
+        cityGroup.add(pil);
+      }
+
+      // 2 fuel dispensers
+      for (const ox of [-18, 18]) {
+        const pump = new THREE.Mesh(UNIT_BOX, pumpMat);
+        pump.scale.set(8, 14, 6);
+        pump.position.set(pad.cx + ox, 9, pad.y + 8);
+        cityGroup.add(pump);
+      }
+
+      const gsSign = makeSignSprite("⛽ GAS STATION [E]", "#7f1d1d", "#ef4444", "#fecaca", 82, 19);
+      gsSign.position.set(pad.cx, 54, pad.cy);
+      cityGroup.add(gsSign);
+    }
+
+    // 6. Mechanic Repair Bays
+    const bayBorderMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    for (const mc of (world.mechanics || [])) {
+      const bay = mc.bay;
+      const bayMesh = new THREE.Mesh(new THREE.PlaneGeometry(bay.w, bay.h), MAT.mechBay);
+      bayMesh.rotation.x = -Math.PI * 0.5;
+      bayMesh.position.set(bay.cx, 2.4, bay.cy);
+      cityGroup.add(bayMesh);
+
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(bay.w - 8, 3), bayBorderMat);
+      strip.rotation.x = -Math.PI * 0.5;
+      strip.position.set(bay.cx, 2.6, bay.y + bay.h - 4);
+      cityGroup.add(strip);
+
+      const mcSign = makeSignSprite("🔧 MECHANIC [E]", "#7c2d12", "#f97316", "#ffedd5", 82, 19);
+      mcSign.position.set(bay.cx, 62, bay.cy - 20);
+      cityGroup.add(mcSign);
+    }
+
+    // 7. Varied 3D Buildings (Houses, Towers, L/T Wings, Industrial Stacks)
     for (const b of world.buildings) {
       const cx = b.x + b.w * 0.5;
       const cz = b.y + b.h * 0.5;
+      const h = b.height || 58;
 
       if (b.kind === "police_wall") {
-        const h = 42;
-        const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), MAT.policeWall);
+        const m = new THREE.Mesh(UNIT_BOX, MAT.policeWall);
+        m.scale.set(b.w, h, b.h);
         m.position.set(cx, h * 0.5 + 1.6, cz);
-        m.castShadow = true;
-        m.receiveShadow = true;
         cityGroup.add(m);
         continue;
       }
 
-      let h = 60;
-      let sideMat = MAT.wallComm;
+      let sideMat;
       let topMat = MAT.roofFlat;
-
       if (b.kind === "house") {
-        h = 44;
-        sideMat = MAT.wallHouse;
-        topMat = MAT.roofHouse;
-      } else if (b.kind === "apartment") {
-        h = 115 + ((b.w * 7 + b.h * 3) % 55);
-        sideMat = MAT.wallApt;
-      } else if (b.kind === "industry") {
-        h = 62 + ((b.w + b.h) % 24);
-        sideMat = MAT.wallInd;
-      } else if (b.kind === "shop") {
-        h = 54;
-        sideMat = MAT.shop;
-      } else if (b.kind === "dealership") {
-        h = 56;
-        sideMat = MAT.dealer;
-      } else if (b.kind === "pharmacy") {
-        h = 52;
-        sideMat = MAT.pharmacy;
-      } else {
-        h = 78 + ((b.w * 3 + b.h * 5) % 45);
-        sideMat = MAT.wallComm;
-      }
+        sideMat = getBuildingMaterial("house", b.tint);
+        topMat = getBuildingMaterial("roof_house", b.roofTint);
+      } else if (b.kind === "apartment" || b.kind === "commercial" || b.kind === "industry") {
+        sideMat = getBuildingMaterial(b.kind, b.tint);
+      } else if (b.kind === "shop") sideMat = MAT.shop;
+      else if (b.kind === "dealership") sideMat = MAT.dealer;
+      else if (b.kind === "pharmacy") sideMat = MAT.pharmacy;
+      else if (b.kind === "gas_station") sideMat = MAT.gas;
+      else if (b.kind === "mechanic") sideMat = MAT.mechanic;
+      else sideMat = MAT.roofFlat;
 
       const mats = [sideMat, sideMat, topMat, topMat, sideMat, sideMat];
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), mats);
+      const mesh = new THREE.Mesh(UNIT_BOX, mats);
+      mesh.scale.set(b.w, h, b.h);
       mesh.position.set(cx, h * 0.5 + 1.6, cz);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
       cityGroup.add(mesh);
 
+      // House roofs (pitched gable or hip pyramid)
       if (b.kind === "house") {
-        // Pitched / stepped pixel roof cap
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 6, 10, b.h + 6), MAT.roofHouse);
-        cap.position.set(cx, h + 6.6, cz);
-        cap.castShadow = true;
-        cityGroup.add(cap);
+        const roofH = 15;
+        let roofMesh;
+        if (b.roofStyle === "hip") {
+          roofMesh = new THREE.Mesh(UNIT_HIP_ROOF, topMat);
+          roofMesh.scale.set((b.w + 6) / Math.SQRT2, roofH, (b.h + 6) / Math.SQRT2);
+          roofMesh.position.set(cx, h + 1.6 + roofH * 0.5, cz);
+        } else {
+          roofMesh = new THREE.Mesh(UNIT_GABLE_ROOF, topMat);
+          if (b.w >= b.h) {
+            roofMesh.scale.set(b.h + 6, roofH, b.w + 6);
+            roofMesh.rotation.y = Math.PI * 0.5;
+          } else {
+            roofMesh.scale.set(b.w + 6, roofH, b.h + 6);
+          }
+          roofMesh.position.set(cx, h + 1.6, cz);
+        }
+        cityGroup.add(roofMesh);
 
         if (b.houseId) {
-          const hSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 72, 18);
-          hSign.position.set(cx, h + 28, cz);
+          const hSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 74, 18);
+          hSign.position.set(cx, h + 30, cz);
           hSign.visible = false;
           cityGroup.add(hSign);
-          houseBuildingEntries.set(b.houseId, { mesh, cap, sign: hSign });
+          houseBuildingEntries.set(b.houseId, {
+            mesh, roofMesh, sign: hSign,
+            origSideMat: sideMat, origRoofMat: topMat
+          });
         }
-      } else if (b.kind === "shop") {
-        const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19);
-        s.position.set(cx, h + 20, cz);
-        cityGroup.add(s);
-      } else if (b.kind === "dealership") {
-        const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19);
-        s.position.set(cx, h + 20, cz);
-        cityGroup.add(s);
-      } else if (b.kind === "pharmacy") {
-        const s = makeSignSprite("➕ PHARMACY [E]", "#064e3b", "#34d399", "#d1fae5", 78, 19);
-        s.position.set(cx, h + 20, cz);
-        cityGroup.add(s);
+      } else {
+        // Stepped skyscraper tiers
+        let topY = h + 1.6;
+        if (Array.isArray(b.tiers)) {
+          for (const tier of b.tiers) {
+            const tw = b.w * tier.scale;
+            const td = b.h * tier.scale;
+            const tm = new THREE.Mesh(UNIT_BOX, mats);
+            tm.scale.set(tw, tier.height, td);
+            tm.position.set(cx, topY + tier.height * 0.5, cz);
+            cityGroup.add(tm);
+            topY += tier.height;
+          }
+        }
+
+        // Rooftop architectural details
+        if (b.roofDetail === "spire") {
+          const spire = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
+          spire.scale.set(3, 38, 3);
+          spire.position.set(cx, topY + 19, cz);
+          cityGroup.add(spire);
+          const beacon = new THREE.Mesh(UNIT_BOX, MAT.beaconRed);
+          beacon.scale.set(5, 5, 5);
+          beacon.position.set(cx, topY + 40, cz);
+          cityGroup.add(beacon);
+        } else if (b.roofDetail === "stacks") {
+          for (const ox of [-b.w * 0.22, b.w * 0.22]) {
+            const st = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
+            st.scale.set(10, 26, 10);
+            st.position.set(cx + ox, topY + 13, cz);
+            cityGroup.add(st);
+          }
+        } else if (b.roofDetail === "water_tank" || b.roofDetail === "silos") {
+          const tk = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
+          tk.scale.set(16, 16, 16);
+          tk.position.set(cx + b.w * 0.2, topY + 8, cz - b.h * 0.2);
+          cityGroup.add(tk);
+        } else if (b.roofDetail === "ac") {
+          const ac = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
+          ac.scale.set(14, 7, 10);
+          ac.position.set(cx - b.w * 0.18, topY + 3.5, cz + b.h * 0.15);
+          cityGroup.add(ac);
+        }
+
+        // POI Signs
+        if (b.kind === "shop") {
+          const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19);
+          s.position.set(cx, topY + 18, cz);
+          cityGroup.add(s);
+        } else if (b.kind === "dealership") {
+          const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19);
+          s.position.set(cx, topY + 18, cz);
+          cityGroup.add(s);
+        } else if (b.kind === "pharmacy") {
+          const s = makeSignSprite("➕ PHARMACY [E]", "#064e3b", "#34d399", "#d1fae5", 78, 19);
+          s.position.set(cx, topY + 18, cz);
+          cityGroup.add(s);
+        }
       }
+    }
+
+    // 8. Instanced Streetlights (All poles, arms, bulbs & ground glow discs in 4 draw calls!)
+    const lamps = world.streetlights || [];
+    if (lamps.length > 0) {
+      const poleMesh = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(1.5, 2.2, 46, 6),
+        new THREE.MeshLambertMaterial({ color: 0x334155 }),
+        lamps.length
+      );
+      const armMesh = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(14, 2, 2),
+        new THREE.MeshLambertMaterial({ color: 0x475569 }),
+        lamps.length
+      );
+      const bulbMesh = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(6, 3, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffffff }),
+        lamps.length
+      );
+      const glowMesh = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(115, 115),
+        new THREE.MeshBasicMaterial({
+          map: TEX3D.lampGlow,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        }),
+        lamps.length
+      );
+
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+
+      for (let i = 0; i < lamps.length; i++) {
+        const l = lamps[i];
+        const fx = Math.cos(l.angle);
+        const fz = Math.sin(l.angle);
+        col.set(l.color || "#ffb74d");
+
+        // Pole
+        dummy.position.set(l.x, 24, l.y);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poleMesh.setMatrixAt(i, dummy.matrix);
+
+        // Arm pointing over avenue
+        dummy.position.set(l.x + fx * 6, 46, l.y + fz * 6);
+        dummy.rotation.set(0, -l.angle, 0);
+        dummy.updateMatrix();
+        armMesh.setMatrixAt(i, dummy.matrix);
+
+        // Glowing lamp head
+        dummy.position.set(l.x + fx * 12, 45, l.y + fz * 12);
+        dummy.rotation.set(0, -l.angle, 0);
+        dummy.updateMatrix();
+        bulbMesh.setMatrixAt(i, dummy.matrix);
+        bulbMesh.setColorAt(i, col);
+
+        // Warm light pool on road surface
+        dummy.position.set(l.x + fx * 18, 0.9, l.y + fz * 18);
+        dummy.rotation.set(-Math.PI * 0.5, 0, 0);
+        dummy.updateMatrix();
+        glowMesh.setMatrixAt(i, dummy.matrix);
+        glowMesh.setColorAt(i, col);
+      }
+
+      poleMesh.instanceMatrix.needsUpdate = true;
+      armMesh.instanceMatrix.needsUpdate = true;
+      bulbMesh.instanceMatrix.needsUpdate = true;
+      if (bulbMesh.instanceColor) bulbMesh.instanceColor.needsUpdate = true;
+      glowMesh.instanceMatrix.needsUpdate = true;
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+
+      cityGroup.add(poleMesh, armMesh, bulbMesh, glowMesh);
     }
 
     build3DHouseRoom();
@@ -1094,17 +1461,14 @@
     const rw = houseRoom.w;
     const rh = houseRoom.h;
 
-    // Floor
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(rw, rh),
       new THREE.MeshLambertMaterial({ map: TEX3D.woodFloor })
     );
     floor.rotation.x = -Math.PI * 0.5;
     floor.position.set(rw * 0.5, 0, rh * 0.5);
-    floor.receiveShadow = true;
     houseGroup.add(floor);
 
-    // Walls (Back, Left, Right, low Front border so camera sees inside clearly)
     const wallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const wallSpecs = [
       [rw * 0.5, 36, -5, rw + 10, 72, 10],
@@ -1113,62 +1477,51 @@
       [rw * 0.5, 6, rh + 5, rw + 10, 12, 10]
     ];
     for (const [x, y, z, w, h, d] of wallSpecs) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      const m = new THREE.Mesh(UNIT_BOX, wallMat);
+      m.scale.set(w, h, d);
       m.position.set(x, y, z);
       houseGroup.add(m);
     }
 
-    // Carpet
-    const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(160, 1.5, 100),
-      new THREE.MeshLambertMaterial({ color: 0x991b1b })
-    );
+    const rug = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x991b1b }));
+    rug.scale.set(160, 1.5, 100);
     rug.position.set(220, 0.8, 150);
     houseGroup.add(rug);
 
-    // Bed (top-left)
-    const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(96, 14, 58), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
-    bedFrame.position.set(72, 7, 54);
-    houseGroup.add(bedFrame);
-    const blanket = new THREE.Mesh(new THREE.BoxGeometry(66, 6, 52), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
-    blanket.position.set(85, 16, 54);
-    houseGroup.add(blanket);
-    const pillow = new THREE.Mesh(new THREE.BoxGeometry(20, 6, 46), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
-    pillow.position.set(39, 16, 54);
-    houseGroup.add(pillow);
+    const bedFrame = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    bedFrame.scale.set(96, 14, 58); bedFrame.position.set(72, 7, 54);
+    const blanket = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+    blanket.scale.set(66, 6, 52); blanket.position.set(85, 16, 54);
+    const pillow = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+    pillow.scale.set(20, 6, 46); pillow.position.set(39, 16, 54);
+    houseGroup.add(bedFrame, blanket, pillow);
 
-    // Table (bottom-left)
-    const table = new THREE.Mesh(new THREE.BoxGeometry(72, 22, 48), new THREE.MeshLambertMaterial({ color: 0x78350f }));
-    table.position.set(70, 11, 220);
+    const table = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x78350f }));
+    table.scale.set(72, 22, 48); table.position.set(70, 11, 220);
     houseGroup.add(table);
 
-    // Golden Storage Chest (top-right)
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(56, 28, 36), new THREE.MeshLambertMaterial({ color: 0x92400e }));
-    chest.position.set(houseRoom.stashX, 14, houseRoom.stashY);
-    houseGroup.add(chest);
-    const lock = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 4), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
-    lock.position.set(houseRoom.stashX, 18, houseRoom.stashY + 18);
-    houseGroup.add(lock);
+    const chest = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x92400e }));
+    chest.scale.set(56, 28, 36); chest.position.set(houseRoom.stashX, 14, houseRoom.stashY);
+    const lock = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    lock.scale.set(10, 8, 4); lock.position.set(houseRoom.stashX, 18, houseRoom.stashY + 18);
     const chestSign = makeSignSprite("📦 STORAGE [E]", "#78350f", "#f5b319", "#fef08a", 84, 20);
     chestSign.position.set(houseRoom.stashX, 46, houseRoom.stashY);
-    houseGroup.add(chestSign);
+    houseGroup.add(chest, lock, chestSign);
 
-    // Exit Mat
-    const mat = new THREE.Mesh(new THREE.BoxGeometry(72, 1.5, 24), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
-    mat.position.set(houseRoom.doorX, 0.8, rh - 14);
-    houseGroup.add(mat);
+    const mat = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+    mat.scale.set(72, 1.5, 24); mat.position.set(houseRoom.doorX, 0.8, rh - 14);
     const exitSign = makeSignSprite("EXIT [E]", "#14532d", "#4ade80", "#bbf7d0", 62, 16);
     exitSign.position.set(houseRoom.doorX, 24, rh - 14);
-    houseGroup.add(exitSign);
+    houseGroup.add(mat, exitSign);
 
-    houseLight = new THREE.PointLight(0xffedd5, 2.2, 620, 1.0);
-    houseLight.position.set(rw * 0.5, 160, rh * 0.5);
-    houseGroup.add(houseLight);
+    const roomLight = new THREE.PointLight(0xffedd5, 2.0, 620, 0);
+    roomLight.position.set(rw * 0.5, 160, rh * 0.5);
+    houseGroup.add(roomLight);
 
     scene.add(houseGroup);
   }
 
-  // ==================== 3D CHARACTER & CAR FACTORIES ====================
+  // ==================== 3D PLAYER & CAR FACTORIES ====================
   function createLabelSprite() {
     const c = document.createElement("canvas");
     c.width = 256;
@@ -1187,11 +1540,9 @@
 
     const g = lbl.ctx;
     g.clearRect(0, 0, 256, 64);
-
-    // Name pill
     g.font = "bold 22px sans-serif";
     g.textAlign = "center";
-    g.fillStyle = "rgba(0,0,0,0.65)";
+    g.fillStyle = "rgba(0,0,0,0.68)";
     g.fillRect(14, 4, 228, 30);
     g.fillStyle = downedSec > 0 ? "#fca5a5" : (isPolice ? "#93c5fd" : "#ffffff");
     g.fillText(downedSec > 0 ? `🩸 ${text} (${downedSec}s)` : text, 128, 26);
@@ -1215,67 +1566,50 @@
     const jacketMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
     const hatMat = new THREE.MeshLambertMaterial({ color: 0x3f2e21 });
 
-    // Legs (pivoted at hip)
-    const legGeo = new THREE.BoxGeometry(6, 12, 6);
-    const legL = new THREE.Mesh(legGeo, pantsMat);
-    legL.position.set(0, 6, -4);
-    legL.castShadow = true;
-    const legR = new THREE.Mesh(legGeo, pantsMat);
-    legR.position.set(0, 6, 4);
-    legR.castShadow = true;
+    const legL = new THREE.Mesh(UNIT_BOX, pantsMat);
+    legL.scale.set(6, 12, 6); legL.position.set(0, 6, -4);
+    const legR = new THREE.Mesh(UNIT_BOX, pantsMat);
+    legR.scale.set(6, 12, 6); legR.position.set(0, 6, 4);
     body.add(legL, legR);
 
-    // Torso (facing +X!)
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(10, 13, 15), jacketMat);
-    torso.position.set(0, 18, 0);
-    torso.castShadow = true;
+    const torso = new THREE.Mesh(UNIT_BOX, jacketMat);
+    torso.scale.set(10, 13, 15); torso.position.set(0, 18, 0);
     body.add(torso);
 
-    // Armor Vest
-    const vest = new THREE.Mesh(
-      new THREE.BoxGeometry(11.2, 11.5, 16),
-      new THREE.MeshLambertMaterial({ color: 0x0284c7 })
-    );
-    vest.position.set(0, 18.2, 0);
+    const vest = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x0284c7 }));
+    vest.scale.set(11.2, 11.5, 16); vest.position.set(0, 18.2, 0);
     vest.visible = false;
     body.add(vest);
 
-    // Arms
-    const armGeo = new THREE.BoxGeometry(5, 11, 4.5);
-    const armL = new THREE.Mesh(armGeo, jacketMat);
-    armL.position.set(2, 18, -9.5);
-    const armR = new THREE.Mesh(armGeo, jacketMat);
-    armR.position.set(2, 18, 9.5);
+    const armL = new THREE.Mesh(UNIT_BOX, jacketMat);
+    armL.scale.set(5, 11, 4.5); armL.position.set(2, 18, -9.5);
+    const armR = new THREE.Mesh(UNIT_BOX, jacketMat);
+    armR.scale.set(5, 11, 4.5); armR.position.set(2, 18, 9.5);
     body.add(armL, armR);
 
-    // Head
-    const head = new THREE.Mesh(new THREE.BoxGeometry(9.5, 9.5, 9.5), skinMat);
-    head.position.set(0.5, 29.5, 0);
-    head.castShadow = true;
+    const head = new THREE.Mesh(UNIT_BOX, skinMat);
+    head.scale.set(9.5, 9.5, 9.5); head.position.set(0.5, 29.5, 0);
     body.add(head);
 
-    // Hair / Cap / Bandana
-    const hat = new THREE.Mesh(new THREE.BoxGeometry(10.4, 4.5, 10.4), hatMat);
-    hat.position.set(0.2, 33.5, 0);
+    const hat = new THREE.Mesh(UNIT_BOX, hatMat);
+    hat.scale.set(10.4, 4.5, 10.4); hat.position.set(0.2, 33.5, 0);
     body.add(hat);
 
-    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(5, 1.5, 9.5), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
-    capBrim.position.set(6, 32, 0);
+    const capBrim = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    capBrim.scale.set(5, 1.5, 9.5); capBrim.position.set(6, 32, 0);
     capBrim.visible = false;
     body.add(capBrim);
 
-    // Weapon mesh attached forward (+X)
-    const gunMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
     const gunGroup = new THREE.Group();
     gunGroup.position.set(8, 19.5, 4);
-    const gunBarrel = new THREE.Mesh(new THREE.BoxGeometry(14, 3, 2.5), gunMat);
+    const gunBarrel = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: 0x111827 }));
+    gunBarrel.scale.set(14, 3, 2.5);
     gunBarrel.position.set(6, 0, 0);
     gunGroup.add(gunBarrel);
     body.add(gunGroup);
 
-    // Downed pulsing ring on floor
     const downRing = new THREE.Mesh(
-      new THREE.RingGeometry(16, 21, 24),
+      new THREE.RingGeometry(16, 21, 20),
       new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
     );
     downRing.rotation.x = -Math.PI * 0.5;
@@ -1294,65 +1628,67 @@
     };
   }
 
+  const WHEEL_GEO = new THREE.CylinderGeometry(5, 5, 4, 8);
+  const WHEEL_MAT = new THREE.MeshLambertMaterial({ color: 0x111827 });
+  const BEAM_MAT = new THREE.MeshBasicMaterial({
+    color: 0xfef3c7, transparent: true, opacity: 0.16,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  });
+
   function create3DCar(car) {
     const root = new THREE.Group();
     const chassisMat = new THREE.MeshLambertMaterial({ color: car.pol ? 0x0f172a : new THREE.Color(car.c) });
 
-    // Lower body (facing +X, length 48, width 26)
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(48, 11, 26), chassisMat);
-    lower.position.set(0, 8.5, 0);
-    lower.castShadow = true;
-    lower.receiveShadow = true;
+    const lower = new THREE.Mesh(UNIT_BOX, chassisMat);
+    lower.scale.set(48, 11, 26); lower.position.set(0, 8.5, 0);
     root.add(lower);
 
-    // Cabin
     const cabinMat = new THREE.MeshLambertMaterial({ color: car.pol ? 0xf8fafc : new THREE.Color(car.c).offsetHSL(0, 0, 0.06) });
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(24, 9, 22), cabinMat);
-    cabin.position.set(-2, 18, 0);
-    cabin.castShadow = true;
+    const cabin = new THREE.Mesh(UNIT_BOX, cabinMat);
+    cabin.scale.set(24, 9, 22); cabin.position.set(-2, 18, 0);
     root.add(cabin);
 
-    // Windshields
     const glassMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
-    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(2, 7, 19), glassMat);
-    frontGlass.position.set(10.2, 17.5, 0);
-    const backGlass = new THREE.Mesh(new THREE.BoxGeometry(2, 6.5, 19), glassMat);
-    backGlass.position.set(-14.2, 17.5, 0);
+    const frontGlass = new THREE.Mesh(UNIT_BOX, glassMat);
+    frontGlass.scale.set(2, 7, 19); frontGlass.position.set(10.2, 17.5, 0);
+    const backGlass = new THREE.Mesh(UNIT_BOX, glassMat);
+    backGlass.scale.set(2, 6.5, 19); backGlass.position.set(-14.2, 17.5, 0);
     root.add(frontGlass, backGlass);
 
-    // 4 Wheels
-    const wheelGeo = new THREE.CylinderGeometry(5, 5, 4, 10);
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
     const wPos = [[15, 5, -13], [15, 5, 13], [-15, 5, -13], [-15, 5, 13]];
     for (const [wx, wy, wz] of wPos) {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      const w = new THREE.Mesh(WHEEL_GEO, WHEEL_MAT);
       w.rotation.x = Math.PI * 0.5;
       w.position.set(wx, wy, wz);
       root.add(w);
     }
 
-    // Headlights & Taillights
     const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const tlMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), hlMat); hlL.position.set(24.2, 9.5, -8.5);
-    const hlR = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), hlMat); hlR.position.set(24.2, 9.5, 8.5);
-    const tlL = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), tlMat); tlL.position.set(-24.2, 9.5, -8.5);
-    const tlR = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), tlMat); tlR.position.set(-24.2, 9.5, 8.5);
+    const hlL = new THREE.Mesh(UNIT_BOX, hlMat); hlL.scale.set(2, 3.5, 5); hlL.position.set(24.2, 9.5, -8.5);
+    const hlR = new THREE.Mesh(UNIT_BOX, hlMat); hlR.scale.set(2, 3.5, 5); hlR.position.set(24.2, 9.5, 8.5);
+    const tlL = new THREE.Mesh(UNIT_BOX, tlMat); tlL.scale.set(2, 3.5, 5); tlL.position.set(-24.2, 9.5, -8.5);
+    const tlR = new THREE.Mesh(UNIT_BOX, tlMat); tlR.scale.set(2, 3.5, 5); tlR.position.set(-24.2, 9.5, 8.5);
     root.add(hlL, hlR, tlL, tlR);
 
-    // Police lightbar
+    // Night headlight beam on ground
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(110, 42), BEAM_MAT);
+    beam.rotation.x = -Math.PI * 0.5;
+    beam.position.set(78, 1.1, 0);
+    root.add(beam);
+
     let redLight = null;
     let blueLight = null;
     if (car.pol) {
-      redLight = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-      redLight.position.set(-2, 24, -4.5);
-      blueLight = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
-      blueLight.position.set(-2, 24, 4.5);
+      redLight = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+      redLight.scale.set(5, 3, 8); redLight.position.set(-2, 24, -4.5);
+      blueLight = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
+      blueLight.scale.set(5, 3, 8); blueLight.position.set(-2, 24, 4.5);
       root.add(redLight, blueLight);
     }
 
     scene.add(root);
-    return { root, redLight, blueLight };
+    return { root, beam, redLight, blueLight };
   }
 
   function spawn3DTracer(tr, nowMs) {
@@ -1515,6 +1851,33 @@
   }
   document.getElementById("camModeBtn").onclick = toggleCamMode;
 
+  // ==================== POINTER LOCK MANAGEMENT ====================
+  function releasePointerLock() {
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch (e) {}
+    }
+  }
+
+  function requestPointerLock() {
+    if (!joined || isModalOpen()) return;
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      try { canvas.requestPointerLock(); } catch (e) {}
+    }
+  }
+
+  document.addEventListener("pointerlockchange", () => {
+    pointerLocked = document.pointerLockElement === canvas;
+    if (!pointerLocked) mouseDown = false;
+    updateLockUI();
+  });
+
+  function updateLockUI() {
+    const me = getMe();
+    const playingOutdoors = joined && !isModalOpen() && me && !me.inH;
+    document.getElementById("crosshair").classList.toggle("hidden", !playingOutdoors);
+    document.getElementById("lockPrompt").classList.toggle("hidden", !playingOutdoors || pointerLocked);
+  }
+
   // ==================== HELPERS ====================
   function escapeHtml(str) {
     return String(str || "").replace(/[&<>"']/g, (m) => ({
@@ -1539,6 +1902,12 @@
     return false;
   }
 
+  function getCarRecoveryFee(modelId) {
+    const spec = carsCatalog[modelId];
+    if (!spec || spec.price <= 0) return freeCarRecoveryFee;
+    return Math.max(50, Math.ceil(spec.price * 0.5));
+  }
+
   function onResize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -1558,8 +1927,6 @@
 
   window.addEventListener("blur", resetInputState);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-  canvas.addEventListener("mouseenter", () => { mouseOnCanvas = true; });
-  canvas.addEventListener("mouseleave", () => { mouseOnCanvas = false; rightDragging = false; });
 
   function addFeed(text, color = "#f5b319") {
     const el = document.createElement("div");
@@ -1578,6 +1945,7 @@
     document.getElementById("dealerOverlay").classList.add("hidden");
     document.getElementById("parkingOverlay").classList.add("hidden");
     document.getElementById("gangOverlay").classList.add("hidden");
+    updateLockUI();
   }
   window.closeModals = closeModals;
 
@@ -1603,7 +1971,7 @@
     authMode = mode;
     document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
     document.getElementById("tabRegBtn").className = mode === "register" ? "btn btn-gold" : "btn";
-    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter the 3D City" : "Create Account & Enter";
+    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter Night City" : "Create Account & Enter";
     document.getElementById("authError").classList.add("hidden");
   }
   document.getElementById("tabLoginBtn").onclick = () => setAuthMode("login");
@@ -1650,6 +2018,23 @@
   function scheduleReconnect() {
     if (reconnectTimer) return;
     reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, 2500);
+  }
+
+  function applyTerritoriesUpdate(list) {
+    if (!Array.isArray(list)) return;
+    terrStatesMap.clear();
+    for (const t of list) {
+      terrStatesMap.set(t.id, t);
+      const ov = terrOverlayMeshes.get(t.id);
+      if (ov) {
+        if (t.c) {
+          ov.material.color.set(t.c);
+          ov.material.opacity = 0.24;
+        } else {
+          ov.material.opacity = 0.0;
+        }
+      }
+    }
   }
 
   function ingestStateSnapshot(msg) {
@@ -1737,21 +2122,10 @@
       }
     }
 
-    terrStatesMap.clear();
-    for (const t of (msg.territories || [])) {
-      terrStatesMap.set(t.id, t);
-      const ov = terrOverlayMeshes.get(t.id);
-      if (ov) {
-        if (t.c) {
-          ov.material.color.set(t.c);
-          ov.material.opacity = 0.25;
-        } else {
-          ov.material.opacity = 0.0;
-        }
-      }
+    if (msg.territories) applyTerritoriesUpdate(msg.territories);
+    if (msg.tracers) {
+      for (const tr of msg.tracers) spawn3DTracer(tr, nowMs);
     }
-
-    for (const tr of (msg.tracers || [])) spawn3DTracer(tr, nowMs);
 
     const me = getMe();
     if (me && !me.inH && Array.isArray(msg.sfx)) {
@@ -1764,6 +2138,24 @@
         }
       }
     }
+  }
+
+  function returnToLoginScreen(statusText, feedColor) {
+    joined = false;
+    resetInputState();
+    releasePointerLock();
+    closeModals();
+    SFX.updateEngine(false, 0);
+    document.getElementById("hudTopLeft").classList.add("hidden");
+    document.getElementById("minimapWrap").classList.add("hidden");
+    document.getElementById("bottomBar").classList.add("hidden");
+    document.getElementById("captureHud").classList.add("hidden");
+    document.getElementById("statusBanner").classList.add("hidden");
+    document.getElementById("holdBarWrap").classList.add("hidden");
+    document.getElementById("loginOverlay").classList.remove("hidden");
+    document.getElementById("connStatus").textContent = statusText || "Signed out. Sign in to return to the city.";
+    if (statusText) addFeed(statusText, feedColor || "#f5b319");
+    updateLockUI();
   }
 
   function connectWS() {
@@ -1786,13 +2178,16 @@
         medsCatalog = msg.meds || {};
         carsCatalog = msg.cars || {};
         if (msg.houseRoom) houseRoom = msg.houseRoom;
+        if (typeof msg.freeCarRecoveryFee === "number") freeCarRecoveryFee = msg.freeCarRecoveryFee;
         gangsList = msg.gangs || [];
+        allianceInvites = msg.invites || [];
         roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
         build3DCity();
+        if (msg.territories) applyTerritoriesUpdate(msg.territories);
         cameraInitialized = false;
         document.getElementById("seasonLabel").textContent =
-          `Season ${msg.season} • ${world.territories.length} districts (3D)`;
+          `Season ${msg.season} • ${world.territories.length} districts (3D Night)`;
         document.getElementById("authSubmitBtn").disabled = false;
 
         if (joined && savedNick && savedPass) {
@@ -1810,16 +2205,30 @@
         document.getElementById("hudTopLeft").classList.remove("hidden");
         document.getElementById("minimapWrap").classList.remove("hidden");
         document.getElementById("bottomBar").classList.remove("hidden");
+        updateLockUI();
       }
-      else if (msg.type === "stash") {
-        myStash = msg.stash || { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 } };
+      else if (msg.type === "logged_out") {
+        returnToLoginScreen(msg.message, msg.safe ? "#4ade80" : "#f87171");
+      }
+      else if (msg.type === "meta") {
+        if (msg.stash) myStash = msg.stash;
+        if (msg.carFuel) myCarFuel = msg.carFuel;
+        if (msg.nextRentAt !== undefined) myNextRentAt = msg.nextRentAt;
+        if (msg.carCooldowns) {
+          const now = Date.now();
+          myCarCooldownUntil = {};
+          for (const [mId, sec] of Object.entries(msg.carCooldowns)) {
+            if (sec > 0) myCarCooldownUntil[mId] = now + sec * 1000;
+          }
+        }
         if (!document.getElementById("stashOverlay").classList.contains("hidden")) renderStashModal();
+        if (!document.getElementById("parkingOverlay").classList.contains("hidden")) renderParkingModal();
+        if (!document.getElementById("invOverlay").classList.contains("hidden")) renderInventoryModal();
       }
       else if (msg.type === "sfx_me") {
         SFX.play(msg.k, 0.9, msg.e || "");
       }
       else if (msg.type === "wipe") {
-        joined = false;
         world = window.SCWorld.generateWorld(msg.seed);
         build3DCity();
         terrStatesMap.clear();
@@ -1831,9 +2240,7 @@
         carMeshes.clear();
         playersState = [];
         carsState = [];
-        closeModals();
-        document.getElementById("loginOverlay").classList.remove("hidden");
-        addFeed(`🔥 NEW SEASON (${msg.season})! Everything wiped — register again!`, "#f5b319");
+        returnToLoginScreen(`🔥 NEW SEASON (${msg.season})! Everything wiped — register again!`, "#f5b319");
       }
       else if (msg.type === "state") {
         ingestStateSnapshot(msg);
@@ -1841,6 +2248,7 @@
       }
       else if (msg.type === "gangs") {
         gangsList = msg.gangs || [];
+        allianceInvites = msg.invites || [];
         if (!document.getElementById("gangOverlay").classList.contains("hidden")) renderGangModal();
       }
       else if (msg.type === "feed" || msg.type === "toast") {
@@ -1865,9 +2273,19 @@
     return entry ? entry.data : null;
   }
 
+  function findMyNearbyCar(me) {
+    if (!me) return null;
+    if (me.carId) return carsState.find((c) => c.id === me.carId) || null;
+    for (const c of carsState) {
+      if (c.own === me.id && Math.hypot(me.x - c.x, me.y - c.y) <= 95) return c;
+    }
+    return null;
+  }
+
   function getProximity(me) {
     const res = {
       inPolice: false, nearShop: false, nearDealer: false, nearPharmacy: false,
+      nearGas: null, nearMechanic: null,
       nearParking: null, nearCar: null, nearHouse: null,
       nearDoor: false, nearChest: false,
       downedArrest: null, downedRevive: null, downedFinish: null, injuredAlly: null
@@ -1878,6 +2296,13 @@
       res.nearDoor = Math.hypot((me.hx || 0) - houseRoom.doorX, (me.hy || 0) - houseRoom.doorY) <= 75;
       res.nearChest = Math.hypot((me.hx || 0) - houseRoom.stashX, (me.hy || 0) - houseRoom.stashY) <= 105;
       return res;
+    }
+
+    for (const gs of (world.gasStations || [])) {
+      if (Math.hypot(me.x - gs.x, me.y - gs.y) <= 115) { res.nearGas = gs; break; }
+    }
+    for (const mc of (world.mechanics || [])) {
+      if (Math.hypot(me.x - mc.x, me.y - mc.y) <= 115) { res.nearMechanic = mc; break; }
     }
 
     res.inPolice = Boolean(world.policeStation && window.SCWorld.pointInRect(me.x, me.y, world.policeStation.interior));
@@ -1928,7 +2353,12 @@
     return res;
   }
 
-  // ==================== MODALS (UNCHANGED GAMEPLAY) ====================
+  // ==================== MODALS ====================
+  function openModalPrep() {
+    resetInputState();
+    releasePointerLock();
+  }
+
   function renderInventoryModal() {
     const me = getMe();
     if (!me) return;
@@ -1959,7 +2389,7 @@
     });
     if (!hasAnyMed) {
       const p = document.createElement("p");
-      p.textContent = "No medical supplies in inventory. Buy some at a City Pharmacy (+).";
+      p.textContent = "No medical supplies carried. Visit a City Pharmacy (+).";
       box.appendChild(p);
     }
 
@@ -1996,17 +2426,50 @@
     }
 
     const hCar = document.createElement("h3");
-    hCar.textContent = "🚗 Garage (Spawn at any Parking Lot)";
+    hCar.textContent = "🚗 Garage & House Lease";
     box.appendChild(hCar);
-    const carNames = (me.cars || ["sedan"]).map((cid) => (carsCatalog[cid] ? carsCatalog[cid].name : cid)).join(" • ");
+    const carNames = (me.cars || ["sedan"]).map((cid) => {
+      const nm = carsCatalog[cid] ? carsCatalog[cid].name : cid;
+      const fl = myCarFuel[cid] !== undefined ? myCarFuel[cid] : 100;
+      return `${nm} (${fl}% fuel)`;
+    }).join(" • ");
     const pCar = document.createElement("p");
     pCar.textContent = carNames;
     box.appendChild(pCar);
+
+    if (me.house && world) {
+      const myH = world.houses.find((h) => h.id === me.house);
+      if (myH) {
+        const hrsLeft = myNextRentAt > Date.now() ? Math.ceil((myNextRentAt - Date.now()) / 3600000) : 0;
+        const pRent = document.createElement("p");
+        pRent.style.color = "#86efac";
+        pRent.textContent = `🏠 Rented House: ${myH.districtName} ($${myH.dailyRent || myH.rentPrice}/day • Next charge in ~${hrsLeft}h)`;
+        box.appendChild(pRent);
+      }
+    }
+
+    // LOGOUT SECTION (Follows house safety rule!)
+    const safeHere = Boolean(me.inH && me.house && me.inH === me.house);
+    const logoutBox = document.createElement("div");
+    logoutBox.className = "logout-box";
+    logoutBox.innerHTML = `
+      <div class="logout-warn" style="color:${safeHere ? "#4ade80" : "#fca5a5"};">
+        ${safeHere
+          ? "🏠 SAFE ZONE: You are inside your rented house. Logging out keeps all carried items."
+          : "⚠ WARNING: You are outside your house! Logging out here will LOSE all carried weapons, armor & meds (items inside House Storage stay safe)."}
+      </div>
+      <button id="logoutCityBtn" class="btn ${safeHere ? "btn-green" : "btn-red"}" style="width:100%;">
+        🚪 ${safeHere ? "Log Out Safely" : "Log Out (Lose Carried Inventory)"}
+      </button>
+    `;
+    logoutBox.querySelector("#logoutCityBtn").onclick = () => send({ type: "logout" });
+    box.appendChild(logoutBox);
   }
 
   function openInventoryModal() {
-    resetInputState(); lastInvSig = ""; renderInventoryModal();
+    openModalPrep(); lastInvSig = ""; renderInventoryModal();
     document.getElementById("invOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function renderStashModal() {
@@ -2074,8 +2537,9 @@
   }
 
   function openStashModal() {
-    resetInputState(); lastStashSig = ""; renderStashModal();
+    openModalPrep(); lastStashSig = ""; renderStashModal();
     document.getElementById("stashOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function renderPharmacyModal() {
@@ -2102,8 +2566,9 @@
   }
 
   function openPharmacyModal() {
-    resetInputState(); lastPharmSig = ""; renderPharmacyModal();
+    openModalPrep(); lastPharmSig = ""; renderPharmacyModal();
     document.getElementById("pharmacyOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function renderShopModal() {
@@ -2164,7 +2629,7 @@
       row.innerHTML = `
         <div>
           <strong style="color:${escapeHtml(c.color)}">🚗 ${escapeHtml(c.name)}</strong>
-          <small>Top Speed: ${c.maxSpeed} • Armor: ${c.maxHp} HP</small>
+          <small>Top Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP</small>
         </div>
         <button class="btn ${owned ? "btn-green" : "btn-cyan"}" ${owned ? "disabled" : ""}>
           ${owned ? "Owned" : "$" + c.price}
@@ -2175,94 +2640,162 @@
     });
   }
 
-  function openParkingModal() {
+  function renderParkingModal() {
     const me = getMe();
     if (!me) return;
-    resetInputState();
+    const now = Date.now();
     const box = document.getElementById("parkingItems");
     box.innerHTML = "";
+
+    const buildCarRow = (c, isPolice) => {
+      const cdMs = (myCarCooldownUntil[c.id] || 0) - now;
+      const cdSec = cdMs > 0 ? Math.ceil(cdMs / 1000) : 0;
+      const fuelPct = myCarFuel[c.id] !== undefined ? myCarFuel[c.id] : 100;
+      const fee = getCarRecoveryFee(c.id);
+
+      const row = document.createElement("div");
+      row.className = "item-row";
+      if (cdSec > 0) {
+        row.innerHTML = `
+          <div>
+            <strong style="color:#fca5a5;">💥 ${escapeHtml(c.name)} (Destroyed — ${cdSec}s)</strong>
+            <small>Wait ${cdSec}s for free respawn or pay 50% recovery fee</small>
+          </div>
+          <button class="btn btn-gold">Recover ($${fee})</button>
+        `;
+        row.querySelector("button").onclick = () => {
+          send({ type: "spawn_car", modelId: c.id, payRecovery: true });
+          closeModals();
+        };
+      } else {
+        row.innerHTML = `
+          <div>
+            <strong style="color:${isPolice ? "#60a5fa" : escapeHtml(c.color)}">${isPolice ? "🚔" : "🚗"} ${escapeHtml(c.name)}</strong>
+            <small>Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP • Fuel: ${fuelPct}%</small>
+          </div>
+          <button class="btn ${isPolice ? "btn-blue" : "btn-green"}">Spawn</button>
+        `;
+        row.querySelector("button").onclick = () => {
+          send({ type: "spawn_car", modelId: c.id });
+          closeModals();
+        };
+      }
+      box.appendChild(row);
+    };
 
     if (me.role === "police") {
       const copCar = carsCatalog.police_cruiser;
       document.getElementById("parkingTitle").textContent = "🚔 Police Motor Pool";
-      document.getElementById("parkingDesc").textContent = "On-duty officers receive an official Police Cruiser at any parking lot.";
-      const row = document.createElement("div");
-      row.className = "item-row";
-      row.innerHTML = `
-        <div>
-          <strong style="color:#60a5fa">🚔 ${escapeHtml(copCar ? copCar.name : "Police Cruiser")}</strong>
-          <small>Top Speed: ${copCar ? copCar.maxSpeed : 430} • Armor: ${copCar ? copCar.maxHp : 210} HP</small>
-        </div>
-        <button class="btn btn-blue">Spawn Cruiser</button>
-      `;
-      row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: "police_cruiser" }); closeModals(); };
-      box.appendChild(row);
+      document.getElementById("parkingDesc").textContent = "On-duty officers receive an armored Police Cruiser with boosted ramming durability.";
+      if (copCar) buildCarRow(copCar, true);
     } else {
       document.getElementById("parkingTitle").textContent = "🅿 Parking Lot — Your Vehicles";
-      document.getElementById("parkingDesc").textContent = "Select one of your owned vehicles to spawn in the lot.";
+      document.getElementById("parkingDesc").textContent = "Destroyed cars have a 2-minute cooldown or instant 50% recovery fee.";
       const ownedList = me.cars && me.cars.length ? me.cars : ["sedan"];
       ownedList.forEach((cid) => {
         const c = carsCatalog[cid];
         if (!c || c.policeOnly) return;
-        const row = document.createElement("div");
-        row.className = "item-row";
-        row.innerHTML = `
-          <div>
-            <strong style="color:${escapeHtml(c.color)}">🚗 ${escapeHtml(c.name)}</strong>
-            <small>Top Speed: ${c.maxSpeed} • Armor: ${c.maxHp} HP</small>
-          </div>
-          <button class="btn btn-green">Spawn</button>
-        `;
-        row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: c.id }); closeModals(); };
-        box.appendChild(row);
+        buildCarRow(c, false);
       });
     }
+  }
+
+  function openParkingModal() {
+    openModalPrep();
+    renderParkingModal();
     document.getElementById("parkingOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function openShopModal() {
-    resetInputState(); lastShopSig = ""; renderShopModal();
+    openModalPrep(); lastShopSig = ""; renderShopModal();
     document.getElementById("shopOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function openDealerModal() {
-    resetInputState(); lastDealerSig = ""; renderDealerModal();
+    openModalPrep(); lastDealerSig = ""; renderDealerModal();
     document.getElementById("dealerOverlay").classList.remove("hidden");
+    updateLockUI();
   }
 
   function renderGangModal() {
     const me = getMe();
+    const myKey = me && me.gang ? me.gang.toLowerCase() : "";
+    const myGangObj = gangsList.find((g) => g.name.toLowerCase() === myKey) || null;
+
+    // 1. Incoming Alliance Invites
+    const invBox = document.getElementById("gangInvitesBox");
+    invBox.innerHTML = "";
+    if (myKey) {
+      const incoming = allianceInvites.filter((inv) => inv.toKey === myKey);
+      if (incoming.length > 0) {
+        const h = document.createElement("h3");
+        h.textContent = "📨 Incoming Alliance Invites";
+        invBox.appendChild(h);
+        incoming.forEach((inv) => {
+          const row = document.createElement("div");
+          row.className = "item-row";
+          row.style.borderColor = "#a855f7";
+          row.innerHTML = `
+            <div>
+              <strong style="color:#c084fc;">[${escapeHtml(inv.fromName)}] wants to form an Alliance</strong>
+              <small>Max 1 allied gang • Leaders share half of turf taxes</small>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-green btn-acc">Accept</button>
+              <button class="btn btn-red btn-dec">Decline</button>
+            </div>
+          `;
+          row.querySelector(".btn-acc").onclick = () => send({ type: "gang", action: "ally_accept", fromName: inv.fromName });
+          row.querySelector(".btn-dec").onclick = () => send({ type: "gang", action: "ally_decline", fromName: inv.fromName });
+          invBox.appendChild(row);
+        });
+      }
+    }
+
+    // 2. Gang List
     const box = document.getElementById("gangList");
     box.innerHTML = "";
     if (!gangsList.length) {
       box.innerHTML = "<p style='text-align:center'>No gangs created yet this season.</p>";
       return;
     }
+
     gangsList.forEach((g) => {
-      const isMine = me && me.gang === g.name;
-      const isAlly = me && me.gang && g.allies.includes(me.gang);
-      const alliesText = g.allies.length ? " • Allies: " + g.allies.map(escapeHtml).join(", ") : "";
+      const gKey = g.name.toLowerCase();
+      const isMine = myKey && myKey === gKey;
+      const isMyAlly = Boolean(myGangObj && myGangObj.ally && myGangObj.ally.toLowerCase() === gKey);
+      const pendingSent = Boolean(myKey && allianceInvites.some((inv) => inv.fromKey === myKey && inv.toKey === gKey));
+      const canInvite = Boolean(myGangObj && !isMine && !myGangObj.ally && !g.ally && !pendingSent);
+
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
           <strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong>
-          <small>Districts: ${g.territories}${alliesText}</small>
+          <small>Leader: ${escapeHtml(g.leaderName)} • Turf: ${g.territories}${g.ally ? " • Ally: " + escapeHtml(g.ally) : ""}</small>
         </div>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
           ${!isMine ? `<button class="btn btn-green btn-join">Join</button>` : ""}
-          ${me && me.gang && !isMine ? `<button class="btn btn-purple btn-ally">${isAlly ? "Unally" : "Ally"}</button>` : ""}
+          ${isMyAlly ? `<button class="btn btn-red btn-break">Break Ally</button>` : ""}
+          ${pendingSent ? `<button class="btn" disabled>Invited</button>` : ""}
+          ${canInvite ? `<button class="btn btn-purple btn-inv">Invite Ally</button>` : ""}
         </div>
       `;
       const jb = row.querySelector(".btn-join");
       if (jb) jb.onclick = () => { send({ type: "gang", action: "set", name: g.name }); closeModals(); };
-      const ab = row.querySelector(".btn-ally");
-      if (ab) ab.onclick = () => send({ type: "gang", action: "ally", targetName: g.name });
+      const bb = row.querySelector(".btn-break");
+      if (bb) bb.onclick = () => send({ type: "gang", action: "ally_break" });
+      const ib = row.querySelector(".btn-inv");
+      if (ib) ib.onclick = () => send({ type: "gang", action: "ally_request", targetName: g.name });
       box.appendChild(row);
     });
   }
 
   document.getElementById("invBtn").onclick = openInventoryModal;
+  document.getElementById("refuelBtn").onclick = () => send({ type: "refuel_car" });
+  document.getElementById("repairBtn").onclick = () => send({ type: "repair_car" });
   document.getElementById("arrestBtn").onclick = () => send({ type: "arrest_player" });
   document.getElementById("reviveBtn").onclick = () => send({ type: "revive_player" });
   document.getElementById("healOtherBtn").onclick = () => send({ type: "revive_player" });
@@ -2282,8 +2815,9 @@
     else send({ type: "rent_house" });
   };
   document.getElementById("gangBtn").onclick = () => {
-    resetInputState(); renderGangModal();
+    openModalPrep(); renderGangModal();
     document.getElementById("gangOverlay").classList.remove("hidden");
+    updateLockUI();
   };
   document.getElementById("reloadBtn").onclick = () => send({ type: "reload" });
   document.getElementById("setGangBtn").onclick = () => {
@@ -2293,34 +2827,22 @@
     closeModals();
   };
 
-  // ==================== 3D RAYCAST AIMING & CURSOR STEERING ====================
-  function screenToWorld3D(sx, sy, plane) {
-    ndcVec.x = (sx / window.innerWidth) * 2 - 1;
-    ndcVec.y = -(sy / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(ndcVec, camera);
+  // ==================== CENTER-CROSSHAIR AIMING & DIRECT CAR STEERING ====================
+  function centerRayToWorld(plane) {
+    raycaster.setFromCamera(centerNdc, camera);
     const hit = raycaster.ray.intersectPlane(plane, hitVec);
     if (hit) return { x: hit.x, y: hit.z };
-    // Fallback if cursor points above horizon
     const dir = raycaster.ray.direction;
-    return {
-      x: camera.position.x + dir.x * 500,
-      y: camera.position.z + dir.z * 500
-    };
+    return { x: camera.position.x + dir.x * 500, y: camera.position.z + dir.z * 500 };
   }
 
-  function computeCarSteer(carEntry) {
-    if (!mouseOnCanvas || isModalOpen()) return 0;
-    const wm = screenToWorld3D(mouseX, mouseY, groundPlaneCar);
-    const targetAng = Math.atan2(wm.y - carEntry.visY, wm.x - carEntry.visX);
-    let diff = wrapAngle(targetAng - carEntry.visA);
-
-    const dead = 0.06;
+  function computeDirectCarSteer(carEntry) {
+    if (isModalOpen()) return 0;
+    let diff = wrapAngle(camAngle - carEntry.visA);
+    const dead = 0.035;
     if (Math.abs(diff) <= dead) return 0;
     diff = Math.sign(diff) * (Math.abs(diff) - dead);
-
-    const norm = Math.max(-1, Math.min(1, diff / (Math.PI * 0.42)));
-    const absN = Math.abs(norm);
-    return Math.sign(norm) * (0.28 * absN + 0.72 * absN * absN);
+    return Math.max(-1, Math.min(1, diff / 0.85));
   }
 
   function sendInputs() {
@@ -2334,14 +2856,12 @@
 
     if (meEntry && me) {
       if (me.inH) {
-        const wm = screenToWorld3D(mouseX, mouseY, groundPlaneHouse);
-        const lx = wm.x - HOUSE_ORIGIN.x;
-        const ly = wm.y - HOUSE_ORIGIN.z;
-        angle = Math.atan2(ly - meEntry.visHy, lx - meEntry.visHx);
+        angle = camAngle;
       } else if (me.carId && interpCars.has(me.carId)) {
-        steer = computeCarSteer(interpCars.get(me.carId));
+        steer = computeDirectCarSteer(interpCars.get(me.carId));
       } else {
-        const wm = screenToWorld3D(mouseX, mouseY, groundPlaneFoot);
+        // Aim directly where the center crosshair points in the 3D world
+        const wm = centerRayToWorld(groundPlaneFoot);
         angle = Math.atan2(wm.y - meEntry.visY, wm.x - meEntry.visX);
       }
     }
@@ -2410,14 +2930,21 @@
     if (k === "e") {
       if (isModalOpen()) { closeModals(); return; }
       const me = getMe();
-      if (!me || me.carId || me.dead > 0 || me.dn > 0) return;
+      if (!me || me.dead > 0 || me.dn > 0) return;
       const prox = getProximity(me);
+      const myCar = findMyNearbyCar(me);
 
       if (me.inH) {
         if (prox.nearChest) openStashModal();
         else if (prox.nearDoor) send({ type: "exit_house" });
         return;
       }
+
+      // Gas Station & Mechanic work directly while driving inside the car!
+      if (prox.nearGas && myCar) { send({ type: "refuel_car" }); return; }
+      if (prox.nearMechanic && myCar) { send({ type: "repair_car" }); return; }
+
+      if (me.carId) return;
 
       if (prox.downedArrest) send({ type: "arrest_player" });
       else if (prox.downedRevive) send({ type: "revive_player" });
@@ -2438,8 +2965,9 @@
       if (!me) return;
       if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
       else if (me.role === "bandit") {
-        resetInputState(); renderGangModal();
+        openModalPrep(); renderGangModal();
         document.getElementById("gangOverlay").classList.remove("hidden");
+        updateLockUI();
       } else {
         addFeed("Only Bandits can join gangs. Hold [F] 5s as a Citizen!", "#f87171");
       }
@@ -2461,20 +2989,39 @@
     }
   });
 
-  canvas.addEventListener("mousemove", (e) => {
-    mouseX = e.clientX;
-    mouseY = e.clientY;
-    if (rightDragging) {
+  window.addEventListener("mousemove", (e) => {
+    if (!joined || isModalOpen()) return;
+    if (pointerLocked) {
+      camAngle = wrapAngle(camAngle + e.movementX * 0.0032);
+      camPitch = Math.max(0.18, Math.min(1.08, camPitch + e.movementY * 0.0024));
+    } else if (rightDragging) {
       const dx = e.clientX - lastDragX;
+      const dy = e.clientY - lastDragY;
       lastDragX = e.clientX;
-      camAngle = wrapAngle(camAngle + dx * 0.0065);
+      lastDragY = e.clientY;
+      camAngle = wrapAngle(camAngle + dx * 0.006);
+      camPitch = Math.max(0.18, Math.min(1.08, camPitch + dy * 0.004));
     }
   });
+
   canvas.addEventListener("mousedown", (e) => {
-    if (isModalOpen()) return;
-    if (e.button === 0) mouseDown = true;
-    if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; }
+    if (!joined || isModalOpen()) return;
+    SFX.unlock();
+    const me = getMe();
+    if (e.button === 0) {
+      if (!pointerLocked && me && !me.inH) {
+        requestPointerLock();
+        return; // First click locks cursor cleanly without accidental misfire
+      }
+      mouseDown = true;
+    }
+    if (e.button === 2) {
+      rightDragging = true;
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
+    }
   });
+
   window.addEventListener("mouseup", (e) => {
     if (e.button === 0) mouseDown = false;
     if (e.button === 2) rightDragging = false;
@@ -2487,19 +3034,19 @@
     const me = getMe();
     if (!me || !world) return;
 
-    // Highlight player's rented house in 3D green
+    // Highlight rented house in 3D green
     if (me.house !== activeMyHouseId) {
       if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
         const oldE = houseBuildingEntries.get(activeMyHouseId);
-        oldE.mesh.material = [MAT.wallHouse, MAT.wallHouse, MAT.roofHouse, MAT.roofHouse, MAT.wallHouse, MAT.wallHouse];
-        oldE.cap.material = MAT.roofHouse;
+        oldE.mesh.material = [oldE.origSideMat, oldE.origSideMat, oldE.origRoofMat, oldE.origRoofMat, oldE.origSideMat, oldE.origSideMat];
+        oldE.roofMesh.material = oldE.origRoofMat;
         oldE.sign.visible = false;
       }
       activeMyHouseId = me.house || null;
       if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
         const newE = houseBuildingEntries.get(activeMyHouseId);
         newE.mesh.material = [MAT.wallMyHouse, MAT.wallMyHouse, MAT.roofMyHouse, MAT.roofMyHouse, MAT.wallMyHouse, MAT.wallMyHouse];
-        newE.cap.material = MAT.roofMyHouse;
+        newE.roofMesh.material = MAT.roofMyHouse;
         newE.sign.visible = true;
       }
     }
@@ -2524,6 +3071,23 @@
     document.getElementById("onlineText").textContent = `${playersState.length} online`;
     document.getElementById("roleStatsText").textContent =
       `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits}`;
+
+    // Vehicle Durability & Fuel Bars
+    const myCar = findMyNearbyCar(me);
+    const drivingCar = me.carId ? carsState.find((c) => c.id === me.carId) : null;
+    const vehHud = document.getElementById("vehicleHud");
+    if (drivingCar) {
+      vehHud.classList.remove("hidden");
+      const hpPct = Math.max(0, Math.min(100, Math.round((drivingCar.hp / Math.max(1, drivingCar.mhp)) * 100)));
+      const fuelPct = Math.max(0, Math.min(100, drivingCar.fuel || 0));
+      document.getElementById("carHpText").textContent = `${drivingCar.hp}/${drivingCar.mhp}`;
+      document.getElementById("carHpFill").style.width = `${hpPct}%`;
+      document.getElementById("fuelText").textContent = `${fuelPct}%`;
+      document.getElementById("fuelFill").style.width = `${fuelPct}%`;
+      document.getElementById("fuelFill").style.background = fuelPct <= 15 ? "#ef4444" : "#facc15";
+    } else {
+      vehHud.classList.add("hidden");
+    }
 
     const regenEl = document.getElementById("regenTag");
     if (me.hot > 0) {
@@ -2565,12 +3129,11 @@
 
     const w = weaponsCatalog[me.wpn];
     if (me.inH) {
-      document.getElementById("wpnText").textContent = "🏠 Inside Your House (Safe Zone)";
-    } else if (me.carId) {
-      const myCar = carsState.find((c) => c.id === me.carId);
-      const spec = myCar && carsCatalog[myCar.m];
+      document.getElementById("wpnText").textContent = "🏠 Inside Your House (Safe Logout Zone)";
+    } else if (drivingCar) {
+      const spec = carsCatalog[drivingCar.m];
       document.getElementById("wpnText").textContent =
-        `🚗 Driving ${spec ? spec.name : "Vehicle"} (${myCar ? myCar.hp : 0}/${myCar ? myCar.mhp : 0} HP)`;
+        `🚗 ${spec ? spec.name : "Vehicle"} • ${Math.abs(drivingCar.spd || 0)} km/h`;
     } else if (me.role === "citizen") {
       document.getElementById("wpnText").textContent = "🚫 Unarmed (Citizen — [SHIFT] Inventory)";
     } else if (!w) {
@@ -2601,6 +3164,29 @@
 
     const prox = getProximity(me);
     const activeAlive = me.dead === 0 && me.dn === 0;
+
+    // Gas Station & Mechanic contextual buttons
+    const refuelBtn = document.getElementById("refuelBtn");
+    if (activeAlive && !me.inH && prox.nearGas && myCar) {
+      const missFuel = 100 - (myCar.fuel || 0);
+      const cost = missFuel < 2 ? 0 : Math.max(10, Math.ceil(missFuel * 0.85));
+      refuelBtn.classList.remove("hidden");
+      refuelBtn.disabled = cost === 0;
+      refuelBtn.textContent = cost === 0 ? "⛽ Tank Full" : `[E] Refuel ($${cost})`;
+    } else {
+      refuelBtn.classList.add("hidden");
+    }
+
+    const repairBtn = document.getElementById("repairBtn");
+    if (activeAlive && !me.inH && prox.nearMechanic && myCar) {
+      const missHp = (myCar.mhp || 0) - (myCar.hp || 0);
+      const cost = missHp <= 0 ? 0 : Math.max(15, Math.ceil(missHp * 0.8));
+      repairBtn.classList.remove("hidden");
+      repairBtn.disabled = cost === 0;
+      repairBtn.textContent = cost === 0 ? "🔧 Vehicle Mint" : `[E] Repair ($${cost})`;
+    } else {
+      repairBtn.classList.add("hidden");
+    }
 
     document.getElementById("arrestBtn").classList.toggle("hidden", !activeAlive || !prox.downedArrest);
     document.getElementById("reviveBtn").classList.toggle("hidden", !activeAlive || !prox.downedRevive);
@@ -2644,13 +3230,14 @@
 
     const houseBtn = document.getElementById("houseBtn");
     const showHouse = activeAlive && !me.inH && prox.nearHouse && !me.carId &&
-      !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.downedArrest && !prox.downedRevive;
+      !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.nearGas && !prox.nearMechanic && !prox.downedArrest && !prox.downedRevive;
     if (showHouse) {
       houseBtn.classList.remove("hidden");
       houseBtn.disabled = false;
+      const daily = prox.nearHouse.dailyRent || prox.nearHouse.rentPrice;
       houseBtn.textContent = me.house === prox.nearHouse.id
         ? "[E] Enter My House"
-        : `[E] Rent House ($${prox.nearHouse.rentPrice})`;
+        : `[E] Rent House ($${daily}/day)`;
     } else {
       houseBtn.classList.add("hidden");
     }
@@ -2663,6 +3250,7 @@
     );
     document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !activeAlive);
 
+    // Refresh open modals cleanly
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
       const sig = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${(myStash.weapons || []).join(",")}`;
       if (sig !== lastShopSig) { lastShopSig = sig; renderShopModal(); }
@@ -2672,7 +3260,7 @@
       if (sig !== lastDealerSig) { lastDealerSig = sig; renderDealerModal(); }
     }
     if (!document.getElementById("invOverlay").classList.contains("hidden")) {
-      const sig = `${me.hp}|${me.dn}|${me.role}|${me.wpn}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
+      const sig = `${me.hp}|${me.dn}|${me.inH}|${me.house}|${me.role}|${me.wpn}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
       if (sig !== lastInvSig) { lastInvSig = sig; renderInventoryModal(); }
     }
     if (!document.getElementById("pharmacyOverlay").classList.contains("hidden")) {
@@ -2682,6 +3270,13 @@
     if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
       const sig = `${me.own.join(",")}|${JSON.stringify(me.meds)}|${JSON.stringify(myStash)}`;
       if (sig !== lastStashSig) { lastStashSig = sig; renderStashModal(); }
+    }
+    if (!document.getElementById("parkingOverlay").classList.contains("hidden")) {
+      const secNow = Math.floor(Date.now() / 1000);
+      if (secNow !== lastParkingRefreshSec) {
+        lastParkingRefreshSec = secNow;
+        renderParkingModal();
+      }
     }
 
     const capHud = document.getElementById("captureHud");
@@ -2705,39 +3300,59 @@
         }
       }
     }
+
+    updateLockUI();
   }
 
-  // ==================== 3D RENDER LOOP & MINIMAP ====================
+  // ==================== 3D RENDER LOOP & NIGHT LIGHTING POOL ====================
   function stepInterpolation(nowMs, dt) {
-    const alpha = Math.min(1.12, (nowMs - lastStateMs) / Math.max(20, avgStepMs));
-    const smooth = 1 - Math.exp(-26 * dt);
+    const alpha = Math.min(1.0, (nowMs - lastStateMs) / Math.max(20, avgStepMs));
+    const playerSmooth = 1 - Math.exp(-26 * dt);
 
     for (const e of interpPlayers.values()) {
       const ix = e.prevX + (e.currX - e.prevX) * alpha;
       const iy = e.prevY + (e.currY - e.prevY) * alpha;
-      const ia = lerpAngle(e.prevA, e.currA, Math.min(1, alpha));
-      e.visX += (ix - e.visX) * smooth;
-      e.visY += (iy - e.visY) * smooth;
-      e.visA = lerpAngle(e.visA, ia, smooth);
+      const ia = lerpAngle(e.prevA, e.currA, alpha);
+      e.visX += (ix - e.visX) * playerSmooth;
+      e.visY += (iy - e.visY) * playerSmooth;
+      e.visA = lerpAngle(e.visA, ia, playerSmooth);
 
       const ihx = e.prevHx + (e.currHx - e.prevHx) * alpha;
       const ihy = e.prevHy + (e.currHy - e.prevHy) * alpha;
-      e.visHx += (ihx - e.visHx) * smooth;
-      e.visHy += (ihy - e.visHy) * smooth;
+      e.visHx += (ihx - e.visHx) * playerSmooth;
+      e.visHy += (ihy - e.visHy) * playerSmooth;
     }
 
+    // Direct crisp interpolation for cars (NO extra exponential smooth lag!)
     for (const e of interpCars.values()) {
-      const ix = e.prevX + (e.currX - e.prevX) * alpha;
-      const iy = e.prevY + (e.currY - e.prevY) * alpha;
-      const ia = lerpAngle(e.prevA, e.currA, Math.min(1, alpha));
-      e.visX += (ix - e.visX) * smooth;
-      e.visY += (iy - e.visY) * smooth;
-      e.visA = lerpAngle(e.visA, ia, smooth);
+      e.visX = e.prevX + (e.currX - e.prevX) * alpha;
+      e.visY = e.prevY + (e.currY - e.prevY) * alpha;
+      e.visA = lerpAngle(e.prevA, e.currA, alpha);
     }
   }
 
-  function sync3DEntities(nowMs, me) {
-    // 1. Sync 3D Cars
+  function updateDynamicStreetlights(cx, cz) {
+    const nearby = window.SCWorld.getNearbyStreetlights(world, cx, cz, 560);
+    nearby.sort((a, b) => {
+      const da = (a.x - cx) * (a.x - cx) + (a.y - cz) * (a.y - cz);
+      const db = (b.x - cx) * (b.x - cx) + (b.y - cz) * (b.y - cz);
+      return da - db;
+    });
+
+    for (let i = 0; i < LAMP_LIGHT_POOL_SIZE; i++) {
+      const pl = lampLightPool[i];
+      const l = nearby[i];
+      if (l) {
+        pl.visible = true;
+        pl.position.set(l.x + Math.cos(l.angle) * 14, 42, l.y + Math.sin(l.angle) * 14);
+        pl.color.set(l.color || "#ffb74d");
+      } else {
+        pl.visible = false;
+      }
+    }
+  }
+
+  function sync3DEntities(nowMs) {
     for (const [cid, ce] of interpCars.entries()) {
       const c = ce.data;
       let cm = carMeshes.get(cid);
@@ -2747,6 +3362,7 @@
       }
       cm.root.position.set(ce.visX, 1.5, ce.visY);
       cm.root.rotation.y = -ce.visA;
+      if (cm.beam) cm.beam.visible = Boolean(c.drv) && (c.fuel || 0) > 0;
       if (cm.redLight && cm.blueLight) {
         const flash = Math.floor(nowMs / 170) % 2 === 0;
         cm.redLight.material.color.setHex(flash ? 0xff2222 : 0x3b82f6);
@@ -2754,7 +3370,6 @@
       }
     }
 
-    // 2. Sync 3D Players
     for (const [pid, pe] of interpPlayers.entries()) {
       const p = pe.data;
       let pm = playerMeshes.get(pid);
@@ -2770,7 +3385,6 @@
       }
       pm.root.visible = true;
 
-      // Appearance by role
       pm.jacketMat.color.set(p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1"));
       pm.hatMat.color.set(p.role === "police" ? "#172554" : p.role === "bandit" ? (p.color || "#dc2626") : "#3f2e21");
       pm.capBrim.visible = p.role === "police";
@@ -2782,7 +3396,6 @@
           ? (p.gang ? `[${p.gang}] ${p.name}` : `[B] ${p.name}`)
           : p.name;
 
-      // Driving a car: hide body, keep floating nametag above vehicle
       if (p.carId && interpCars.has(p.carId)) {
         const ce = interpCars.get(p.carId);
         pm.root.position.set(ce.visX, 2, ce.visY);
@@ -2818,7 +3431,8 @@
         pm.gunGroup.visible = armed;
         if (armed) {
           const len = p.wpn === "fal" ? 21 : p.wpn === "hk416" ? 18 : p.wpn === "uzi" ? 12 : 9;
-          pm.gunBarrel.scale.set(len / 14, 1, 1);
+          pm.gunBarrel.scale.set(len, 3, 2.5);
+          pm.gunBarrel.position.set(len * 0.5, 0, 0);
           pm.armL.rotation.z = Math.PI * 0.42;
           pm.armR.rotation.z = Math.PI * 0.42;
         } else {
@@ -2835,7 +3449,6 @@
       updateLabelSprite(pm.lbl, labelTag, p.hp, p.dn, p.role === "police", false);
     }
 
-    // 3. Fade & dispose 3D Bullet Tracers
     for (let i = activeTracers.length - 1; i >= 0; i--) {
       const tr = activeTracers[i];
       const age = nowMs - tr.born;
@@ -2861,7 +3474,7 @@
   function drawMinimap(me) {
     if (!world) return;
     const scale = mmCanvas.width / world.size;
-    mmCtx.fillStyle = "#11151a";
+    mmCtx.fillStyle = "#0b0f17";
     mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
 
     for (const t of world.territories) {
@@ -2887,6 +3500,10 @@
     for (const ph of world.pharmacies) mmCtx.fillRect(ph.x * scale - 2, ph.y * scale - 2, 4, 4);
     mmCtx.fillStyle = "#22d3ee";
     for (const d of world.dealerships) mmCtx.fillRect(d.x * scale - 2, d.y * scale - 2, 4, 4);
+    mmCtx.fillStyle = "#ef4444";
+    for (const gs of (world.gasStations || [])) mmCtx.fillRect(gs.x * scale - 2, gs.y * scale - 2, 4, 4);
+    mmCtx.fillStyle = "#f97316";
+    for (const mc of (world.mechanics || [])) mmCtx.fillRect(mc.x * scale - 2, mc.y * scale - 2, 4, 4);
 
     if (me && me.house) {
       const myH = world.houses.find((h) => h.id === me.house);
@@ -2917,7 +3534,7 @@
         mmCtx.lineWidth = 1.5;
         mmCtx.beginPath();
         mmCtx.moveTo(mx, my);
-        mmCtx.lineTo(mx + Math.cos(camAngle) * 7, my + Math.sin(camAngle) * 7);
+        mmCtx.lineTo(mx + Math.cos(camAngle) * 8, my + Math.sin(camAngle) * 8);
         mmCtx.stroke();
       }
     }
@@ -2934,11 +3551,11 @@
     const meEntry = interpPlayers.get(myId);
     const me = meEntry ? meEntry.data : null;
 
-    // Footstep & engine audio
+    // Footstep & Engine Audio
     if (me && me.dead === 0 && me.dn === 0) {
       if (me.carId && !me.inH) {
         const myCar = carsState.find((c) => c.id === me.carId);
-        SFX.updateEngine(true, myCar ? myCar.spd : 0);
+        SFX.updateEngine(Boolean(myCar && (myCar.fuel || 0) > 0), myCar ? myCar.spd : 0);
       } else {
         SFX.updateEngine(false, 0);
         if ((me.spd || 0) > 15) {
@@ -2955,76 +3572,89 @@
       SFX.updateEngine(false, 0);
     }
 
-    sync3DEntities(nowMs, me);
+    sync3DEntities(nowMs);
 
     // Camera positioning
     if (meEntry && me && me.inH) {
+      playerHeadlight.visible = false;
       const rx = HOUSE_ORIGIN.x + houseRoom.w * 0.5;
       const rz = HOUSE_ORIGIN.z + houseRoom.h * 0.5;
       camera.position.set(rx, 290, rz + 170);
       camera.lookAt(rx, 10, rz + 10);
-    } else {
-      if (meEntry && me) {
-        const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
-        const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
-        const focusZ = myCarEntry ? myCarEntry.visY : meEntry.visY;
+    } else if (meEntry && me) {
+      const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
+      const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
+      const focusZ = myCarEntry ? myCarEntry.visY : meEntry.visY;
 
-        if (!cameraInitialized) {
-          camX = focusX;
-          camZ = focusZ;
-          camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
-          cameraInitialized = true;
-        } else {
-          const posLerp = 1 - Math.exp(-11 * dt);
-          camX += (focusX - camX) * posLerp;
-          camZ += (focusZ - camZ) * posLerp;
-
-          if (myCarEntry) {
-            const rotLerp = 1 - Math.exp(-6.5 * dt);
-            camAngle = lerpAngle(camAngle, myCarEntry.visA, rotLerp);
-          } else if (joined && !isModalOpen() && mouseOnCanvas && !rightDragging && me.dead === 0 && me.dn === 0) {
-            // Smooth horizontal camera turn near left/right screen edges on foot
-            const nx = (mouseX - window.innerWidth * 0.5) / (window.innerWidth * 0.5);
-            const dead = 0.38;
-            if (Math.abs(nx) > dead) {
-              const excess = (Math.abs(nx) - dead) / (1 - dead);
-              camAngle = wrapAngle(camAngle + Math.sign(nx) * excess * 2.1 * dt);
-            }
-          }
-        }
-
-        const fx = Math.cos(camAngle);
-        const fz = Math.sin(camAngle);
-        const driving = Boolean(myCarEntry);
-
-        let backDist, height, lookAhead;
-        if (camMode === "high") {
-          backDist = driving ? 220 : 185;
-          height = driving ? 340 : 300;
-          lookAhead = driving ? 70 : 35;
-        } else {
-          backDist = driving ? 195 : 140;
-          height = driving ? 118 : 112;
-          lookAhead = driving ? 105 : 65;
-        }
-
-        camera.position.set(camX - fx * backDist, height, camZ - fz * backDist);
-        camera.lookAt(camX + fx * lookAhead, 18, camZ + fz * lookAhead);
-
-        // Keep shadow frustum centered around player
-        sunLight.position.set(camX + 340, 560, camZ + 260);
-        sunLight.target.position.set(camX, 0, camZ);
+      if (!cameraInitialized) {
+        camX = focusX;
+        camZ = focusZ;
+        camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
+        cameraInitialized = true;
+      } else if (myCarEntry) {
+        // Direct lock onto car (NO smooth lag while driving!)
+        camX = focusX;
+        camZ = focusZ;
       } else {
-        // Gentle orbital city preview behind login modal
-        const orb = nowMs * 0.00018;
-        const mid = world.size * 0.5;
-        camera.position.set(mid + Math.cos(orb) * 520, 320, mid + Math.sin(orb) * 520);
-        camera.lookAt(mid, 20, mid);
+        const posLerp = 1 - Math.exp(-15 * dt);
+        camX += (focusX - camX) * posLerp;
+        camZ += (focusZ - camZ) * posLerp;
+      }
+
+      const fx = Math.cos(camAngle);
+      const fz = Math.sin(camAngle);
+      const driving = Boolean(myCarEntry);
+
+      // Dynamic car headlight illumination
+      if (driving && (myCarEntry.data.fuel || 0) > 0) {
+        playerHeadlight.visible = true;
+        playerHeadlight.position.set(
+          myCarEntry.visX + Math.cos(myCarEntry.visA) * 76,
+          18,
+          myCarEntry.visY + Math.sin(myCarEntry.visA) * 76
+        );
+      } else {
+        playerHeadlight.visible = false;
+      }
+
+      let dist, height, lookAhead;
+      if (camMode === "high") {
+        dist = driving ? 235 : 195;
+        height = driving ? 345 : 295;
+        lookAhead = driving ? 80 : 40;
+      } else {
+        const radius = driving ? 225 : 155;
+        dist = Math.cos(camPitch) * radius;
+        height = Math.max(38, Math.sin(camPitch) * radius + 42);
+        lookAhead = driving ? 120 : 90;
+      }
+
+      camera.position.set(camX - fx * dist, height, camZ - fz * dist);
+      camera.lookAt(camX + fx * lookAhead, 20, camZ + fz * lookAhead);
+
+      if (nowMs - lastLightUpdateMs > 120) {
+        lastLightUpdateMs = nowMs;
+        updateDynamicStreetlights(camX, camZ);
+      }
+    } else {
+      playerHeadlight.visible = false;
+      const orb = nowMs * 0.00018;
+      const mid = world.size * 0.5;
+      camera.position.set(mid + Math.cos(orb) * 520, 320, mid + Math.sin(orb) * 520);
+      camera.lookAt(mid, 20, mid);
+      if (nowMs - lastLightUpdateMs > 250) {
+        lastLightUpdateMs = nowMs;
+        updateDynamicStreetlights(mid, mid);
       }
     }
 
     renderer.render(scene, camera);
-    drawMinimap(me);
+
+    // Throttled minimap redraw (~12.5 Hz) to keep frame times super smooth
+    if (nowMs - lastMinimapMs > 80) {
+      lastMinimapMs = nowMs;
+      drawMinimap(me);
+    }
   }
 
   requestAnimationFrame(animate);
