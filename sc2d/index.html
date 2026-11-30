@@ -2211,7 +2211,10 @@
       }
     }
   }
-
+function animate(nowMs) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
   fpsCount++;
 if (nowMs - lastFpsMs >= 1000) {
   fpsDisplay = fpsCount;
@@ -2289,7 +2292,8 @@ if (meEntry && me && me.inH) {
 }
 
 renderer.render(scene, camera);
-if (nowMs - lastMinimapMs > 120) { lastMinimapMs = nowMs; drawMinimap(me); }
+    if (nowMs - lastMinimapMs > 120) { lastMinimapMs = nowMs; drawMinimap(me); }
+  }
 
   requestAnimationFrame(animate);
 </script>
