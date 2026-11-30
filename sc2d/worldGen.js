@@ -4,16 +4,16 @@
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3800,           // City interior bounds (0..3800)
-  territoryCount: 26,   // Organic Voronoi districts
-  roadHalfWidth: 64,    // Full 128px wide avenues (internal & border)
+  size: 3800,             // City interior bounds (0..3800)
+  territoryCount: 26,     // Organic Voronoi districts (split North/South of highway)
+  roadHalfWidth: 64,      // Full 128px wide avenues (internal & border)
   outerSidewalkWidth: 32, // Sidewalk along the inside of the perimeter wall
-  highwayWidth: 140,    // Cross-city West-East exit highway width
-  highwaySidewalk: 18,  // Pedestrian strip along both sides of the highway
-  highwayExitExt: 280,  // Highway bridge length extending past the seawall over water
-  alleyGap: 24,         // Standard gap between buildings
-  downtownAlleyGap: 16, // Tighter Tokyo-style downtown building density
-  spatialCellSize: 200  // Spatial grid cell size for O(1) collision lookups
+  highwayWidth: 140,      // Cross-city West-East exit highway width
+  highwaySidewalk: 18,    // Pedestrian strip along both sides of the highway
+  highwayExitExt: 280,    // Highway bridge length extending past the seawall over water
+  alleyGap: 24,           // Standard gap between buildings
+  downtownAlleyGap: 16,   // Tighter Tokyo-style downtown building density
+  spatialCellSize: 200    // Spatial grid cell size for O(1) collision lookups
 };
 
 function hashSeed(str) {
@@ -79,14 +79,14 @@ function polygonCentroid(poly) {
   return { x: cx / (6 * area), y: cy / (6 * area), area: Math.abs(area) };
 }
 
-function buildVoronoiCells(sites, minB, maxB) {
+function buildVoronoiCellsRect(sites, minX, minY, maxX, maxY) {
   const cells = [];
   for (let i = 0; i < sites.length; i++) {
     let poly = [
-      { x: minB, y: minB },
-      { x: maxB, y: minB },
-      { x: maxB, y: maxB },
-      { x: minB, y: maxB }
+      { x: minX, y: minY },
+      { x: maxX, y: minY },
+      { x: maxX, y: maxY },
+      { x: minX, y: maxY }
     ];
     const si = sites[i];
     for (let j = 0; j < sites.length; j++) {
@@ -113,8 +113,9 @@ function shrinkPolygon(poly, cx, cy, insetPx) {
   });
 }
 
-// Exact perpendicular edge inset for convex Voronoi cells -> uniform 128px roads everywhere
-function insetConvexPolygon(poly, cx, cy, insetPx) {
+// Perpendicular edge inset: uses `hwInset` on the flat highway edge (y === hwY)
+// and `roadInset` on all other Voronoi/perimeter road edges.
+function insetVoronoiCell(poly, cx, cy, roadInset, hwY, hwInset) {
   let out = poly.slice();
   const n = poly.length;
   for (let i = 0; i < n; i++) {
@@ -124,16 +125,40 @@ function insetConvexPolygon(poly, cx, cy, insetPx) {
     const dy = b.y - a.y;
     const len = Math.hypot(dx, dy);
     if (len < 1e-4) continue;
+
     let nx = -dy / len;
     let ny = dx / len;
     if ((cx - a.x) * nx + (cy - a.y) * ny < 0) {
       nx = -nx;
       ny = -ny;
     }
-    out = clipPolygon(out, a.x + nx * insetPx, a.y + ny * insetPx, nx, ny);
-    if (out.length < 3) return shrinkPolygon(poly, cx, cy, insetPx);
+
+    const onHighwayEdge = Math.abs(a.y - hwY) < 1.5 && Math.abs(b.y - hwY) < 1.5;
+    const dist = onHighwayEdge ? hwInset : roadInset;
+    out = clipPolygon(out, a.x + nx * dist, a.y + ny * dist, nx, ny);
+    if (out.length < 3) return shrinkPolygon(poly, cx, cy, roadInset);
   }
   return out;
+}
+
+// Extracts the horizontal [x1, x2] span of any polygon edge lying on y === targetY
+function getHorizontalEdgeSpan(poly, targetY, eps = 2.0) {
+  if (!poly || poly.length < 3) return null;
+  let best = null;
+  let bestLen = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (Math.abs(a.y - targetY) <= eps && Math.abs(b.y - targetY) <= eps) {
+      const x1 = Math.min(a.x, b.x);
+      const x2 = Math.max(a.x, b.x);
+      if (x2 - x1 > bestLen) {
+        bestLen = x2 - x1;
+        best = { x1, x2 };
+      }
+    }
+  }
+  return best;
 }
 
 function pointInPoly(x, y, poly) {
@@ -390,7 +415,6 @@ function isOnExitHighway(world, x, y, includeSidewalk = false) {
 
 function isOnGrass(world, x, y) {
   if (!world) return false;
-  // Never grass on the cross-city highway or outer perimeter road/sidewalk
   if (isOnExitHighway(world, x, y, true)) return false;
   const perimEdge = (world.perimeter ? world.perimeter.roadOuterEdge : 160);
   if (x < perimEdge || x > world.size - perimEdge || y < perimEdge || y > world.size - perimEdge) return false;
@@ -399,7 +423,6 @@ function isOnGrass(world, x, y) {
   if (!terr || terr.zone !== "residential") return false;
   if (!pointInPoly(x, y, terr.innerPoly)) return false;
 
-  // Exclude paved parking lots, gas pads, and mechanic bays
   for (let i = 0; i < world.parkings.length; i++) {
     if (pointInRect(x, y, world.parkings[i])) return false;
   }
@@ -415,21 +438,24 @@ function isOnGrass(world, x, y) {
 function generateWorld(seedString) {
   const rng = mulberry32(hashSeed(seedString));
   const size = WORLD_CONFIG.size;
-  const count = WORLD_CONFIG.territoryCount;
+  const totalCount = WORLD_CONFIG.territoryCount;
+  const northCount = Math.floor(totalCount / 2);
+  const southCount = totalCount - northCount;
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 
   // Perimeter road layout:
   // 0..32: Outer sidewalk inside the seawall
-  // 32..160: Full 128px border avenue (Voronoi outer edge sits at 96, inset by 64 -> 160!)
+  // 32..160: Full 128px border avenue (Voronoi outer edge sits at 96, inset by 64 -> 160)
   const outerSW = WORLD_CONFIG.outerSidewalkWidth;
   const roadHW = WORLD_CONFIG.roadHalfWidth;
   const voronoiMin = outerSW + roadHW; // 96
   const voronoiMax = size - voronoiMin; // 3704
 
-  // Cross-city highway (West <-> East across the center, opening through the seawall)
+  // Cross-city West-East exit highway (y = 1900)
   const hwY = Math.round(size * 0.5); // 1900
   const hwHalf = Math.round(WORLD_CONFIG.highwayWidth * 0.5); // 70
   const hwSW = WORLD_CONFIG.highwaySidewalk; // 18
+  const hwLotInset = hwHalf + hwSW; // 88 -> North lots end flat at 1812, South lots start flat at 1988
   const highway = {
     axis: "x",
     y: hwY,
@@ -437,12 +463,13 @@ function generateWorld(seedString) {
     yMin: hwY - hwHalf,
     yMax: hwY + hwHalf,
     sidewalk: hwSW,
-    corridorMin: hwY - hwHalf - hwSW,
-    corridorMax: hwY + hwHalf + hwSW,
-    exitExtension: WORLD_CONFIG.highwayExitExt
+    corridorMin: hwY - hwLotInset,
+    corridorMax: hwY + hwLotInset,
+    exitExtension: WORLD_CONFIG.highwayExitExt,
+    sidewalkSegments: [] // Filled strictly where lots front the highway (leaving all road intersections open!)
   };
 
-  // Seawall perimeter segments (with openings at West & East highway exits)
+  // Seawall perimeter segments (openings at West & East highway exits)
   const wallT = 12;
   const wallH = 16;
   const perimeter = {
@@ -453,54 +480,89 @@ function generateWorld(seedString) {
     wallHeight: wallH,
     waterLevel: -28,
     walls: [
-      // North wall (full length)
       { x: -wallT, y: -wallT, w: size + wallT * 2, h: wallT, height: wallH },
-      // South wall (full length)
       { x: -wallT, y: size, w: size + wallT * 2, h: wallT, height: wallH },
-      // West wall (North of highway exit)
       { x: -wallT, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
-      // West wall (South of highway exit)
       { x: -wallT, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH },
-      // East wall (North of highway exit)
       { x: size, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
-      // East wall (South of highway exit)
       { x: size, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH }
     ]
   };
 
-  let sites = [];
-  const sitePad = voronoiMin + 130;
-  for (let i = 0; i < count; i++) {
-    sites.push({
-      x: sitePad + rng() * (size - sitePad * 2),
-      y: sitePad + rng() * (size - sitePad * 2)
-    });
+  // Generate North & South Voronoi halves independently so ALL highway-bordering lots are 100% straight along the highway!
+  function buildHalfVoronoi(count, minY, maxY, halfLabel) {
+    let sites = [];
+    const padX = 110;
+    const padY = 110;
+    for (let i = 0; i < count; i++) {
+      sites.push({
+        x: voronoiMin + padX + rng() * (voronoiMax - voronoiMin - padX * 2),
+        y: minY + padY + rng() * (maxY - minY - padY * 2)
+      });
+    }
+    let cells = buildVoronoiCellsRect(sites, voronoiMin, minY, voronoiMax, maxY);
+    // 3 passes of Lloyd relaxation for neat, well-angled intersections along the highway
+    for (let pass = 0; pass < 3; pass++) {
+      sites = cells.map((poly, idx) => {
+        if (poly.length < 3) return sites[idx];
+        const c = polygonCentroid(poly);
+        return {
+          x: Math.max(voronoiMin + 85, Math.min(voronoiMax - 85, c.x)),
+          y: Math.max(minY + 85, Math.min(maxY - 85, c.y))
+        };
+      });
+      cells = buildVoronoiCellsRect(sites, voronoiMin, minY, voronoiMax, maxY);
+    }
+    return cells.map((poly, idx) => ({
+      poly,
+      site: sites[idx],
+      half: halfLabel
+    }));
   }
 
-  let cells = buildVoronoiCells(sites, voronoiMin, voronoiMax);
-  for (let pass = 0; pass < 2; pass++) {
-    sites = cells.map((poly, idx) => {
-      if (poly.length < 3) return sites[idx];
-      const c = polygonCentroid(poly);
-      return {
-        x: Math.max(voronoiMin + 90, Math.min(voronoiMax - 90, c.x)),
-        y: Math.max(voronoiMin + 90, Math.min(voronoiMax - 90, c.y))
-      };
-    });
-    cells = buildVoronoiCells(sites, voronoiMin, voronoiMax);
-  }
+  const northCells = buildHalfVoronoi(northCount, voronoiMin, hwY, "north");
+  const southCells = buildHalfVoronoi(southCount, hwY, voronoiMax, "south");
+  const allCells = northCells.concat(southCells);
 
-  // Pick Police HQ district just north of the central highway so it sits downtown without colliding with the highway
+  // Precompute innerPoly, roadEdgePoly & centroids for every cell
+  const cellMeta = allCells.map((entry) => {
+    const poly = entry.poly;
+    if (poly.length < 3) return null;
+    const polyCenter = polygonCentroid(poly);
+    const innerPoly = insetVoronoiCell(poly, polyCenter.x, polyCenter.y, roadHW, hwY, hwLotInset);
+    const roadEdgePoly = insetVoronoiCell(poly, polyCenter.x, polyCenter.y, roadHW, hwY, hwHalf);
+    const innerCenter = polygonCentroid(innerPoly);
+    return {
+      poly,
+      site: entry.site,
+      half: entry.half,
+      innerPoly,
+      roadEdgePoly,
+      center: { x: Math.round(innerCenter.x), y: Math.round(innerCenter.y) },
+      innerArea: innerCenter.area
+    };
+  });
+
+  // Pick Police HQ district in North half closest to central downtown that comfortably fits HQ + Patrol Parking
+  const HQ_W = 186, HQ_H = 128, HQ_LOT_W = 172, HQ_LOT_H = 70, HQ_GAP = 26;
+  const HQ_TOTAL_H = HQ_H + HQ_GAP + HQ_LOT_H; // 224
   let policeCellIdx = 0;
-  let bestPoliceDist = Infinity;
-  const cellCentroids = cells.map((poly) => polygonCentroid(poly));
-  for (let i = 0; i < cells.length; i++) {
-    if (cells[i].length < 3) continue;
-    const c = cellCentroids[i];
-    if (c.y > highway.corridorMin - 150) continue; // Ensure ample room north of highway
-    const d = Math.hypot(c.x - size * 0.5, c.y - (hwY - 460));
-    if (d < bestPoliceDist) {
-      bestPoliceDist = d;
+  let bestPoliceScore = Infinity;
+
+  for (let i = 0; i < cellMeta.length; i++) {
+    const m = cellMeta[i];
+    if (!m || m.half !== "north") continue;
+    const testRect = {
+      x: Math.round(m.center.x - HQ_W * 0.5),
+      y: Math.round(m.center.y - HQ_TOTAL_H * 0.5),
+      w: HQ_W,
+      h: HQ_TOTAL_H
+    };
+    const fitsClean = rectInsidePoly(testRect, m.innerPoly, 10);
+    const dist = Math.hypot(m.center.x - size * 0.5, m.center.y - (hwY - 460));
+    const score = dist + (fitsClean ? 0 : 10000 - m.innerArea * 0.01);
+    if (score < bestPoliceScore) {
+      bestPoliceScore = score;
       policeCellIdx = i;
     }
   }
@@ -519,18 +581,43 @@ function generateWorld(seedString) {
   let nextGroupId = 1;
   const usedNames = new Set();
 
-  const overlapsHighway = (rect, extraPad = 6) => {
-    return !(
-      rect.y + rect.h + extraPad <= highway.corridorMin ||
-      rect.y - extraPad >= highway.corridorMax
-    );
-  };
+  // Add short outer-sidewalk connector pieces at x = 0..32 and x = size-32..size so bridge sidewalks meet the outer seawall sidewalk
+  highway.sidewalkSegments.push(
+    { side: "north", x1: 0, x2: outerSW, y: highway.corridorMin, h: hwSW, isLotFrontage: false },
+    { side: "south", x1: 0, x2: outerSW, y: highway.yMax, h: hwSW, isLotFrontage: false },
+    { side: "north", x1: size - outerSW, x2: size, y: highway.corridorMin, h: hwSW, isLotFrontage: false },
+    { side: "south", x1: size - outerSW, x2: size, y: highway.yMax, h: hwSW, isLotFrontage: false }
+  );
 
-  for (let i = 0; i < cells.length; i++) {
-    const poly = cells[i];
-    if (poly.length < 3) continue;
-    const center = cellCentroids[i];
+  for (let i = 0; i < cellMeta.length; i++) {
+    const meta = cellMeta[i];
+    if (!meta) continue;
+
+    const { poly, innerPoly, roadEdgePoly, site, half, center } = meta;
     const isPoliceDistrict = i === policeCellIdx;
+
+    // Extract highway-facing sidewalk segment strictly along this lot's straight frontage
+    // Clipped by BOTH innerPoly (y=1812/1988) and roadEdgePoly (y=1830/1970) so sidewalks NEVER poke into connecting side roads!
+    const lotY = half === "north" ? highway.corridorMin : highway.corridorMax;
+    const roadY = half === "north" ? highway.yMin : highway.yMax;
+    const lotSpan = getHorizontalEdgeSpan(innerPoly, lotY, 2.5);
+    const roadSpan = getHorizontalEdgeSpan(roadEdgePoly, roadY, 2.5);
+
+    if (lotSpan && roadSpan) {
+      const sx1 = Math.round(Math.max(lotSpan.x1, roadSpan.x1) + 2);
+      const sx2 = Math.round(Math.min(lotSpan.x2, roadSpan.x2) - 2);
+      if (sx2 - sx1 >= 18) {
+        highway.sidewalkSegments.push({
+          side: half,
+          x1: sx1,
+          x2: sx2,
+          y: half === "north" ? highway.corridorMin : highway.yMax,
+          h: hwSW,
+          isLotFrontage: true,
+          territoryId: territories.length
+        });
+      }
+    }
 
     const distFromCenter = Math.hypot(center.x - size * 0.5, center.y - size * 0.5);
     let zone = "residential";
@@ -539,7 +626,6 @@ function generateWorld(seedString) {
     if (isPoliceDistrict) {
       zone = "civic";
     } else if (distFromCenter < size * 0.29) {
-      // Tokyo Night Neon Downtown core!
       zone = "commercial";
       isDowntown = true;
     } else if (distFromCenter > size * 0.41) {
@@ -562,10 +648,8 @@ function generateWorld(seedString) {
           break;
         }
       }
-      if (!name) name = "Sector " + (i + 1);
+      if (!name) name = "Sector " + (territories.length + 1);
     }
-
-    const innerPoly = insetConvexPolygon(poly, center.x, center.y, roadHW);
 
     let minX = size, minY = size, maxX = 0, maxY = 0;
     for (const p of innerPoly) {
@@ -575,26 +659,14 @@ function generateWorld(seedString) {
       if (p.y > maxY) maxY = p.y;
     }
 
-    // Ensure district label/spawn center is not on top of the highway
-    let safeCenter = { x: Math.round(center.x), y: Math.round(center.y) };
-    if (safeCenter.y >= highway.corridorMin - 24 && safeCenter.y <= highway.corridorMax + 24) {
-      const aboveY = Math.round((minY + highway.corridorMin) * 0.5);
-      const belowY = Math.round((highway.corridorMax + maxY) * 0.5);
-      if (pointInPoly(safeCenter.x, aboveY, innerPoly) && aboveY < highway.corridorMin - 24) {
-        safeCenter.y = aboveY;
-      } else if (pointInPoly(safeCenter.x, belowY, innerPoly) && belowY > highway.corridorMax + 24) {
-        safeCenter.y = belowY;
-      }
-    }
-
+    const terrId = territories.length;
     const income = zone === "civic" ? 0 : isDowntown ? 35 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
     const localBlocked = [];
 
     const canPlace = (rect, gap, skipCenterCheck) => {
-      if (overlapsHighway(rect, 8)) return false;
       if (!skipCenterCheck) {
-        const distToCenter = Math.hypot(rect.x + rect.w * 0.5 - safeCenter.x, rect.y + rect.h * 0.5 - safeCenter.y);
-        if (distToCenter < (isDowntown ? 52 : 66)) return false;
+        const distToCenter = Math.hypot(rect.x + rect.w * 0.5 - center.x, rect.y + rect.h * 0.5 - center.y);
+        if (distToCenter < (isDowntown ? 50 : 64)) return false;
       }
       if (!rectInsidePoly(rect, innerPoly, 8)) return false;
       for (let k = 0; k < localBlocked.length; k++) {
@@ -620,7 +692,7 @@ function generateWorld(seedString) {
           roofStyle: kind === "gas_station" ? "canopy" : "flat",
           roofDetail: kind === "gas_station" ? "fuel_sign" : "garage_sign",
           tint: kind === "gas_station" ? "#b91c1c" : "#ea580c",
-          territoryId: i
+          territoryId: terrId
         };
 
         const padRect = {
@@ -638,63 +710,72 @@ function generateWorld(seedString) {
 
     // 1. Police HQ + Patrol Parking Lot
     if (isPoliceDistrict) {
-      const sw = 186, sh = 128, wt = 14, doorW = 64;
-      const sideWallW = Math.floor((sw - doorW) * 0.5);
-      const pw = 172, ph = 70;
-      const totalComplexH = sh + 26 + ph;
+      const wt = 14, doorW = 64;
+      const sideWallW = Math.floor((HQ_W - doorW) * 0.5);
 
-      let sx = Math.round(safeCenter.x - sw * 0.5);
-      let sy = Math.round(safeCenter.y - totalComplexH * 0.5);
-      if (sy + totalComplexH > highway.corridorMin - 24) {
-        sy = highway.corridorMin - 24 - totalComplexH;
+      let sx = Math.round(center.x - HQ_W * 0.5);
+      let sy = Math.round(center.y - HQ_TOTAL_H * 0.5);
+
+      // Fine-search inside innerPoly if centered placement is slightly tight
+      if (!rectInsidePoly({ x: sx, y: sy, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
+        outerSearch:
+        for (let dy = -120; dy <= 120; dy += 24) {
+          for (let dx = -120; dx <= 120; dx += 24) {
+            const tx = sx + dx, ty = sy + dy;
+            if (rectInsidePoly({ x: tx, y: ty, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
+              sx = tx; sy = ty;
+              break outerSearch;
+            }
+          }
+        }
       }
 
       buildings.push(
-        { x: sx, y: sy, w: sw, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
-        { x: sx, y: sy, w: wt, h: sh, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
-        { x: sx + sw - wt, y: sy, w: wt, h: sh, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
-        { x: sx, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
-        { x: sx + sw - sideWallW, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i }
+        { x: sx, y: sy, w: HQ_W, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
+        { x: sx, y: sy, w: wt, h: HQ_H, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
+        { x: sx + HQ_W - wt, y: sy, w: wt, h: HQ_H, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
+        { x: sx, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
+        { x: sx + HQ_W - sideWallW, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId }
       );
 
       policeStation = {
-        territoryId: i,
+        territoryId: terrId,
         name: "Central Police HQ",
-        x: sx, y: sy, w: sw, h: sh,
+        x: sx, y: sy, w: HQ_W, h: HQ_H,
         doorX: sx + sideWallW,
-        doorY: sy + sh - wt,
+        doorY: sy + HQ_H - wt,
         doorW,
-        interior: { x: sx + wt, y: sy + wt, w: sw - wt * 2, h: sh - wt * 2 }
+        interior: { x: sx + wt, y: sy + wt, w: HQ_W - wt * 2, h: HQ_H - wt * 2 }
       };
 
-      const px = Math.round(sx + (sw - pw) * 0.5);
-      const py = sy + sh + 26;
+      const px = Math.round(sx + (HQ_W - HQ_LOT_W) * 0.5);
+      const py = sy + HQ_H + HQ_GAP;
 
       parkings.push({
         id: parkings.length,
-        territoryId: i,
+        territoryId: terrId,
         name: "Police HQ Parking",
-        x: px, y: py, w: pw, h: ph,
-        cx: px + pw * 0.5,
-        cy: py + ph * 0.5,
-        spawnX: px + pw * 0.5,
-        spawnY: py + ph * 0.5,
+        x: px, y: py, w: HQ_LOT_W, h: HQ_LOT_H,
+        cx: px + HQ_LOT_W * 0.5,
+        cy: py + HQ_LOT_H * 0.5,
+        spawnX: px + HQ_LOT_W * 0.5,
+        spawnY: py + HQ_LOT_H * 0.5,
         spawnAngle: 0,
         isPoliceParking: true
       });
 
       localBlocked.push({
-        x: Math.min(sx, px) - 24,
+        x: Math.min(sx, px) - 22,
         y: sy - 20,
-        w: Math.max(sw, pw) + 48,
-        h: totalComplexH + 44
+        w: Math.max(HQ_W, HQ_LOT_W) + 44,
+        h: HQ_TOTAL_H + 42
       });
 
       const civicGas = tryPlaceDriveInPOI("gas_station", 96, 46, 56, 24);
       if (civicGas) {
         gasStations.push({
           id: gasStations.length,
-          territoryId: i,
+          territoryId: terrId,
           districtName: name,
           name: "Metro Fuel (" + name + ")",
           x: civicGas.padRect.cx,
@@ -705,7 +786,7 @@ function generateWorld(seedString) {
       }
     } else {
       // 2. Public Parking Lots
-      if (i % 2 === 0 || zone === "commercial") {
+      if (terrId % 2 === 0 || zone === "commercial") {
         for (let pa = 0; pa < 24; pa++) {
           const pw = 132, ph = 64;
           const px = Math.floor(minX + rng() * Math.max(1, maxX - minX - pw));
@@ -716,7 +797,7 @@ function generateWorld(seedString) {
           localBlocked.push(lotRect);
           parkings.push({
             id: parkings.length,
-            territoryId: i,
+            territoryId: terrId,
             name: "Parking (" + name + ")",
             x: px, y: py, w: pw, h: ph,
             cx: px + pw * 0.5,
@@ -731,15 +812,15 @@ function generateWorld(seedString) {
       }
 
       // 3. Dedicated Gas Stations & Mechanic Shops
-      const wantGas = (zone === "commercial" && gasStations.length < 7 && i % 2 === 1) ||
+      const wantGas = (zone === "commercial" && gasStations.length < 7 && terrId % 2 === 1) ||
                       (zone === "industrial" && gasStations.length < 7) ||
-                      (zone === "residential" && gasStations.length < 6 && i % 4 === 0);
+                      (zone === "residential" && gasStations.length < 6 && terrId % 4 === 0);
       if (wantGas) {
         const res = tryPlaceDriveInPOI("gas_station", 98, 46, 58, 28);
         if (res) {
           gasStations.push({
             id: gasStations.length,
-            territoryId: i,
+            territoryId: terrId,
             districtName: name,
             name: "GFN Fuel (" + name + ")",
             x: res.padRect.cx,
@@ -751,13 +832,13 @@ function generateWorld(seedString) {
       }
 
       const wantMechanic = (zone === "industrial" && mechanics.length < 6) ||
-                           (zone === "commercial" && mechanics.length < 6 && i % 2 === 0);
+                           (zone === "commercial" && mechanics.length < 6 && terrId % 2 === 0);
       if (wantMechanic) {
         const res = tryPlaceDriveInPOI("mechanic", 104, 58, 54, 28);
         if (res) {
           mechanics.push({
             id: mechanics.length,
-            territoryId: i,
+            territoryId: terrId,
             districtName: name,
             name: "Street Auto Repair (" + name + ")",
             x: res.padRect.cx,
@@ -822,9 +903,7 @@ function generateWorld(seedString) {
           if (isSkyscraper) {
             w = 54 + Math.floor(rng() * 52);
             h = 54 + Math.floor(rng() * 52);
-            height = isDowntown
-              ? (175 + Math.floor(rng() * 145)) // Towering Tokyo neon skyline
-              : (135 + Math.floor(rng() * 100));
+            height = isDowntown ? (175 + Math.floor(rng() * 145)) : (135 + Math.floor(rng() * 100));
             roofStyle = "stepped";
             roofDetail = rng() < 0.7 ? "spire" : "helipad";
             tiers = [
@@ -841,7 +920,6 @@ function generateWorld(seedString) {
           kind = "commercial";
           tint = pick(COMM_TINTS);
 
-          // Tokyo night neon trim bands, rooftop glow & vertical neon billboards
           if (isDowntown || rng() < 0.45) {
             neon = {
               color: pick(NEON_COLORS),
@@ -853,7 +931,7 @@ function generateWorld(seedString) {
           }
         }
       } else {
-        if (!hasPharmacyHere && pharmacies.length < 6 && i % 3 === 1 && a === 0) {
+        if (!hasPharmacyHere && pharmacies.length < 6 && terrId % 3 === 1 && a === 0) {
           w = 88; h = 66; kind = "pharmacy"; height = 50; tint = "#047857";
         } else {
           const rType = rng();
@@ -895,12 +973,12 @@ function generateWorld(seedString) {
 
       const rect = {
         x, y, w, h, height, totalHeight, kind, roofStyle, roofDetail, tint, roofTint, tiers, neon,
-        isDowntown, territoryId: i
+        isDowntown, territoryId: terrId
       };
 
       if (!canPlace(rect, localGap, isPoliceDistrict)) continue;
 
-      // Optional L-shaped or T-shaped wing (real second collider rect)
+      // Optional L-shaped or T-shaped wing
       let wingRect = null;
       if (tryCompound && kind !== "house") {
         const gId = nextGroupId++;
@@ -920,7 +998,7 @@ function generateWorld(seedString) {
           height: wingHVal, totalHeight: wingHVal,
           kind, roofStyle: "flat", roofDetail: "none", tint, roofTint, tiers: null,
           neon: isDowntown ? { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: false, side: 0 } : null,
-          isDowntown, territoryId: i, groupId: gId, isWing: true
+          isDowntown, territoryId: terrId, groupId: gId, isWing: true
         };
         if (canPlace(candidateWing, localGap, isPoliceDistrict)) {
           wingRect = candidateWing;
@@ -938,7 +1016,7 @@ function generateWorld(seedString) {
         rect.dailyRent = dailyRent;
         houses.push({
           id: houseId,
-          territoryId: i,
+          territoryId: terrId,
           districtName: name,
           x, y, w, h,
           cx: x + w * 0.5,
@@ -948,13 +1026,13 @@ function generateWorld(seedString) {
         });
       } else if (kind === "shop") {
         hasShopHere = true;
-        shops.push({ id: shops.length, territoryId: i, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
+        shops.push({ id: shops.length, territoryId: terrId, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       } else if (kind === "dealership") {
         hasDealerHere = true;
-        dealerships.push({ id: dealerships.length, territoryId: i, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
+        dealerships.push({ id: dealerships.length, territoryId: terrId, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       } else if (kind === "pharmacy") {
         hasPharmacyHere = true;
-        pharmacies.push({ id: pharmacies.length, territoryId: i, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
+        pharmacies.push({ id: pharmacies.length, territoryId: terrId, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       }
 
       buildings.push(rect);
@@ -963,24 +1041,25 @@ function generateWorld(seedString) {
     }
 
     territories.push({
-      id: i,
+      id: terrId,
       name,
       zone,
+      half,
       isDowntown,
       isCivic: isPoliceDistrict,
       income,
-      site: sites[i],
-      center: safeCenter,
+      site,
+      center,
       poly: poly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
       innerPoly: innerPoly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
     });
   }
 
-  // 5. Streetlights along district avenues, cross-city highway & outer perimeter sidewalk
-  const MIN_LAMP_DIST_SQ = 185 * 185;
+  // 5. Streetlights respecting ALL road intersections!
+  const MIN_LAMP_DIST_SQ = 175 * 175;
   const tryAddLamp = (lx, ly, angle, color, allowOnHighwayEdge = false) => {
-    if (lx < 16 || lx > size - 16 || ly < 16 || ly > size - 16) return;
-    if (!allowOnHighwayEdge && ly >= highway.yMin - 10 && ly <= highway.yMax + 10) return;
+    if (lx < 14 || lx > size - 14 || ly < 14 || ly > size - 14) return;
+    if (!allowOnHighwayEdge && ly >= highway.corridorMin - 6 && ly <= highway.corridorMax + 6) return;
     for (let i = 0; i < streetlights.length; i++) {
       const dx = streetlights[i].x - lx;
       const dy = streetlights[i].y - ly;
@@ -999,21 +1078,39 @@ function generateWorld(seedString) {
     });
   };
 
-  // A. Cross-city highway lamps (both north & south sidewalks)
-  for (let hx = 140; hx <= size - 140; hx += 220) {
-    tryAddLamp(hx, highway.yMin - 8, Math.PI * 0.5, "#e0f2fe", true);
-    tryAddLamp(hx + 110, highway.yMax + 8, -Math.PI * 0.5, "#e0f2fe", true);
+  // A. Cross-city highway lamps: ONLY placed on actual lot-frontage sidewalk segments (zero lamps in road intersections!)
+  for (let i = 0; i < highway.sidewalkSegments.length; i++) {
+    const seg = highway.sidewalkSegments[i];
+    if (!seg.isLotFrontage) continue;
+
+    const marginEnd = 28;
+    const usableStart = seg.x1 + marginEnd;
+    const usableEnd = seg.x2 - marginEnd;
+    const usableLen = usableEnd - usableStart;
+    if (usableLen < 0) continue;
+
+    const lampY = seg.side === "north" ? (highway.yMin - 7) : (highway.yMax + 7);
+    const armAngle = seg.side === "north" ? Math.PI * 0.5 : -Math.PI * 0.5;
+    const lampCount = Math.max(1, Math.floor(usableLen / 210) + 1);
+
+    for (let k = 0; k < lampCount; k++) {
+      const frac = lampCount === 1 ? 0.5 : k / (lampCount - 1);
+      const lx = usableStart + usableLen * frac;
+      tryAddLamp(lx, lampY, armAngle, "#e0f2fe", true);
+    }
   }
 
-  // B. Outer perimeter sidewalk lamps (facing inward over the wide border avenue)
+  // B. Outer perimeter sidewalk lamps (skipping highway exit openings)
   for (let p = 180; p <= size - 180; p += 260) {
     tryAddLamp(p, outerSW - 8, Math.PI * 0.5, "#ffb74d");
     tryAddLamp(p, size - outerSW + 8, -Math.PI * 0.5, "#ffb74d");
-    tryAddLamp(outerSW - 8, p, 0, "#ffb74d");
-    tryAddLamp(size - outerSW + 8, p, Math.PI, "#ffb74d");
+    if (p < highway.corridorMin - 30 || p > highway.corridorMax + 30) {
+      tryAddLamp(outerSW - 8, p, 0, "#ffb74d");
+      tryAddLamp(size - outerSW + 8, p, Math.PI, "#ffb74d");
+    }
   }
 
-  // C. Internal Voronoi district curb lamps
+  // C. Internal Voronoi district curb lamps (skipping highway-fronting edges already lit in step A)
   for (let i = 0; i < territories.length; i++) {
     const t = territories[i];
     const ip = t.innerPoly;
@@ -1022,6 +1119,12 @@ function generateWorld(seedString) {
     for (let e = 0; e < ip.length; e++) {
       const a = ip[e];
       const b = ip[(e + 1) % ip.length];
+
+      // Skip highway-bordering edge (handled cleanly by sidewalkSegments above)
+      const isNorthHwEdge = Math.abs(a.y - highway.corridorMin) < 3 && Math.abs(b.y - highway.corridorMin) < 3;
+      const isSouthHwEdge = Math.abs(a.y - highway.corridorMax) < 3 && Math.abs(b.y - highway.corridorMax) < 3;
+      if (isNorthHwEdge || isSouthHwEdge) continue;
+
       const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
       if (edgeLen < 120) continue;
 
@@ -1070,8 +1173,11 @@ function generateWorld(seedString) {
 function getTerritoryAt(world, x, y) {
   let best = null;
   let bestD2 = Infinity;
+  const wantHalf = world.highway ? (y < world.highway.y ? "north" : "south") : null;
+
   for (let i = 0; i < world.territories.length; i++) {
     const t = world.territories[i];
+    if (wantHalf && t.half && t.half !== wantHalf) continue;
     const dx = x - t.site.x;
     const dy = y - t.site.y;
     const d2 = dx * dx + dy * dy;
