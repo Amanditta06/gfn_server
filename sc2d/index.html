@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -30,7 +30,7 @@
 
   .hud-box {
     position: fixed;
-    background: rgba(10, 12, 14, 0.86);
+    background: rgba(10, 12, 14, 0.88);
     border: 2px solid #000;
     outline: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 6px;
@@ -38,9 +38,9 @@
     backdrop-filter: blur(4px);
   }
 
-  #hudTopLeft { top: 12px; left: 12px; width: 274px; }
+  #hudTopLeft { top: 12px; left: 12px; width: 280px; }
   .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; }
-  .hud-sub { font-size: 0.76rem; color: #94a3b8; margin-bottom: 6px; }
+  .hud-sub { font-size: 0.75rem; color: #94a3b8; margin-bottom: 6px; }
 
   .role-badge {
     display: inline-block;
@@ -105,7 +105,7 @@
     top: 12px;
     right: 12px;
     padding: 6px;
-    background: rgba(10, 12, 14, 0.86);
+    background: rgba(10, 12, 14, 0.88);
     border: 2px solid #000;
     outline: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 6px;
@@ -146,10 +146,10 @@
 
   #holdBarWrap {
     position: fixed;
-    bottom: 74px;
+    bottom: 76px;
     left: 50%;
     transform: translateX(-50%);
-    width: 280px;
+    width: 290px;
     background: rgba(10, 12, 14, 0.92);
     border: 2px solid #000;
     outline: 1px solid #ef4444;
@@ -161,9 +161,9 @@
   #holdBarLabel { font-size: 0.8rem; font-weight: 800; color: #fca5a5; margin-bottom: 5px; }
   #holdBarFill { height: 100%; background: #ef4444; width: 0%; transition: width 0.05s linear; }
 
-  #respawnBanner {
+  #statusBanner {
     position: fixed;
-    top: 50%;
+    top: 46%;
     left: 50%;
     transform: translate(-50%, -50%);
     background: rgba(127, 29, 29, 0.92);
@@ -173,9 +173,17 @@
     padding: 14px 24px;
     text-align: center;
     font-weight: 800;
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     pointer-events: none;
     z-index: 20;
+    max-width: 90vw;
+  }
+  #statusBanner small {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #fecaca;
+    margin-top: 4px;
   }
 
   #bottomBar {
@@ -197,7 +205,7 @@
     color: #cbd5e1;
     padding: 7px 10px;
     border-radius: 5px;
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 700;
   }
 
@@ -206,7 +214,7 @@
     border: 2px solid #000;
     border-radius: 5px;
     font-weight: 800;
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     cursor: pointer;
     background: #1f2937;
     color: #fff;
@@ -226,6 +234,8 @@
   .btn-emerald:hover:not(:disabled) { background: #34d399; }
   .btn-purple { background: #a855f7; color: #fff; }
   .btn-purple:hover:not(:disabled) { background: #c084fc; color: #111; }
+  .btn-red { background: #dc2626; color: #fff; }
+  .btn-red:hover:not(:disabled) { background: #ef4444; }
   .hidden { display: none !important; }
 
   .overlay {
@@ -239,7 +249,7 @@
   }
   .modal {
     width: 92%;
-    max-width: 470px;
+    max-width: 500px;
     max-height: 86vh;
     overflow-y: auto;
     background: #111519;
@@ -250,7 +260,7 @@
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
   }
   .modal h2 { margin: 0 0 6px; color: #f5b319; }
-  .modal h3 { margin: 14px 0 6px; font-size: 0.88rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+  .modal h3 { margin: 14px 0 6px; font-size: 0.85rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
   .modal p { margin: 0 0 12px; font-size: 0.85rem; color: #cbd5e1; line-height: 1.4; }
 
   .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
@@ -291,166 +301,195 @@
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
   .item-row small { display: block; color: #94a3b8; font-size: 0.75rem; }
+
+  .stash-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .stash-grid { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
 
 <canvas id="gameCanvas"></canvas>
 
-<!-- HUD SUPERIOR ESQUERDA -->
+<!-- TOP-LEFT HUD -->
 <div id="hudTopLeft" class="hud-box hidden">
   <div class="hud-title">STREET CONQUESTERS 2D</div>
-  <div class="hud-sub" id="seasonLabel">Temporada —</div>
-  <div id="roleBadge" class="role-badge role-citizen">CIDADÃO</div>
+  <div class="hud-sub" id="seasonLabel">Season —</div>
+  <div id="roleBadge" class="role-badge role-citizen">CITIZEN</div>
   <div class="bar-row">
-    <div class="bar-label"><span>♥ VIDA</span><span id="hpText">100/100</span></div>
+    <div class="bar-label"><span>♥ HEALTH</span><span id="hpText">100/100</span></div>
     <div class="bar-track"><div id="hpFill" class="bar-fill" style="width:100%"></div></div>
   </div>
   <div class="bar-row">
-    <div class="bar-label"><span>🛡 COLETE</span><span id="arText">0/100</span></div>
+    <div class="bar-label"><span>🛡 ARMOR</span><span id="arText">0/100</span></div>
     <div class="bar-track"><div id="arFill" class="bar-fill" style="width:0%"></div></div>
   </div>
   <div class="cash-line">
     <span id="cashText">$450</span>
     <span id="onlineText" style="font-size:0.76rem; color:#94a3b8;">1 online</span>
   </div>
-  <div class="stats-mini" id="roleStatsText">👮 0/0 • 🔫 0 bandidos</div>
+  <div class="stats-mini" id="roleStatsText">👮 Police: 0/0 • 🔫 Bandits: 0</div>
   <div class="regen-tag hidden" id="regenTag"></div>
-  <div class="wpn-line" id="wpnText">Desarmado (Cidadão)</div>
+  <div class="wpn-line" id="wpnText">Unarmed (Citizen)</div>
   <div class="wpn-slots" id="wpnSlots"></div>
 </div>
 
-<!-- MINIMAPA -->
+<!-- MINIMAP -->
 <div id="minimapWrap" class="hidden">
   <canvas id="minimap" width="190" height="190"></canvas>
   <div id="districtTag">—</div>
   <div class="mm-legend">
-    <span style="color:#60a5fa;">■ DP</span>
-    <span style="color:#f5b319;">■ Armas</span>
-    <span style="color:#10b981;">■ Farmácia</span>
-    <span style="color:#22d3ee;">■ Carros</span>
-    <span style="color:#4ade80;">■ Casa</span>
+    <span style="color:#60a5fa;">■ HQ</span>
+    <span style="color:#f5b319;">■ Guns</span>
+    <span style="color:#10b981;">■ Meds</span>
+    <span style="color:#22d3ee;">■ Cars</span>
+    <span style="color:#4ade80;">■ House</span>
   </div>
 </div>
 
-<!-- FEED -->
+<!-- LIVE FEED -->
 <div id="feed"></div>
 
-<!-- BARRA SEGURAR F -->
+<!-- HOLD F BAR -->
 <div id="holdBarWrap" class="hidden">
-  <div id="holdBarLabel">Segurando [F] para virar BANDIDO...</div>
+  <div id="holdBarLabel">Holding [F] to become a BANDIT...</div>
   <div class="bar-track"><div id="holdBarFill"></div></div>
 </div>
 
-<!-- RESPAWN -->
-<div id="respawnBanner" class="hidden">☠ NOCAUTEADO — RESPAWN EM 8s</div>
+<!-- DOWNED / RESPAWN / JAIL BANNER -->
+<div id="statusBanner" class="hidden"></div>
 
-<!-- BARRA INFERIOR -->
+<!-- CONTEXTUAL BOTTOM BAR -->
 <div id="bottomBar" class="hidden">
-  <button id="invBtn" class="btn">[SHIFT] Inventário</button>
-  <button id="policeBtn" class="btn btn-blue hidden">[F] Entrar na Polícia</button>
-  <button id="carToggleBtn" class="btn btn-green hidden">[F] Entrar no Carro</button>
-  <button id="parkingBtn" class="btn btn-blue hidden">[E] Estacionamento (P)</button>
-  <button id="pharmacyBtn" class="btn btn-emerald hidden">[E] Farmácia (+)</button>
-  <button id="dealerBtn" class="btn btn-cyan hidden">[E] Concessionária</button>
-  <button id="shopBtn" class="btn btn-gold hidden">[E] Loja de Armas ($)</button>
-  <button id="houseBtn" class="btn btn-green hidden">[E] Alugar Casa</button>
-  <button id="gangBtn" class="btn btn-purple hidden">[G] Gangue</button>
-  <button id="reloadBtn" class="btn hidden">[R] Recarregar</button>
-  <span id="citizenHint" class="hint-chip hidden">Segure [F] 5s → Bandido | DP + [F] → Polícia</span>
+  <button id="muteBtn" class="btn" title="Toggle Sound">🔊 SFX</button>
+  <button id="invBtn" class="btn">[SHIFT] Inventory</button>
+  <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest Suspect (+$250)</button>
+  <button id="reviveBtn" class="btn btn-emerald hidden">[E] Revive Player</button>
+  <button id="healOtherBtn" class="btn btn-emerald hidden">[H] Bandage Player</button>
+  <button id="finishBtn" class="btn btn-red hidden">[X] Finish Off</button>
+  <button id="stashBtn" class="btn btn-gold hidden">[E] House Storage</button>
+  <button id="exitHouseBtn" class="btn btn-green hidden">[E] Exit House</button>
+  <button id="policeBtn" class="btn btn-blue hidden">[F] Join Police</button>
+  <button id="carToggleBtn" class="btn btn-green hidden">[F] Enter Vehicle</button>
+  <button id="parkingBtn" class="btn btn-blue hidden">[E] Parking Lot</button>
+  <button id="pharmacyBtn" class="btn btn-emerald hidden">[E] Pharmacy</button>
+  <button id="dealerBtn" class="btn btn-cyan hidden">[E] Dealership</button>
+  <button id="shopBtn" class="btn btn-gold hidden">[E] Gun Shop</button>
+  <button id="houseBtn" class="btn btn-green hidden">[E] Rent House</button>
+  <button id="gangBtn" class="btn btn-purple hidden">[G] Gangs</button>
+  <button id="reloadBtn" class="btn hidden">[R] Reload</button>
+  <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer</span>
+  <span id="driveHint" class="hint-chip hidden">Drive: [W/S] Gas/Reverse • Mouse Steers • [Space] Handbrake • [F] Exit</span>
 </div>
 
-<!-- MODAL LOGIN / REGISTRO -->
+<!-- LOGIN / REGISTER MODAL -->
 <div id="loginOverlay" class="overlay">
   <div class="modal">
     <h2>Street Conquesters 2D</h2>
-    <p id="connStatus">Carregando mapa da cidade...</p>
+    <p id="connStatus">Loading city generator...</p>
     <div class="auth-tabs">
-      <button id="tabLoginBtn" class="btn btn-gold">Entrar</button>
-      <button id="tabRegBtn" class="btn">Registrar</button>
+      <button id="tabLoginBtn" class="btn btn-gold">Sign In</button>
+      <button id="tabRegBtn" class="btn">Register</button>
     </div>
     <div id="authError" class="auth-error hidden"></div>
-    <label for="nickInput">Nome de Usuário</label>
-    <input type="text" id="nickInput" maxlength="18" placeholder="Ex: Any" autocomplete="username" />
-    <label for="passInput">Senha</label>
-    <input type="password" id="passInput" maxlength="32" placeholder="Mínimo 4 caracteres" autocomplete="current-password" />
-    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Entrar na Cidade</button>
+    <label for="nickInput">Username</label>
+    <input type="text" id="nickInput" maxlength="18" placeholder="e.g. StreetKing" autocomplete="username" />
+    <label for="passInput">Password</label>
+    <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
+    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the City</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>WASD</b> andar/dirigir • <b>Espaço</b> freio de mão • <b>SHIFT</b> inventário • <b>F</b> carro / delegacia / segurar 5s (bandido) • <b>E</b> lojas / farmácia / alugar casa / estacionamento • <b>G</b> gangue
+      <b>WASD</b> walk • <b>Car:</b> W/S gas &amp; reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact / revive / arrest / house • <b>X</b> finish downed • <b>G</b> gangs
     </p>
   </div>
 </div>
 
-<!-- MODAL INVENTÁRIO (SHIFT) -->
+<!-- INVENTORY MODAL (SHIFT) -->
 <div id="invOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2>🎒 Inventário [SHIFT]</h2>
+      <h2>🎒 Inventory [SHIFT]</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
     <div id="invContent"></div>
   </div>
 </div>
 
-<!-- MODAL FARMÁCIA -->
+<!-- HOUSE STORAGE MODAL -->
+<div id="stashOverlay" class="overlay hidden">
+  <div class="modal" style="max-width:620px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>📦 House Storage Chest</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <p>Store weapons and medical supplies safely inside your rented house.</p>
+    <div id="stashContent" class="stash-grid"></div>
+  </div>
+</div>
+
+<!-- PHARMACY MODAL -->
 <div id="pharmacyOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2>➕ Farmácia da Cidade</h2>
+      <h2>➕ City Pharmacy</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Bandidos e Policiais precisam de remédios para recuperar vida. Use os itens comprados apertando <b>SHIFT</b>.</p>
+    <p>Bandits and Police do not regenerate health passively. Buy meds here and use them via <b>SHIFT</b>.</p>
     <div id="pharmacyItems"></div>
   </div>
 </div>
 
-<!-- MODAL LOJA DE ARMAS -->
+<!-- GUN SHOP MODAL -->
 <div id="shopOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <h2>🏪 Ammu-Street</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Compre armas e coletes à prova de balas.</p>
+    <p>Buy firearms and ballistic armor vests.</p>
     <div id="shopItems"></div>
   </div>
 </div>
 
-<!-- MODAL CONCESSIONÁRIA -->
+<!-- DEALERSHIP MODAL -->
 <div id="dealerOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2>🚗 Concessionária Auto Motors</h2>
+      <h2>🚗 Auto Motors Dealership</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Compre novos carros e puxe em qualquer estacionamento (P).</p>
+    <p>Buy new cars and spawn them at any Parking Lot (P).</p>
     <div id="dealerItems"></div>
   </div>
 </div>
 
-<!-- MODAL ESTACIONAMENTO -->
+<!-- PARKING LOT MODAL -->
 <div id="parkingOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2 id="parkingTitle">🅿 Estacionamento</h2>
+      <h2 id="parkingTitle">🅿 Parking Lot</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p id="parkingDesc">Escolha o veículo que deseja colocar na vaga.</p>
+    <p id="parkingDesc">Choose a vehicle to spawn in the parking bay.</p>
     <div id="parkingItems"></div>
   </div>
 </div>
 
-<!-- MODAL GANGUES -->
+<!-- GANGS MODAL -->
 <div id="gangOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2>🤝 Gangues &amp; Alianças</h2>
+      <h2>🤝 Gangs &amp; Alliances</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Fique dentro de um bairro como Bandido para dominá-lo e receber renda a cada 10s.</p>
+    <p>Stand inside a district as a Bandit to capture turf and earn passive income every 10s.</p>
     <div style="display:flex; gap:6px; margin-bottom:14px;">
-      <input type="text" id="newGangInput" maxlength="24" placeholder="Criar ou entrar na gangue..." style="margin:0; flex:1;" />
-      <button id="setGangBtn" class="btn btn-green">Salvar</button>
+      <input type="text" id="newGangInput" maxlength="24" placeholder="Create or join a gang..." style="margin:0; flex:1;" />
+      <button id="setGangBtn" class="btn btn-green">Save</button>
     </div>
     <div id="gangList"></div>
   </div>
@@ -485,6 +524,7 @@
   let savedNick = "";
   let savedPass = "";
   let world = null;
+  let houseRoom = { w: 440, h: 300, doorX: 220, doorY: 266, stashX: 356, stashY: 74 };
 
   let weaponsCatalog = {};
   let armorsCatalog = {};
@@ -492,20 +532,21 @@
   let carsCatalog = {};
   let gangsList = [];
   let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
+  let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 } };
 
   let playersState = [];
   let carsState = [];
   let terrStatesMap = new Map();
   let tracers = [];
 
-  // Interpolação suave a 60–144 FPS
+  // Smooth 60–144 FPS interpolation
   const interpPlayers = new Map();
   const interpCars = new Map();
   let lastStateMs = performance.now();
   let avgStepMs = 40;
   let lastFrameMs = performance.now();
 
-  // Controles e câmera rotacionada (frente sempre para cima)
+  // Controls & rotated camera
   const keys = { up: false, down: false, left: false, right: false, brake: false };
   let holdingF = false;
   let mouseX = window.innerWidth * 0.5;
@@ -514,19 +555,298 @@
   let mouseDown = false;
   let camX = 1900;
   let camY = 1900;
-  let camAngle = -Math.PI * 0.5; // Direção que aponta para CIMA na tela
+  let camAngle = -Math.PI * 0.5;
   let cameraInitialized = false;
+  let stepAccum = 0;
 
   let lastSlotsSig = "";
   let lastShopSig = "";
   let lastDealerSig = "";
   let lastInvSig = "";
   let lastPharmSig = "";
+  let lastStashSig = "";
 
   try {
     document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
   } catch (e) {}
 
+  // ==================== PROCEDURAL PIXEL-ART TEXTURES ====================
+  const TEX = {};
+
+  function makePixelPattern(size, paintFn) {
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const g = c.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    paintFn(g, size);
+    return ctx.createPattern(c, "repeat");
+  }
+
+  function buildTextures() {
+    // 1. Speckled Asphalt Road
+    TEX.asphalt = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#1c2026";
+      g.fillRect(0, 0, s, s);
+      const dots = [[3,4,"#252a33"],[11,9,"#16191e"],[19,3,"#282e38"],[27,13,"#15181d"],[7,21,"#262c35"],[17,26,"#14171c"],[28,28,"#242932"],[14,15,"#232830"]];
+      for (const [x, y, col] of dots) { g.fillStyle = col; g.fillRect(x, y, 2, 2); }
+    });
+
+    // 2. Residential Grass / Turf
+    TEX.grass = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#263327";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#2d3d2e";
+      g.fillRect(2, 4, 2, 4); g.fillRect(14, 18, 2, 4); g.fillRect(24, 8, 2, 4); g.fillRect(8, 26, 2, 4);
+      g.fillStyle = "#1f2a20";
+      g.fillRect(10, 6, 2, 2); g.fillRect(22, 22, 2, 2); g.fillRect(28, 16, 2, 2);
+    });
+
+    // 3. Commercial Sidewalk Tiles
+    TEX.commercial = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#2c313a";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#23272f";
+      g.fillRect(0, 0, s, 2); g.fillRect(0, 16, s, 2);
+      g.fillRect(0, 0, 2, s); g.fillRect(16, 0, 2, s);
+      g.fillStyle = "#343a45";
+      g.fillRect(4, 4, 4, 4); g.fillRect(20, 20, 4, 4);
+    });
+
+    // 4. Industrial Gritty Concrete
+    TEX.industrial = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#252931";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#1e2229";
+      g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
+      g.fillStyle = "#323844";
+      g.fillRect(6, 10, 4, 2); g.fillRect(18, 22, 6, 2); g.fillRect(22, 6, 2, 4);
+    });
+
+    // 5. Civic / Police Plaza
+    TEX.civic = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#1e293b";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#243247";
+      g.fillRect(0, 0, 16, 16); g.fillRect(16, 16, 16, 16);
+    });
+
+    // 6. House Roof Shingles (Terracotta)
+    TEX.roofHouse = makePixelPattern(16, (g, s) => {
+      g.fillStyle = "#6e4736";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#59382a";
+      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
+      g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
+      g.fillStyle = "#805542";
+      g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
+    });
+
+    // 7. My Rented House Roof (Green Shingles)
+    TEX.roofMyHouse = makePixelPattern(16, (g, s) => {
+      g.fillStyle = "#15803d";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#14532d";
+      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
+      g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
+      g.fillStyle = "#22c55e";
+      g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
+    });
+
+    // 8. Industrial Corrugated Metal Roof
+    TEX.roofInd = makePixelPattern(16, (g, s) => {
+      g.fillStyle = "#334155";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#273344";
+      g.fillRect(0, 0, s, 2); g.fillRect(0, 8, s, 2);
+      g.fillStyle = "#475569";
+      g.fillRect(0, 4, s, 2); g.fillRect(0, 12, s, 2);
+    });
+
+    // 9. Apartment / Commercial Roof
+    TEX.roofApt = makePixelPattern(24, (g, s) => {
+      g.fillStyle = "#475569";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#3b4758";
+      g.fillRect(2, 2, 8, 8); g.fillRect(14, 14, 8, 8);
+      g.fillStyle = "#5a697f";
+      g.fillRect(4, 4, 4, 4);
+    });
+
+    TEX.roofComm = makePixelPattern(24, (g, s) => {
+      g.fillStyle = "#3f3f46";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#323238";
+      g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
+      g.fillStyle = "#52525b";
+      g.fillRect(6, 6, 4, 4);
+    });
+
+    // 10. Wooden Floor (Private House Interior)
+    TEX.woodFloor = makePixelPattern(32, (g, s) => {
+      g.fillStyle = "#5c3d28";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#4a301f";
+      g.fillRect(0, 7, s, 1); g.fillRect(0, 15, s, 1); g.fillRect(0, 23, s, 1); g.fillRect(0, 31, s, 1);
+      g.fillRect(12, 0, 1, 8); g.fillRect(24, 8, 1, 8); g.fillRect(6, 16, 1, 8); g.fillRect(20, 24, 1, 8);
+      g.fillStyle = "#6e4b32";
+      g.fillRect(2, 2, 8, 3); g.fillRect(14, 18, 10, 3);
+    });
+
+    // 11. Police HQ Floor
+    TEX.policeFloor = makePixelPattern(24, (g, s) => {
+      g.fillStyle = "#172554";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#1e3a8a";
+      g.fillRect(0, 0, 12, 12); g.fillRect(12, 12, 12, 12);
+    });
+  }
+  buildTextures();
+
+  // ==================== WEB AUDIO SYNTHESIZER (GENERIC SFX) ====================
+  const SFX = (() => {
+    let actx = null;
+    let muted = false;
+    let engineOsc = null;
+    let engineGain = null;
+
+    function ensureCtx() {
+      if (muted) return null;
+      if (!actx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        actx = new AudioCtx();
+      }
+      if (actx.state === "suspended") actx.resume().catch(() => {});
+      return actx;
+    }
+
+    function noiseBurst(c, duration, freq, q, gainVal, type = "bandpass") {
+      const len = Math.max(1, Math.floor(c.sampleRate * duration));
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const filter = c.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.value = freq;
+      filter.Q.value = q;
+      const g = c.createGain();
+      g.gain.setValueAtTime(gainVal, c.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + duration);
+      src.connect(filter); filter.connect(g); g.connect(c.destination);
+      src.start();
+    }
+
+    function tone(c, type, fStart, fEnd, dur, gainVal, delay = 0) {
+      const t0 = c.currentTime + delay;
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(fStart, t0);
+      if (fEnd !== fStart) osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur);
+      g.gain.setValueAtTime(gainVal, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(g); g.connect(c.destination);
+      osc.start(t0); osc.stop(t0 + dur + 0.02);
+    }
+
+    function play(kind, vol = 1, extra = "") {
+      if (muted || vol <= 0.04) return;
+      const c = ensureCtx();
+      if (!c) return;
+      const v = Math.min(1, vol);
+
+      if (kind === "shot") {
+        if (extra === "fal") {
+          noiseBurst(c, 0.16, 480, 0.7, 0.34 * v, "lowpass");
+          tone(c, "sawtooth", 145, 38, 0.13, 0.24 * v);
+        } else if (extra === "hk416") {
+          noiseBurst(c, 0.12, 850, 0.9, 0.28 * v, "lowpass");
+          tone(c, "square", 210, 55, 0.09, 0.16 * v);
+        } else if (extra === "uzi") {
+          noiseBurst(c, 0.08, 1300, 1.1, 0.22 * v, "bandpass");
+          tone(c, "triangle", 320, 110, 0.06, 0.12 * v);
+        } else {
+          noiseBurst(c, 0.10, 1050, 0.9, 0.24 * v, "bandpass");
+          tone(c, "triangle", 240, 70, 0.08, 0.16 * v);
+        }
+      } else if (kind === "reload") {
+        tone(c, "square", 520, 420, 0.04, 0.08 * v, 0);
+        tone(c, "square", 760, 880, 0.05, 0.09 * v, 0.08);
+      } else if (kind === "hit") {
+        noiseBurst(c, 0.06, 650, 1.4, 0.18 * v);
+        tone(c, "sine", 160, 50, 0.06, 0.12 * v);
+      } else if (kind === "step") {
+        noiseBurst(c, 0.045, 340, 1.2, 0.07 * v, "lowpass");
+      } else if (kind === "door") {
+        tone(c, "triangle", 190, 95, 0.09, 0.14 * v);
+        tone(c, "square", 320, 260, 0.04, 0.06 * v, 0.05);
+      } else if (kind === "crash") {
+        noiseBurst(c, 0.26, 260, 0.6, 0.32 * v, "lowpass");
+        tone(c, "sawtooth", 90, 32, 0.22, 0.2 * v);
+      } else if (kind === "cash") {
+        tone(c, "sine", 880, 1175, 0.08, 0.12 * v, 0);
+        tone(c, "sine", 1318, 1760, 0.14, 0.13 * v, 0.07);
+      } else if (kind === "med") {
+        tone(c, "sine", 420, 660, 0.16, 0.11 * v, 0);
+        tone(c, "sine", 660, 880, 0.18, 0.10 * v, 0.1);
+      } else if (kind === "revive") {
+        tone(c, "triangle", 440, 554, 0.12, 0.12 * v, 0);
+        tone(c, "triangle", 554, 659, 0.14, 0.12 * v, 0.1);
+        tone(c, "triangle", 659, 880, 0.2, 0.13 * v, 0.2);
+      } else if (kind === "arrest") {
+        tone(c, "sawtooth", 680, 960, 0.14, 0.11 * v, 0);
+        tone(c, "sawtooth", 960, 680, 0.16, 0.11 * v, 0.14);
+      } else if (kind === "finish") {
+        tone(c, "sawtooth", 140, 42, 0.22, 0.18 * v);
+      }
+    }
+
+    function updateEngine(active, speed) {
+      if (muted || !active) {
+        if (engineGain && actx) engineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.08);
+        return;
+      }
+      const c = ensureCtx();
+      if (!c) return;
+      if (!engineOsc) {
+        engineOsc = c.createOscillator();
+        engineGain = c.createGain();
+        const filt = c.createBiquadFilter();
+        filt.type = "lowpass";
+        filt.frequency.value = 170;
+        engineOsc.type = "sawtooth";
+        engineOsc.frequency.value = 52;
+        engineGain.gain.value = 0.0001;
+        engineOsc.connect(filt); filt.connect(engineGain); engineGain.connect(c.destination);
+        engineOsc.start();
+      }
+      const norm = Math.min(1, Math.abs(speed || 0) / 420);
+      engineOsc.frequency.setTargetAtTime(48 + norm * 88, c.currentTime, 0.07);
+      engineGain.gain.setTargetAtTime(0.03 + norm * 0.045, c.currentTime, 0.08);
+    }
+
+    function toggleMute() {
+      muted = !muted;
+      if (muted && engineGain && actx) {
+        engineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
+      }
+      return muted;
+    }
+
+    return { play, updateEngine, toggleMute, unlock: ensureCtx };
+  })();
+
+  window.addEventListener("pointerdown", () => SFX.unlock(), { once: true });
+
+  document.getElementById("muteBtn").onclick = () => {
+    const isMuted = SFX.toggleMute();
+    document.getElementById("muteBtn").textContent = isMuted ? "🔇 Muted" : "🔊 SFX";
+  };
+
+  // ==================== HELPERS ====================
   function escapeHtml(str) {
     return String(str || "").replace(/[&<>"']/g, (m) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
@@ -541,6 +861,13 @@
 
   function lerpAngle(a, b, t) {
     return wrapAngle(a + wrapAngle(b - a) * t);
+  }
+
+  function canHealOrRevive(healerRole, targetRole) {
+    if (healerRole === "bandit") return targetRole === "bandit";
+    if (healerRole === "citizen") return targetRole === "citizen";
+    if (healerRole === "police") return targetRole === "police" || targetRole === "citizen";
+    return false;
   }
 
   function resize() {
@@ -575,6 +902,7 @@
 
   function closeModals() {
     document.getElementById("invOverlay").classList.add("hidden");
+    document.getElementById("stashOverlay").classList.add("hidden");
     document.getElementById("pharmacyOverlay").classList.add("hidden");
     document.getElementById("shopOverlay").classList.add("hidden");
     document.getElementById("dealerOverlay").classList.add("hidden");
@@ -586,6 +914,7 @@
     return (
       !document.getElementById("loginOverlay").classList.contains("hidden") ||
       !document.getElementById("invOverlay").classList.contains("hidden") ||
+      !document.getElementById("stashOverlay").classList.contains("hidden") ||
       !document.getElementById("pharmacyOverlay").classList.contains("hidden") ||
       !document.getElementById("shopOverlay").classList.contains("hidden") ||
       !document.getElementById("dealerOverlay").classList.contains("hidden") ||
@@ -598,12 +927,12 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  // ==================== LOGIN / REGISTRO ====================
+  // ==================== AUTH (SIGN IN / REGISTER) ====================
   function setAuthMode(mode) {
     authMode = mode;
     document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
     document.getElementById("tabRegBtn").className = mode === "register" ? "btn btn-gold" : "btn";
-    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Entrar na Cidade" : "Criar Conta e Entrar";
+    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter the City" : "Create Account & Enter";
     document.getElementById("authError").classList.add("hidden");
   }
   document.getElementById("tabLoginBtn").onclick = () => setAuthMode("login");
@@ -617,10 +946,11 @@
 
   function submitAuth() {
     if (document.getElementById("authSubmitBtn").disabled) return;
+    SFX.unlock();
     const name = document.getElementById("nickInput").value.trim();
     const password = document.getElementById("passInput").value.trim();
-    if (name.length < 3) { showAuthError("Digite um nome com pelo menos 3 letras."); return; }
-    if (password.length < 4) { showAuthError("A senha precisa ter pelo menos 4 caracteres."); return; }
+    if (name.length < 3) { showAuthError("Username must be at least 3 characters."); return; }
+    if (password.length < 4) { showAuthError("Password must be at least 4 characters."); return; }
 
     savedNick = name;
     savedPass = password;
@@ -633,14 +963,14 @@
   document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
   document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-  // ==================== WEBSOCKET + INTERPOLAÇÃO ====================
+  // ==================== WEBSOCKET & INTERPOLATION ====================
   function loadWorldGenScript(onReady) {
     if (window.SCWorld) { onReady(); return; }
     const script = document.createElement("script");
     script.src = `${HTTP_BASE}/sc2d/worldGen.js`;
     script.onload = () => { if (window.SCWorld) onReady(); };
     script.onerror = () => {
-      document.getElementById("connStatus").textContent = "Servidor acordando — tentando novamente em 3s...";
+      document.getElementById("connStatus").textContent = "Server waking up — retrying in 3s...";
       setTimeout(() => loadWorldGenScript(onReady), 3000);
     };
     document.head.appendChild(script);
@@ -661,7 +991,6 @@
     carsState = msg.cars || [];
     roleCounts = msg.counts || roleCounts;
 
-    // Atualiza tabela de interpolação de jogadores
     const seenP = new Set();
     for (const p of playersState) {
       seenP.add(p.id);
@@ -671,6 +1000,9 @@
           prevX: p.x, prevY: p.y, prevA: p.a,
           currX: p.x, currY: p.y, currA: p.a,
           visX: p.x, visY: p.y, visA: p.a,
+          prevHx: p.hx || houseRoom.doorX, prevHy: p.hy || houseRoom.doorY,
+          currHx: p.hx || houseRoom.doorX, currHy: p.hy || houseRoom.doorY,
+          visHx: p.hx || houseRoom.doorX, visHy: p.hy || houseRoom.doorY,
           data: p
         });
       } else {
@@ -680,12 +1012,16 @@
           existing.prevY = existing.currY = existing.visY = p.y;
           existing.prevA = existing.currA = existing.visA = p.a;
         } else {
-          existing.prevX = existing.currX;
-          existing.prevY = existing.currY;
-          existing.prevA = existing.currA;
-          existing.currX = p.x;
-          existing.currY = p.y;
-          existing.currA = p.a;
+          existing.prevX = existing.currX; existing.prevY = existing.currY; existing.prevA = existing.currA;
+          existing.currX = p.x; existing.currY = p.y; existing.currA = p.a;
+        }
+        const hJump = Math.hypot((p.hx || 0) - existing.currHx, (p.hy || 0) - existing.currHy);
+        if (hJump > 120 || p.inH !== existing.data.inH) {
+          existing.prevHx = existing.currHx = existing.visHx = p.hx || houseRoom.doorX;
+          existing.prevHy = existing.currHy = existing.visHy = p.hy || houseRoom.doorY;
+        } else {
+          existing.prevHx = existing.currHx; existing.prevHy = existing.currHy;
+          existing.currHx = p.hx || existing.currHx; existing.currHy = p.hy || existing.currHy;
         }
         existing.data = p;
       }
@@ -694,7 +1030,6 @@
       if (!seenP.has(key)) interpPlayers.delete(key);
     }
 
-    // Atualiza tabela de interpolação de carros
     const seenC = new Set();
     for (const c of carsState) {
       seenC.add(c.id);
@@ -713,12 +1048,8 @@
           existing.prevY = existing.currY = existing.visY = c.y;
           existing.prevA = existing.currA = existing.visA = c.a;
         } else {
-          existing.prevX = existing.currX;
-          existing.prevY = existing.currY;
-          existing.prevA = existing.currA;
-          existing.currX = c.x;
-          existing.currY = c.y;
-          existing.currA = c.a;
+          existing.prevX = existing.currX; existing.prevY = existing.currY; existing.prevA = existing.currA;
+          existing.currX = c.x; existing.currY = c.y; existing.currA = c.a;
         }
         existing.data = c;
       }
@@ -730,15 +1061,28 @@
     terrStatesMap.clear();
     for (const t of (msg.territories || [])) terrStatesMap.set(t.id, t);
     for (const tr of (msg.tracers || [])) tracers.push({ ...tr, born: nowMs });
+
+    // Positional SFX playback
+    const me = getMe();
+    if (me && !me.inH && Array.isArray(msg.sfx)) {
+      for (const s of msg.sfx) {
+        const dist = Math.hypot(s.x - me.x, s.y - me.y);
+        const maxHearing = s.k === "shot" || s.k === "crash" ? 900 : 520;
+        if (dist < maxHearing) {
+          const vol = Math.pow(1 - dist / maxHearing, 1.4);
+          SFX.play(s.k, vol, s.e || "");
+        }
+      }
+    }
   }
 
   function connectWS() {
     if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
-    document.getElementById("connStatus").textContent = "Conectando ao servidor WebSocket...";
+    document.getElementById("connStatus").textContent = "Connecting to WebSocket server...";
     ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
-      document.getElementById("connStatus").textContent = "Conectado! Entre ou registre sua conta.";
+      document.getElementById("connStatus").textContent = "Connected! Sign in or register a new account.";
     };
 
     ws.onmessage = (ev) => {
@@ -751,12 +1095,13 @@
         armorsCatalog = msg.armors || {};
         medsCatalog = msg.meds || {};
         carsCatalog = msg.cars || {};
+        if (msg.houseRoom) houseRoom = msg.houseRoom;
         gangsList = msg.gangs || [];
         roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
         cameraInitialized = false;
         document.getElementById("seasonLabel").textContent =
-          `Temporada ${msg.season} • ${world.territories.length} bairros`;
+          `Season ${msg.season} • ${world.territories.length} districts`;
         document.getElementById("authSubmitBtn").disabled = false;
 
         if (joined && savedNick && savedPass) {
@@ -764,7 +1109,7 @@
         }
       }
       else if (msg.type === "auth_error") {
-        showAuthError(msg.message || "Erro na autenticação.");
+        showAuthError(msg.message || "Authentication failed.");
       }
       else if (msg.type === "auth_ok") {
         myId = msg.playerId;
@@ -774,6 +1119,15 @@
         document.getElementById("hudTopLeft").classList.remove("hidden");
         document.getElementById("minimapWrap").classList.remove("hidden");
         document.getElementById("bottomBar").classList.remove("hidden");
+      }
+      else if (msg.type === "stash") {
+        myStash = msg.stash || { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 } };
+        if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
+          renderStashModal();
+        }
+      }
+      else if (msg.type === "sfx_me") {
+        SFX.play(msg.k, 0.9, msg.e || "");
       }
       else if (msg.type === "wipe") {
         joined = false;
@@ -785,7 +1139,7 @@
         carsState = [];
         closeModals();
         document.getElementById("loginOverlay").classList.remove("hidden");
-        addFeed(`🔥 NOVA TEMPORADA (${msg.season})! Tudo zerado — registre-se novamente!`, "#f5b319");
+        addFeed(`🔥 NEW SEASON (${msg.season})! Everything wiped — register again!`, "#f5b319");
       }
       else if (msg.type === "state") {
         ingestStateSnapshot(msg);
@@ -803,8 +1157,9 @@
     ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onclose = () => {
       document.getElementById("authSubmitBtn").disabled = true;
-      document.getElementById("connStatus").textContent = "Reconectando ao servidor...";
-      if (joined) addFeed("Conexão perdida. Reconectando...", "#f87171");
+      document.getElementById("connStatus").textContent = "Reconnecting to server...";
+      SFX.updateEngine(false, 0);
+      if (joined) addFeed("Connection lost. Reconnecting...", "#f87171");
       scheduleReconnect();
     };
   }
@@ -817,50 +1172,78 @@
   }
 
   function getProximity(me) {
-    if (!me || !world) {
-      return { inPolice: false, nearShop: false, nearDealer: false, nearPharmacy: false, nearParking: null, nearCar: null, nearHouse: null };
-    }
-    const inPolice = Boolean(world.policeStation && window.SCWorld.pointInRect(me.x, me.y, world.policeStation.interior));
-    const nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 140);
-    const nearDealer = world.dealerships.some((d) => Math.hypot(me.x - d.x, me.y - d.y) <= 140);
-    const nearPharmacy = world.pharmacies.some((ph) => Math.hypot(me.x - ph.x, me.y - ph.y) <= 140);
+    const res = {
+      inPolice: false, nearShop: false, nearDealer: false, nearPharmacy: false,
+      nearParking: null, nearCar: null, nearHouse: null,
+      nearDoor: false, nearChest: false,
+      downedArrest: null, downedRevive: null, downedFinish: null, injuredAlly: null
+    };
+    if (!me || !world) return res;
 
-    let nearParking = null;
+    if (me.inH) {
+      res.nearDoor = Math.hypot((me.hx || 0) - houseRoom.doorX, (me.hy || 0) - houseRoom.doorY) <= 75;
+      res.nearChest = Math.hypot((me.hx || 0) - houseRoom.stashX, (me.hy || 0) - houseRoom.stashY) <= 105;
+      return res;
+    }
+
+    res.inPolice = Boolean(world.policeStation && window.SCWorld.pointInRect(me.x, me.y, world.policeStation.interior));
+    res.nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 140);
+    res.nearDealer = world.dealerships.some((d) => Math.hypot(me.x - d.x, me.y - d.y) <= 140);
+    res.nearPharmacy = world.pharmacies.some((ph) => Math.hypot(me.x - ph.x, me.y - ph.y) <= 140);
+
     for (const pk of world.parkings) {
       const m = 42;
       if (me.x >= pk.x - m && me.x <= pk.x + pk.w + m && me.y >= pk.y - m && me.y <= pk.y + pk.h + m) {
-        nearParking = pk;
+        res.nearParking = pk;
         break;
       }
     }
 
-    let nearHouse = null;
     let bestHDist = 105;
     for (const h of world.houses) {
       const d = Math.hypot(me.x - h.cx, me.y - h.cy);
-      if (d <= bestHDist) { bestHDist = d; nearHouse = h; }
+      if (d <= bestHDist) { bestHDist = d; res.nearHouse = h; }
     }
 
-    let nearCar = null;
     if (!me.carId) {
       for (const c of carsState) {
-        if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 64) { nearCar = c; break; }
+        if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 64) { res.nearCar = c; break; }
+      }
+
+      // Check nearby downed or injured players
+      let bestDownD = 68;
+      let bestInjD = 68;
+      for (const p of playersState) {
+        if (p.id === me.id || p.inH || p.dead > 0 || p.carId) continue;
+        const d = Math.hypot(me.x - p.x, me.y - p.y);
+        if (p.dn > 0 && d <= bestDownD) {
+          if (me.role === "police" && p.role === "bandit") res.downedArrest = p;
+          if (canHealOrRevive(me.role, p.role)) res.downedRevive = p;
+          if (me.role !== "citizen") {
+            const sameSide = (me.role === "police" && p.role === "police") ||
+                             (me.role === "bandit" && p.role === "bandit" && me.gang && me.gang === p.gang);
+            if (!sameSide) res.downedFinish = p;
+          }
+          bestDownD = d;
+        } else if (p.dn === 0 && p.hp < 100 && d <= bestInjD && canHealOrRevive(me.role, p.role)) {
+          res.injuredAlly = p;
+          bestInjD = d;
+        }
       }
     }
 
-    return { inPolice, nearShop, nearDealer, nearPharmacy, nearParking, nearCar, nearHouse };
+    return res;
   }
 
-  // ==================== MODAIS ====================
+  // ==================== MODALS ====================
   function renderInventoryModal() {
     const me = getMe();
     if (!me) return;
     const box = document.getElementById("invContent");
     box.innerHTML = "";
 
-    // 1. Medicamentos
     const hMed = document.createElement("h3");
-    hMed.textContent = "💊 Medicamentos & Curativos";
+    hMed.textContent = "💊 Medical Supplies";
     box.appendChild(hMed);
 
     let hasAnyMed = false;
@@ -876,26 +1259,27 @@
           <strong>${escapeHtml(item.name)} <span style="color:#4ade80;">x${qty}</span></strong>
           <small>${escapeHtml(item.desc)}</small>
         </div>
-        <button class="btn btn-emerald" ${me.hp >= 100 ? "disabled" : ""}>Usar</button>
+        <button class="btn btn-emerald" ${me.hp >= 100 || me.dn > 0 ? "disabled" : ""}>Use</button>
       `;
       row.querySelector("button").onclick = () => send({ type: "use_med", itemId: mId });
       box.appendChild(row);
     });
     if (!hasAnyMed) {
       const p = document.createElement("p");
-      p.textContent = "Nenhum medicamento no inventário. Compre na Farmácia (+).";
+      p.textContent = "No medical supplies in inventory. Buy some at a City Pharmacy (+).";
       box.appendChild(p);
     }
 
-    // 2. Armas
     const hWpn = document.createElement("h3");
     hWpn.textContent = me.role === "citizen"
-      ? "🔫 Armas (Bloqueadas no modo Cidadão)"
-      : "🔫 Armas Disponíveis";
+      ? "🔫 Firearms (Locked in Citizen Mode)"
+      : "🔫 Firearms";
     box.appendChild(hWpn);
 
+    let hasAnyWpn = false;
     WEAPON_ORDER.forEach((wId) => {
       if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
+      hasAnyWpn = true;
       const w = weaponsCatalog[wId];
       const isEq = me.role !== "citizen" && me.wpn === w.id;
       const row = document.createElement("div");
@@ -903,10 +1287,10 @@
       row.innerHTML = `
         <div>
           <strong>${escapeHtml(w.name)}</strong>
-          <small>Dano: ${w.damage} • Pente: ${w.magSize} • ${w.auto ? "Auto" : "Single"}</small>
+          <small>DMG: ${w.damage} • Mag: ${w.magSize} • ${w.auto ? "Auto" : "Single"}</small>
         </div>
         <button class="btn ${isEq ? "btn-green" : "btn-gold"}" ${isEq || me.role === "citizen" ? "disabled" : ""}>
-          ${me.role === "citizen" ? "Bloqueada" : isEq ? "Equipada" : "Equipar"}
+          ${me.role === "citizen" ? "Locked" : isEq ? "Equipped" : "Equip"}
         </button>
       `;
       if (me.role !== "citizen" && !isEq) {
@@ -914,10 +1298,14 @@
       }
       box.appendChild(row);
     });
+    if (!hasAnyWpn) {
+      const p = document.createElement("p");
+      p.textContent = "No firearms carried (check your House Storage or Gun Shop).";
+      box.appendChild(p);
+    }
 
-    // 3. Carros na garagem
     const hCar = document.createElement("h3");
-    hCar.textContent = "🚗 Seus Veículos (spawne em um Estacionamento P)";
+    hCar.textContent = "🚗 Garage (Spawn at any Parking Lot)";
     box.appendChild(hCar);
     const carNames = (me.cars || ["sedan"]).map((cid) => (carsCatalog[cid] ? carsCatalog[cid].name : cid)).join(" • ");
     const pCar = document.createElement("p");
@@ -926,10 +1314,79 @@
   }
 
   function openInventoryModal() {
-    resetInputState();
-    lastInvSig = "";
-    renderInventoryModal();
+    resetInputState(); lastInvSig = ""; renderInventoryModal();
     document.getElementById("invOverlay").classList.remove("hidden");
+  }
+
+  function renderStashModal() {
+    const me = getMe();
+    if (!me) return;
+    const grid = document.getElementById("stashContent");
+    grid.innerHTML = "";
+
+    // Left column: Carried Inventory -> Deposit
+    const colInv = document.createElement("div");
+    colInv.innerHTML = "<h3>🎒 Your Inventory</h3>";
+    let invCount = 0;
+
+    WEAPON_ORDER.forEach((wId) => {
+      if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
+      invCount++;
+      const w = weaponsCatalog[wId];
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>Weapon</small></div><button class="btn btn-gold">Store →</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "weapon", itemId: wId });
+      colInv.appendChild(row);
+    });
+
+    MED_ORDER.forEach((mId) => {
+      const qty = (me.meds && me.meds[mId]) || 0;
+      if (qty <= 0 || !medsCatalog[mId]) return;
+      invCount++;
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `<div><strong>${escapeHtml(medsCatalog[mId].name)} x${qty}</strong><small>Medical</small></div><button class="btn btn-emerald">Store 1 →</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "med", itemId: mId });
+      colInv.appendChild(row);
+    });
+    if (invCount === 0) colInv.innerHTML += "<p>Nothing to store.</p>";
+
+    // Right column: House Storage -> Withdraw
+    const colBox = document.createElement("div");
+    colBox.innerHTML = "<h3>📦 House Chest</h3>";
+    let boxCount = 0;
+
+    (myStash.weapons || []).forEach((wId) => {
+      if (!weaponsCatalog[wId]) return;
+      boxCount++;
+      const w = weaponsCatalog[wId];
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>Stored Weapon</small></div><button class="btn btn-green">← Take</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "weapon", itemId: wId });
+      colBox.appendChild(row);
+    });
+
+    MED_ORDER.forEach((mId) => {
+      const qty = (myStash.meds && myStash.meds[mId]) || 0;
+      if (qty <= 0 || !medsCatalog[mId]) return;
+      boxCount++;
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `<div><strong>${escapeHtml(medsCatalog[mId].name)} x${qty}</strong><small>Stored Medical</small></div><button class="btn btn-green">← Take 1</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "med", itemId: mId });
+      colBox.appendChild(row);
+    });
+    if (boxCount === 0) colBox.innerHTML += "<p>Chest is empty.</p>";
+
+    grid.appendChild(colInv);
+    grid.appendChild(colBox);
+  }
+
+  function openStashModal() {
+    resetInputState(); lastStashSig = ""; renderStashModal();
+    document.getElementById("stashOverlay").classList.remove("hidden");
   }
 
   function renderPharmacyModal() {
@@ -945,7 +1402,7 @@
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong>💊 ${escapeHtml(item.name)} <span style="color:#94a3b8;">(Você tem: ${qty})</span></strong>
+          <strong>💊 ${escapeHtml(item.name)} <span style="color:#94a3b8;">(Owned: ${qty})</span></strong>
           <small>${escapeHtml(item.desc)}</small>
         </div>
         <button class="btn btn-emerald">$${item.price}</button>
@@ -956,9 +1413,7 @@
   }
 
   function openPharmacyModal() {
-    resetInputState();
-    lastPharmSig = "";
-    renderPharmacyModal();
+    resetInputState(); lastPharmSig = ""; renderPharmacyModal();
     document.getElementById("pharmacyOverlay").classList.remove("hidden");
   }
 
@@ -972,16 +1427,17 @@
       const w = weaponsCatalog[wId];
       if (!w) return;
       const owned = me.own.includes(w.id);
+      const stored = (myStash.weapons || []).includes(w.id);
       const equipped = me.role !== "citizen" && me.wpn === w.id;
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
           <strong>${escapeHtml(w.name)}</strong>
-          <small>Dano: ${w.damage} • Pente: ${w.magSize} • ${w.auto ? "Auto" : "Single"} • Alcance: ${w.effectiveRange}–${w.maxRange}</small>
+          <small>DMG: ${w.damage} • Mag: ${w.magSize} • ${w.auto ? "Auto" : "Single"} • Range: ${w.effectiveRange}–${w.maxRange}</small>
         </div>
-        <button class="btn ${equipped ? "btn-green" : "btn-gold"}" ${equipped ? "disabled" : ""}>
-          ${equipped ? "Equipada" : owned ? (me.role === "citizen" ? "No Inv." : "Equipar") : "$" + w.price}
+        <button class="btn ${equipped ? "btn-green" : "btn-gold"}" ${equipped || stored ? "disabled" : ""}>
+          ${equipped ? "Equipped" : stored ? "In House" : owned ? (me.role === "citizen" ? "Owned" : "Equip") : "$" + w.price}
         </button>
       `;
       row.querySelector("button").onclick = () => {
@@ -996,7 +1452,7 @@
       row.innerHTML = `
         <div>
           <strong>🛡 ${escapeHtml(a.name)}</strong>
-          <small>Absorve 75% do dano (Atual: ${me.ar}/100)</small>
+          <small>Absorbs 75% bullet damage (Current: ${me.ar}/100)</small>
         </div>
         <button class="btn btn-gold" ${me.ar >= 100 ? "disabled" : ""}>$${a.price}</button>
       `;
@@ -1019,10 +1475,10 @@
       row.innerHTML = `
         <div>
           <strong style="color:${escapeHtml(c.color)}">🚗 ${escapeHtml(c.name)}</strong>
-          <small>Vel. Máx: ${c.maxSpeed} • Blindagem: ${c.maxHp} HP</small>
+          <small>Top Speed: ${c.maxSpeed} • Armor: ${c.maxHp} HP</small>
         </div>
         <button class="btn ${owned ? "btn-green" : "btn-cyan"}" ${owned ? "disabled" : ""}>
-          ${owned ? "Na Garagem" : "$" + c.price}
+          ${owned ? "Owned" : "$" + c.price}
         </button>
       `;
       row.querySelector("button").onclick = () => send({ type: "buy_car", modelId: c.id });
@@ -1039,22 +1495,22 @@
 
     if (me.role === "police") {
       const copCar = carsCatalog.police_cruiser;
-      document.getElementById("parkingTitle").textContent = "🚔 Garagem Policial";
-      document.getElementById("parkingDesc").textContent = "Em serviço policial, os estacionamentos liberam sua viatura oficial.";
+      document.getElementById("parkingTitle").textContent = "🚔 Police Motor Pool";
+      document.getElementById("parkingDesc").textContent = "On-duty officers receive an official Police Cruiser at any parking lot.";
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong style="color:#60a5fa">🚔 ${escapeHtml(copCar ? copCar.name : "Viatura Policial")}</strong>
-          <small>Vel. Máx: ${copCar ? copCar.maxSpeed : 430} • Blindagem: ${copCar ? copCar.maxHp : 210} HP</small>
+          <strong style="color:#60a5fa">🚔 ${escapeHtml(copCar ? copCar.name : "Police Cruiser")}</strong>
+          <small>Top Speed: ${copCar ? copCar.maxSpeed : 430} • Armor: ${copCar ? copCar.maxHp : 210} HP</small>
         </div>
-        <button class="btn btn-blue">Spawnar Viatura</button>
+        <button class="btn btn-blue">Spawn Cruiser</button>
       `;
       row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: "police_cruiser" }); closeModals(); };
       box.appendChild(row);
     } else {
-      document.getElementById("parkingTitle").textContent = "🅿 Estacionamento — Seus Carros";
-      document.getElementById("parkingDesc").textContent = "Escolha um dos carros que você possui para estacionar na vaga.";
+      document.getElementById("parkingTitle").textContent = "🅿 Parking Lot — Your Vehicles";
+      document.getElementById("parkingDesc").textContent = "Select one of your owned vehicles to spawn in the lot.";
       const ownedList = me.cars && me.cars.length ? me.cars : ["sedan"];
       ownedList.forEach((cid) => {
         const c = carsCatalog[cid];
@@ -1064,9 +1520,9 @@
         row.innerHTML = `
           <div>
             <strong style="color:${escapeHtml(c.color)}">🚗 ${escapeHtml(c.name)}</strong>
-            <small>Vel. Máx: ${c.maxSpeed} • Blindagem: ${c.maxHp} HP</small>
+            <small>Top Speed: ${c.maxSpeed} • Armor: ${c.maxHp} HP</small>
           </div>
-          <button class="btn btn-green">Spawnar</button>
+          <button class="btn btn-green">Spawn</button>
         `;
         row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: c.id }); closeModals(); };
         box.appendChild(row);
@@ -1090,23 +1546,23 @@
     const box = document.getElementById("gangList");
     box.innerHTML = "";
     if (!gangsList.length) {
-      box.innerHTML = "<p style='text-align:center'>Nenhuma gangue criada ainda nesta temporada.</p>";
+      box.innerHTML = "<p style='text-align:center'>No gangs created yet this season.</p>";
       return;
     }
     gangsList.forEach((g) => {
       const isMine = me && me.gang === g.name;
       const isAlly = me && me.gang && g.allies.includes(me.gang);
-      const alliesText = g.allies.length ? " • Aliados: " + g.allies.map(escapeHtml).join(", ") : "";
+      const alliesText = g.allies.length ? " • Allies: " + g.allies.map(escapeHtml).join(", ") : "";
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(SUA)" : ""}</strong>
-          <small>Territórios: ${g.territories}${alliesText}</small>
+          <strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong>
+          <small>Districts: ${g.territories}${alliesText}</small>
         </div>
         <div style="display:flex; gap:6px;">
-          ${!isMine ? `<button class="btn btn-green btn-join">Entrar</button>` : ""}
-          ${me && me.gang && !isMine ? `<button class="btn btn-purple btn-ally">${isAlly ? "Desfazer" : "Aliar"}</button>` : ""}
+          ${!isMine ? `<button class="btn btn-green btn-join">Join</button>` : ""}
+          ${me && me.gang && !isMine ? `<button class="btn btn-purple btn-ally">${isAlly ? "Unally" : "Ally"}</button>` : ""}
         </div>
       `;
       const jb = row.querySelector(".btn-join");
@@ -1118,13 +1574,24 @@
   }
 
   document.getElementById("invBtn").onclick = openInventoryModal;
+  document.getElementById("arrestBtn").onclick = () => send({ type: "arrest_player" });
+  document.getElementById("reviveBtn").onclick = () => send({ type: "revive_player" });
+  document.getElementById("healOtherBtn").onclick = () => send({ type: "revive_player" });
+  document.getElementById("finishBtn").onclick = () => send({ type: "finish_player" });
+  document.getElementById("stashBtn").onclick = openStashModal;
+  document.getElementById("exitHouseBtn").onclick = () => send({ type: "exit_house" });
   document.getElementById("policeBtn").onclick = () => send({ type: "toggle_police" });
   document.getElementById("carToggleBtn").onclick = () => send({ type: "toggle_car" });
   document.getElementById("parkingBtn").onclick = openParkingModal;
   document.getElementById("pharmacyBtn").onclick = openPharmacyModal;
   document.getElementById("dealerBtn").onclick = openDealerModal;
   document.getElementById("shopBtn").onclick = openShopModal;
-  document.getElementById("houseBtn").onclick = () => send({ type: "rent_house" });
+  document.getElementById("houseBtn").onclick = () => {
+    const me = getMe();
+    const prox = getProximity(me);
+    if (prox.nearHouse && me && me.house === prox.nearHouse.id) send({ type: "enter_house" });
+    else send({ type: "rent_house" });
+  };
   document.getElementById("gangBtn").onclick = () => {
     resetInputState(); renderGangModal();
     document.getElementById("gangOverlay").classList.remove("hidden");
@@ -1137,7 +1604,7 @@
     closeModals();
   };
 
-  // ==================== CONTROLES ====================
+  // ==================== CONTROLS & CURSOR CAR STEERING ====================
   function screenToWorld(sx, sy) {
     const dx = sx - canvas.width * 0.5;
     const dy = sy - canvas.height * 0.5;
@@ -1150,22 +1617,58 @@
     };
   }
 
+  function computeCarSteer(carEntry) {
+    if (!mouseOnCanvas || isModalOpen()) return 0;
+    const dxS = mouseX - canvas.width * 0.5;
+    const dyS = mouseY - canvas.height * 0.5;
+    if (Math.hypot(dxS, dyS) < 22) return 0;
+
+    const wm = screenToWorld(mouseX, mouseY);
+    const targetAng = Math.atan2(wm.y - carEntry.visY, wm.x - carEntry.visX);
+    let diff = wrapAngle(targetAng - carEntry.visA);
+
+    // Deadzone so driving straight is effortless
+    const dead = 0.05;
+    if (Math.abs(diff) <= dead) return 0;
+    diff = Math.sign(diff) * (Math.abs(diff) - dead);
+
+    // Progressive steering curve: gentle near front, sharper toward the sides
+    const norm = Math.max(-1, Math.min(1, diff / (Math.PI * 0.45)));
+    const absN = Math.abs(norm);
+    return Math.sign(norm) * (0.28 * absN + 0.72 * absN * absN);
+  }
+
   function sendInputs() {
     if (!joined) return;
     const meEntry = interpPlayers.get(myId);
-    let angle = camAngle;
-    if (meEntry && !meEntry.data.carId) {
-      const wm = screenToWorld(mouseX, mouseY);
-      angle = Math.atan2(wm.y - meEntry.visY, wm.x - meEntry.visX);
-    }
+    const me = meEntry ? meEntry.data : null;
     const blocked = isModalOpen();
+
+    let angle = camAngle;
+    let steer = 0;
+
+    if (meEntry && me) {
+      if (me.inH) {
+        const roomOffX = (canvas.width - houseRoom.w) * 0.5;
+        const roomOffY = (canvas.height - houseRoom.h) * 0.5;
+        angle = Math.atan2((mouseY - roomOffY) - meEntry.visHy, (mouseX - roomOffX) - meEntry.visHx);
+      } else if (me.carId && interpCars.has(me.carId)) {
+        steer = computeCarSteer(interpCars.get(me.carId));
+      } else {
+        const wm = screenToWorld(mouseX, mouseY);
+        angle = Math.atan2(wm.y - meEntry.visY, wm.x - meEntry.visX);
+      }
+    }
+
+    const inCar = Boolean(me && me.carId);
     send({
       type: "input",
       up: keys.up && !blocked,
       down: keys.down && !blocked,
-      left: keys.left && !blocked,
-      right: keys.right && !blocked,
+      left: !inCar && keys.left && !blocked,   // No A/D steering inside cars
+      right: !inCar && keys.right && !blocked,
       brake: keys.brake && !blocked,
+      steer: blocked ? 0 : steer,
       camAngle,
       angle,
       shooting: mouseDown && !blocked
@@ -1175,7 +1678,6 @@
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT") return;
 
-    // SHIFT abre/fecha Inventário
     if (e.key === "Shift" && !e.repeat && joined) {
       if (!document.getElementById("invOverlay").classList.contains("hidden")) {
         closeModals();
@@ -1204,11 +1706,22 @@
       }
     }
 
+    if (k === "h" && !isModalOpen()) {
+      send({ type: "revive_player" });
+    }
+
+    if (k === "x" && !isModalOpen()) {
+      send({ type: "finish_player" });
+    }
+
     if (k === "f" && !isModalOpen() && !e.repeat) {
       const me = getMe();
-      if (!me || me.dead > 0) return;
+      if (!me || me.dead > 0 || me.dn > 0) return;
+      if (me.inH) {
+        send({ type: "exit_house" });
+        return;
+      }
       const prox = getProximity(me);
-
       if (me.carId) {
         send({ type: "toggle_car" });
       } else if (prox.inPolice) {
@@ -1224,13 +1737,27 @@
     if (k === "e") {
       if (isModalOpen()) { closeModals(); return; }
       const me = getMe();
-      if (!me || me.carId || me.dead > 0) return;
+      if (!me || me.carId || me.dead > 0 || me.dn > 0) return;
       const prox = getProximity(me);
-      if (prox.nearParking) openParkingModal();
+
+      if (me.inH) {
+        if (prox.nearChest) openStashModal();
+        else if (prox.nearDoor) send({ type: "exit_house" });
+        return;
+      }
+
+      if (prox.downedArrest) send({ type: "arrest_player" });
+      else if (prox.downedRevive) send({ type: "revive_player" });
+      else if (prox.nearParking) openParkingModal();
       else if (prox.nearPharmacy) openPharmacyModal();
       else if (prox.nearDealer) openDealerModal();
       else if (prox.nearShop) openShopModal();
-      else if (prox.nearHouse && me.house !== prox.nearHouse.id) send({ type: "rent_house" });
+      else if (prox.nearHouse) {
+        if (me.house === prox.nearHouse.id) send({ type: "enter_house" });
+        else send({ type: "rent_house" });
+      } else if (prox.injuredAlly) {
+        send({ type: "revive_player" });
+      }
     }
 
     if (k === "g") {
@@ -1241,7 +1768,7 @@
         resetInputState(); renderGangModal();
         document.getElementById("gangOverlay").classList.remove("hidden");
       } else {
-        addFeed("Apenas BANDIDOS podem usar gangues. Segure [F] 5s como Cidadão!", "#f87171");
+        addFeed("Only Bandits can join gangs. Hold [F] 5s as a Citizen!", "#f87171");
       }
     }
 
@@ -1274,13 +1801,13 @@
 
     const badge = document.getElementById("roleBadge");
     if (me.role === "police") {
-      badge.textContent = "🚔 POLICIAL";
+      badge.textContent = "🚔 POLICE OFFICER";
       badge.className = "role-badge role-police";
     } else if (me.role === "bandit") {
-      badge.textContent = me.gang ? `🔫 BANDIDO [${me.gang}]` : "🔫 BANDIDO";
+      badge.textContent = me.gang ? `🔫 BANDIT [${me.gang}]` : "🔫 BANDIT";
       badge.className = "role-badge role-bandit";
     } else {
-      badge.textContent = "🧑 CIDADÃO";
+      badge.textContent = "🧑 CITIZEN";
       badge.className = "role-badge role-citizen";
     }
 
@@ -1291,25 +1818,34 @@
     document.getElementById("cashText").textContent = `$${me.cash}`;
     document.getElementById("onlineText").textContent = `${playersState.length} online`;
     document.getElementById("roleStatsText").textContent =
-      `👮 Polícia: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandidos: ${roleCounts.bandits}`;
+      `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits}`;
 
     const regenEl = document.getElementById("regenTag");
     if (me.hot > 0) {
-      regenEl.textContent = `💊 Regeneração de remédio ativa (${me.hot}s)`;
+      regenEl.textContent = `💊 Medical regen active (${me.hot}s)`;
       regenEl.classList.remove("hidden");
-    } else if (me.role === "citizen" && me.hp < 100 && me.dead === 0) {
-      regenEl.textContent = "♥ Regeneração natural de Cidadão";
+    } else if (me.role === "citizen" && me.hp < 100 && me.dead === 0 && me.dn === 0) {
+      regenEl.textContent = "♥ Citizen passive regen";
       regenEl.classList.remove("hidden");
     } else {
       regenEl.classList.add("hidden");
     }
 
-    const respawnBanner = document.getElementById("respawnBanner");
+    const banner = document.getElementById("statusBanner");
     if (me.dead > 0) {
-      respawnBanner.textContent = `☠ NOCAUTEADO — RESPAWN EM ${me.dead}s`;
-      respawnBanner.classList.remove("hidden");
+      banner.style.background = me.arr ? "rgba(30, 58, 138, 0.92)" : "rgba(127, 29, 29, 0.92)";
+      banner.style.outlineColor = me.arr ? "#60a5fa" : "#f87171";
+      banner.innerHTML = me.arr
+        ? `🚔 ARRESTED — RELEASE IN ${me.dead}s<small>Serving jail sentence at Police HQ</small>`
+        : `☠ ELIMINATED — RESPAWN IN ${me.dead}s`;
+      banner.classList.remove("hidden");
+    } else if (me.dn > 0) {
+      banner.style.background = "rgba(127, 29, 29, 0.92)";
+      banner.style.outlineColor = "#fb923c";
+      banner.innerHTML = `🩸 DOWNED — BLEEDING OUT IN ${me.dn}s<small>Waiting for revival, arrest, or finish</small>`;
+      banner.classList.remove("hidden");
     } else {
-      respawnBanner.classList.add("hidden");
+      banner.classList.add("hidden");
     }
 
     const holdWrap = document.getElementById("holdBarWrap");
@@ -1317,26 +1853,30 @@
       holdWrap.classList.remove("hidden");
       document.getElementById("holdBarFill").style.width = `${me.bh}%`;
       const rem = Math.max(0, (5 * (1 - me.bh / 100))).toFixed(1);
-      document.getElementById("holdBarLabel").textContent = `Segurando [F] para virar BANDIDO... ${rem}s`;
+      document.getElementById("holdBarLabel").textContent = `Holding [F] to become a BANDIT... ${rem}s`;
     } else {
       holdWrap.classList.add("hidden");
     }
 
-    const w = weaponsCatalog[me.wpn] || { name: me.wpn, magSize: 0 };
-    if (me.carId) {
+    const w = weaponsCatalog[me.wpn];
+    if (me.inH) {
+      document.getElementById("wpnText").textContent = "🏠 Inside Your House (Safe Zone)";
+    } else if (me.carId) {
       const myCar = carsState.find((c) => c.id === me.carId);
       const spec = myCar && carsCatalog[myCar.m];
       document.getElementById("wpnText").textContent =
-        `🚗 Dirigindo ${spec ? spec.name : "Veículo"} (${myCar ? myCar.hp : 0}/${myCar ? myCar.mhp : 0} HP)`;
+        `🚗 Driving ${spec ? spec.name : "Vehicle"} (${myCar ? myCar.hp : 0}/${myCar ? myCar.mhp : 0} HP)`;
     } else if (me.role === "citizen") {
-      document.getElementById("wpnText").textContent = "🚫 Desarmado (Cidadão — [SHIFT] Inventário)";
+      document.getElementById("wpnText").textContent = "🚫 Unarmed (Citizen — [SHIFT] Inventory)";
+    } else if (!w) {
+      document.getElementById("wpnText").textContent = "No Weapon Carried";
     } else {
       document.getElementById("wpnText").textContent = me.dead > 0
-        ? `☠ Nocauteado — Respawn em ${me.dead}s`
-        : me.rel ? `${w.name} — RECARREGANDO...` : `${w.name} — ${me.ammo}/${w.magSize}`;
+        ? (me.arr ? `🚔 In Jail (${me.dead}s)` : `☠ Respawn in ${me.dead}s`)
+        : me.dn > 0 ? `🩸 Downed (${me.dn}s)`
+        : me.rel ? `${w.name} — RELOADING...` : `${w.name} — ${me.ammo}/${w.magSize}`;
     }
 
-    // Só reconstrói slots de arma quando mudar (zero travadinha de DOM)
     const slotsSig = `${me.role}|${me.wpn}|${me.own.join(",")}`;
     if (slotsSig !== lastSlotsSig) {
       lastSlotsSig = slotsSig;
@@ -1355,54 +1895,72 @@
     }
 
     const prox = getProximity(me);
+    const activeAlive = me.dead === 0 && me.dn === 0;
+
+    document.getElementById("arrestBtn").classList.toggle("hidden", !activeAlive || !prox.downedArrest);
+    document.getElementById("reviveBtn").classList.toggle("hidden", !activeAlive || !prox.downedRevive);
+    document.getElementById("healOtherBtn").classList.toggle("hidden", !activeAlive || Boolean(prox.downedRevive) || !prox.injuredAlly);
+    document.getElementById("finishBtn").classList.toggle("hidden", !activeAlive || !prox.downedFinish);
+
+    document.getElementById("stashBtn").classList.toggle("hidden", !activeAlive || !me.inH || !prox.nearChest);
+    document.getElementById("exitHouseBtn").classList.toggle("hidden", !activeAlive || !me.inH);
 
     const polBtn = document.getElementById("policeBtn");
-    if (prox.inPolice && !me.carId) {
+    if (activeAlive && !me.inH && prox.inPolice && !me.carId) {
       polBtn.classList.remove("hidden");
-      polBtn.textContent = me.role === "police"
-        ? "[F] Sair da Polícia"
-        : `[F] Virar Policial (${roleCounts.police}/${roleCounts.maxPolice})`;
+      if (me.role === "bandit") {
+        polBtn.textContent = "Bandits Cannot Join Police";
+        polBtn.disabled = true;
+      } else {
+        polBtn.disabled = false;
+        polBtn.textContent = me.role === "police"
+          ? "[F] Go Off Duty"
+          : `[F] Join Police (${roleCounts.police}/${roleCounts.maxPolice})`;
+      }
     } else {
       polBtn.classList.add("hidden");
     }
 
     const carBtn = document.getElementById("carToggleBtn");
-    if (me.carId) {
+    if (activeAlive && !me.inH && me.carId) {
       carBtn.classList.remove("hidden");
-      carBtn.textContent = "[F] Sair do Carro";
-    } else if (prox.nearCar) {
+      carBtn.textContent = "[F] Exit Vehicle";
+    } else if (activeAlive && !me.inH && prox.nearCar) {
       carBtn.classList.remove("hidden");
-      carBtn.textContent = "[F] Entrar no Carro";
+      carBtn.textContent = "[F] Enter Vehicle";
     } else {
       carBtn.classList.add("hidden");
     }
 
-    document.getElementById("parkingBtn").classList.toggle("hidden", !prox.nearParking || Boolean(me.carId));
-    document.getElementById("pharmacyBtn").classList.toggle("hidden", !prox.nearPharmacy || Boolean(me.carId));
-    document.getElementById("dealerBtn").classList.toggle("hidden", !prox.nearDealer || Boolean(me.carId));
-    document.getElementById("shopBtn").classList.toggle("hidden", !prox.nearShop || Boolean(me.carId));
+    document.getElementById("parkingBtn").classList.toggle("hidden", !activeAlive || Boolean(me.inH) || !prox.nearParking || Boolean(me.carId));
+    document.getElementById("pharmacyBtn").classList.toggle("hidden", !activeAlive || Boolean(me.inH) || !prox.nearPharmacy || Boolean(me.carId));
+    document.getElementById("dealerBtn").classList.toggle("hidden", !activeAlive || Boolean(me.inH) || !prox.nearDealer || Boolean(me.carId));
+    document.getElementById("shopBtn").classList.toggle("hidden", !activeAlive || Boolean(me.inH) || !prox.nearShop || Boolean(me.carId));
 
     const houseBtn = document.getElementById("houseBtn");
-    if (prox.nearHouse && !me.carId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop) {
+    const showHouse = activeAlive && !me.inH && prox.nearHouse && !me.carId &&
+      !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.downedArrest && !prox.downedRevive;
+    if (showHouse) {
       houseBtn.classList.remove("hidden");
+      houseBtn.disabled = false;
       houseBtn.textContent = me.house === prox.nearHouse.id
-        ? "🏠 Sua Casa Alugada"
-        : `[E] Alugar Casa ($${prox.nearHouse.rentPrice})`;
-      houseBtn.disabled = me.house === prox.nearHouse.id;
+        ? "[E] Enter My House"
+        : `[E] Rent House ($${prox.nearHouse.rentPrice})`;
     } else {
       houseBtn.classList.add("hidden");
     }
 
     document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit");
-    document.getElementById("reloadBtn").classList.toggle("hidden", Boolean(me.carId) || me.role === "citizen");
+    document.getElementById("reloadBtn").classList.toggle("hidden", Boolean(me.carId) || Boolean(me.inH) || me.role === "citizen" || !w);
     document.getElementById("citizenHint").classList.toggle(
       "hidden",
-      me.role !== "citizen" || Boolean(me.carId) || prox.inPolice
+      me.role !== "citizen" || Boolean(me.carId) || Boolean(me.inH) || prox.inPolice || !activeAlive
     );
+    document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !activeAlive);
 
-    // Atualiza modais abertos apenas quando houver mudança
+    // Live-refresh open modals only when data changes
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
-      const sig = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}`;
+      const sig = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${(myStash.weapons || []).join(",")}`;
       if (sig !== lastShopSig) { lastShopSig = sig; renderShopModal(); }
     }
     if (!document.getElementById("dealerOverlay").classList.contains("hidden")) {
@@ -1410,23 +1968,31 @@
       if (sig !== lastDealerSig) { lastDealerSig = sig; renderDealerModal(); }
     }
     if (!document.getElementById("invOverlay").classList.contains("hidden")) {
-      const sig = `${me.hp}|${me.role}|${me.wpn}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
+      const sig = `${me.hp}|${me.dn}|${me.role}|${me.wpn}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
       if (sig !== lastInvSig) { lastInvSig = sig; renderInventoryModal(); }
     }
     if (!document.getElementById("pharmacyOverlay").classList.contains("hidden")) {
       const sig = `${me.cash}|${JSON.stringify(me.meds)}`;
       if (sig !== lastPharmSig) { lastPharmSig = sig; renderPharmacyModal(); }
     }
+    if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
+      const sig = `${me.own.join(",")}|${JSON.stringify(me.meds)}|${JSON.stringify(myStash)}`;
+      if (sig !== lastStashSig) { lastStashSig = sig; renderStashModal(); }
+    }
 
-    const curT = window.SCWorld.getTerritoryAt(world, me.x, me.y);
-    if (curT) {
-      const ts = terrStatesMap.get(curT.id);
-      const ownerStr = curT.isCivic ? "Zona Policial" : (ts && ts.o ? `[${ts.o}]` : "Neutro");
-      document.getElementById("districtTag").textContent = `${curT.name} (${ownerStr})`;
+    if (me.inH) {
+      document.getElementById("districtTag").textContent = "🏠 Private House Interior";
+    } else {
+      const curT = window.SCWorld.getTerritoryAt(world, me.x, me.y);
+      if (curT) {
+        const ts = terrStatesMap.get(curT.id);
+        const ownerStr = curT.isCivic ? "Police Zone" : (ts && ts.o ? `[${ts.o}]` : "Neutral");
+        document.getElementById("districtTag").textContent = `${curT.name} (${ownerStr})`;
+      }
     }
   }
 
-  // ==================== RENDERIZAÇÃO SUAVE (INTERPOLADA + CÂMERA ROTACIONADA) ====================
+  // ==================== TOP-DOWN CHARACTER & VEHICLE RENDERING ====================
   function hexToRgba(hex, alpha) {
     if (!hex || hex[0] !== "#") return `rgba(148,163,184,${alpha})`;
     const r = parseInt(hex.slice(1, 3), 16);
@@ -1450,48 +2016,306 @@
     ctx.restore();
   }
 
+  function drawTopDownHuman(p, x, y, angle, nowMs) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Downed pose (lying on ground with pulsing bleed ring)
+    if (p.dn > 0) {
+      const pulse = 0.55 + 0.35 * Math.sin(nowMs * 0.008);
+      ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Blood pool
+      ctx.fillStyle = "rgba(153, 27, 27, 0.55)";
+      ctx.beginPath();
+      ctx.ellipse(-2, 2, 16, 11, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs stretched out
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(-16, -6, 12, 5);
+      ctx.fillRect(-16, 1, 12, 5);
+      // Torso lying flat
+      ctx.fillStyle = p.color || "#94a3b8";
+      ctx.fillRect(-6, -8, 13, 16);
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-6, -8, 13, 16);
+      // Head
+      ctx.fillStyle = "#f1c27d";
+      ctx.beginPath();
+      ctx.arc(10, 0, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const walking = (p.spd || 0) > 8;
+    const stride = walking ? Math.sin(nowMs * 0.015) * 5 : 0;
+    const armed = p.role !== "citizen" && p.wpn && p.wpn !== "none" && !p.inH;
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.38)";
+    ctx.beginPath();
+    ctx.ellipse(-1, 2, 13, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stepping shoes
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(-4 + stride, -9, 7, 4);
+    ctx.fillRect(-4 - stride, 5, 7, 4);
+
+    // Torso / Shoulders (top-down jacket)
+    ctx.fillStyle = p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1");
+    ctx.strokeStyle = "#090d12";
+    ctx.lineWidth = 2;
+    ctx.fillRect(-7, -12, 13, 24);
+    ctx.strokeRect(-7, -12, 13, 24);
+
+    // Tactical armor vest overlay
+    if (p.ar > 0) {
+      ctx.fillStyle = "#0284c7";
+      ctx.fillRect(-5, -9, 9, 18);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-5, -9, 9, 18);
+    }
+
+    // Police shoulder tabs
+    if (p.role === "police") {
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(-3, -11, 4, 3);
+      ctx.fillRect(-3, 8, 4, 3);
+    }
+
+    // Arms & Weapon
+    if (armed) {
+      // Arms reaching forward to grip weapon
+      ctx.fillStyle = p.role === "police" ? "#1e40af" : (p.color || "#94a3b8");
+      ctx.fillRect(3, -11, 10, 5);
+      ctx.fillRect(3, 6, 10, 5);
+
+      // Hands
+      ctx.fillStyle = "#f1c27d";
+      ctx.fillRect(11, -7, 4, 4);
+      ctx.fillRect(11, 3, 4, 4);
+
+      // Firearm sprite by weapon id
+      ctx.fillStyle = "#1f2937";
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1;
+      if (p.wpn === "pistol") {
+        ctx.fillRect(13, -2, 10, 4);
+        ctx.strokeRect(13, -2, 10, 4);
+      } else if (p.wpn === "uzi") {
+        ctx.fillRect(11, -3, 13, 6);
+        ctx.fillRect(18, -1.5, 6, 3);
+      } else if (p.wpn === "hk416") {
+        ctx.fillRect(9, -2.5, 19, 5);
+        ctx.fillStyle = "#475569";
+        ctx.fillRect(14, -2, 6, 4);
+      } else {
+        // FN FAL 7.62 (long barrel + wood stock tint)
+        ctx.fillStyle = "#78350f";
+        ctx.fillRect(7, -2.5, 6, 5);
+        ctx.fillStyle = "#111827";
+        ctx.fillRect(12, -2, 20, 4);
+      }
+    } else {
+      // Unarmed arms swinging slightly while walking
+      const armSwing = walking ? stride * 0.6 : 0;
+      ctx.fillStyle = p.role === "police" ? "#1e40af" : (p.color || "#cbd5e1");
+      ctx.fillRect(-2 + armSwing, -14, 7, 4);
+      ctx.fillRect(-2 - armSwing, 10, 7, 4);
+      ctx.fillStyle = "#f1c27d";
+      ctx.fillRect(4 + armSwing, -14, 3, 4);
+      ctx.fillRect(4 - armSwing, 10, 3, 4);
+    }
+
+    // Head
+    ctx.fillStyle = "#f1c27d";
+    ctx.strokeStyle = "#090d12";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(2, 0, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Hair / Police Cap / Bandit Bandana
+    if (p.role === "police") {
+      ctx.fillStyle = "#172554";
+      ctx.beginPath();
+      ctx.arc(1, 0, 6.8, Math.PI * 0.45, Math.PI * 1.55);
+      ctx.fill();
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(4, -5, 4, 10); // Cap brim
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(4, -1.5, 2, 3); // Gold badge on cap
+    } else if (p.role === "bandit") {
+      ctx.fillStyle = p.color || "#dc2626";
+      ctx.beginPath();
+      ctx.arc(1, 0, 6.8, Math.PI * 0.4, Math.PI * 1.6);
+      ctx.fill();
+      // Bandana knot behind head
+      ctx.fillRect(-7, -3, 3, 6);
+    } else {
+      ctx.fillStyle = "#3f2e21";
+      ctx.beginPath();
+      ctx.arc(0.5, 0, 6.6, Math.PI * 0.45, Math.PI * 1.55);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   function drawCar(car, vx, vy, va, nowMs, worldRot) {
     ctx.save();
     ctx.translate(vx, vy);
     ctx.rotate(va);
 
+    // Shadow
     ctx.fillStyle = "rgba(0,0,0,0.45)";
     ctx.fillRect(-23, -12, 50, 28);
 
+    // Tires
+    ctx.fillStyle = "#09090b";
+    ctx.fillRect(-18, -15, 9, 3);
+    ctx.fillRect(10, -15, 9, 3);
+    ctx.fillRect(-18, 12, 9, 3);
+    ctx.fillRect(10, 12, 9, 3);
+
+    // Body
     ctx.fillStyle = car.pol ? "#0f172a" : car.c;
     ctx.strokeStyle = "#000";
     ctx.lineWidth = 2;
     ctx.fillRect(-24, -13, 48, 26);
     ctx.strokeRect(-24, -13, 48, 26);
 
+    // Roof details
     if (car.pol) {
       ctx.fillStyle = "#f8fafc";
       ctx.fillRect(-12, -11, 22, 22);
-      const flash = Math.floor(nowMs / 180) % 2 === 0;
+      const flash = Math.floor(nowMs / 170) % 2 === 0;
       ctx.fillStyle = flash ? "#ef4444" : "#3b82f6";
       ctx.fillRect(-3, -10, 6, 9);
       ctx.fillStyle = flash ? "#3b82f6" : "#ef4444";
       ctx.fillRect(-3, 1, 6, 9);
+    } else {
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.fillRect(-13, -10, 20, 20);
     }
 
+    // Windshields
     ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(6, -10, 8, 20);
-    ctx.fillStyle = "rgba(15,23,42,0.7)";
-    ctx.fillRect(-18, -9, 6, 18);
+    ctx.fillRect(7, -10, 8, 20);
+    ctx.fillStyle = "rgba(15,23,42,0.75)";
+    ctx.fillRect(-19, -9, 6, 18);
 
+    // Headlights & Taillights
     ctx.fillStyle = "#fef08a";
     ctx.fillRect(22, -11, 3, 5);
     ctx.fillRect(22, 6, 3, 5);
+    ctx.fillStyle = "#ef4444";
+    ctx.fillRect(-25, -11, 2, 5);
+    ctx.fillRect(-25, 6, 2, 5);
+
     ctx.restore();
 
     if (car.hp < car.mhp) {
       drawUpright(vx, vy, worldRot, () => {
         ctx.fillStyle = "#000";
-        ctx.fillRect(-18, -26, 36, 5);
+        ctx.fillRect(-18, -28, 36, 5);
         ctx.fillStyle = "#f59e0b";
-        ctx.fillRect(-17, -25, 34 * (car.hp / car.mhp), 3);
+        ctx.fillRect(-17, -27, 34 * (car.hp / car.mhp), 3);
       });
     }
+  }
+
+  function renderHouseInterior(meEntry, nowMs) {
+    const me = meEntry.data;
+    ctx.fillStyle = "#0b0e12";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const ox = Math.round((canvas.width - houseRoom.w) * 0.5);
+    const oy = Math.round((canvas.height - houseRoom.h) * 0.5);
+
+    ctx.save();
+    ctx.translate(ox, oy);
+
+    // Wooden pixel floor
+    ctx.fillStyle = TEX.woodFloor || "#5c3d28";
+    ctx.fillRect(0, 0, houseRoom.w, houseRoom.h);
+
+    // Living rug
+    ctx.fillStyle = "#7f1d1d";
+    ctx.fillRect(140, 100, 160, 100);
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(146, 106, 148, 88);
+
+    // Bed (top-left)
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(24, 24, 96, 58);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(28, 28, 22, 50);
+    ctx.fillStyle = "#2563eb";
+    ctx.fillRect(54, 28, 62, 50);
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 24, 96, 58);
+
+    // Table (bottom-left)
+    ctx.fillStyle = "#451a03";
+    ctx.fillRect(34, 195, 72, 48);
+    ctx.strokeRect(34, 195, 72, 48);
+
+    // Storage Chest (top-right)
+    const cx = houseRoom.stashX;
+    const cy = houseRoom.stashY;
+    ctx.fillStyle = "#78350f";
+    ctx.fillRect(cx - 28, cy - 18, 56, 36);
+    ctx.strokeStyle = "#f5b319";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(cx - 28, cy - 18, 56, 36);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(cx - 5, cy - 3, 10, 6);
+    ctx.fillStyle = "#fef08a";
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("STORAGE CHEST [E]", cx, cy + 32);
+
+    // Exit Door Mat (bottom-center)
+    ctx.fillStyle = "#166534";
+    ctx.fillRect(houseRoom.doorX - 34, houseRoom.h - 24, 68, 20);
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(houseRoom.doorX - 34, houseRoom.h - 24, 68, 20);
+    ctx.fillStyle = "#bbf7d0";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText("EXIT [E]", houseRoom.doorX, houseRoom.h - 10);
+
+    // Walls frame
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(0, 0, houseRoom.w, houseRoom.h);
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(0, 0, houseRoom.w, houseRoom.h);
+
+    // Draw player inside house
+    drawTopDownHuman(me, meEntry.visHx, meEntry.visHy, meEntry.visA, nowMs);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(me.name, meEntry.visHx, meEntry.visHy - 22);
+
+    ctx.restore();
   }
 
   function stepInterpolation(nowMs, dt) {
@@ -1505,6 +2329,11 @@
       e.visX += (ix - e.visX) * smooth;
       e.visY += (iy - e.visY) * smooth;
       e.visA = lerpAngle(e.visA, ia, smooth);
+
+      const ihx = e.prevHx + (e.currHx - e.prevHx) * alpha;
+      const ihy = e.prevHy + (e.currHy - e.prevHy) * alpha;
+      e.visHx += (ihx - e.visHx) * smooth;
+      e.visHy += (ihy - e.visHy) * smooth;
     }
 
     for (const e of interpCars.values()) {
@@ -1528,14 +2357,41 @@
     const meEntry = interpPlayers.get(myId);
     const me = meEntry ? meEntry.data : null;
 
-    if (meEntry) {
+    // Footstep & engine audio updates
+    if (me && me.dead === 0 && me.dn === 0) {
+      if (me.carId && !me.inH) {
+        const myCar = carsState.find((c) => c.id === me.carId);
+        SFX.updateEngine(true, myCar ? myCar.spd : 0);
+      } else {
+        SFX.updateEngine(false, 0);
+        if ((me.spd || 0) > 15) {
+          stepAccum += dt;
+          if (stepAccum >= 0.34) {
+            stepAccum = 0;
+            SFX.play("step", 0.55);
+          }
+        } else {
+          stepAccum = 0.25;
+        }
+      }
+    } else {
+      SFX.updateEngine(false, 0);
+    }
+
+    // If inside rented house, render private interior
+    if (meEntry && me && me.inH) {
+      renderHouseInterior(meEntry, nowMs);
+      drawMinimap(me);
+      return;
+    }
+
+    if (meEntry && me) {
       const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
       const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
       const focusY = myCarEntry ? myCarEntry.visY : meEntry.visY;
 
       if (!cameraInitialized) {
-        camX = focusX;
-        camY = focusY;
+        camX = focusX; camY = focusY;
         camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
         cameraInitialized = true;
       } else {
@@ -1544,18 +2400,15 @@
         camY += (focusY - camY) * posLerp;
 
         if (myCarEntry) {
-          // No carro: frente do carro sempre rotaciona suavemente para CIMA
           const rotLerp = 1 - Math.exp(-7.5 * dt);
           camAngle = lerpAngle(camAngle, myCarEntry.visA, rotLerp);
-        } else if (joined && !isModalOpen() && mouseOnCanvas && me.dead === 0) {
-          // A pé: câmera gira suavemente quando o mouse sai do cone frontal (±20°), mantendo o boneco para cima
+        } else if (joined && !isModalOpen() && mouseOnCanvas && me.dead === 0 && me.dn === 0) {
           const dx = mouseX - canvas.width * 0.5;
           const dy = mouseY - canvas.height * 0.5;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 48) {
+          if (Math.hypot(dx, dy) > 48) {
             const screenAngle = Math.atan2(dy, dx);
             const offsetFromUp = wrapAngle(screenAngle + Math.PI * 0.5);
-            const deadzone = 0.34; // ~19° para não girar à toa ao mirar à frente
+            const deadzone = 0.34;
             if (Math.abs(offsetFromUp) > deadzone) {
               const excess = Math.abs(offsetFromUp) - deadzone;
               const turnSpeed = Math.min(2.6, excess * 1.85);
@@ -1568,7 +2421,7 @@
 
     const worldRot = -camAngle - Math.PI * 0.5;
 
-    // 1. Asfalto das avenidas largas
+    // 1. Background asphalt
     ctx.fillStyle = "#1b1f25";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -1577,40 +2430,43 @@
     ctx.rotate(worldRot);
     ctx.translate(-camX, -camY);
 
-    // 2. Territórios orgânicos + faixas das avenidas
+    // Textured city asphalt surface
+    ctx.fillStyle = TEX.asphalt || "#1c2026";
+    ctx.fillRect(0, 0, world.size, world.size);
+
+    // 2. Organic Voronoi districts + textured blocks + road lines
     for (const t of world.territories) {
       const ts = terrStatesMap.get(t.id);
 
-      // Faixa central tracejada da avenida na divisa orgânica
       drawPoly(ctx, t.poly);
       ctx.save();
       ctx.setLineDash([18, 16]);
       ctx.strokeStyle = t.isCivic
-        ? "rgba(96,165,250,0.45)"
-        : (ts && ts.c ? hexToRgba(ts.c, 0.55) : "rgba(250,204,21,0.28)");
+        ? "rgba(96,165,250,0.48)"
+        : (ts && ts.c ? hexToRgba(ts.c, 0.58) : "rgba(250,204,21,0.32)");
       ctx.lineWidth = 3;
       ctx.stroke();
       ctx.restore();
 
-      // Quadra / calçada interna
       drawPoly(ctx, t.innerPoly);
-      const baseFill = t.isCivic
-        ? "#1e293b"
-        : t.zone === "industrial" ? "#262b33" : t.zone === "commercial" ? "#2a2e37" : "#252c26";
-      ctx.fillStyle = baseFill;
+      ctx.fillStyle = t.isCivic
+        ? (TEX.civic || "#1e293b")
+        : t.zone === "industrial" ? (TEX.industrial || "#262b33")
+        : t.zone === "commercial" ? (TEX.commercial || "#2a2e37")
+        : (TEX.grass || "#252c26");
       ctx.fill();
 
       if (ts && ts.c && !t.isCivic) {
-        ctx.fillStyle = hexToRgba(ts.c, 0.22);
+        ctx.fillStyle = hexToRgba(ts.c, 0.23);
         ctx.fill();
       }
-      ctx.strokeStyle = t.isCivic ? "#3b82f6" : "#4b5563";
+      ctx.strokeStyle = t.isCivic ? "#3b82f6" : "#525d6d";
       ctx.lineWidth = 3;
       ctx.stroke();
 
       if (!t.isCivic) {
         drawUpright(t.center.x, t.center.y, worldRot, () => {
-          ctx.fillStyle = "rgba(255,255,255,0.46)";
+          ctx.fillStyle = "rgba(255,255,255,0.52)";
           ctx.font = "bold 13px sans-serif";
           ctx.textAlign = "center";
           ctx.fillText(t.name.toUpperCase(), 0, -8);
@@ -1629,10 +2485,10 @@
       }
     }
 
-    // 3. Delegacia (interior)
+    // 3. Police HQ interior
     if (world.policeStation) {
       const ps = world.policeStation;
-      ctx.fillStyle = "#172554";
+      ctx.fillStyle = TEX.policeFloor || "#172554";
       ctx.fillRect(ps.x, ps.y, ps.w, ps.h);
       ctx.fillStyle = "rgba(96, 165, 250, 0.22)";
       ctx.fillRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
@@ -1642,21 +2498,21 @@
       ctx.strokeRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
       ctx.setLineDash([]);
 
-      ctx.fillStyle = "rgba(59, 130, 246, 0.35)";
+      ctx.fillStyle = "rgba(59, 130, 246, 0.4)";
       ctx.fillRect(ps.doorX, ps.doorY, ps.doorW, 14);
 
       drawUpright(ps.x + ps.w * 0.5, ps.y + ps.h * 0.5, worldRot, () => {
         ctx.fillStyle = "#93c5fd";
         ctx.font = "bold 14px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("★ DELEGACIA (DP)", 0, -4);
+        ctx.fillText("★ POLICE HQ", 0, -4);
         ctx.font = "bold 11px sans-serif";
         ctx.fillStyle = "#dbeafe";
-        ctx.fillText("Entre e aperte [F]", 0, 14);
+        ctx.fillText("Enter & Press [F]", 0, 14);
       });
     }
 
-    // 4. Estacionamentos
+    // 4. Parking Lots
     for (const pk of world.parkings) {
       ctx.fillStyle = pk.isPoliceParking ? "#172033" : "#1f242c";
       ctx.fillRect(pk.x, pk.y, pk.w, pk.h);
@@ -1679,11 +2535,11 @@
         ctx.fillStyle = pk.isPoliceParking ? "#60a5fa" : "#cbd5e1";
         ctx.font = "bold 12px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(pk.isPoliceParking ? "🅿 VIATURAS [E]" : "🅿 ESTACIONAMENTO [E]", 0, 4);
+        ctx.fillText(pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]", 0, 4);
       });
     }
 
-    // 5. Prédios, Farmácias, Lojas, Concessionárias e Casas (casa alugada fica VERDE só para o dono!)
+    // 5. Buildings with pixel textures
     for (const b of world.buildings) {
       if (b.kind === "police_wall") {
         ctx.fillStyle = "#1e3a8a";
@@ -1696,17 +2552,17 @@
 
       const isMyHouse = Boolean(me && me.house && b.houseId && me.house === b.houseId);
 
-      ctx.fillStyle = "rgba(0,0,0,0.42)";
-      ctx.fillRect(b.x + 7, b.y + 7, b.w, b.h);
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillRect(b.x + 8, b.y + 8, b.w, b.h);
 
-      if (isMyHouse) ctx.fillStyle = "#15803d";
+      if (isMyHouse) ctx.fillStyle = TEX.roofMyHouse || "#15803d";
       else if (b.kind === "shop") ctx.fillStyle = "#92400e";
       else if (b.kind === "dealership") ctx.fillStyle = "#155e75";
       else if (b.kind === "pharmacy") ctx.fillStyle = "#065f46";
-      else if (b.kind === "industry") ctx.fillStyle = "#334155";
-      else if (b.kind === "commercial") ctx.fillStyle = "#3f3f46";
-      else if (b.kind === "apartment") ctx.fillStyle = "#475569";
-      else ctx.fillStyle = "#5c4a3e";
+      else if (b.kind === "industry") ctx.fillStyle = TEX.roofInd || "#334155";
+      else if (b.kind === "commercial") ctx.fillStyle = TEX.roofComm || "#3f3f46";
+      else if (b.kind === "apartment") ctx.fillStyle = TEX.roofApt || "#475569";
+      else ctx.fillStyle = TEX.roofHouse || "#6e4736";
 
       ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.strokeStyle = isMyHouse
@@ -1718,46 +2574,56 @@
       ctx.lineWidth = (isMyHouse || b.kind === "shop" || b.kind === "dealership" || b.kind === "pharmacy") ? 3 : 2;
       ctx.strokeRect(b.x, b.y, b.w, b.h);
 
-      ctx.fillStyle = "rgba(0,0,0,0.22)";
-      ctx.fillRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
+      // Roof ledge / ridge detail
+      if (b.kind === "house") {
+        ctx.strokeStyle = "rgba(0,0,0,0.35)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(b.x + 6, b.y + b.h * 0.5);
+        ctx.lineTo(b.x + b.w - 6, b.y + b.h * 0.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(0,0,0,0.18)";
+        ctx.fillRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
+      }
 
       if (isMyHouse) {
         drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
           ctx.fillStyle = "#bbf7d0";
           ctx.font = "bold 12px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("🏠 MINHA CASA", 0, 4);
+          ctx.fillText("🏠 MY HOUSE [E]", 0, 4);
         });
       } else if (b.kind === "shop") {
         drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
           ctx.fillStyle = "#fde047";
           ctx.font = "bold 15px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("$ ARMAS", 0, 5);
+          ctx.fillText("$ GUN SHOP", 0, 5);
         });
       } else if (b.kind === "dealership") {
         drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
           ctx.fillStyle = "#67e8f9";
           ctx.font = "bold 14px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("🚗 CARROS", 0, 5);
+          ctx.fillText("🚗 DEALER", 0, 5);
         });
       } else if (b.kind === "pharmacy") {
         drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
           ctx.fillStyle = "#6ee7b7";
           ctx.font = "bold 14px sans-serif";
           ctx.textAlign = "center";
-          ctx.fillText("➕ FARMÁCIA", 0, 5);
+          ctx.fillText("➕ PHARMACY", 0, 5);
         });
       }
     }
 
-    // 6. Carros interpolados
+    // 6. Interpolated Cars
     for (const ce of interpCars.values()) {
       drawCar(ce.data, ce.visX, ce.visY, ce.visA, nowMs, worldRot);
     }
 
-    // 7. Rastros de tiro
+    // 7. Bullet Tracers
     tracers = tracers.filter((tr) => nowMs - tr.born < 120);
     for (const tr of tracers) {
       const alpha = 1 - (nowMs - tr.born) / 120;
@@ -1769,10 +2635,10 @@
       ctx.stroke();
     }
 
-    // 8. Jogadores interpolados
+    // 8. Top-Down Characters
     for (const pe of interpPlayers.values()) {
       const p = pe.data;
-      if (p.dead > 0) continue;
+      if (p.dead > 0 || p.inH) continue;
 
       let px = pe.visX;
       let py = pe.visY;
@@ -1784,58 +2650,52 @@
       }
 
       const labelTag = p.role === "police"
-        ? `[DP] ${p.name}`
+        ? `[PD] ${p.name}`
         : p.role === "bandit"
           ? (p.gang ? `[${p.gang}] ${p.name}` : `[B] ${p.name}`)
           : p.name;
 
       if (!p.carId) {
-        // Cano da arma apenas para Bandido e Polícia (Cidadão fica desarmado)
-        if (p.role !== "citizen") {
-          ctx.strokeStyle = "#111";
-          ctx.lineWidth = 4.5;
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + Math.cos(pa) * 21, py + Math.sin(pa) * 21);
-          ctx.stroke();
-        } else {
-          // Pequeno marcador de frente do cidadão
-          ctx.fillStyle = "#cbd5e1";
-          ctx.beginPath();
-          ctx.arc(px + Math.cos(pa) * 12, py + Math.sin(pa) * 12, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.beginPath();
-        ctx.arc(px, py, 14, 0, Math.PI * 2);
-        ctx.fillStyle = p.color;
-        ctx.fill();
-        ctx.lineWidth = p.ar > 0 ? 3.5 : 2;
-        ctx.strokeStyle = p.ar > 0 ? "#38bdf8" : "#000";
-        ctx.stroke();
+        drawTopDownHuman(p, px, py, pa, nowMs);
       }
 
       drawUpright(px, py, worldRot, () => {
-        ctx.fillStyle = p.role === "police" ? "#93c5fd" : "#fff";
+        ctx.fillStyle = p.dn > 0 ? "#fca5a5" : (p.role === "police" ? "#93c5fd" : "#fff");
         ctx.font = "bold 11px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(labelTag, 0, p.carId ? -32 : -25);
+        ctx.fillText(p.dn > 0 ? `🩸 ${labelTag} (${p.dn}s)` : labelTag, 0, p.carId ? -32 : -26);
 
-        if (!p.carId) {
+        if (!p.carId && p.dn === 0) {
           ctx.fillStyle = "#000";
-          ctx.fillRect(-18, -21, 36, 5);
+          ctx.fillRect(-18, -22, 36, 5);
           ctx.fillStyle = "#22c55e";
-          ctx.fillRect(-17, -20, 34 * (p.hp / 100), 3);
+          ctx.fillRect(-17, -21, 34 * (p.hp / 100), 3);
         }
       });
     }
 
-    // Limite da cidade
+    // City boundary
     ctx.strokeStyle = "#ef4444";
     ctx.lineWidth = 8;
     ctx.strokeRect(0, 0, world.size, world.size);
 
     ctx.restore();
+
+    // Subtle cursor steering guide while driving
+    if (me && me.carId && !isModalOpen() && mouseOnCanvas) {
+      const cx = canvas.width * 0.5;
+      const cy = canvas.height * 0.5;
+      ctx.save();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(mouseX, mouseY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawMinimap(me);
   }
 
@@ -1861,31 +2721,18 @@
       mmCtx.stroke();
     }
 
-    // Estacionamentos
     mmCtx.fillStyle = "#cbd5e1";
-    for (const pk of world.parkings) {
-      mmCtx.fillRect(pk.cx * scale - 1.5, pk.cy * scale - 1.5, 3, 3);
-    }
+    for (const pk of world.parkings) mmCtx.fillRect(pk.cx * scale - 1.5, pk.cy * scale - 1.5, 3, 3);
 
-    // Lojas de armas
     mmCtx.fillStyle = "#f5b319";
-    for (const s of world.shops) {
-      mmCtx.fillRect(s.x * scale - 2, s.y * scale - 2, 4, 4);
-    }
+    for (const s of world.shops) mmCtx.fillRect(s.x * scale - 2, s.y * scale - 2, 4, 4);
 
-    // Farmácias
     mmCtx.fillStyle = "#10b981";
-    for (const ph of world.pharmacies) {
-      mmCtx.fillRect(ph.x * scale - 2, ph.y * scale - 2, 4, 4);
-    }
+    for (const ph of world.pharmacies) mmCtx.fillRect(ph.x * scale - 2, ph.y * scale - 2, 4, 4);
 
-    // Concessionárias
     mmCtx.fillStyle = "#22d3ee";
-    for (const d of world.dealerships) {
-      mmCtx.fillRect(d.x * scale - 2, d.y * scale - 2, 4, 4);
-    }
+    for (const d of world.dealerships) mmCtx.fillRect(d.x * scale - 2, d.y * scale - 2, 4, 4);
 
-    // Casa alugada do jogador (verde brilhante só para ele)
     if (me && me.house) {
       const myH = world.houses.find((h) => h.id === me.house);
       if (myH) {
@@ -1894,20 +2741,18 @@
       }
     }
 
-    // Delegacia
     if (world.policeStation) {
       const ps = world.policeStation;
       mmCtx.fillStyle = "#3b82f6";
       mmCtx.fillRect((ps.x + ps.w * 0.5) * scale - 3.5, (ps.y + ps.h * 0.5) * scale - 3.5, 7, 7);
     }
 
-    // Jogadores (com indicação de direção no seu ponto)
     for (const pe of interpPlayers.values()) {
       const p = pe.data;
-      if (p.dead > 0) continue;
+      if (p.dead > 0 || p.inH) continue;
       const mx = pe.visX * scale;
       const my = pe.visY * scale;
-      mmCtx.fillStyle = p.id === myId ? "#ffffff" : p.color;
+      mmCtx.fillStyle = p.dn > 0 ? "#ef4444" : (p.id === myId ? "#ffffff" : p.color);
       mmCtx.beginPath();
       mmCtx.arc(mx, my, p.id === myId ? 3.5 : 2.3, 0, Math.PI * 2);
       mmCtx.fill();
