@@ -5610,5 +5610,5 @@ app.get("/faction/version", (req, res) => {
 
 app.get("/", (req, res) => res.json({ status: "ok" }));
 const server = http.createServer(app);
-attachSC2D(app, server);
+attachSC2D(app, server, db);
 server.listen(PORT, () => console.log("API + SC2D running on port", PORT));
