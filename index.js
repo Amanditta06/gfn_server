@@ -3348,10 +3348,10 @@ const FACTION_SHIELD_SECONDS = 6 * 3600;    // 6 horas de Escudo de Pós-Conquis
 const FACTION_CAPTURE_TTL    = 15;          // Segundos sem sinal para encerrar o piscar no mapa
 const FACTION_NEWS_MAX_ITEMS = 5;          // Máximo de notícias guardadas para o mural
 
-const FACTION_XP_PER_1K_ALLY    = 8.0;      // Pouco XP (mesma facção ou aliada)
-const FACTION_XP_PER_1K_NEUTRAL = 20.0;     // XP médio (vendedor sem facção)
-const FACTION_XP_PER_1K_RIVAL   = 40.0;     // Bastante XP (vendedor rival)
-const FACTION_ALLY_CARGO_BONUS_MULT = 0.25; // Aliado ganha só 25% do bônus normal no terreno aliado (incentiva ser rival)
+const FACTION_XP_PER_1K_ALLY    = 10.0;      // Pouco XP (mesma facção ou aliada)
+const FACTION_XP_PER_1K_NEUTRAL = 60.0;     // XP médio (vendedor sem facção)
+const FACTION_XP_PER_1K_RIVAL   = 100.0;     // Bastante XP (vendedor rival)
+const FACTION_ALLY_CARGO_BONUS_MULT = 0.30; // Aliado ganha só 30% do bônus normal no terreno aliado (incentiva ser rival)
 const FACTION_MAX_RIVAL_PENALTY_PCT = 60.0; // Máximo de perda de carga em território rival
 
 // Short 10-char password hashed from uuid + unixTime + GFNF
