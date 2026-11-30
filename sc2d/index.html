@@ -13,7 +13,6 @@
   }
   #gameCanvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
 
-  /* FIXED CENTER CROSSHAIR */
   #crosshair {
     position: fixed; top: 50%; left: 50%; width: 26px; height: 26px;
     transform: translate(-50%, -50%); pointer-events: none; z-index: 19;
@@ -40,7 +39,7 @@
     outline: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px;
     padding: 10px 14px; z-index: 5;
   }
-  #hudTopLeft { top: 12px; left: 12px; width: 286px; }
+  #hudTopLeft { top: 12px; left: 12px; width: 288px; }
   .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; }
   .hud-sub { font-size: 0.74rem; color: #94a3b8; margin-bottom: 6px; }
   .role-badge {
@@ -132,6 +131,8 @@
   .btn-gold:hover:not(:disabled) { background: #facc15; }
   .btn-orange { background: #ea580c; color: #fff; }
   .btn-orange:hover:not(:disabled) { background: #f97316; }
+  .btn-pink { background: #ec4899; color: #fff; }
+  .btn-pink:hover:not(:disabled) { background: #f472b6; }
   .btn-cyan { background: #06b6d4; color: #041920; }
   .btn-cyan:hover:not(:disabled) { background: #22d3ee; }
   .btn-blue { background: #2563eb; color: #fff; }
@@ -180,6 +181,38 @@
   .item-row small { display: block; color: #94a3b8; font-size: 0.74rem; }
   .stash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 560px) { .stash-grid { grid-template-columns: 1fr; } }
+
+  /* PAINT SHOP COLOR SPECTRUM PICKER */
+  #paintSpectrumWrap {
+    position: relative; width: 100%; height: 170px; border-radius: 6px;
+    overflow: hidden; border: 2px solid #000; outline: 1px solid rgba(255,255,255,0.22);
+    cursor: crosshair; margin-bottom: 12px;
+  }
+  #paintSpectrumCanvas { display: block; width: 100%; height: 100%; }
+  #paintCursor {
+    position: absolute; width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid #fff; box-shadow: 0 0 0 2px #000;
+    transform: translate(-50%, -50%); pointer-events: none;
+  }
+  .lum-row { margin: 10px 0 14px; }
+  .lum-row label { display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 700; color: #cbd5e1; margin-bottom: 6px; }
+  #paintLumSlider {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 16px;
+    border-radius: 8px; border: 2px solid #000; outline: none; cursor: pointer;
+  }
+  #paintLumSlider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 18px; height: 22px;
+    border-radius: 4px; background: #fff; border: 2px solid #000; cursor: pointer;
+  }
+  .paint-preview-bar {
+    display: flex; align-items: center; gap: 12px;
+    background: #1a212d; border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 6px; padding: 10px 12px; margin-bottom: 14px;
+  }
+  #paintSwatch {
+    width: 54px; height: 38px; border-radius: 5px;
+    border: 2px solid #000; outline: 1px solid rgba(255,255,255,0.3); flex-shrink: 0;
+  }
 </style>
 </head>
 <body>
@@ -257,6 +290,7 @@
   <button id="buyJerryBtn" class="btn btn-gold hidden">[B] Buy 5L Jerrycan ($45)</button>
   <button id="useJerryBtn" class="btn btn-emerald hidden">[J] Pour 5L Jerrycan</button>
   <button id="repairBtn" class="btn btn-orange hidden">[E] Repair</button>
+  <button id="paintBtn" class="btn btn-pink hidden">[P] Paint Vehicle</button>
   <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest (+$250)</button>
   <button id="reviveBtn" class="btn btn-emerald hidden">[E] Revive</button>
   <button id="healOtherBtn" class="btn btn-emerald hidden">[H] Bandage</button>
@@ -291,8 +325,35 @@
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
     <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter Tokyo Night</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>Click screen</b> lock mouse (<b>ESC</b> unlock) • Free 3D aim up &amp; down • <b>WASD</b> walk • <b>Car:</b> W/S gas/reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory &amp; logout • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact • <b>B/J</b> 5L Jerrycan • <b>Highway Exits (W/E)</b> safe exit
+      <b>Click screen</b> lock mouse (<b>ESC</b> unlock) • Free 3D aim up &amp; down • <b>WASD</b> walk • <b>Car:</b> W/S gas/reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory &amp; logout • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact • <b>P</b> paint car at Mechanic • <b>B/J</b> 5L Jerrycan
     </p>
+  </div>
+</div>
+
+<!-- MECHANIC PAINT SHOP MODAL -->
+<div id="paintOverlay" class="overlay hidden">
+  <div class="modal">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>🎨 Mechanic Paint Booth</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <p id="paintSubtitle">Select any hue &amp; saturation from the spectrum and adjust luminosity for darker or lighter paint (costs 50% of car value).</p>
+    <div id="paintSpectrumWrap">
+      <canvas id="paintSpectrumCanvas" width="360" height="170"></canvas>
+      <div id="paintCursor" style="left:50%; top:20%;"></div>
+    </div>
+    <div class="lum-row">
+      <label for="paintLumSlider"><span>Luminosity (Dark ↔ Light)</span><span id="paintLumVal">50%</span></label>
+      <input type="range" id="paintLumSlider" min="4" max="96" value="50" />
+    </div>
+    <div class="paint-preview-bar">
+      <div id="paintSwatch"></div>
+      <div style="flex:1;">
+        <strong id="paintCarLabel">Vehicle</strong>
+        <small id="paintHexLabel" style="display:block; color:#94a3b8; font-family:monospace;">#ff0000</small>
+      </div>
+      <button id="confirmPaintBtn" class="btn btn-pink">Paint ($100)</button>
+    </div>
   </div>
 </div>
 
@@ -345,7 +406,7 @@
       <h2>🚗 Auto Motors Dealership</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Buy new cars and spawn them at any Parking Lot (P).</p>
+    <p>Buy new cars with unique 3D models and customize their paint at any Mechanic shop.</p>
     <div id="dealerItems"></div>
   </div>
 </div>
@@ -367,7 +428,7 @@
       <h2>🤝 Gangs &amp; Alliances</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Capture turf as a Bandit. Non-member spending in your districts pays 20% tax to the gang leader (and 10% to your 1 allied gang's leader). Alliances require mutual acceptance (max 1 ally).</p>
+    <p>Max <b>4 members</b> per gang. Non-leader members earn <b>50%</b> of the leader's turf income &amp; shop tax cuts. Alliances require mutual acceptance (max 1 ally).</p>
     <div style="display:flex; gap:6px; margin-bottom:14px;">
       <input type="text" id="newGangInput" maxlength="24" placeholder="Create or join a gang..." style="margin:0; flex:1;" />
       <button id="setGangBtn" class="btn btn-green">Save</button>
@@ -405,14 +466,14 @@
   let world = null;
   let houseRoom = { w: 440, h: 300, doorX: 220, doorY: 266, stashX: 356, stashY: 74 };
   let jerrycanCfg = { price: 45, liters: 5, fuelPct: 40, maxCarry: 2 };
-  let freeCarRecoveryFee = 100;
+  let freeCarRecoveryFee = 100, freeCarPaintFee = 100, maxGangMembers = 4;
 
   let weaponsCatalog = {}, armorsCatalog = {}, medsCatalog = {}, carsCatalog = {};
   let gangsList = [], allianceInvites = [];
   let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
 
   let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0 };
-  let myCarCooldownUntil = {}, myCarFuel = {}, myNextRentAt = 0;
+  let myCarCooldownUntil = {}, myCarFuel = {}, myCarColors = {}, myNextRentAt = 0;
 
   let playersState = [], carsState = [];
   let terrStatesMap = new Map();
@@ -430,11 +491,13 @@
   let holdingF = false, mouseDown = false, pointerLocked = false;
   let rightDragging = false, lastDragX = 0, lastDragY = 0;
 
-  // GTA-style free 3D camera: camAngle = horizontal yaw, aimPitch = vertical pitch (-down .. +up)
   let camX = 1900, camZ = 1900, camAngle = -Math.PI * 0.5, aimPitch = -0.14;
   let cameraInitialized = false, camMode = "third", stepAccum = 0;
   let lastSlotsSig = "", lastShopSig = "", lastDealerSig = "", lastInvSig = "", lastPharmSig = "", lastStashSig = "";
   let lastParkingRefreshSec = 0;
+
+  // Paint picker HSL state
+  let paintH = 0, paintS = 90, paintL = 50, paintDragging = false;
 
   try { document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || ""; } catch (e) {}
 
@@ -455,7 +518,6 @@
   moonLight.position.set(420, 650, 300);
   scene.add(moonLight);
 
-  // Single PointLight (car headlight / house interior light; intensity-only toggle = no shader stutter)
   const playerHeadlight = new THREE.PointLight(0xfff4cc, 0, 260, 0);
   scene.add(playerHeadlight);
 
@@ -678,22 +740,17 @@
     activeMyHouseId = null;
     if (!world) return;
 
-    const size = world.size;
-    const hw = world.highway;
-    const perim = world.perimeter;
+    const size = world.size, hw = world.highway, perim = world.perimeter;
     const aptBoxes = [], commBoxes = [], indBoxes = [], houseBoxes = [];
     const gableRoofs = [], hipRoofs = [], solidBoxes = [], unlitBoxes = [];
 
-    // 1. Lower Ocean Water surrounding the entire island
+    // 1. Lower Ocean Water + Seawall foundation skirt
     const waterY = perim ? perim.waterLevel : -28;
     const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(size + 3200, size + 3200), MAT.water);
-    waterMesh.rotation.x = -Math.PI * 0.5;
-    waterMesh.position.set(size * 0.5, waterY, size * 0.5);
+    waterMesh.rotation.x = -Math.PI * 0.5; waterMesh.position.set(size * 0.5, waterY, size * 0.5);
     cityGroup.add(waterMesh);
 
-    // Concrete seawall foundation skirt dropping from city ground down into the water
-    const skirtH = Math.abs(waterY) + 8;
-    const skirtY = -skirtH * 0.5 + 1;
+    const skirtH = Math.abs(waterY) + 8, skirtY = -skirtH * 0.5 + 1;
     solidBoxes.push(
       { x: size * 0.5, y: skirtY, z: -6, sx: size + 24, sy: skirtH, sz: 14, c: "#334155" },
       { x: size * 0.5, y: skirtY, z: size + 6, sx: size + 24, sy: skirtH, sz: 14, c: "#334155" },
@@ -703,36 +760,27 @@
 
     // 2. City Base Asphalt
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), MAT.asphalt);
-    ground.rotation.x = -Math.PI * 0.5;
-    ground.position.set(size * 0.5, 0, size * 0.5);
+    ground.rotation.x = -Math.PI * 0.5; ground.position.set(size * 0.5, 0, size * 0.5);
     cityGroup.add(ground);
 
-    // 3. Outer Perimeter Sidewalk + Low Concrete Seawall (with openings at Highway Exits!)
+    // 3. Outer Perimeter Sidewalk + Low Concrete Seawall
     if (perim) {
       const sw = perim.sidewalkWidth;
-      // North & South outer sidewalks
       solidBoxes.push(
         { x: size * 0.5, y: 1.0, z: sw * 0.5, sx: size, sy: 2.0, sz: sw, c: "#3a4352" },
         { x: size * 0.5, y: 1.0, z: size - sw * 0.5, sx: size, sy: 2.0, sz: sw, c: "#3a4352" }
       );
-      // West & East outer sidewalks split by the cross-city exit highway
       if (hw) {
-        const nLen = hw.corridorMin - sw;
-        const sLen = size - sw - hw.corridorMax;
-        if (nLen > 0) {
-          solidBoxes.push(
-            { x: sw * 0.5, y: 1.0, z: sw + nLen * 0.5, sx: sw, sy: 2.0, sz: nLen, c: "#3a4352" },
-            { x: size - sw * 0.5, y: 1.0, z: sw + nLen * 0.5, sx: sw, sy: 2.0, sz: nLen, c: "#3a4352" }
-          );
-        }
-        if (sLen > 0) {
-          solidBoxes.push(
-            { x: sw * 0.5, y: 1.0, z: hw.corridorMax + sLen * 0.5, sx: sw, sy: 2.0, sz: sLen, c: "#3a4352" },
-            { x: size - sw * 0.5, y: 1.0, z: hw.corridorMax + sLen * 0.5, sx: sw, sy: 2.0, sz: sLen, c: "#3a4352" }
-          );
-        }
+        const nLen = hw.corridorMin - sw, sLen = size - sw - hw.corridorMax;
+        if (nLen > 0) solidBoxes.push(
+          { x: sw * 0.5, y: 1.0, z: sw + nLen * 0.5, sx: sw, sy: 2.0, sz: nLen, c: "#3a4352" },
+          { x: size - sw * 0.5, y: 1.0, z: sw + nLen * 0.5, sx: sw, sy: 2.0, sz: nLen, c: "#3a4352" }
+        );
+        if (sLen > 0) solidBoxes.push(
+          { x: sw * 0.5, y: 1.0, z: hw.corridorMax + sLen * 0.5, sx: sw, sy: 2.0, sz: sLen, c: "#3a4352" },
+          { x: size - sw * 0.5, y: 1.0, z: hw.corridorMax + sLen * 0.5, sx: sw, sy: 2.0, sz: sLen, c: "#3a4352" }
+        );
       }
-      // Seawall low wall segments + lighter top coping cap
       for (const w of perim.walls) {
         const wx = w.x + w.w * 0.5, wz = w.y + w.h * 0.5, wh = w.height || 16;
         solidBoxes.push(
@@ -742,54 +790,29 @@
       }
     }
 
-    // 4. Cross-City West-East Exit Highway + Bridges Over Water + Exit Signs
+    // 4. Cross-City West-East Exit Highway + Segmented Sidewalks (respects all side roads!)
     if (hw) {
-      const ext = hw.exitExtension || 280;
-      const totalLen = size + ext * 2;
-      // Continuous highway deck spanning city + both bridges
+      const ext = hw.exitExtension || 280, totalLen = size + ext * 2;
       solidBoxes.push({ x: size * 0.5, y: 0.4, z: hw.y, sx: totalLen, sy: 1.8, sz: hw.width, c: "#161b24" });
 
-      // Segmented highway sidewalks inside the city (leaves gaps open for every connecting side road!)
       for (const seg of (hw.sidewalkSegments || [])) {
         const segW = seg.x2 - seg.x1;
         if (segW < 4) continue;
-        solidBoxes.push({
-          x: seg.x1 + segW * 0.5,
-          y: 1.2,
-          z: seg.y + seg.h * 0.5,
-          sx: segW,
-          sy: 2.2,
-          sz: seg.h,
-          c: "#3a4352"
-        });
+        solidBoxes.push({ x: seg.x1 + segW * 0.5, y: 1.2, z: seg.y + seg.h * 0.5, sx: segW, sy: 2.2, sz: seg.h, c: "#3a4352" });
       }
-      // Bridge sidewalks outside the West & East seawalls
       for (const side of [-1, 1]) {
         const bx = side < 0 ? -ext * 0.5 : size + ext * 0.5;
         solidBoxes.push(
           { x: bx, y: 1.2, z: hw.yMin - hw.sidewalk * 0.5, sx: ext, sy: 2.2, sz: hw.sidewalk, c: "#3a4352" },
-          { x: bx, y: 1.2, z: hw.yMax + hw.sidewalk * 0.5, sx: ext, sy: 2.2, sz: hw.sidewalk, c: "#3a4352" }
-        );
-      }
-
-      // Dashed yellow highway center line (raised slightly so it stays crisp above the asphalt)
-      for (let lx = -ext + 24; lx < size + ext - 24; lx += 52) {
-        unlitBoxes.push({ x: lx, y: 2.4, z: hw.y, sx: 26, sy: 0.2, sz: 3, c: "#facc15" });
-      }
-      // Bridge guardrails, deck slab & water support pillars on West & East exit bridges
-      for (const side of [-1, 1]) {
-        const bx = side < 0 ? -ext * 0.5 : size + ext * 0.5;
-        solidBoxes.push(
+          { x: bx, y: 1.2, z: hw.yMax + hw.sidewalk * 0.5, sx: ext, sy: 2.2, sz: hw.sidewalk, c: "#3a4352" },
           { x: bx, y: -3, z: hw.y, sx: ext, sy: 6, sz: hw.width + hw.sidewalk * 2, c: "#334155" },
           { x: bx, y: 8, z: hw.corridorMin - 3, sx: ext, sy: 14, sz: 6, c: "#64748b" },
           { x: bx, y: 8, z: hw.corridorMax + 3, sx: ext, sy: 14, sz: 6, c: "#64748b" }
         );
-        // Green neon safe-exit strips on bridge rails
         unlitBoxes.push(
           { x: bx, y: 15.5, z: hw.corridorMin - 3, sx: ext - 20, sy: 2, sz: 2, c: "#22c55e" },
           { x: bx, y: 15.5, z: hw.corridorMax + 3, sx: ext - 20, sy: 2, sz: 2, c: "#22c55e" }
         );
-        // Support pillars down into water
         for (const offset of [90, 210]) {
           const px = side < 0 ? -offset : size + offset;
           solidBoxes.push(
@@ -797,15 +820,17 @@
             { x: px, y: waterY * 0.5 - 3, z: hw.yMax - 14, sx: 14, sy: Math.abs(waterY) + 8, sz: 14, c: "#334155" }
           );
         }
-        // Overhead highway exit gantry + sign
         const gx = side < 0 ? -36 : size + 36;
         const sign = makeSignSprite(side < 0 ? "← SAFE CITY EXIT" : "SAFE CITY EXIT →", "#052e16", "#22c55e", "#bbf7d0", 112, 24);
         sign.position.set(gx, 52, hw.y);
         cityGroup.add(sign);
       }
+      for (let lx = -ext + 24; lx < size + ext - 24; lx += 52) {
+        unlitBoxes.push({ x: lx, y: 2.4, z: hw.y, sx: 26, sy: 0.2, sz: 3, c: "#facc15" });
+      }
     }
 
-    // 5. Organic Voronoi Districts + Wide Border & Internal Avenue Stripes
+    // 5. Organic Voronoi Districts (flat along highway)
     const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.42 });
     const curbLineMat = new THREE.LineBasicMaterial({ color: 0x475569 });
 
@@ -824,8 +849,7 @@
       const blockGeo = new THREE.ShapeGeometry(shape);
       const blockMat = t.isCivic ? MAT.civic : t.zone === "industrial" ? MAT.industrial : t.zone === "commercial" ? MAT.commercial : MAT.grass;
       const blockMesh = new THREE.Mesh(blockGeo, blockMat);
-      blockMesh.rotation.x = Math.PI * 0.5;
-      blockMesh.position.y = 1.6;
+      blockMesh.rotation.x = Math.PI * 0.5; blockMesh.position.y = 1.6;
       cityGroup.add(blockMesh);
 
       const innerPts = t.innerPoly.map((p) => new THREE.Vector3(p.x, 2.0, p.y));
@@ -833,22 +857,15 @@
       cityGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(innerPts), curbLineMat));
 
       if (!t.isCivic) {
-        const ovMesh = new THREE.Mesh(blockGeo, new THREE.MeshBasicMaterial({
-          color: 0xffffff, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false
-        }));
-        ovMesh.rotation.x = Math.PI * 0.5;
-        ovMesh.position.y = 2.1;
-        ovMesh.visible = false;
-        cityGroup.add(ovMesh);
-        terrOverlayMeshes.set(t.id, ovMesh);
+        const ovMesh = new THREE.Mesh(blockGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }));
+        ovMesh.rotation.x = Math.PI * 0.5; ovMesh.position.y = 2.1; ovMesh.visible = false;
+        cityGroup.add(ovMesh); terrOverlayMeshes.set(t.id, ovMesh);
       }
     }
 
-    // Re-overlay clean highway asphalt above Voronoi blocks so cross-city road cuts cleanly across everything
     if (hw) {
       const hwCut = new THREE.Mesh(new THREE.PlaneGeometry(size, hw.width), MAT.asphalt);
-      hwCut.rotation.x = -Math.PI * 0.5;
-      hwCut.position.set(size * 0.5, 2.25, hw.y);
+      hwCut.rotation.x = -Math.PI * 0.5; hwCut.position.set(size * 0.5, 2.25, hw.y);
       cityGroup.add(hwCut);
     }
 
@@ -856,8 +873,7 @@
     if (world.policeStation) {
       const ps = world.policeStation;
       const pFloor = new THREE.Mesh(new THREE.PlaneGeometry(ps.w, ps.h), MAT.policeFloor);
-      pFloor.rotation.x = -Math.PI * 0.5;
-      pFloor.position.set(ps.x + ps.w * 0.5, 2.4, ps.y + ps.h * 0.5);
+      pFloor.rotation.x = -Math.PI * 0.5; pFloor.position.set(ps.x + ps.w * 0.5, 2.4, ps.y + ps.h * 0.5);
       cityGroup.add(pFloor);
       const dpSign = makeSignSprite("★ POLICE HQ [F]", "#172554", "#60a5fa", "#dbeafe", 86, 20);
       dpSign.position.set(ps.x + ps.w * 0.5, 64, ps.y + ps.h * 0.5);
@@ -867,9 +883,7 @@
     for (const pk of world.parkings) {
       solidBoxes.push({ x: pk.cx, y: 2.0, z: pk.cy, sx: pk.w, sy: 0.6, sz: pk.h, c: pk.isPoliceParking ? "#142038" : "#1a2028" });
       const slots = pk.isPoliceParking ? 4 : 3;
-      for (let s = 1; s < slots; s++) {
-        unlitBoxes.push({ x: pk.x + (pk.w / slots) * s, y: 2.5, z: pk.cy, sx: 2.5, sy: 0.2, sz: pk.h - 10, c: "#94a3b8" });
-      }
+      for (let s = 1; s < slots; s++) unlitBoxes.push({ x: pk.x + (pk.w / slots) * s, y: 2.5, z: pk.cy, sx: 2.5, sy: 0.2, sz: pk.h - 10, c: "#94a3b8" });
       const pkSign = makeSignSprite(pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]", pk.isPoliceParking ? "#172554" : "#1e293b", pk.isPoliceParking ? "#60a5fa" : "#94a3b8", "#f8fafc", 74, 17);
       pkSign.position.set(pk.cx, 24, pk.cy);
       cityGroup.add(pkSign);
@@ -881,14 +895,11 @@
         { x: pad.cx, y: 2.1, z: pad.cy, sx: pad.w, sy: 0.6, sz: pad.h, c: "#29181b" },
         { x: pad.cx, y: 38, z: pad.cy, sx: pad.w + 4, sy: 6, sz: pad.h - 4, c: "#991b1b" }
       );
-      // Glowing neon canopy trim
       unlitBoxes.push({ x: pad.cx, y: 38, z: pad.cy, sx: pad.w + 5.5, sy: 2, sz: pad.h - 2.5, c: "#ef4444" });
       for (const [ox, oz] of [[-pad.w*0.44,-pad.h*0.38],[pad.w*0.44,-pad.h*0.38],[-pad.w*0.44,pad.h*0.38],[pad.w*0.44,pad.h*0.38]]) {
         solidBoxes.push({ x: pad.cx + ox, y: 20, z: pad.cy + oz, sx: 4, sy: 36, sz: 4, c: "#e2e8f0" });
       }
-      for (const ox of [-18, 18]) {
-        solidBoxes.push({ x: pad.cx + ox, y: 9, z: pad.y + 8, sx: 8, sy: 14, sz: 6, c: "#ef4444" });
-      }
+      for (const ox of [-18, 18]) solidBoxes.push({ x: pad.cx + ox, y: 9, z: pad.y + 8, sx: 8, sy: 14, sz: 6, c: "#ef4444" });
       const gsSign = makeSignSprite("⛽ FUEL [E] / CAN [B]", "#7f1d1d", "#ef4444", "#fecaca", 92, 19);
       gsSign.position.set(pad.cx, 54, pad.cy);
       cityGroup.add(gsSign);
@@ -898,19 +909,15 @@
       const bay = mc.bay;
       solidBoxes.push({ x: bay.cx, y: 2.1, z: bay.cy, sx: bay.w, sy: 0.6, sz: bay.h, c: "#261f1a" });
       unlitBoxes.push({ x: bay.cx, y: 2.6, z: bay.y + bay.h - 4, sx: bay.w - 8, sy: 0.2, sz: 3, c: "#f97316" });
-      const mcSign = makeSignSprite("🔧 MECHANIC [E]", "#7c2d12", "#f97316", "#ffedd5", 82, 19);
+      const mcSign = makeSignSprite("🔧 REPAIR [E] / PAINT [P]", "#7c2d12", "#f97316", "#ffedd5", 98, 19);
       mcSign.position.set(bay.cx, 62, bay.cy - 20);
       cityGroup.add(mcSign);
     }
 
-    // 7. Buildings + Tokyo Neon Strips & Vertical Neon Signs (All Instanced!)
+    // 7. Buildings + Tokyo Neon Strips & Vertical Neon Signs
     for (const b of world.buildings) {
       const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 58;
-      if (b.kind === "police_wall") {
-        solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e3a8a" });
-        continue;
-      }
-
+      if (b.kind === "police_wall") { solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e3a8a" }); continue; }
       const item = { x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: b.tint || "#ffffff" };
       if (b.kind === "apartment") aptBoxes.push(item);
       else if (b.kind === "commercial") commBoxes.push(item);
@@ -923,12 +930,8 @@
 
       if (b.kind === "house") {
         const roofH = 15, rCol = b.roofTint || "#7c3f2c";
-        if (b.roofStyle === "hip") {
-          hipRoofs.push({ x: cx, y: h + 1.6 + roofH * 0.5, z: cz, sx: (b.w + 6) / Math.SQRT2, sy: roofH, sz: (b.h + 6) / Math.SQRT2, c: rCol });
-        } else {
-          const wide = b.w >= b.h;
-          gableRoofs.push({ x: cx, y: h + 1.6, z: cz, sx: (wide ? b.h : b.w) + 6, sy: roofH, sz: (wide ? b.w : b.h) + 6, ry: wide ? Math.PI * 0.5 : 0, c: rCol });
-        }
+        if (b.roofStyle === "hip") hipRoofs.push({ x: cx, y: h + 1.6 + roofH * 0.5, z: cz, sx: (b.w + 6) / Math.SQRT2, sy: roofH, sz: (b.h + 6) / Math.SQRT2, c: rCol });
+        else { const wide = b.w >= b.h; gableRoofs.push({ x: cx, y: h + 1.6, z: cz, sx: (wide ? b.h : b.w) + 6, sy: roofH, sz: (wide ? b.w : b.h) + 6, ry: wide ? Math.PI * 0.5 : 0, c: rCol }); }
         if (b.houseId) houseSpecs.set(b.houseId, b);
       } else {
         let topY = h + 1.6;
@@ -937,29 +940,17 @@
           for (const tier of b.tiers) {
             const tw = b.w * tier.scale, td = b.h * tier.scale;
             targetArr.push({ x: cx, y: topY + tier.height * 0.5, z: cz, sx: tw, sy: tier.height, sz: td, c: b.tint || "#ffffff" });
-            if (b.neon) {
-              unlitBoxes.push({ x: cx, y: topY + tier.height - 1, z: cz, sx: tw + 1.6, sy: 2.2, sz: td + 1.6, c: b.neon.color2 || b.neon.color });
-            }
+            if (b.neon) unlitBoxes.push({ x: cx, y: topY + tier.height - 1, z: cz, sx: tw + 1.6, sy: 2.2, sz: td + 1.6, c: b.neon.color2 || b.neon.color });
             topY += tier.height;
           }
         }
-
-        // Tokyo-Night glowing neon trim bands & vertical neon signboards!
         if (b.neon) {
           const n = b.neon;
-          // Top crown neon band
           unlitBoxes.push({ x: cx, y: h + 0.6, z: cz, sx: b.w + 2, sy: 2.6, sz: b.h + 2, c: n.color });
-          if (n.bands >= 2) {
-            unlitBoxes.push({ x: cx, y: Math.round(h * 0.52), z: cz, sx: b.w + 1.8, sy: 2.0, sz: b.h + 1.8, c: n.color2 || n.color });
-          }
-          if (n.bands >= 3) {
-            unlitBoxes.push({ x: cx, y: 24, z: cz, sx: b.w + 2.2, sy: 2.4, sz: b.h + 2.2, c: n.color });
-          }
-          // Vertical Tokyo neon billboard projecting off one facade
+          if (n.bands >= 2) unlitBoxes.push({ x: cx, y: Math.round(h * 0.52), z: cz, sx: b.w + 1.8, sy: 2.0, sz: b.h + 1.8, c: n.color2 || n.color });
+          if (n.bands >= 3) unlitBoxes.push({ x: cx, y: 24, z: cz, sx: b.w + 2.2, sy: 2.4, sz: b.h + 2.2, c: n.color });
           if (n.verticalSign && h >= 72) {
-            const signH = Math.min(h * 0.58, 76);
-            const signY = Math.max(26 + signH * 0.5, h * 0.55);
-            const sd = n.side || 0;
+            const signH = Math.min(h * 0.58, 76), signY = Math.max(26 + signH * 0.5, h * 0.55), sd = n.side || 0;
             let sx = cx, sz = cz, sw = 2.5, st = 10;
             if (sd === 0) { sx = b.x + b.w + 5; sw = 8; st = 2.5; }
             else if (sd === 1) { sx = b.x - 5; sw = 8; st = 2.5; }
@@ -968,20 +959,10 @@
             unlitBoxes.push({ x: sx, y: signY, z: sz, sx: sw, sy: signH, sz: st, c: n.color2 || n.color });
           }
         }
-
-        if (b.roofDetail === "spire") {
-          solidBoxes.push({ x: cx, y: topY + 19, z: cz, sx: 3, sy: 38, sz: 3, c: "#475569" });
-          unlitBoxes.push({ x: cx, y: topY + 40, z: cz, sx: 5, sy: 5, sz: 5, c: "#ff2222" });
-        } else if (b.roofDetail === "stacks") {
-          solidBoxes.push(
-            { x: cx - b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" },
-            { x: cx + b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" }
-          );
-        } else if (b.roofDetail === "water_tank" || b.roofDetail === "silos") {
-          solidBoxes.push({ x: cx + b.w * 0.2, y: topY + 8, z: cz - b.h * 0.2, sx: 16, sy: 16, sz: 16, c: "#475569" });
-        } else if (b.roofDetail === "ac") {
-          solidBoxes.push({ x: cx - b.w * 0.18, y: topY + 3.5, z: cz + b.h * 0.15, sx: 14, sy: 7, sz: 10, c: "#475569" });
-        }
+        if (b.roofDetail === "spire") { solidBoxes.push({ x: cx, y: topY + 19, z: cz, sx: 3, sy: 38, sz: 3, c: "#475569" }); unlitBoxes.push({ x: cx, y: topY + 40, z: cz, sx: 5, sy: 5, sz: 5, c: "#ff2222" }); }
+        else if (b.roofDetail === "stacks") solidBoxes.push({ x: cx - b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" }, { x: cx + b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" });
+        else if (b.roofDetail === "water_tank" || b.roofDetail === "silos") solidBoxes.push({ x: cx + b.w * 0.2, y: topY + 8, z: cz - b.h * 0.2, sx: 16, sy: 16, sz: 16, c: "#475569" });
+        else if (b.roofDetail === "ac") solidBoxes.push({ x: cx - b.w * 0.18, y: topY + 3.5, z: cz + b.h * 0.15, sx: 14, sy: 7, sz: 10, c: "#475569" });
 
         if (b.kind === "shop") { const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
         else if (b.kind === "dealership") { const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
@@ -1008,7 +989,6 @@
     myHouseHighlight.userData = { mhWall, mhGable, mhHip, mhSign };
     cityGroup.add(myHouseHighlight);
 
-    // 8. Instanced Streetlights (poles + bulbs + glowing light pools)
     const lamps = world.streetlights || [];
     if (lamps.length > 0) {
       const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 2.2, 46, 5), new THREE.MeshLambertMaterial({ color: 0x334155 }), lamps.length);
@@ -1060,7 +1040,7 @@
     scene.add(houseGroup);
   }
 
-  // ==================== 3D ENTITIES ====================
+  // ==================== 3D PLAYERS & 6 UNIQUE 3D VEHICLE MODELS ====================
   function createLabelSprite() {
     const c = document.createElement("canvas"); c.width = 256; c.height = 64;
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
@@ -1117,44 +1097,192 @@
     return { root, body, legL, legR, armL, armR, jacketMat, hatMat, vest, capBrim, gunGroup, gunBarrel, downRing, lbl };
   }
 
-  const WHEEL_GEO = new THREE.CylinderGeometry(5, 5, 4, 8);
-  const WHEEL_MAT = new THREE.MeshLambertMaterial({ color: 0x111827 });
-  const BEAM_MAT = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const WHEEL_UNIT = new THREE.CylinderGeometry(1, 1, 1, 10);
+  const CAR_SHARED = {
+    tire: new THREE.MeshLambertMaterial({ color: 0x0f1116 }),
+    rim: new THREE.MeshLambertMaterial({ color: 0x94a3b8 }),
+    glass: new THREE.MeshLambertMaterial({ color: 0x26465c }),
+    darkTrim: new THREE.MeshLambertMaterial({ color: 0x181c24 }),
+    chrome: new THREE.MeshLambertMaterial({ color: 0xdbe4ee }),
+    white: new THREE.MeshLambertMaterial({ color: 0xf8fafc }),
+    policeDark: new THREE.MeshLambertMaterial({ color: 0x0d1422 }),
+    headlight: new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+    taillight: new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+    beam: new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+  };
 
   function create3DCar(car) {
     const root = new THREE.Group();
-    const chassisMat = new THREE.MeshLambertMaterial({ color: car.pol ? 0x0f172a : new THREE.Color(car.c) });
-    const lower = new THREE.Mesh(UNIT_BOX, chassisMat); lower.scale.set(48, 11, 26); lower.position.set(0, 8.5, 0);
-    const cabin = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: car.pol ? 0xf8fafc : new THREE.Color(car.c).offsetHSL(0, 0, 0.06) })); cabin.scale.set(24, 9, 22); cabin.position.set(-2, 18, 0);
-    const glassMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
-    const fg = new THREE.Mesh(UNIT_BOX, glassMat); fg.scale.set(2, 7, 19); fg.position.set(10.2, 17.5, 0);
-    const bg = new THREE.Mesh(UNIT_BOX, glassMat); bg.scale.set(2, 6.5, 19); bg.position.set(-14.2, 17.5, 0);
-    root.add(lower, cabin, fg, bg);
+    const paintMain = new THREE.MeshLambertMaterial({ color: car.pol ? 0x0d1422 : new THREE.Color(car.c) });
+    const paintAccent = new THREE.MeshLambertMaterial({ color: car.pol ? 0xf8fafc : new THREE.Color(car.c).offsetHSL(0, 0, 0.05) });
 
-    for (const [wx, wy, wz] of [[15,5,-13],[15,5,13],[-15,5,-13],[-15,5,13]]) {
-      const w = new THREE.Mesh(WHEEL_GEO, WHEEL_MAT); w.rotation.x = Math.PI * 0.5; w.position.set(wx, wy, wz); root.add(w);
-    }
-    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a }), tlMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const hlL = new THREE.Mesh(UNIT_BOX, hlMat); hlL.scale.set(2,3.5,5); hlL.position.set(24.2,9.5,-8.5);
-    const hlR = new THREE.Mesh(UNIT_BOX, hlMat); hlR.scale.set(2,3.5,5); hlR.position.set(24.2,9.5,8.5);
-    const tlL = new THREE.Mesh(UNIT_BOX, tlMat); tlL.scale.set(2,3.5,5); tlL.position.set(-24.2,9.5,-8.5);
-    const tlR = new THREE.Mesh(UNIT_BOX, tlMat); tlR.scale.set(2,3.5,5); tlR.position.set(-24.2,9.5,8.5);
-    const beam = new THREE.Mesh(new THREE.PlaneGeometry(110, 42), BEAM_MAT); beam.rotation.x = -Math.PI * 0.5; beam.position.set(78, 1.3, 0);
-    root.add(hlL, hlR, tlL, tlR, beam);
+    const addBox = (mat, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+      const m = new THREE.Mesh(UNIT_BOX, mat);
+      m.position.set(x, y, z); m.scale.set(sx, sy, sz);
+      if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+      root.add(m);
+      return m;
+    };
+
+    const addWheel = (x, y, z, rad, width) => {
+      const t = new THREE.Mesh(WHEEL_UNIT, CAR_SHARED.tire);
+      t.rotation.x = Math.PI * 0.5; t.scale.set(rad, width, rad); t.position.set(x, y, z);
+      const r = new THREE.Mesh(WHEEL_UNIT, CAR_SHARED.rim);
+      r.rotation.x = Math.PI * 0.5; r.scale.set(rad * 0.52, width + 0.4, rad * 0.52); r.position.set(x, y, z);
+      root.add(t, r);
+    };
 
     let redLight = null, blueLight = null;
-    if (car.pol) {
-      redLight = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0xef4444 })); redLight.scale.set(5,3,8); redLight.position.set(-2,24,-4.5);
-      blueLight = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x3b82f6 })); blueLight.scale.set(5,3,8); blueLight.position.set(-2,24,4.5);
-      root.add(redLight, blueLight);
+    const model = car.m || "sedan";
+
+    if (model === "muscle") {
+      // DOM TORETTO DODGE CHARGER V8: long hood, iconic chrome supercharger blower, fastback rear, fat drag tires!
+      addBox(paintMain, 0, 8.2, 0, 54, 9.5, 27);
+      addBox(paintAccent, -6, 16.2, 0, 21, 7.5, 22);                  // Cabin
+      addBox(paintAccent, -18, 13.6, 0, 11, 5.2, 22, 0, 0, 0.34);     // Fastback sloped rear deck
+      addBox(CAR_SHARED.glass, 4.8, 15.8, 0, 2.2, 6.2, 19.5, 0, 0, -0.25); // Front windshield
+      addBox(CAR_SHARED.glass, -16.5, 15.4, 0, 2.2, 5.4, 18.5, 0, 0, 0.35); // Rear glass
+      addBox(CAR_SHARED.glass, -6, 16.0, 0, 17, 4.8, 22.4);           // Side windows
+      // Iconic Charger Chrome Supercharger Blower sticking out of the hood!
+      addBox(CAR_SHARED.chrome, 11.5, 14.5, 0, 9, 5.5, 8);            // Blower block
+      addBox(CAR_SHARED.darkTrim, 12.2, 18.4, 0, 10.5, 3.2, 9);       // Top bug-catcher intake scoop
+      addBox(CAR_SHARED.taillight, 17.5, 18.4, 0, 0.8, 2.2, 6.6);     // Red butterfly valve front
+      // Recessed black Charger front grille + chrome bumpers
+      addBox(CAR_SHARED.darkTrim, 27.0, 8.5, 0, 1.4, 6.2, 23.5);
+      addBox(CAR_SHARED.chrome, 27.6, 4.8, 0, 2.2, 2.2, 28);
+      addBox(CAR_SHARED.chrome, -27.6, 4.8, 0, 2.2, 2.2, 28);
+      // Full-width classic Charger red taillight bar + dual exhausts
+      addBox(CAR_SHARED.taillight, -27.2, 9.5, 0, 1.2, 3.2, 23.5);
+      addBox(CAR_SHARED.headlight, 27.4, 9.2, -9.0, 1.2, 3.2, 4.5);
+      addBox(CAR_SHARED.headlight, 27.4, 9.2, 9.0, 1.2, 3.2, 4.5);
+      addBox(CAR_SHARED.chrome, -28.0, 3.6, -7.5, 3.5, 2.0, 2.2);
+      addBox(CAR_SHARED.chrome, -28.0, 3.6, 7.5, 3.5, 2.0, 2.2);
+      // Wide rear drag wheels + front wheels
+      addWheel(17, 5.0, -13.8, 5.0, 4.2); addWheel(17, 5.0, 13.8, 5.0, 4.2);
+      addWheel(-16, 6.0, -14.2, 6.0, 5.6); addWheel(-16, 6.0, 14.2, 6.0, 5.6);
     }
+    else if (model === "suv") {
+      // ARMORED SUV: tall boxy full-length cabin, roof rack, rear spare tire, bullbar, big off-road tires
+      addBox(paintMain, 0, 11.5, 0, 50, 12, 28);
+      addBox(paintAccent, -5, 22.2, 0, 35, 10.5, 25.5);               // Long boxy SUV roof
+      addBox(CAR_SHARED.glass, 12.6, 21.8, 0, 2.2, 8.0, 22.5, 0, 0, -0.15); // Front windshield
+      addBox(CAR_SHARED.glass, -22.7, 22.0, 0, 1.6, 7.2, 21.5);       // Rear tailgate glass
+      addBox(CAR_SHARED.glass, -5, 22.2, 0, 30, 6.6, 26.0);           // Side tinted glass band
+      // Roof rack rails & crossbars
+      addBox(CAR_SHARED.darkTrim, -5, 28.4, -10.5, 28, 1.6, 1.6);
+      addBox(CAR_SHARED.darkTrim, -5, 28.4, 10.5, 28, 1.6, 1.6);
+      addBox(CAR_SHARED.darkTrim, 4, 28.4, 0, 1.6, 1.4, 21);
+      addBox(CAR_SHARED.darkTrim, -14, 28.4, 0, 1.6, 1.4, 21);
+      // Heavy front bullbar & skid plate
+      addBox(CAR_SHARED.darkTrim, 26.2, 10.5, 0, 2.8, 8.5, 22);
+      addBox(CAR_SHARED.chrome, 26.0, 5.8, 0, 3.0, 2.4, 26);
+      // Rear tailgate-mounted spare tire
+      const spare = new THREE.Mesh(WHEEL_UNIT, CAR_SHARED.tire);
+      spare.rotation.z = Math.PI * 0.5; spare.scale.set(6.2, 4.2, 6.2); spare.position.set(-26.8, 15.5, 0);
+      const spareRim = new THREE.Mesh(WHEEL_UNIT, CAR_SHARED.rim);
+      spareRim.rotation.z = Math.PI * 0.5; spareRim.scale.set(3.2, 4.6, 3.2); spareRim.position.set(-26.8, 15.5, 0);
+      root.add(spare, spareRim);
+      // Lights & oversized off-road tires
+      addBox(CAR_SHARED.headlight, 25.3, 13.5, -10.0, 1.6, 3.8, 5.0);
+      addBox(CAR_SHARED.headlight, 25.3, 13.5, 10.0, 1.6, 3.8, 5.0);
+      addBox(CAR_SHARED.taillight, -25.3, 14.0, -11.0, 1.4, 5.5, 3.5);
+      addBox(CAR_SHARED.taillight, -25.3, 14.0, 11.0, 1.4, 5.5, 3.5);
+      addWheel(16, 6.4, -14.4, 6.4, 5.2); addWheel(16, 6.4, 14.4, 6.4, 5.2);
+      addWheel(-15, 6.4, -14.4, 6.4, 5.2); addWheel(-15, 6.4, 14.4, 6.4, 5.2);
+    }
+    else if (model === "super") {
+      // SUPER GT: ultra-low wide wedge, sleek cabin, side air intakes, large GT wing spoiler
+      addBox(paintMain, -1, 6.8, 0, 50, 7.2, 29);
+      addBox(paintMain, 24.5, 5.2, 0, 10, 4.5, 27, 0, 0, -0.2);       // Aerodynamic wedge nose
+      addBox(paintAccent, 1, 12.6, 0, 20, 6.0, 20);                   // Low teardrop cabin
+      addBox(CAR_SHARED.glass, 11.2, 12.2, 0, 3.2, 5.0, 18.2, 0, 0, -0.42);
+      addBox(CAR_SHARED.glass, -9.2, 12.2, 0, 2.8, 4.5, 17.5, 0, 0, 0.35);
+      addBox(CAR_SHARED.darkTrim, -16, 10.8, 0, 13, 1.4, 17);         // Rear engine louvers
+      // Side air intakes
+      addBox(CAR_SHARED.darkTrim, -5, 7.0, -14.6, 12, 4.5, 1.2);
+      addBox(CAR_SHARED.darkTrim, -5, 7.0, 14.6, 12, 4.5, 1.2);
+      // Tall GT rear wing on twin struts
+      addBox(CAR_SHARED.darkTrim, -24, 13.5, -8.5, 2.2, 6.5, 1.6);
+      addBox(CAR_SHARED.darkTrim, -24, 13.5, 8.5, 2.2, 6.5, 1.6);
+      addBox(paintMain, -25, 17.2, 0, 5.5, 1.5, 30);
+      addBox(CAR_SHARED.darkTrim, -25, 17.2, -15, 6.2, 3.2, 1.0);     // Wing endplates
+      addBox(CAR_SHARED.darkTrim, -25, 17.2, 15, 6.2, 3.2, 1.0);
+      // Sharp LED headlights, wide taillights & diffuser
+      addBox(CAR_SHARED.headlight, 28.8, 6.2, -9.5, 1.5, 2.0, 6.0);
+      addBox(CAR_SHARED.headlight, 28.8, 6.2, 9.5, 1.5, 2.0, 6.0);
+      addBox(CAR_SHARED.taillight, -26.2, 8.2, 0, 1.2, 2.2, 25.0);
+      addBox(CAR_SHARED.darkTrim, -26.4, 4.2, 0, 2.2, 2.8, 22);
+      addWheel(16, 4.8, -14.6, 4.8, 4.4); addWheel(16, 4.8, 14.6, 4.8, 4.4);
+      addWheel(-16, 5.2, -14.8, 5.2, 5.2); addWheel(-16, 5.2, 14.8, 5.2, 5.2);
+    }
+    else if (model === "hatch") {
+      // TURBO HATCH: compact sporty body, steep rear hatch, roof lip spoiler, front splitter
+      addBox(paintMain, 0, 8.4, 0, 40, 9.8, 25);
+      addBox(paintAccent, -6.5, 17.4, 0, 23.5, 9.0, 22);              // Hatch cabin all the way back
+      addBox(CAR_SHARED.glass, 5.6, 17.0, 0, 2.4, 7.2, 19.5, 0, 0, -0.25);
+      addBox(CAR_SHARED.glass, -18.5, 17.4, 0, 1.5, 6.8, 19.2);       // Steep rear hatch window
+      addBox(CAR_SHARED.glass, -6.5, 17.4, 0, 18.5, 5.8, 22.4);
+      addBox(CAR_SHARED.darkTrim, -19.2, 22.2, 0, 4.0, 1.6, 22.4);    // Roof hatch spoiler
+      addBox(CAR_SHARED.darkTrim, 20.6, 4.2, 0, 2.2, 2.0, 24.5);      // Sport front splitter
+      addBox(CAR_SHARED.headlight, 20.3, 9.6, -8.5, 1.4, 3.4, 5.0);
+      addBox(CAR_SHARED.headlight, 20.3, 9.6, 8.5, 1.4, 3.4, 5.0);
+      addBox(CAR_SHARED.taillight, -20.3, 10.5, -8.8, 1.2, 4.2, 4.5);
+      addBox(CAR_SHARED.taillight, -20.3, 10.5, 8.8, 1.2, 4.2, 4.5);
+      addBox(CAR_SHARED.chrome, -20.8, 4.4, -5.5, 2.5, 1.8, 2.0);
+      addBox(CAR_SHARED.chrome, -20.8, 4.4, 5.5, 2.5, 1.8, 2.0);
+      addWheel(12.5, 4.8, -12.8, 4.8, 4.0); addWheel(12.5, 4.8, 12.8, 4.8, 4.0);
+      addWheel(-12.5, 4.8, -12.8, 4.8, 4.0); addWheel(-12.5, 4.8, 12.8, 4.8, 4.0);
+    }
+    else if (model === "police_cruiser" || car.pol) {
+      // POLICE INTERCEPTOR: black & white livery, heavy steel ram bar, flashing lightbar, whip antenna
+      addBox(CAR_SHARED.policeDark, 0, 8.5, 0, 50, 10.5, 26);
+      addBox(CAR_SHARED.white, -2, 8.6, 0, 22, 10.2, 26.4);           // White side doors
+      addBox(CAR_SHARED.white, -2, 18.0, 0, 24, 9.0, 22);             // White roof cabin
+      addBox(CAR_SHARED.glass, 10.2, 17.5, 0, 2.0, 7.0, 19.5, 0, 0, -0.2);
+      addBox(CAR_SHARED.glass, -14.2, 17.5, 0, 2.0, 6.5, 19.5, 0, 0, 0.2);
+      addBox(CAR_SHARED.glass, -2, 17.8, 0, 19, 5.5, 22.4);
+      // Heavy steel ramming push-bar
+      addBox(CAR_SHARED.darkTrim, 26.4, 9.5, 0, 3.2, 8.5, 18);
+      addBox(CAR_SHARED.chrome, 27.6, 11.5, 0, 1.2, 1.8, 19);
+      // Rear whip antenna
+      addBox(CAR_SHARED.darkTrim, -21, 21, 9.5, 0.9, 17, 0.9);
+      // Headlights, taillights & roof flashing lightbar
+      addBox(CAR_SHARED.headlight, 25.2, 9.5, -8.5, 1.6, 3.5, 5.0);
+      addBox(CAR_SHARED.headlight, 25.2, 9.5, 8.5, 1.6, 3.5, 5.0);
+      addBox(CAR_SHARED.taillight, -25.2, 9.5, -8.5, 1.4, 3.5, 5.5);
+      addBox(CAR_SHARED.taillight, -25.2, 9.5, 8.5, 1.4, 3.5, 5.5);
+      redLight = addBox(new THREE.MeshBasicMaterial({ color: 0xef4444 }), -2, 24.0, -4.8, 5, 3.2, 8.5);
+      blueLight = addBox(new THREE.MeshBasicMaterial({ color: 0x3b82f6 }), -2, 24.0, 4.8, 5, 3.2, 8.5);
+      addWheel(15.5, 5.2, -13.2, 5.2, 4.4); addWheel(15.5, 5.2, 13.2, 5.2, 4.4);
+      addWheel(-15.5, 5.2, -13.2, 5.2, 4.4); addWheel(-15.5, 5.2, 13.2, 5.2, 4.4);
+    }
+    else {
+      // COMPACT SEDAN: clean 3-box everyday sedan
+      addBox(paintMain, 0, 8.4, 0, 46, 9.8, 25);
+      addBox(paintAccent, -1.5, 17.2, 0, 21, 8.4, 21.5);
+      addBox(CAR_SHARED.glass, 9.3, 16.8, 0, 2.0, 6.8, 19.0, 0, 0, -0.2);
+      addBox(CAR_SHARED.glass, -12.3, 16.8, 0, 2.0, 6.4, 19.0, 0, 0, 0.2);
+      addBox(CAR_SHARED.glass, -1.5, 17.0, 0, 17, 5.4, 21.9);
+      addBox(CAR_SHARED.darkTrim, 23.4, 5.2, 0, 1.6, 2.4, 25.4);
+      addBox(CAR_SHARED.darkTrim, -23.4, 5.2, 0, 1.6, 2.4, 25.4);
+      addBox(CAR_SHARED.headlight, 23.2, 9.5, -8.5, 1.4, 3.2, 4.8);
+      addBox(CAR_SHARED.headlight, 23.2, 9.5, 8.5, 1.4, 3.2, 4.8);
+      addBox(CAR_SHARED.taillight, -23.2, 9.5, -8.5, 1.2, 3.2, 4.8);
+      addBox(CAR_SHARED.taillight, -23.2, 9.5, 8.5, 1.2, 3.2, 4.8);
+      addWheel(14.5, 4.8, -12.8, 4.8, 4.0); addWheel(14.5, 4.8, 12.8, 4.8, 4.0);
+      addWheel(-14.5, 4.8, -12.8, 4.8, 4.0); addWheel(-14.5, 4.8, 12.8, 4.8, 4.0);
+    }
+
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(115, 44), CAR_SHARED.beam);
+    beam.rotation.x = -Math.PI * 0.5; beam.position.set(80, 1.3, 0);
+    root.add(beam);
+
     scene.add(root);
-    return { root, beam, redLight, blueLight };
+    return { root, beam, redLight, blueLight, paintMain, paintAccent, lastColor: car.c };
   }
 
   function spawn3DTracer(tr, nowMs) {
-    const z1 = tr.z1 !== undefined ? tr.z1 : 20;
-    const z2 = tr.z2 !== undefined ? tr.z2 : 20;
+    const z1 = tr.z1 !== undefined ? tr.z1 : 20, z2 = tr.z2 !== undefined ? tr.z2 : 20;
     const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(tr.x1, z1, tr.y1), new THREE.Vector3(tr.x2, z2, tr.y2)]);
     const mat = new THREE.LineBasicMaterial({ color: tr.hit ? 0xff3b5c : 0xfde047, transparent: true, opacity: 0.95 });
     const line = new THREE.Line(geo, mat);
@@ -1162,9 +1290,9 @@
     activeTracers.push({ line, geo, mat, born: nowMs });
   }
 
-  // ==================== WEB AUDIO SFX ====================
+  // ==================== WEB AUDIO SFX (BOOSTED VOLUME + COMPRESSOR) ====================
   const SFX = (() => {
-    const MASTER_VOLUME = 2.4; // Ajuste aqui se quiser ainda mais alto ou mais baixo
+    const MASTER_VOLUME = 2.4;
     let actx = null, masterGain = null, muted = false, engineOsc = null, engineGain = null;
 
     function ensureCtx() {
@@ -1176,13 +1304,9 @@
         masterGain = actx.createGain();
         masterGain.gain.value = MASTER_VOLUME;
         const comp = actx.createDynamicsCompressor();
-        comp.threshold.value = -6;
-        comp.knee.value = 12;
-        comp.ratio.value = 6;
-        comp.attack.value = 0.003;
-        comp.release.value = 0.15;
-        masterGain.connect(comp);
-        comp.connect(actx.destination);
+        comp.threshold.value = -6; comp.knee.value = 12; comp.ratio.value = 6;
+        comp.attack.value = 0.003; comp.release.value = 0.15;
+        masterGain.connect(comp); comp.connect(actx.destination);
       }
       if (actx.state === "suspended") actx.resume().catch(() => {});
       return actx;
@@ -1255,6 +1379,124 @@
   }
   document.getElementById("camModeBtn").onclick = toggleCamMode;
 
+  // ==================== COLOR SPECTRUM PICKER (HUE × SAT + LUMINOSITY) ====================
+  function hslToHex(h, s, l) {
+    s /= 100; l /= 100;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    const toHex = (v) => Math.round(Math.max(0, Math.min(255, (v + m) * 255))).toString(16).padStart(2, "0");
+    return "#" + toHex(r) + toHex(g) + toHex(b);
+  }
+
+  function hexToHsl(hex) {
+    if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return { h: 0, s: 85, l: 50 };
+    const r = parseInt(hex.slice(1, 3), 16) / 255;
+    const g = parseInt(hex.slice(3, 5), 16) / 255;
+    const b = parseInt(hex.slice(5, 7), 16) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
+  }
+
+  const paintSpecCanvas = document.getElementById("paintSpectrumCanvas");
+  const paintSpecCtx = paintSpecCanvas.getContext("2d");
+
+  function drawPaintSpectrum() {
+    const w = paintSpecCanvas.width, h = paintSpecCanvas.height;
+    const hueGrad = paintSpecCtx.createLinearGradient(0, 0, w, 0);
+    hueGrad.addColorStop(0.00, "#ff0000");
+    hueGrad.addColorStop(0.17, "#ffff00");
+    hueGrad.addColorStop(0.33, "#00ff00");
+    hueGrad.addColorStop(0.50, "#00ffff");
+    hueGrad.addColorStop(0.67, "#0000ff");
+    hueGrad.addColorStop(0.83, "#ff00ff");
+    hueGrad.addColorStop(1.00, "#ff0000");
+    paintSpecCtx.fillStyle = hueGrad;
+    paintSpecCtx.fillRect(0, 0, w, h);
+
+    // Top = 100% saturation, Bottom = 0% saturation (neutral gray for black/white/silver paints)
+    const satGrad = paintSpecCtx.createLinearGradient(0, 0, 0, h);
+    satGrad.addColorStop(0, "rgba(128,128,128,0)");
+    satGrad.addColorStop(1, "rgba(128,128,128,1)");
+    paintSpecCtx.fillStyle = satGrad;
+    paintSpecCtx.fillRect(0, 0, w, h);
+  }
+  drawPaintSpectrum();
+
+  function updatePaintPreview() {
+    const hex = hslToHex(paintH, paintS, paintL);
+    const midHex = hslToHex(paintH, paintS, 50);
+    document.getElementById("paintSwatch").style.background = hex;
+    document.getElementById("paintHexLabel").textContent = hex.toUpperCase();
+    document.getElementById("paintLumVal").textContent = `${paintL}%`;
+    document.getElementById("paintLumSlider").value = String(paintL);
+    document.getElementById("paintLumSlider").style.background = `linear-gradient(to right, #080808, ${midHex}, #f8f8f8)`;
+    const cur = document.getElementById("paintCursor");
+    cur.style.left = `${(paintH / 360) * 100}%`;
+    cur.style.top = `${100 - paintS}%`;
+  }
+
+  function pickSpectrumAt(clientX, clientY) {
+    const rect = paintSpecCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    paintH = Math.round(nx * 359);
+    paintS = Math.round((1 - ny) * 100);
+    updatePaintPreview();
+  }
+
+  paintSpecCanvas.addEventListener("pointerdown", (e) => {
+    paintDragging = true;
+    pickSpectrumAt(e.clientX, e.clientY);
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (paintDragging) pickSpectrumAt(e.clientX, e.clientY);
+  });
+  window.addEventListener("pointerup", () => { paintDragging = false; });
+
+  document.getElementById("paintLumSlider").addEventListener("input", (e) => {
+    paintL = Math.max(4, Math.min(96, parseInt(e.target.value, 10) || 50));
+    updatePaintPreview();
+  });
+
+  document.getElementById("confirmPaintBtn").onclick = () => {
+    const hex = hslToHex(paintH, paintS, paintL);
+    send({ type: "paint_car", color: hex });
+    closeModals();
+  };
+
+  function openPaintModal() {
+    const me = getMe();
+    const car = findMyNearbyCar(me);
+    if (!me || !car || car.pol) return;
+    openModalPrep();
+    const spec = carsCatalog[car.m];
+    const cost = getCarPaintFee(car.m);
+    const hsl = hexToHsl(car.c);
+    paintH = hsl.h; paintS = hsl.s; paintL = Math.max(4, Math.min(96, hsl.l));
+    document.getElementById("paintCarLabel").textContent = spec ? spec.name : "Vehicle";
+    document.getElementById("confirmPaintBtn").textContent = `Paint ($${cost})`;
+    updatePaintPreview();
+    document.getElementById("paintOverlay").classList.remove("hidden");
+    updateLockUI();
+  }
+
   // ==================== POINTER LOCK & HELPERS ====================
   function releasePointerLock() { if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} } }
   function requestPointerLock() {
@@ -1278,6 +1520,7 @@
   function lerpAngle(a, b, t) { return wrapAngle(a + wrapAngle(b - a) * t); }
   function canHealOrRevive(h, t) { return h === "bandit" ? t === "bandit" : h === "citizen" ? t === "citizen" : h === "police" ? (t === "police" || t === "citizen") : false; }
   function getCarRecoveryFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarRecoveryFee : Math.max(50, Math.ceil(s.price * 0.5)); }
+  function getCarPaintFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarPaintFee : Math.max(50, Math.ceil(s.price * 0.5)); }
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -1297,7 +1540,7 @@
     document.getElementById("feed").appendChild(el); setTimeout(() => el.remove(), 4500);
   }
   function closeModals() {
-    for (const id of ["invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       document.getElementById(id).classList.add("hidden");
     }
     updateLockUI();
@@ -1305,7 +1548,7 @@
   window.closeModals = closeModals;
 
   function isModalOpen() {
-    for (const id of ["loginOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["loginOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       if (!document.getElementById(id).classList.contains("hidden")) return true;
     }
     return false;
@@ -1475,6 +1718,8 @@
         if (msg.jerrycan) jerrycanCfg = msg.jerrycan;
         if (msg.houseRoom) houseRoom = msg.houseRoom;
         if (typeof msg.freeCarRecoveryFee === "number") freeCarRecoveryFee = msg.freeCarRecoveryFee;
+        if (typeof msg.freeCarPaintFee === "number") freeCarPaintFee = msg.freeCarPaintFee;
+        if (typeof msg.maxGangMembers === "number") maxGangMembers = msg.maxGangMembers;
         gangsList = msg.gangs || []; allianceInvites = msg.invites || []; roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
         build3DCity();
@@ -1497,6 +1742,7 @@
       else if (msg.type === "meta") {
         if (msg.stash) myStash = msg.stash;
         if (msg.carFuel) myCarFuel = msg.carFuel;
+        if (msg.carColors) myCarColors = msg.carColors;
         if (msg.nextRentAt !== undefined) myNextRentAt = msg.nextRentAt;
         if (msg.carCooldowns) {
           const now = Date.now(); myCarCooldownUntil = {};
@@ -1594,16 +1840,13 @@
     const me = getMe(); if (!me) return;
     const box = document.getElementById("invContent"); box.innerHTML = "";
 
-    // 1. Emergency Fuel (5L Jerrycan)
     const hFuel = document.createElement("h3"); hFuel.textContent = "⛽ Emergency Fuel (5L Jerrycan)"; box.appendChild(hFuel);
-    const jcCount = me.jc || 0;
-    const nearCar = findAnyNearbyRefuelCar(me);
+    const jcCount = me.jc || 0, nearCar = findAnyNearbyRefuelCar(me);
     const jcRow = document.createElement("div"); jcRow.className = "item-row";
     jcRow.innerHTML = `<div><strong>⛽ 5L Jerrycan <span style="color:#facc15;">${jcCount}/${jerrycanCfg.maxCarry}</span></strong><small>Adds +${jerrycanCfg.fuelPct}% fuel to a nearby vehicle (buy at any Gas Station)</small></div><button class="btn btn-gold" ${jcCount <= 0 || !nearCar || (nearCar.fuel || 0) >= 99 ? "disabled" : ""}>Pour Fuel</button>`;
     jcRow.querySelector("button").onclick = () => send({ type: "use_jerrycan" });
     box.appendChild(jcRow);
 
-    // 2. Medical Supplies
     const hMed = document.createElement("h3"); hMed.textContent = "💊 Medical Supplies"; box.appendChild(hMed);
     let anyMed = false;
     MED_ORDER.forEach((mId) => {
@@ -1616,7 +1859,6 @@
     });
     if (!anyMed) { const p = document.createElement("p"); p.textContent = "No medical supplies carried. Visit a City Pharmacy (+)."; box.appendChild(p); }
 
-    // 3. Firearms
     const hWpn = document.createElement("h3");
     hWpn.textContent = me.role === "citizen" ? "🔫 Firearms (Locked in Citizen Mode)" : "🔫 Firearms";
     box.appendChild(hWpn);
@@ -1631,7 +1873,6 @@
     });
     if (!anyWpn) { const p = document.createElement("p"); p.textContent = "No firearms carried (check your House Storage or Gun Shop)."; box.appendChild(p); }
 
-    // 4. Garage & Lease
     const hCar = document.createElement("h3"); hCar.textContent = "🚗 Garage & House Lease"; box.appendChild(hCar);
     const pCar = document.createElement("p");
     pCar.textContent = (me.cars || ["sedan"]).map((cid) => `${carsCatalog[cid] ? carsCatalog[cid].name : cid} (${myCarFuel[cid] !== undefined ? myCarFuel[cid] : 100}% fuel)`).join(" • ");
@@ -1647,7 +1888,6 @@
       }
     }
 
-    // 5. Logout Box
     const safeHere = Boolean(me.inH && me.house && me.inH === me.house);
     const logoutBox = document.createElement("div"); logoutBox.className = "logout-box";
     logoutBox.innerHTML = `
@@ -1662,7 +1902,6 @@
     logoutBox.querySelector("#logoutCityBtn").onclick = () => send({ type: "logout" });
     box.appendChild(logoutBox);
   }
-
   function openInventoryModal() { openModalPrep(); lastInvSig = ""; renderInventoryModal(); document.getElementById("invOverlay").classList.remove("hidden"); updateLockUI(); }
 
   function renderStashModal() {
@@ -1761,8 +2000,9 @@
     CAR_ORDER.forEach((cid) => {
       const c = carsCatalog[cid]; if (!c) return;
       const owned = (me.cars || []).includes(c.id);
+      const paintCost = getCarPaintFee(c.id);
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong style="color:${escapeHtml(c.color)}">🚗 ${escapeHtml(c.name)}</strong><small>Top Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP</small></div><button class="btn ${owned ? "btn-green" : "btn-cyan"}" ${owned ? "disabled" : ""}>${owned ? "Owned" : "$" + c.price}</button>`;
+      row.innerHTML = `<div><strong style="color:${escapeHtml(c.color === "#18181b" ? "#e2e8f0" : c.color)}">🚗 ${escapeHtml(c.name)}</strong><small>Top Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP • Repaint: $${paintCost}</small></div><button class="btn ${owned ? "btn-green" : "btn-cyan"}" ${owned ? "disabled" : ""}>${owned ? "Owned" : "$" + c.price}</button>`;
       row.querySelector("button").onclick = () => send({ type: "buy_car", modelId: c.id });
       box.appendChild(row);
     });
@@ -1775,12 +2015,14 @@
     const addRow = (c, isPol) => {
       const cdMs = (myCarCooldownUntil[c.id] || 0) - now, cdSec = cdMs > 0 ? Math.ceil(cdMs / 1000) : 0;
       const fuelPct = myCarFuel[c.id] !== undefined ? myCarFuel[c.id] : 100, fee = getCarRecoveryFee(c.id);
+      const savedCol = (!isPol && myCarColors[c.id]) ? myCarColors[c.id] : c.color;
+      const swatch = `<span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${escapeHtml(savedCol)};border:1px solid #fff;vertical-align:middle;margin-right:5px;"></span>`;
       const row = document.createElement("div"); row.className = "item-row";
       if (cdSec > 0) {
         row.innerHTML = `<div><strong style="color:#fca5a5;">💥 ${escapeHtml(c.name)} (Destroyed — ${cdSec}s)</strong><small>Wait ${cdSec}s for free respawn or pay 50% recovery fee</small></div><button class="btn btn-gold">Recover ($${fee})</button>`;
         row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: c.id, payRecovery: true }); closeModals(); };
       } else {
-        row.innerHTML = `<div><strong style="color:${isPol ? "#60a5fa" : escapeHtml(c.color)}">${isPol ? "🚔" : "🚗"} ${escapeHtml(c.name)}</strong><small>Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP • Fuel: ${fuelPct}%</small></div><button class="btn ${isPol ? "btn-blue" : "btn-green"}">Spawn</button>`;
+        row.innerHTML = `<div><strong>${isPol ? "🚔 " : swatch}${escapeHtml(c.name)}</strong><small>Speed: ${c.maxSpeed} • Durability: ${c.maxHp} HP • Fuel: ${fuelPct}%</small></div><button class="btn ${isPol ? "btn-blue" : "btn-green"}">Spawn</button>`;
         row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: c.id }); closeModals(); };
       }
       box.appendChild(row);
@@ -1807,7 +2049,7 @@
         const h = document.createElement("h3"); h.textContent = "📨 Incoming Alliance Invites"; invBox.appendChild(h);
         inc.forEach((inv) => {
           const row = document.createElement("div"); row.className = "item-row"; row.style.borderColor = "#a855f7";
-          row.innerHTML = `<div><strong style="color:#c084fc;">[${escapeHtml(inv.fromName)}] wants an Alliance</strong><small>Max 1 allied gang • Leaders share half of turf taxes</small></div><div style="display:flex; gap:6px;"><button class="btn btn-green btn-acc">Accept</button><button class="btn btn-red btn-dec">Decline</button></div>`;
+          row.innerHTML = `<div><strong style="color:#c084fc;">[${escapeHtml(inv.fromName)}] wants an Alliance</strong><small>Max 1 allied gang • Shared turf tax cut</small></div><div style="display:flex; gap:6px;"><button class="btn btn-green btn-acc">Accept</button><button class="btn btn-red btn-dec">Decline</button></div>`;
           row.querySelector(".btn-acc").onclick = () => send({ type: "gang", action: "ally_accept", fromName: inv.fromName });
           row.querySelector(".btn-dec").onclick = () => send({ type: "gang", action: "ally_decline", fromName: inv.fromName });
           invBox.appendChild(row);
@@ -1818,12 +2060,15 @@
     if (!gangsList.length) { box.innerHTML = "<p style='text-align:center'>No gangs created yet this season.</p>"; return; }
     gangsList.forEach((g) => {
       const gKey = g.name.toLowerCase(), isMine = myKey && myKey === gKey;
+      const mCount = g.memberCount !== undefined ? g.memberCount : 0;
+      const mMax = g.maxMembers || maxGangMembers;
+      const isFull = mCount >= mMax;
       const isAlly = Boolean(myG && myG.ally && myG.ally.toLowerCase() === gKey);
       const sent = Boolean(myKey && allianceInvites.some((inv) => inv.fromKey === myKey && inv.toKey === gKey));
       const canInv = Boolean(myG && !isMine && !myG.ally && !g.ally && !sent);
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong><small>Leader: ${escapeHtml(g.leaderName)} • Turf: ${g.territories}${g.ally ? " • Ally: " + escapeHtml(g.ally) : ""}</small></div><div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">${!isMine ? `<button class="btn btn-green btn-join">Join</button>` : ""}${isAlly ? `<button class="btn btn-red btn-break">Break Ally</button>` : ""}${sent ? `<button class="btn" disabled>Invited</button>` : ""}${canInv ? `<button class="btn btn-purple btn-inv">Invite Ally</button>` : ""}</div>`;
-      const jb = row.querySelector(".btn-join"); if (jb) jb.onclick = () => { send({ type: "gang", action: "set", name: g.name }); closeModals(); };
+      row.innerHTML = `<div><strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong><small>Leader: ${escapeHtml(g.leaderName)} • Members: ${mCount}/${mMax} • Turf: ${g.territories}${g.ally ? " • Ally: " + escapeHtml(g.ally) : ""}</small></div><div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">${!isMine ? `<button class="btn ${isFull ? "" : "btn-green"} btn-join" ${isFull ? "disabled" : ""}>${isFull ? `Full (${mCount}/${mMax})` : "Join"}</button>` : ""}${isAlly ? `<button class="btn btn-red btn-break">Break Ally</button>` : ""}${sent ? `<button class="btn" disabled>Invited</button>` : ""}${canInv ? `<button class="btn btn-purple btn-inv">Invite Ally</button>` : ""}</div>`;
+      const jb = row.querySelector(".btn-join"); if (jb && !isFull) jb.onclick = () => { send({ type: "gang", action: "set", name: g.name }); closeModals(); };
       const bb = row.querySelector(".btn-break"); if (bb) bb.onclick = () => send({ type: "gang", action: "ally_break" });
       const ib = row.querySelector(".btn-inv"); if (ib) ib.onclick = () => send({ type: "gang", action: "ally_request", targetName: g.name });
       box.appendChild(row);
@@ -1835,6 +2080,7 @@
   document.getElementById("buyJerryBtn").onclick = () => send({ type: "buy_jerrycan" });
   document.getElementById("useJerryBtn").onclick = () => send({ type: "use_jerrycan" });
   document.getElementById("repairBtn").onclick = () => send({ type: "repair_car" });
+  document.getElementById("paintBtn").onclick = openPaintModal;
   document.getElementById("arrestBtn").onclick = () => send({ type: "arrest_player" });
   document.getElementById("reviveBtn").onclick = () => send({ type: "revive_player" });
   document.getElementById("healOtherBtn").onclick = () => send({ type: "revive_player" });
@@ -1860,45 +2106,31 @@
     document.getElementById("newGangInput").value = ""; closeModals();
   };
 
-  // ==================== GTA FREE-PITCH 3D AIM CONVERGENCE & STEERING ====================
+  // ==================== GTA FREE-PITCH 3D AIM & DIRECT STEERING ====================
   const camDirTmp = new THREE.Vector3();
 
-  // Traces the exact 3D ray leaving the center crosshair and converts it to (yaw, pitch) from the gun barrel!
   function computeCenterAim3D(meEntry) {
-    const me = meEntry.data;
-    const w = weaponsCatalog[me.wpn];
-    const maxR = (w ? w.maxRange : 600) + 220;
-
+    const me = meEntry.data, w = weaponsCatalog[me.wpn], maxR = (w ? w.maxRange : 600) + 220;
     camera.getWorldDirection(camDirTmp);
     const ox = camera.position.x, oy = camera.position.z, oz = camera.position.y;
     const ex = ox + camDirTmp.x * maxR, ey = oy + camDirTmp.z * maxR, ez = oz + camDirTmp.y * maxR;
 
-    let bestT = 1.0;
-    let overTarget = false;
-
-    // 1. Ground hit
+    let bestT = 1.0, overTarget = false;
     if (ez < 0 && camDirTmp.y < -1e-5) {
       const tg = (0 - oz) / (ez - oz);
       if (tg > 0 && tg < bestT) bestT = tg;
     }
-
-    // 2. Nearby 3D buildings
     const midX = (ox + ex) * 0.5, midY = (oy + ey) * 0.5;
-    const span = Math.hypot(ex - ox, ey - oy) * 0.5 + 120;
-    const nearB = window.SCWorld.getNearbyBuildings(world, midX, midY, span);
+    const nearB = window.SCWorld.getNearbyBuildings(world, midX, midY, Math.hypot(ex - ox, ey - oy) * 0.5 + 120);
     for (let i = 0; i < nearB.length; i++) {
       const t = window.SCWorld.segmentBoxHit3D(ox, oy, oz, ex, ey, ez, nearB[i]);
       if (t !== null && t > 0.01 && t < bestT) bestT = t;
     }
-
-    // 3. Cars
     for (const ce of interpCars.values()) {
       if (ce.data.drv === me.id) continue;
       const t = window.SCWorld.segmentCylinderHit3D(ox, oy, oz, ex, ey, ez, ce.visX, ce.visY, 22, 0, 24);
       if (t !== null && t > 0.01 && t < bestT) { bestT = t; overTarget = true; }
     }
-
-    // 4. Other Players
     for (const pe of interpPlayers.values()) {
       const tp = pe.data;
       if (tp.id === me.id || tp.inH || tp.dead > 0 || tp.carId) continue;
@@ -1906,26 +2138,13 @@
       if (t !== null && t > 0.01 && t < bestT) { bestT = t; overTarget = true; }
     }
 
-    const tx = ox + (ex - ox) * bestT;
-    const ty = oy + (ey - oy) * bestT;
-    const tz = oz + (ez - oz) * bestT;
-
-    // Color center crosshair red when pointing directly at an enemy/vehicle
+    const tx = ox + (ex - ox) * bestT, ty = oy + (ey - oy) * bestT, tz = oz + (ez - oz) * bestT;
     xhEl.style.setProperty("--xh-color", overTarget ? "#ef4444" : "rgba(255, 255, 255, 0.92)");
 
-    const dx = tx - meEntry.visX;
-    const dy = ty - meEntry.visY;
-    const dz = tz - 20; // Gun barrel height = 20
+    const dx = tx - meEntry.visX, dy = ty - meEntry.visY, dz = tz - 20;
     const hDist = Math.hypot(dx, dy);
-
-    // If crosshair hits very close behind/beside shoulder, fall back to camera direction directly
-    if (hDist < 22) {
-      return { yaw: camAngle, pitch: aimPitch };
-    }
-    return {
-      yaw: Math.atan2(dy, dx),
-      pitch: Math.max(-1.2, Math.min(1.2, Math.atan2(dz, hDist)))
-    };
+    if (hDist < 22) return { yaw: camAngle, pitch: aimPitch };
+    return { yaw: Math.atan2(dy, dx), pitch: Math.max(-1.2, Math.min(1.2, Math.atan2(dz, hDist))) };
   }
 
   function computeDirectCarSteer(carEntry) {
@@ -1943,16 +2162,9 @@
     let angle = camAngle, pitch = aimPitch, steer = 0;
 
     if (meEntry && me) {
-      if (me.inH) {
-        angle = camAngle; pitch = 0;
-      } else if (me.carId && interpCars.has(me.carId)) {
-        steer = computeDirectCarSteer(interpCars.get(me.carId));
-        pitch = 0;
-      } else if (world) {
-        const aim = computeCenterAim3D(meEntry);
-        angle = aim.yaw;
-        pitch = aim.pitch;
-      }
+      if (me.inH) { angle = camAngle; pitch = 0; }
+      else if (me.carId && interpCars.has(me.carId)) { steer = computeDirectCarSteer(interpCars.get(me.carId)); pitch = 0; }
+      else if (world) { const aim = computeCenterAim3D(meEntry); angle = aim.yaw; pitch = aim.pitch; }
     }
 
     const inCar = Boolean(me && me.carId);
@@ -1986,6 +2198,13 @@
     if (["1","2","3","4"].includes(k) && !isModalOpen()) {
       const wId = WEAPON_ORDER[Number(k) - 1], me = getMe();
       if (me && wId && me.own.includes(wId) && me.wpn !== wId) send({ type: "equip", weaponId: wId });
+    }
+    if (k === "p" && !e.repeat) {
+      if (!document.getElementById("paintOverlay").classList.contains("hidden")) { closeModals(); return; }
+      if (!isModalOpen()) {
+        const me = getMe(), prox = getProximity(me), myCar = findMyNearbyCar(me);
+        if (prox.nearMechanic && myCar && !myCar.pol && myCar.own === me.id) openPaintModal();
+      }
     }
     if (k === "b" && !e.repeat && !isModalOpen()) send({ type: "buy_jerrycan" });
     if (k === "j" && !e.repeat && !isModalOpen()) send({ type: "use_jerrycan" });
@@ -2040,7 +2259,6 @@
     if (k === "f" && holdingF) { holdingF = false; send({ type: "bandit_hold", active: false }); }
   });
 
-  // Free-look GTA mouse movement: mouse UP raises pitch (+), mouse DOWN lowers pitch (-)
   window.addEventListener("mousemove", (e) => {
     if (!joined || isModalOpen()) return;
     if (pointerLocked) {
@@ -2104,8 +2322,10 @@
 
     const badge = document.getElementById("roleBadge");
     if (me.role === "police") { badge.textContent = "🚔 POLICE OFFICER"; badge.className = "role-badge role-police"; }
-    else if (me.role === "bandit") { badge.textContent = me.gang ? `🔫 BANDIT [${me.gang}]` : "🔫 BANDIT"; badge.className = "role-badge role-bandit"; }
-    else { badge.textContent = "🧑 CITIZEN"; badge.className = "role-badge role-citizen"; }
+    else if (me.role === "bandit") {
+      badge.textContent = me.gang ? `${me.ldr ? "👑" : "🔫"} BANDIT [${me.gang}]` : "🔫 BANDIT";
+      badge.className = "role-badge role-bandit";
+    } else { badge.textContent = "🧑 CITIZEN"; badge.className = "role-badge role-citizen"; }
 
     document.getElementById("hpText").textContent = `${me.hp}/100`;
     document.getElementById("hpFill").style.width = `${me.hp}%`;
@@ -2209,6 +2429,12 @@
       repairBtn.classList.remove("hidden"); repairBtn.disabled = cost === 0;
       repairBtn.textContent = cost === 0 ? "🔧 Vehicle Mint" : `[E] Repair ($${cost})`;
     } else repairBtn.classList.add("hidden");
+
+    const paintBtn = document.getElementById("paintBtn");
+    if (alive && !me.inH && prox.nearMechanic && myCar && !myCar.pol && myCar.own === me.id) {
+      paintBtn.classList.remove("hidden");
+      paintBtn.textContent = `[P] Paint ($${getCarPaintFee(myCar.m)})`;
+    } else paintBtn.classList.add("hidden");
 
     document.getElementById("arrestBtn").classList.toggle("hidden", !alive || !prox.downedArrest);
     document.getElementById("reviveBtn").classList.toggle("hidden", !alive || !prox.downedRevive);
@@ -2314,6 +2540,12 @@
       if (!cm) { cm = create3DCar(c); carMeshes.set(cid, cm); }
       cm.root.position.set(ce.visX, 1.5, ce.visY);
       cm.root.rotation.y = -ce.visA;
+      // Live repaint update without respawning!
+      if (!c.pol && c.c && cm.lastColor !== c.c) {
+        cm.lastColor = c.c;
+        cm.paintMain.color.set(c.c);
+        cm.paintAccent.color.set(c.c).offsetHSL(0, 0, 0.05);
+      }
       if (cm.beam) cm.beam.visible = Boolean(c.drv) && (c.fuel || 0) > 0;
       if (cm.redLight && cm.blueLight) {
         const fl = Math.floor(nowMs / 170) % 2 === 0;
@@ -2338,7 +2570,7 @@
       if (p.carId && interpCars.has(p.carId)) {
         const ce = interpCars.get(p.carId);
         pm.root.position.set(ce.visX, 2, ce.visY); pm.body.visible = false; pm.downRing.visible = false;
-        pm.lbl.sprite.position.set(0, 38, 0);
+        pm.lbl.sprite.position.set(0, 40, 0);
         updateLabelSprite(pm.lbl, tag, p.hp, 0, p.role === "police", true);
         continue;
       }
@@ -2389,10 +2621,7 @@
     if (!world) return;
     const scale = mmCanvas.width / world.size;
     mmCtx.fillStyle = "#061529"; mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
-
-    // City island asphalt base
-    mmCtx.fillStyle = "#161c26";
-    mmCtx.fillRect(1, 1, mmCanvas.width - 2, mmCanvas.height - 2);
+    mmCtx.fillStyle = "#161c26"; mmCtx.fillRect(1, 1, mmCanvas.width - 2, mmCanvas.height - 2);
 
     for (const t of world.territories) {
       const ts = terrStatesMap.get(t.id);
@@ -2403,14 +2632,10 @@
       mmCtx.fill(); mmCtx.strokeStyle = "#0f172a"; mmCtx.lineWidth = 1; mmCtx.stroke();
     }
 
-    // Cross-city Exit Highway on minimap
     if (world.highway) {
       const hy = world.highway.y * scale;
-      mmCtx.fillStyle = "#1e293b";
-      mmCtx.fillRect(0, hy - 4, mmCanvas.width, 8);
-      mmCtx.fillStyle = "#22c55e";
-      mmCtx.fillRect(0, hy - 4, 6, 8);
-      mmCtx.fillRect(mmCanvas.width - 6, hy - 4, 6, 8);
+      mmCtx.fillStyle = "#1e293b"; mmCtx.fillRect(0, hy - 4, mmCanvas.width, 8);
+      mmCtx.fillStyle = "#22c55e"; mmCtx.fillRect(0, hy - 4, 6, 8); mmCtx.fillRect(mmCanvas.width - 6, hy - 4, 6, 8);
     }
 
     mmCtx.fillStyle = "#cbd5e1"; for (const pk of world.parkings) mmCtx.fillRect(pk.cx*scale-1.5, pk.cy*scale-1.5, 3, 3);
@@ -2440,11 +2665,7 @@
     lastFrameMs = nowMs;
 
     fpsCount++;
-    if (nowMs - lastFpsMs >= 1000) {
-      fpsDisplay = fpsCount;
-      fpsCount = 0;
-      lastFpsMs = nowMs;
-    }
+    if (nowMs - lastFpsMs >= 1000) { fpsDisplay = fpsCount; fpsCount = 0; lastFpsMs = nowMs; }
     if (!world) return;
 
     stepInterpolation(nowMs, dt);
@@ -2465,8 +2686,7 @@
 
     if (meEntry && me && me.inH) {
       const rx = HOUSE_ORIGIN.x + houseRoom.w * 0.5, rz = HOUSE_ORIGIN.z + houseRoom.h * 0.5;
-      playerHeadlight.intensity = 2.0;
-      playerHeadlight.distance = 620;
+      playerHeadlight.intensity = 2.0; playerHeadlight.distance = 620;
       playerHeadlight.position.set(rx, 160, rz);
       camera.position.set(rx, 290, rz + 170);
       camera.lookAt(rx, 10, rz + 10);
@@ -2489,12 +2709,9 @@
 
       const driving = Boolean(myCarEntry);
       if (driving && (myCarEntry.data.fuel || 0) > 0) {
-        playerHeadlight.intensity = 2.1;
-        playerHeadlight.distance = 260;
+        playerHeadlight.intensity = 2.1; playerHeadlight.distance = 260;
         playerHeadlight.position.set(myCarEntry.visX + Math.cos(myCarEntry.visA) * 76, 18, myCarEntry.visY + Math.sin(myCarEntry.visA) * 76);
-      } else {
-        playerHeadlight.intensity = 0;
-      }
+      } else playerHeadlight.intensity = 0;
 
       if (camMode === "high") {
         const fx = Math.cos(camAngle), fz = Math.sin(camAngle);
@@ -2502,20 +2719,11 @@
         camera.position.set(camX - fx * dist, height, camZ - fz * dist);
         camera.lookAt(camX + fx * ahead, 20, camZ + fz * ahead);
       } else {
-        // GTA-style free 3D pitch camera: orbits shoulder/car pivot and looks straight along (camAngle, aimPitch)!
-        const cosP = Math.cos(aimPitch);
-        const sinP = Math.sin(aimPitch);
-        const fx = Math.cos(camAngle) * cosP;
-        const fy = sinP;
-        const fz = Math.sin(camAngle) * cosP;
-
-        // Slight right-shoulder offset on foot so player doesn't block center crosshair
-        const rx = -Math.sin(camAngle);
-        const rz = Math.cos(camAngle);
+        const cosP = Math.cos(aimPitch), sinP = Math.sin(aimPitch);
+        const fx = Math.cos(camAngle) * cosP, fy = sinP, fz = Math.sin(camAngle) * cosP;
+        const rx = -Math.sin(camAngle), rz = Math.cos(camAngle);
         const shoulder = driving ? 0 : 14;
-        const pivotX = camX + rx * shoulder;
-        const pivotY = driving ? 30 : 32;
-        const pivotZ = camZ + rz * shoulder;
+        const pivotX = camX + rx * shoulder, pivotY = driving ? 30 : 32, pivotZ = camZ + rz * shoulder;
         const camDist = driving ? 195 : 115;
 
         const cPosX = pivotX - fx * camDist;
