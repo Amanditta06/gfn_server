@@ -1,12 +1,12 @@
 // =========================================================================
-// sc2d/worldGen.js — Gerador Procedural Determinístico (Node.js + Navegador)
+// sc2d/worldGen.js — Deterministic Procedural City Generator (Node + Browser)
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3800,          // Limite fixo da cidade (3800x3800 px)
-  territoryCount: 24,  // Quantidade de bairros orgânicos
-  roadHalfWidth: 64,   // Avenidas largas (128 px de largura total)
-  alleyGap: 32         // Espaço entre prédios
+  size: 3800,          // Fixed city bounds (3800x3800 px)
+  territoryCount: 24,  // Number of organic Voronoi districts
+  roadHalfWidth: 64,   // Wide avenues (128 px total width)
+  alleyGap: 32         // Gap between buildings
 };
 
 function hashSeed(str) {
@@ -229,7 +229,6 @@ function generateWorld(seedString) {
     cells = buildVoronoiCells(sites, size);
   }
 
-  // Bairro mais central vira Delegacia de Polícia
   let policeCellIdx = 0;
   let bestCenterDist = Infinity;
   const cellCentroids = cells.map((poly) => polygonCentroid(poly));
@@ -301,7 +300,7 @@ function generateWorld(seedString) {
     const income = zone === "civic" ? 0 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
     const localBlocked = [];
 
-    // 1. Delegacia + Estacionamento da Delegacia
+    // 1. Police HQ + Patrol Parking Lot
     if (isPoliceDistrict) {
       const sw = 186;
       const sh = 128;
@@ -321,7 +320,7 @@ function generateWorld(seedString) {
 
       policeStation = {
         territoryId: i,
-        name: "Delegacia Central (DP)",
+        name: "Central Police HQ",
         x: sx,
         y: sy,
         w: sw,
@@ -340,7 +339,7 @@ function generateWorld(seedString) {
       parkings.push({
         id: parkings.length,
         territoryId: i,
-        name: "Estacionamento da Delegacia",
+        name: "Police HQ Parking",
         x: px,
         y: py,
         w: pw,
@@ -360,7 +359,7 @@ function generateWorld(seedString) {
         h: (py + ph - sy) + 48
       });
     } else {
-      // 2. Estacionamento público nos bairros
+      // 2. Public Parking Lots
       if (i % 2 === 0 || zone === "commercial") {
         for (let pa = 0; pa < 18; pa++) {
           const pw = 132;
@@ -377,7 +376,7 @@ function generateWorld(seedString) {
           parkings.push({
             id: parkings.length,
             territoryId: i,
-            name: "Estacionamento (" + name + ")",
+            name: "Parking (" + name + ")",
             x: px,
             y: py,
             w: pw,
@@ -434,7 +433,6 @@ function generateWorld(seedString) {
           kind = "commercial";
         }
       } else {
-        // Residencial: Farmácia de bairro (ocasional) + Casas alugáveis + Prédios
         if (!hasPharmacyHere && pharmacies.length < 6 && i % 3 === 1 && a === 0) {
           w = 90; h = 68; kind = "pharmacy";
         } else {
@@ -509,7 +507,7 @@ function generateWorld(seedString) {
         pharmacies.push({
           id: pharmacies.length,
           territoryId: i,
-          name: "Farmácia (" + name + ")",
+          name: "City Pharmacy (" + name + ")",
           x: x + w * 0.5,
           y: y + h * 0.5,
           w,
