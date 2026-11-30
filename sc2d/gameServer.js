@@ -1584,33 +1584,20 @@ export function attachSC2D(app, server, db = null) {
 
     if (gangStatsChanged) broadcastGangsAndInvites();
 
-    // 5. Compact state broadcast (territories sent only when changed or every 2s to cut lag)
+    // 5. Compact state broadcast (public snapshot + private per-player `me` + backpressure guard)
     const counts = getRoleCounts();
-    const playerSnap = [];
+    const publicPlayers = [];
     for (const p of players.values()) {
-      const holdPct = (p.role === "citizen" && p.banditHoldStart > 0)
-        ? Math.min(100, Math.round(((now - p.banditHoldStart) / BANDIT_HOLD_MS) * 100))
-        : 0;
-      let hotRem = 0;
-      for (const eff of p.healEffects) {
-        const r = Math.ceil((eff.endsAt - now) / 1000);
-        if (r > hotRem) hotRem = r;
-      }
-
-      playerSnap.push({
+      publicPlayers.push({
         id: p.id, name: p.name, role: p.role, gang: p.gang, color: p.color,
         x: Math.round(p.x * 10) / 10,
         y: Math.round(p.y * 10) / 10,
         a: Math.round(p.angle * 1000) / 1000,
-        hp: Math.round(p.hp), ar: p.armor, cash: p.cash,
-        wpn: p.weaponId, own: p.ownedWeapons, cars: p.ownedCars,
-        meds: p.meds, house: p.rentedHouseId,
-        inH: p.inHouse, hx: Math.round(p.hx * 10) / 10, hy: Math.round(p.hy * 10) / 10,
-        carId: p.carId, ammo: p.ammo, rel: p.reloadingUntil > now ? 1 : 0,
+        hp: Math.round(p.hp), ar: p.armor,
+        wpn: p.weaponId, inH: p.inHouse, carId: p.carId,
         dn: p.downedUntil > now ? Math.ceil((p.downedUntil - now) / 1000) : 0,
         dead: p.deadUntil > now ? Math.ceil((p.deadUntil - now) / 1000) : 0,
-        arr: p.arrested ? 1 : 0,
-        bh: holdPct, hot: hotRem, spd: Math.round(p.moveSpeed)
+        spd: Math.round(p.moveSpeed)
       });
     }
 
@@ -1631,7 +1618,7 @@ export function attachSC2D(app, server, db = null) {
     const statePacket = {
       type: "state",
       counts,
-      players: playerSnap,
+      players: publicPlayers,
       cars: carSnap
     };
 
@@ -1644,7 +1631,37 @@ export function attachSC2D(app, server, db = null) {
     if (pendingTracers.length > 0) statePacket.tracers = pendingTracers;
     if (pendingSfx.length > 0) statePacket.sfx = pendingSfx;
 
-    broadcastJson(statePacket);
+    const baseStr = JSON.stringify(statePacket);
+    const basePrefix = baseStr.slice(0, -1);
+
+    for (const client of wss.clients) {
+      if (client.readyState !== 1) continue;
+      // Drop stale state frame if client's TCP send buffer is backed up (prevents freeze+teleport bursts)
+      if (client.bufferedAmount > 32768) continue;
+
+      const p = players.get(client._sc2dId);
+      if (p) {
+        const holdPct = (p.role === "citizen" && p.banditHoldStart > 0)
+          ? Math.min(100, Math.round(((now - p.banditHoldStart) / BANDIT_HOLD_MS) * 100))
+          : 0;
+        let hotRem = 0;
+        for (const eff of p.healEffects) {
+          const r = Math.ceil((eff.endsAt - now) / 1000);
+          if (r > hotRem) hotRem = r;
+        }
+        const meObj = {
+          id: p.id, cash: p.cash, own: p.ownedWeapons, cars: p.ownedCars,
+          meds: p.meds, house: p.rentedHouseId,
+          hx: Math.round(p.hx * 10) / 10, hy: Math.round(p.hy * 10) / 10,
+          ammo: p.ammo, rel: p.reloadingUntil > now ? 1 : 0,
+          arr: p.arrested ? 1 : 0, bh: holdPct, hot: hotRem, sq: p.lastInputSeq
+        };
+        client.send(basePrefix + ',"me":' + JSON.stringify(meObj) + "}");
+      } else {
+        client.send(baseStr);
+      }
+    }
+
     pendingTracers = [];
     pendingSfx = [];
   }
@@ -1729,6 +1746,7 @@ export function attachSC2D(app, server, db = null) {
       arrested: false,
       banditHoldStart: 0,
       moveSpeed: 0,
+      lastInputSeq: 0,
       input: {
         up: false, down: false, left: false, right: false, brake: false,
         steer: 0, camAngle: -Math.PI * 0.5, shooting: false, shotQueued: false
@@ -1747,6 +1765,7 @@ export function attachSC2D(app, server, db = null) {
   // --- WEBSOCKET EVENTS ---
   wss.on("connection", (ws) => {
     const id = String(nextPlayerId++);
+    ws._sc2dId = id;
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
 
@@ -1772,7 +1791,10 @@ export function attachSC2D(app, server, db = null) {
     ws.on("message", (raw) => {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
-
+if (msg.type === "ping") {
+        sendJson(ws, { type: "pong", t: msg.t });
+        return;
+      }
       if (msg.type === "register") {
         const name = sanitizeText(msg.name, 18);
         const password = String(msg.password || "").trim();
@@ -1844,6 +1866,9 @@ export function attachSC2D(app, server, db = null) {
         p.input.left = Boolean(msg.left);
         p.input.right = Boolean(msg.right);
         p.input.brake = Boolean(msg.brake);
+        if (typeof msg.seq === "number" && Number.isFinite(msg.seq)) {
+          p.lastInputSeq = msg.seq;
+        }
         if (typeof msg.steer === "number" && Number.isFinite(msg.steer)) {
           p.input.steer = Math.max(-1, Math.min(1, msg.steer));
         }
