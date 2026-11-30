@@ -6,93 +6,282 @@
 <title>Street Conquesters 2D — Online</title>
 <script src="/sc2d/worldGen.js"></script>
 <style>
-  * { box-sizing: border-box; user-select: none; }
+  * {
+    box-sizing: border-box;
+    user-select: none;
+  }
+
   html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: #14171a; color: #fff;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #14171a;
+    color: #fff;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
-  #gameCanvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  #gameCanvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    cursor: crosshair;
+  }
 
   .hud-box {
-    position: fixed; background: rgba(10, 12, 14, 0.82);
-    border: 2px solid #000; outline: 1px solid rgba(255,255,255,0.18);
-    border-radius: 6px; padding: 10px 14px; backdrop-filter: blur(4px);
+    position: fixed;
+    background: rgba(10, 12, 14, 0.84);
+    border: 2px solid #000;
+    outline: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 6px;
+    padding: 10px 14px;
+    backdrop-filter: blur(4px);
   }
-  #hudTopLeft { top: 12px; left: 12px; width: 255px; }
-  .hud-title { font-weight: 800; font-size: 1.05rem; color: #f5b319; letter-spacing: 0.5px; }
-  .hud-sub { font-size: 0.78rem; color: #94a3b8; margin-bottom: 8px; }
-  .bar-row { margin: 6px 0; }
-  .bar-label { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; margin-bottom: 2px; }
-  .bar-track { height: 11px; background: #1e293b; border: 1.5px solid #000; border-radius: 2px; overflow: hidden; }
-  .bar-fill { height: 100%; transition: width 0.1s; }
+
+  #hudTopLeft {
+    top: 12px;
+    left: 12px;
+    width: 260px;
+  }
+
+  .hud-title {
+    font-weight: 800;
+    font-size: 1.05rem;
+    color: #f5b319;
+    letter-spacing: 0.5px;
+  }
+
+  .hud-sub {
+    font-size: 0.78rem;
+    color: #94a3b8;
+    margin-bottom: 8px;
+  }
+
+  .bar-row {
+    margin: 6px 0;
+  }
+
+  .bar-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    font-weight: 700;
+    margin-bottom: 2px;
+  }
+
+  .bar-track {
+    height: 11px;
+    background: #1e293b;
+    border: 1.5px solid #000;
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    transition: width 0.1s;
+  }
+
   #hpFill { background: #22c55e; }
   #arFill { background: #38bdf8; }
-  .cash-line { font-size: 1.1rem; font-weight: 800; color: #4ade80; margin-top: 8px; display: flex; justify-content: space-between; }
-  .wpn-line { font-size: 0.88rem; color: #fde047; font-weight: 700; margin-top: 4px; }
+
+  .cash-line {
+    font-size: 1.1rem;
+    font-weight: 800;
+    color: #4ade80;
+    margin-top: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .wpn-line {
+    font-size: 0.88rem;
+    color: #fde047;
+    font-weight: 700;
+    margin-top: 4px;
+  }
+
+  .wpn-slots {
+    display: flex;
+    gap: 4px;
+    margin-top: 7px;
+    flex-wrap: wrap;
+  }
+
+  .slot-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: #1e293b;
+    color: #94a3b8;
+    border: 1px solid #000;
+  }
+
+  .slot-pill.active {
+    background: #f5b319;
+    color: #111;
+  }
 
   #minimapWrap {
-    position: fixed; top: 12px; right: 12px; padding: 6px;
-    background: rgba(10, 12, 14, 0.85); border: 2px solid #000;
-    outline: 1px solid rgba(255,255,255,0.2); border-radius: 6px;
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    padding: 6px;
+    background: rgba(10, 12, 14, 0.85);
+    border: 2px solid #000;
+    outline: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px;
   }
-  #minimap { display: block; width: 175px; height: 175px; border-radius: 3px; }
-  #districtTag { text-align: center; font-size: 0.78rem; font-weight: 700; color: #f5b319; margin-top: 4px; }
+
+  #minimap {
+    display: block;
+    width: 175px;
+    height: 175px;
+    border-radius: 3px;
+  }
+
+  #districtTag {
+    text-align: center;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #f5b319;
+    margin-top: 4px;
+  }
 
   #feed {
-    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center; gap: 5px;
-    pointer-events: none; z-index: 10;
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    pointer-events: none;
+    z-index: 10;
   }
+
   .feed-item {
-    background: rgba(8, 10, 12, 0.85); border: 1.5px solid #000;
-    padding: 5px 12px; border-radius: 4px; font-size: 0.84rem; font-weight: 700;
+    background: rgba(8, 10, 12, 0.88);
+    border: 1.5px solid #000;
+    padding: 5px 12px;
+    border-radius: 4px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
 
   #bottomBar {
-    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 8px; align-items: center;
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    align-items: center;
   }
+
   .btn {
-    padding: 8px 14px; border: 2px solid #000; border-radius: 5px;
-    font-weight: 800; font-size: 0.86rem; cursor: pointer;
-    background: #1f2937; color: #fff; text-transform: uppercase;
+    padding: 8px 14px;
+    border: 2px solid #000;
+    border-radius: 5px;
+    font-weight: 800;
+    font-size: 0.86rem;
+    cursor: pointer;
+    background: #1f2937;
+    color: #fff;
+    text-transform: uppercase;
   }
-  .btn:hover { background: #374151; }
+
+  .btn:hover:not(:disabled) { background: #374151; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn-gold { background: #f5b319; color: #111; }
-  .btn-gold:hover { background: #facc15; }
+  .btn-gold:hover:not(:disabled) { background: #facc15; }
   .btn-green { background: #36c453; color: #041407; }
+  .btn-green:hover:not(:disabled) { background: #4ade80; }
   .btn-purple { background: #a855f7; color: #fff; }
+  .btn-purple:hover:not(:disabled) { background: #c084fc; color: #111; }
   .hidden { display: none !important; }
 
   .overlay {
-    position: fixed; inset: 0; background: rgba(5, 7, 10, 0.78);
-    display: flex; justify-content: center; align-items: center; z-index: 50;
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 7, 10, 0.78);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 50;
   }
+
   .modal {
-    width: 92%; max-width: 440px; max-height: 85vh; overflow-y: auto;
-    background: #111519; border: 2px solid #000; outline: 1px solid #f5b319;
-    border-radius: 8px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.85);
+    width: 92%;
+    max-width: 440px;
+    max-height: 85vh;
+    overflow-y: auto;
+    background: #111519;
+    border: 2px solid #000;
+    outline: 1px solid #f5b319;
+    border-radius: 8px;
+    padding: 20px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
   }
-  .modal h2 { margin: 0 0 6px; color: #f5b319; }
-  .modal p { margin: 0 0 14px; font-size: 0.86rem; color: #cbd5e1; line-height: 1.4; }
+
+  .modal h2 {
+    margin: 0 0 6px;
+    color: #f5b319;
+  }
+
+  .modal p {
+    margin: 0 0 14px;
+    font-size: 0.86rem;
+    color: #cbd5e1;
+    line-height: 1.4;
+  }
+
   input[type="text"] {
-    width: 100%; padding: 10px; margin: 6px 0 12px;
-    background: #090c0f; border: 1.5px solid #334155; color: #fff;
-    border-radius: 4px; font-size: 0.95rem; user-select: text;
+    width: 100%;
+    padding: 10px;
+    margin: 6px 0 12px;
+    background: #090c0f;
+    border: 1.5px solid #334155;
+    color: #fff;
+    border-radius: 4px;
+    font-size: 0.95rem;
+    user-select: text;
   }
+
+  input[type="text"]:focus {
+    outline: none;
+    border-color: #f5b319;
+  }
+
   .item-row {
-    display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    background: #1a2028; padding: 9px 11px; border-radius: 5px; margin-bottom: 8px;
-    border: 1px solid rgba(255,255,255,0.1);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: #1a2028;
+    padding: 9px 11px;
+    border-radius: 5px;
+    margin-bottom: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
-  .item-row small { display: block; color: #94a3b8; font-size: 0.76rem; }
+
+  .item-row small {
+    display: block;
+    color: #94a3b8;
+    font-size: 0.76rem;
+  }
 </style>
 </head>
 <body>
 
 <canvas id="gameCanvas"></canvas>
 
+<!-- HUD SUPERIOR ESQUERDA -->
 <div id="hudTopLeft" class="hud-box hidden">
   <div class="hud-title">STREET CONQUESTERS 2D</div>
   <div class="hud-sub" id="seasonLabel">Temporada —</div>
@@ -109,36 +298,42 @@
     <span id="onlineText" style="font-size:0.78rem; color:#94a3b8;">1 online</span>
   </div>
   <div class="wpn-line" id="wpnText">9mm Pistol — 12/12 [R]</div>
+  <div class="wpn-slots" id="wpnSlots"></div>
 </div>
 
+<!-- MINIMAPA SUPERIOR DIREITA -->
 <div id="minimapWrap" class="hidden">
   <canvas id="minimap" width="175" height="175"></canvas>
   <div id="districtTag">—</div>
 </div>
 
+<!-- NOTIFICAÇÕES AO VIVO -->
 <div id="feed"></div>
 
+<!-- BARRA DE AÇÕES INFERIOR -->
 <div id="bottomBar" class="hidden">
   <button id="shopBtn" class="btn btn-gold hidden">[E] Abrir Loja ($)</button>
   <button id="gangBtn" class="btn btn-purple">[G] Gangue &amp; Alianças</button>
   <button id="reloadBtn" class="btn">[R] Recarregar</button>
 </div>
 
+<!-- MODAL DE ENTRADA -->
 <div id="loginOverlay" class="overlay">
   <div class="modal">
     <h2>Street Conquesters 2D</h2>
     <p id="connStatus">Conectando ao servidor WebSocket...</p>
-    <label>Seu Nome</label>
+    <label for="nickInput">Seu Nome</label>
     <input type="text" id="nickInput" maxlength="18" placeholder="Ex: Any" />
-    <label>Nome da Gangue (opcional — crie ou entre em uma existente)</label>
+    <label for="gangInput">Nome da Gangue (opcional — crie ou entre em uma existente)</label>
     <input type="text" id="gangInput" maxlength="24" placeholder="Ex: Grove Street" />
     <button id="playBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Entrar na Cidade</button>
     <p style="margin-top:12px; font-size:0.78rem; color:#94a3b8;">
-      Controles: <b>WASD</b> andar • <b>Mouse</b> mirar/atirar • <b>R</b> recarregar • <b>E</b> loja • <b>G</b> gangue
+      Controles: <b>WASD</b> andar • <b>Mouse</b> mirar/atirar • <b>1-4</b> trocar arma • <b>R</b> recarregar • <b>E</b> loja • <b>G</b> gangue
     </p>
   </div>
 </div>
 
+<!-- MODAL DA LOJA -->
 <div id="shopOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -150,6 +345,7 @@
   </div>
 </div>
 
+<!-- MODAL DE GANGUES E ALIANÇAS -->
 <div id="gangOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -166,6 +362,9 @@
 </div>
 
 <script>
+  const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
+  const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
+
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const mmCanvas = document.getElementById("minimap");
@@ -174,6 +373,8 @@
   let ws = null;
   let myId = null;
   let joined = false;
+  let savedNick = "";
+  let savedGang = "";
   let world = null;
   let weaponsCatalog = {};
   let armorsCatalog = {};
@@ -187,7 +388,14 @@
   let mouseX = window.innerWidth / 2;
   let mouseY = window.innerHeight / 2;
   let mouseDown = false;
-  let camX = 1600, camY = 1600;
+  let camX = 1600;
+  let camY = 1600;
+
+  // Carrega último nome e gangue salvos no navegador
+  try {
+    document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
+    document.getElementById("gangInput").value = localStorage.getItem("sc2d_gang") || "";
+  } catch (e) {}
 
   function resize() {
     canvas.width = window.innerWidth;
@@ -222,9 +430,14 @@
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
   }
 
+  // ==================== CONEXÃO WEBSOCKET ====================
   function connectWS() {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${proto}//${location.host}/sc2d/ws`);
+    const isFile = location.protocol === "file:";
+    const wsUrl = isFile
+      ? `wss://${FALLBACK_RENDER_HOST}/sc2d/ws`
+      : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/sc2d/ws`;
+
+    ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
       document.getElementById("connStatus").textContent = "Conectado! Cidade procedural pronta.";
@@ -235,12 +448,17 @@
 
       if (msg.type === "welcome") {
         myId = msg.playerId;
-        weaponsCatalog = msg.weapons;
-        armorsCatalog = msg.armors;
+        weaponsCatalog = msg.weapons || {};
+        armorsCatalog = msg.armors || {};
         gangsList = msg.gangs || [];
         world = window.SCWorld.generateWorld(msg.seed);
         document.getElementById("seasonLabel").textContent = `Temporada ${msg.season} • ${world.territories.length} bairros`;
         document.getElementById("playBtn").disabled = false;
+
+        // Se já estava jogando e reconectou após queda rápida, reentra automaticamente
+        if (joined && savedNick) {
+          send({ type: "join", name: savedNick, gangName: savedGang });
+        }
       }
       else if (msg.type === "wipe") {
         world = window.SCWorld.generateWorld(msg.seed);
@@ -260,7 +478,9 @@
       }
       else if (msg.type === "gangs") {
         gangsList = msg.gangs;
-        if (!document.getElementById("gangOverlay").classList.contains("hidden")) renderGangModal();
+        if (!document.getElementById("gangOverlay").classList.contains("hidden")) {
+          renderGangModal();
+        }
       }
       else if (msg.type === "feed" || msg.type === "toast") {
         addFeed(msg.text, msg.color);
@@ -268,22 +488,40 @@
     };
 
     ws.onclose = () => {
-      addFeed("Conexão perdida. Reconectando...", "#f87171");
+      document.getElementById("playBtn").disabled = true;
+      document.getElementById("connStatus").textContent = "Reconectando ao servidor...";
+      if (joined) addFeed("Conexão perdida. Reconectando...", "#f87171");
       setTimeout(connectWS, 2500);
     };
   }
 
   connectWS();
 
-  document.getElementById("playBtn").addEventListener("click", () => {
-    const name = document.getElementById("nickInput").value.trim() || "Runner";
-    const gangName = document.getElementById("gangInput").value.trim();
-    send({ type: "join", name, gangName });
+  // ==================== ENTRADA, LOJA E GANGUES ====================
+  function enterCity() {
+    if (document.getElementById("playBtn").disabled) return;
+    savedNick = document.getElementById("nickInput").value.trim() || "Runner";
+    savedGang = document.getElementById("gangInput").value.trim();
+
+    try {
+      localStorage.setItem("sc2d_nick", savedNick);
+      localStorage.setItem("sc2d_gang", savedGang);
+    } catch (e) {}
+
+    send({ type: "join", name: savedNick, gangName: savedGang });
     joined = true;
     document.getElementById("loginOverlay").classList.add("hidden");
     document.getElementById("hudTopLeft").classList.remove("hidden");
     document.getElementById("minimapWrap").classList.remove("hidden");
     document.getElementById("bottomBar").classList.remove("hidden");
+  }
+
+  document.getElementById("playBtn").addEventListener("click", enterCity);
+  document.getElementById("nickInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") enterCity();
+  });
+  document.getElementById("gangInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") enterCity();
   });
 
   function getMe() {
@@ -340,10 +578,12 @@
     const me = getMe();
     const box = document.getElementById("gangList");
     box.innerHTML = "";
+
     if (!gangsList.length) {
       box.innerHTML = "<p style='text-align:center'>Nenhuma gangue criada ainda nesta temporada.</p>";
       return;
     }
+
     gangsList.forEach((g) => {
       const isMine = me && me.gang === g.name;
       const isAlly = me && me.gang && g.allies.includes(me.gang);
@@ -360,9 +600,17 @@
         </div>
       `;
       const jb = row.querySelector(".btn-join");
-      if (jb) jb.onclick = () => { send({ type: "gang", action: "set", name: g.name }); closeModals(); };
+      if (jb) {
+        jb.onclick = () => {
+          savedGang = g.name;
+          send({ type: "gang", action: "set", name: g.name });
+          closeModals();
+        };
+      }
       const ab = row.querySelector(".btn-ally");
-      if (ab) ab.onclick = () => send({ type: "gang", action: "ally", targetName: g.name });
+      if (ab) {
+        ab.onclick = () => send({ type: "gang", action: "ally", targetName: g.name });
+      }
       box.appendChild(row);
     });
   }
@@ -375,11 +623,13 @@
   document.getElementById("reloadBtn").onclick = () => send({ type: "reload" });
   document.getElementById("setGangBtn").onclick = () => {
     const val = document.getElementById("newGangInput").value.trim();
+    savedGang = val;
     send({ type: "gang", action: "set", name: val });
     document.getElementById("newGangInput").value = "";
     closeModals();
   };
 
+  // ==================== CONTROLES ====================
   function sendInputs() {
     if (!joined) return;
     const me = getMe();
@@ -408,13 +658,26 @@
     if (k === "a" || k === "arrowleft") keys.left = true;
     if (k === "d" || k === "arrowright") keys.right = true;
     if (k === "r" && joined && !isModalOpen()) send({ type: "reload" });
+
+    // Troca rápida de armas compradas nas teclas 1, 2, 3, 4
+    if (["1", "2", "3", "4"].includes(k) && joined && !isModalOpen()) {
+      const wId = WEAPON_ORDER[Number(k) - 1];
+      const me = getMe();
+      if (me && wId && me.own.includes(wId) && me.wpn !== wId) {
+        send({ type: "equip", weaponId: wId });
+      }
+    }
+
     if (k === "e" && joined) {
       if (!document.getElementById("shopOverlay").classList.contains("hidden")) closeModals();
       else if (!document.getElementById("shopBtn").classList.contains("hidden")) openShopModal();
     }
     if (k === "g" && joined) {
       if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
-      else { renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); }
+      else {
+        renderGangModal();
+        document.getElementById("gangOverlay").classList.remove("hidden");
+      }
     }
     if (k === "escape") closeModals();
   });
@@ -427,15 +690,24 @@
     if (k === "d" || k === "arrowright") keys.right = false;
   });
 
-  canvas.addEventListener("mousemove", (e) => { mouseX = e.clientX; mouseY = e.clientY; });
-  canvas.addEventListener("mousedown", (e) => { if (e.button === 0) mouseDown = true; });
-  window.addEventListener("mouseup", (e) => { if (e.button === 0) mouseDown = false; });
+  canvas.addEventListener("mousemove", (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+  });
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0) mouseDown = true;
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 0) mouseDown = false;
+  });
 
   setInterval(sendInputs, 50);
 
+  // ==================== HUD & RENDERIZAÇÃO ====================
   function updateHud() {
     const me = getMe();
     if (!me || !world) return;
+
     document.getElementById("hpText").textContent = `${me.hp}/100`;
     document.getElementById("hpFill").style.width = `${me.hp}%`;
     document.getElementById("arText").textContent = `${me.ar}/100`;
@@ -447,6 +719,17 @@
     document.getElementById("wpnText").textContent = me.dead > 0
       ? `☠ Nocauteado — Respawn em ${me.dead}s`
       : me.rel ? `${w.name} — RECARREGANDO...` : `${w.name} — ${me.ammo}/${w.magSize}`;
+
+    // Mostra slots das armas desbloqueadas
+    const slotsEl = document.getElementById("wpnSlots");
+    slotsEl.innerHTML = "";
+    WEAPON_ORDER.forEach((wId, idx) => {
+      if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
+      const pill = document.createElement("span");
+      pill.className = "slot-pill" + (me.wpn === wId ? " active" : "");
+      pill.textContent = `[${idx + 1}] ${weaponsCatalog[wId].name}`;
+      slotsEl.appendChild(pill);
+    });
 
     const nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 135);
     document.getElementById("shopBtn").classList.toggle("hidden", !nearShop);
@@ -490,6 +773,7 @@
     ctx.save();
     ctx.translate(Math.round(canvas.width / 2 - camX), Math.round(canvas.height / 2 - camY));
 
+    // Territórios orgânicos (Voronoi)
     for (const t of world.territories) {
       const ts = terrStatesMap.get(t.id);
 
@@ -499,7 +783,7 @@
       ctx.stroke();
 
       drawPoly(ctx, t.innerPoly);
-      let baseFill = t.zone === "industrial" ? "#262b33" : t.zone === "commercial" ? "#2a2e37" : "#252c26";
+      const baseFill = t.zone === "industrial" ? "#262b33" : t.zone === "commercial" ? "#2a2e37" : "#252c26";
       ctx.fillStyle = baseFill;
       ctx.fill();
 
@@ -528,6 +812,7 @@
       }
     }
 
+    // Prédios
     for (const b of world.buildings) {
       ctx.fillStyle = "rgba(0,0,0,0.42)";
       ctx.fillRect(b.x + 7, b.y + 7, b.w, b.h);
@@ -554,6 +839,7 @@
       }
     }
 
+    // Rastros dos tiros
     const now = performance.now();
     tracers = tracers.filter((tr) => now - tr.born < 120);
     for (const tr of tracers) {
@@ -566,6 +852,7 @@
       ctx.stroke();
     }
 
+    // Jogadores
     for (const p of playersState) {
       if (p.dead > 0) continue;
 
@@ -595,6 +882,7 @@
       ctx.fillRect(p.x - 17, p.y - 21, 34 * (p.hp / 100), 3);
     }
 
+    // Limite da cidade
     ctx.strokeStyle = "#ef4444";
     ctx.lineWidth = 6;
     ctx.strokeRect(0, 0, world.size, world.size);
