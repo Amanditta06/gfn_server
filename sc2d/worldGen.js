@@ -1,14 +1,19 @@
 // =========================================================================
-// sc2d/worldGen.js — Deterministic Procedural 3D Night City Generator
+// sc2d/worldGen.js — Deterministic Procedural 3D Tokyo-Night City Generator
 // (Shared by Node.js server & Three.js browser client)
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3800,          // Fixed city bounds (3800x3800 px)
-  territoryCount: 24,  // Organic Voronoi districts
-  roadHalfWidth: 64,   // Wide avenues (128 px total width)
-  alleyGap: 26,        // Walkable gaps allowing higher building density
-  spatialCellSize: 200 // Spatial grid cell size for fast O(1) collision lookups
+  size: 3800,           // City interior bounds (0..3800)
+  territoryCount: 26,   // Organic Voronoi districts
+  roadHalfWidth: 64,    // Full 128px wide avenues (internal & border)
+  outerSidewalkWidth: 32, // Sidewalk along the inside of the perimeter wall
+  highwayWidth: 140,    // Cross-city West-East exit highway width
+  highwaySidewalk: 18,  // Pedestrian strip along both sides of the highway
+  highwayExitExt: 280,  // Highway bridge length extending past the seawall over water
+  alleyGap: 24,         // Standard gap between buildings
+  downtownAlleyGap: 16, // Tighter Tokyo-style downtown building density
+  spatialCellSize: 200  // Spatial grid cell size for O(1) collision lookups
 };
 
 function hashSeed(str) {
@@ -74,14 +79,14 @@ function polygonCentroid(poly) {
   return { x: cx / (6 * area), y: cy / (6 * area), area: Math.abs(area) };
 }
 
-function buildVoronoiCells(sites, size) {
+function buildVoronoiCells(sites, minB, maxB) {
   const cells = [];
   for (let i = 0; i < sites.length; i++) {
     let poly = [
-      { x: 0, y: 0 },
-      { x: size, y: 0 },
-      { x: size, y: size },
-      { x: 0, y: size }
+      { x: minB, y: minB },
+      { x: maxB, y: minB },
+      { x: maxB, y: maxB },
+      { x: minB, y: maxB }
     ];
     const si = sites[i];
     for (let j = 0; j < sites.length; j++) {
@@ -106,6 +111,29 @@ function shrinkPolygon(poly, cx, cy, insetPx) {
     const scale = (dist - shift) / dist;
     return { x: cx + dx * scale, y: cy + dy * scale };
   });
+}
+
+// Exact perpendicular edge inset for convex Voronoi cells -> uniform 128px roads everywhere
+function insetConvexPolygon(poly, cx, cy, insetPx) {
+  let out = poly.slice();
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) continue;
+    let nx = -dy / len;
+    let ny = dx / len;
+    if ((cx - a.x) * nx + (cy - a.y) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    out = clipPolygon(out, a.x + nx * insetPx, a.y + ny * insetPx, nx, ny);
+    if (out.length < 3) return shrinkPolygon(poly, cx, cy, insetPx);
+  }
+  return out;
 }
 
 function pointInPoly(x, y, poly) {
@@ -194,10 +222,95 @@ function segmentCircleHit(x1, y1, x2, y2, cx, cy, radius) {
   return null;
 }
 
+// 3D Ray vs Building Box: (x, y) = 2D map coords, z = vertical height (0 = ground)
+function segmentBoxHit3D(x1, y1, z1, x2, y2, z2, b) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dz = z2 - z1;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (x1 < b.x || x1 > b.x + b.w) return null;
+  } else {
+    let tx1 = (b.x - x1) / dx;
+    let tx2 = (b.x + b.w - x1) / dx;
+    if (tx1 > tx2) { const tmp = tx1; tx1 = tx2; tx2 = tmp; }
+    tmin = Math.max(tmin, tx1);
+    tmax = Math.min(tmax, tx2);
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (y1 < b.y || y1 > b.y + b.h) return null;
+  } else {
+    let ty1 = (b.y - y1) / dy;
+    let ty2 = (b.y + b.h - y1) / dy;
+    if (ty1 > ty2) { const tmp = ty1; ty1 = ty2; ty2 = tmp; }
+    tmin = Math.max(tmin, ty1);
+    tmax = Math.min(tmax, ty2);
+    if (tmin > tmax) return null;
+  }
+
+  const zTop = (b.totalHeight || b.height || 58) + 2;
+  if (Math.abs(dz) < 1e-8) {
+    if (z1 < 0 || z1 > zTop) return null;
+  } else {
+    let tz1 = (0 - z1) / dz;
+    let tz2 = (zTop - z1) / dz;
+    if (tz1 > tz2) { const tmp = tz1; tz1 = tz2; tz2 = tmp; }
+    tmin = Math.max(tmin, tz1);
+    tmax = Math.min(tmax, tz2);
+    if (tmin > tmax) return null;
+  }
+
+  return tmin;
+}
+
+// 3D Ray vs Vertical Cylinder (Player or Car): (x, y) = 2D map coords, z = vertical height
+function segmentCylinderHit3D(x1, y1, z1, x2, y2, z2, cx, cy, radius, zMin, zMax) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dz = z2 - z1;
+  let tmin = 0;
+  let tmax = 1;
+
+  if (Math.abs(dz) < 1e-8) {
+    if (z1 < zMin || z1 > zMax) return null;
+  } else {
+    let tz1 = (zMin - z1) / dz;
+    let tz2 = (zMax - z1) / dz;
+    if (tz1 > tz2) { const tmp = tz1; tz1 = tz2; tz2 = tmp; }
+    tmin = Math.max(tmin, tz1);
+    tmax = Math.min(tmax, tz2);
+    if (tmin > tmax) return null;
+  }
+
+  const fx = x1 - cx;
+  const fy = y1 - cy;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-8) {
+    return (fx * fx + fy * fy <= radius * radius) ? tmin : null;
+  }
+
+  const b = 2 * (fx * dx + fy * dy);
+  const c = fx * fx + fy * fy - radius * radius;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+
+  const sq = Math.sqrt(disc);
+  const tc1 = (-b - sq) / (2 * a);
+  const tc2 = (-b + sq) / (2 * a);
+  const tStart = Math.max(tmin, tc1);
+  const tEnd = Math.min(tmax, tc2);
+  if (tStart <= tEnd && tEnd >= 0 && tStart <= 1) return Math.max(0, tStart);
+  return null;
+}
+
 const DISTRICT_PREFIX = [
-  "Grove", "Idle", "El", "East", "Verona", "Willow", "Ocean", "Market",
-  "Temple", "Vine", "Rodeo", "Docks", "Jefferson", "Ganton", "Glen", "Las",
-  "Santa", "Downtown", "Harbor", "South", "Mulholland", "Commerce", "Flint", "Red"
+  "Shibuya", "Shinjuku", "Grove", "Idle", "Akiba", "Verona", "Willow", "Ocean",
+  "Market", "Temple", "Vine", "Rodeo", "Docks", "Jefferson", "Ganton", "Glen",
+  "Kabuki", "Downtown", "Harbor", "South", "Mulholland", "Commerce", "Ginza", "Neon"
 ];
 const DISTRICT_SUFFIX = [
   "Heights", "Flats", "Block", "Yard", "Corner", "Plaza", "District",
@@ -207,8 +320,9 @@ const DISTRICT_SUFFIX = [
 const HOUSE_TINTS = ["#d6c5b3", "#c7b8a1", "#b8c4cc", "#d1bca8", "#c2b0a3", "#cfc8b8"];
 const ROOF_TINTS  = ["#7c3f2c", "#5b3a29", "#475569", "#6b3226", "#5c4d3c"];
 const APT_TINTS   = ["#475569", "#52525b", "#3f4c5e", "#5b534f", "#3d4856"];
-const COMM_TINTS  = ["#334155", "#3f3f46", "#2e3b4e", "#3a4252", "#2c3545"];
+const COMM_TINTS  = ["#334155", "#3f3f46", "#2e3b4e", "#3a4252", "#263042"];
 const IND_TINTS   = ["#334155", "#3b3f46", "#44403c", "#2d3748"];
+const NEON_COLORS = ["#ff2a85", "#00f0ff", "#a855f7", "#fde047", "#22c55e", "#ff6b00", "#38bdf8", "#f43f5e"];
 
 function buildSpatialIndex(buildings, size, cellSize) {
   const cols = Math.ceil(size / cellSize);
@@ -267,43 +381,126 @@ function getNearbyStreetlights(world, x, y, radius) {
   return out;
 }
 
+function isOnExitHighway(world, x, y, includeSidewalk = false) {
+  const hw = world.highway;
+  if (!hw) return false;
+  const pad = includeSidewalk ? hw.sidewalk : 0;
+  return y >= hw.yMin - pad && y <= hw.yMax + pad;
+}
+
+function isOnGrass(world, x, y) {
+  if (!world) return false;
+  // Never grass on the cross-city highway or outer perimeter road/sidewalk
+  if (isOnExitHighway(world, x, y, true)) return false;
+  const perimEdge = (world.perimeter ? world.perimeter.roadOuterEdge : 160);
+  if (x < perimEdge || x > world.size - perimEdge || y < perimEdge || y > world.size - perimEdge) return false;
+
+  const terr = getTerritoryAt(world, x, y);
+  if (!terr || terr.zone !== "residential") return false;
+  if (!pointInPoly(x, y, terr.innerPoly)) return false;
+
+  // Exclude paved parking lots, gas pads, and mechanic bays
+  for (let i = 0; i < world.parkings.length; i++) {
+    if (pointInRect(x, y, world.parkings[i])) return false;
+  }
+  for (let i = 0; i < (world.gasStations || []).length; i++) {
+    if (pointInRect(x, y, world.gasStations[i].pad)) return false;
+  }
+  for (let i = 0; i < (world.mechanics || []).length; i++) {
+    if (pointInRect(x, y, world.mechanics[i].bay)) return false;
+  }
+  return true;
+}
+
 function generateWorld(seedString) {
   const rng = mulberry32(hashSeed(seedString));
   const size = WORLD_CONFIG.size;
   const count = WORLD_CONFIG.territoryCount;
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 
+  // Perimeter road layout:
+  // 0..32: Outer sidewalk inside the seawall
+  // 32..160: Full 128px border avenue (Voronoi outer edge sits at 96, inset by 64 -> 160!)
+  const outerSW = WORLD_CONFIG.outerSidewalkWidth;
+  const roadHW = WORLD_CONFIG.roadHalfWidth;
+  const voronoiMin = outerSW + roadHW; // 96
+  const voronoiMax = size - voronoiMin; // 3704
+
+  // Cross-city highway (West <-> East across the center, opening through the seawall)
+  const hwY = Math.round(size * 0.5); // 1900
+  const hwHalf = Math.round(WORLD_CONFIG.highwayWidth * 0.5); // 70
+  const hwSW = WORLD_CONFIG.highwaySidewalk; // 18
+  const highway = {
+    axis: "x",
+    y: hwY,
+    width: WORLD_CONFIG.highwayWidth,
+    yMin: hwY - hwHalf,
+    yMax: hwY + hwHalf,
+    sidewalk: hwSW,
+    corridorMin: hwY - hwHalf - hwSW,
+    corridorMax: hwY + hwHalf + hwSW,
+    exitExtension: WORLD_CONFIG.highwayExitExt
+  };
+
+  // Seawall perimeter segments (with openings at West & East highway exits)
+  const wallT = 12;
+  const wallH = 16;
+  const perimeter = {
+    sidewalkWidth: outerSW,
+    roadWidth: roadHW * 2,
+    roadOuterEdge: outerSW + roadHW * 2, // 160
+    wallThickness: wallT,
+    wallHeight: wallH,
+    waterLevel: -28,
+    walls: [
+      // North wall (full length)
+      { x: -wallT, y: -wallT, w: size + wallT * 2, h: wallT, height: wallH },
+      // South wall (full length)
+      { x: -wallT, y: size, w: size + wallT * 2, h: wallT, height: wallH },
+      // West wall (North of highway exit)
+      { x: -wallT, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
+      // West wall (South of highway exit)
+      { x: -wallT, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH },
+      // East wall (North of highway exit)
+      { x: size, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
+      // East wall (South of highway exit)
+      { x: size, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH }
+    ]
+  };
+
   let sites = [];
-  const margin = 220;
+  const sitePad = voronoiMin + 130;
   for (let i = 0; i < count; i++) {
     sites.push({
-      x: margin + rng() * (size - margin * 2),
-      y: margin + rng() * (size - margin * 2)
+      x: sitePad + rng() * (size - sitePad * 2),
+      y: sitePad + rng() * (size - sitePad * 2)
     });
   }
 
-  let cells = buildVoronoiCells(sites, size);
+  let cells = buildVoronoiCells(sites, voronoiMin, voronoiMax);
   for (let pass = 0; pass < 2; pass++) {
     sites = cells.map((poly, idx) => {
       if (poly.length < 3) return sites[idx];
       const c = polygonCentroid(poly);
       return {
-        x: Math.max(180, Math.min(size - 180, c.x)),
-        y: Math.max(180, Math.min(size - 180, c.y))
+        x: Math.max(voronoiMin + 90, Math.min(voronoiMax - 90, c.x)),
+        y: Math.max(voronoiMin + 90, Math.min(voronoiMax - 90, c.y))
       };
     });
-    cells = buildVoronoiCells(sites, size);
+    cells = buildVoronoiCells(sites, voronoiMin, voronoiMax);
   }
 
-  // Pick the most central district for Central Police HQ
+  // Pick Police HQ district just north of the central highway so it sits downtown without colliding with the highway
   let policeCellIdx = 0;
-  let bestCenterDist = Infinity;
+  let bestPoliceDist = Infinity;
   const cellCentroids = cells.map((poly) => polygonCentroid(poly));
   for (let i = 0; i < cells.length; i++) {
     if (cells[i].length < 3) continue;
-    const d = Math.hypot(cellCentroids[i].x - size * 0.5, cellCentroids[i].y - size * 0.5);
-    if (d < bestCenterDist) {
-      bestCenterDist = d;
+    const c = cellCentroids[i];
+    if (c.y > highway.corridorMin - 150) continue; // Ensure ample room north of highway
+    const d = Math.hypot(c.x - size * 0.5, c.y - (hwY - 460));
+    if (d < bestPoliceDist) {
+      bestPoliceDist = d;
       policeCellIdx = i;
     }
   }
@@ -322,6 +519,13 @@ function generateWorld(seedString) {
   let nextGroupId = 1;
   const usedNames = new Set();
 
+  const overlapsHighway = (rect, extraPad = 6) => {
+    return !(
+      rect.y + rect.h + extraPad <= highway.corridorMin ||
+      rect.y - extraPad >= highway.corridorMax
+    );
+  };
+
   for (let i = 0; i < cells.length; i++) {
     const poly = cells[i];
     if (poly.length < 3) continue;
@@ -330,22 +534,27 @@ function generateWorld(seedString) {
 
     const distFromCenter = Math.hypot(center.x - size * 0.5, center.y - size * 0.5);
     let zone = "residential";
+    let isDowntown = false;
+
     if (isPoliceDistrict) {
       zone = "civic";
-    } else if (distFromCenter < size * 0.27) {
-      zone = rng() < 0.74 ? "commercial" : "residential";
-    } else if (distFromCenter > size * 0.42) {
-      zone = rng() < 0.52 ? "industrial" : "residential";
+    } else if (distFromCenter < size * 0.29) {
+      // Tokyo Night Neon Downtown core!
+      zone = "commercial";
+      isDowntown = true;
+    } else if (distFromCenter > size * 0.41) {
+      zone = rng() < 0.50 ? "industrial" : "residential";
     } else {
       const r = rng();
-      zone = r < 0.30 ? "commercial" : r < 0.54 ? "industrial" : "residential";
+      zone = r < 0.34 ? "commercial" : r < 0.55 ? "industrial" : "residential";
+      if (zone === "commercial" && distFromCenter < size * 0.36) isDowntown = true;
     }
 
     let name = "";
     if (isPoliceDistrict) {
       name = "Central Police HQ";
     } else {
-      for (let tries = 0; tries < 20; tries++) {
+      for (let tries = 0; tries < 24; tries++) {
         const candidate = pick(DISTRICT_PREFIX) + " " + pick(DISTRICT_SUFFIX);
         if (!usedNames.has(candidate)) {
           name = candidate;
@@ -356,7 +565,7 @@ function generateWorld(seedString) {
       if (!name) name = "Sector " + (i + 1);
     }
 
-    const innerPoly = shrinkPolygon(poly, center.x, center.y, WORLD_CONFIG.roadHalfWidth);
+    const innerPoly = insetConvexPolygon(poly, center.x, center.y, roadHW);
 
     let minX = size, minY = size, maxX = 0, maxY = 0;
     for (const p of innerPoly) {
@@ -366,36 +575,47 @@ function generateWorld(seedString) {
       if (p.y > maxY) maxY = p.y;
     }
 
-    const income = zone === "civic" ? 0 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
+    // Ensure district label/spawn center is not on top of the highway
+    let safeCenter = { x: Math.round(center.x), y: Math.round(center.y) };
+    if (safeCenter.y >= highway.corridorMin - 24 && safeCenter.y <= highway.corridorMax + 24) {
+      const aboveY = Math.round((minY + highway.corridorMin) * 0.5);
+      const belowY = Math.round((highway.corridorMax + maxY) * 0.5);
+      if (pointInPoly(safeCenter.x, aboveY, innerPoly) && aboveY < highway.corridorMin - 24) {
+        safeCenter.y = aboveY;
+      } else if (pointInPoly(safeCenter.x, belowY, innerPoly) && belowY > highway.corridorMax + 24) {
+        safeCenter.y = belowY;
+      }
+    }
+
+    const income = zone === "civic" ? 0 : isDowntown ? 35 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
     const localBlocked = [];
 
     const canPlace = (rect, gap, skipCenterCheck) => {
+      if (overlapsHighway(rect, 8)) return false;
       if (!skipCenterCheck) {
-        const distToCenter = Math.hypot(rect.x + rect.w * 0.5 - center.x, rect.y + rect.h * 0.5 - center.y);
-        if (distToCenter < 68) return false;
+        const distToCenter = Math.hypot(rect.x + rect.w * 0.5 - safeCenter.x, rect.y + rect.h * 0.5 - safeCenter.y);
+        if (distToCenter < (isDowntown ? 52 : 66)) return false;
       }
-      if (!rectInsidePoly(rect, innerPoly, 10)) return false;
+      if (!rectInsidePoly(rect, innerPoly, 8)) return false;
       for (let k = 0; k < localBlocked.length; k++) {
         if (rectsOverlap(rect, localBlocked[k], gap)) return false;
       }
       return true;
     };
 
-    // Helper: place a POI with a clear open driving pad in front (Gas Station / Mechanic)
     const tryPlaceDriveInPOI = (kind, bldgW, bldgH, padDepth, tries) => {
       const totalH = bldgH + padDepth;
       for (let t = 0; t < tries; t++) {
         const x = Math.floor(minX + rng() * Math.max(1, maxX - minX - bldgW));
         const y = Math.floor(minY + rng() * Math.max(1, maxY - minY - totalH));
         const combined = { x, y, w: bldgW, h: totalH };
-        if (!canPlace(combined, 20, isPoliceDistrict)) continue;
+        if (!canPlace(combined, 18, isPoliceDistrict)) continue;
 
+        const hVal = kind === "gas_station" ? 42 : 48;
         const bRect = {
-          x,
-          y,
-          w: bldgW,
-          h: bldgH,
-          height: kind === "gas_station" ? 42 : 48,
+          x, y, w: bldgW, h: bldgH,
+          height: hVal,
+          totalHeight: hVal,
           kind,
           roofStyle: kind === "gas_station" ? "canopy" : "flat",
           roofDetail: kind === "gas_station" ? "fuel_sign" : "garage_sign",
@@ -404,10 +624,7 @@ function generateWorld(seedString) {
         };
 
         const padRect = {
-          x,
-          y: y + bldgH,
-          w: bldgW,
-          h: padDepth,
+          x, y: y + bldgH, w: bldgW, h: padDepth,
           cx: x + bldgW * 0.5,
           cy: y + bldgH + padDepth * 0.5
         };
@@ -421,48 +638,43 @@ function generateWorld(seedString) {
 
     // 1. Police HQ + Patrol Parking Lot
     if (isPoliceDistrict) {
-      const sw = 186;
-      const sh = 128;
-      const sx = Math.round(center.x - sw * 0.5);
-      const sy = Math.round(center.y - sh * 0.5 - 46);
-      const wt = 14;
-      const doorW = 64;
+      const sw = 186, sh = 128, wt = 14, doorW = 64;
       const sideWallW = Math.floor((sw - doorW) * 0.5);
+      const pw = 172, ph = 70;
+      const totalComplexH = sh + 26 + ph;
+
+      let sx = Math.round(safeCenter.x - sw * 0.5);
+      let sy = Math.round(safeCenter.y - totalComplexH * 0.5);
+      if (sy + totalComplexH > highway.corridorMin - 24) {
+        sy = highway.corridorMin - 24 - totalComplexH;
+      }
 
       buildings.push(
-        { x: sx, y: sy, w: sw, h: wt, height: 44, kind: "police_wall", territoryId: i },
-        { x: sx, y: sy, w: wt, h: sh, height: 44, kind: "police_wall", territoryId: i },
-        { x: sx + sw - wt, y: sy, w: wt, h: sh, height: 44, kind: "police_wall", territoryId: i },
-        { x: sx, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, kind: "police_wall", territoryId: i },
-        { x: sx + sw - sideWallW, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, kind: "police_wall", territoryId: i }
+        { x: sx, y: sy, w: sw, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
+        { x: sx, y: sy, w: wt, h: sh, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
+        { x: sx + sw - wt, y: sy, w: wt, h: sh, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
+        { x: sx, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i },
+        { x: sx + sw - sideWallW, y: sy + sh - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: i }
       );
 
       policeStation = {
         territoryId: i,
         name: "Central Police HQ",
-        x: sx,
-        y: sy,
-        w: sw,
-        h: sh,
+        x: sx, y: sy, w: sw, h: sh,
         doorX: sx + sideWallW,
         doorY: sy + sh - wt,
         doorW,
         interior: { x: sx + wt, y: sy + wt, w: sw - wt * 2, h: sh - wt * 2 }
       };
 
-      const pw = 172;
-      const ph = 70;
-      const px = Math.round(center.x - pw * 0.5);
+      const px = Math.round(sx + (sw - pw) * 0.5);
       const py = sy + sh + 26;
 
       parkings.push({
         id: parkings.length,
         territoryId: i,
         name: "Police HQ Parking",
-        x: px,
-        y: py,
-        w: pw,
-        h: ph,
+        x: px, y: py, w: pw, h: ph,
         cx: px + pw * 0.5,
         cy: py + ph * 0.5,
         spawnX: px + pw * 0.5,
@@ -475,11 +687,10 @@ function generateWorld(seedString) {
         x: Math.min(sx, px) - 24,
         y: sy - 20,
         w: Math.max(sw, pw) + 48,
-        h: (py + ph - sy) + 44
+        h: totalComplexH + 44
       });
 
-      // Guarantee 1 Gas Station & 1 Mechanic near center/civic if room allows
-      const civicGas = tryPlaceDriveInPOI("gas_station", 96, 46, 56, 20);
+      const civicGas = tryPlaceDriveInPOI("gas_station", 96, 46, 56, 24);
       if (civicGas) {
         gasStations.push({
           id: gasStations.length,
@@ -495,23 +706,19 @@ function generateWorld(seedString) {
     } else {
       // 2. Public Parking Lots
       if (i % 2 === 0 || zone === "commercial") {
-        for (let pa = 0; pa < 20; pa++) {
-          const pw = 132;
-          const ph = 64;
+        for (let pa = 0; pa < 24; pa++) {
+          const pw = 132, ph = 64;
           const px = Math.floor(minX + rng() * Math.max(1, maxX - minX - pw));
           const py = Math.floor(minY + rng() * Math.max(1, maxY - minY - ph));
           const lotRect = { x: px, y: py, w: pw, h: ph };
-          if (!canPlace(lotRect, 18, false)) continue;
+          if (!canPlace(lotRect, 16, false)) continue;
 
           localBlocked.push(lotRect);
           parkings.push({
             id: parkings.length,
             territoryId: i,
             name: "Parking (" + name + ")",
-            x: px,
-            y: py,
-            w: pw,
-            h: ph,
+            x: px, y: py, w: pw, h: ph,
             cx: px + pw * 0.5,
             cy: py + ph * 0.5,
             spawnX: px + pw * 0.5,
@@ -523,12 +730,12 @@ function generateWorld(seedString) {
         }
       }
 
-      // 3. Dedicated Gas Stations (~6 across city) & Mechanic Shops (~5 across city)
+      // 3. Dedicated Gas Stations & Mechanic Shops
       const wantGas = (zone === "commercial" && gasStations.length < 7 && i % 2 === 1) ||
                       (zone === "industrial" && gasStations.length < 7) ||
                       (zone === "residential" && gasStations.length < 6 && i % 4 === 0);
       if (wantGas) {
-        const res = tryPlaceDriveInPOI("gas_station", 98, 46, 58, 24);
+        const res = tryPlaceDriveInPOI("gas_station", 98, 46, 58, 28);
         if (res) {
           gasStations.push({
             id: gasStations.length,
@@ -544,9 +751,9 @@ function generateWorld(seedString) {
       }
 
       const wantMechanic = (zone === "industrial" && mechanics.length < 6) ||
-                           (zone === "commercial" && mechanics.length < 5 && i % 2 === 0);
+                           (zone === "commercial" && mechanics.length < 6 && i % 2 === 0);
       if (wantMechanic) {
-        const res = tryPlaceDriveInPOI("mechanic", 104, 58, 54, 24);
+        const res = tryPlaceDriveInPOI("mechanic", 104, 58, 54, 28);
         if (res) {
           mechanics.push({
             id: mechanics.length,
@@ -562,18 +769,20 @@ function generateWorld(seedString) {
       }
     }
 
-    // 4. Fill districts with Shops, Dealerships, Pharmacies & varied 3D buildings (simple + L/T-shaped)
+    // 4. Fill districts with Shops, Dealerships, Pharmacies & dense Tokyo-style Downtown towers
     let hasShopHere = false;
     let hasDealerHere = false;
     let hasPharmacyHere = false;
 
-    const attempts = isPoliceDistrict ? 16 : zone === "residential" ? 56 : zone === "commercial" ? 48 : 34;
-    const maxBuildings = isPoliceDistrict ? 3 : zone === "residential" ? 13 : zone === "commercial" ? 11 : 7;
+    const localGap = isDowntown ? WORLD_CONFIG.downtownAlleyGap : WORLD_CONFIG.alleyGap;
+    const attempts = isPoliceDistrict ? 18 : isDowntown ? 85 : zone === "residential" ? 56 : zone === "commercial" ? 54 : 36;
+    const maxBuildings = isPoliceDistrict ? 3 : isDowntown ? 18 : zone === "residential" ? 13 : zone === "commercial" ? 12 : 8;
     let builtCount = 0;
 
     for (let a = 0; a < attempts && builtCount < maxBuildings; a++) {
       let w, h, kind, height, roofStyle = "flat", roofDetail = "none", tint = "#475569", roofTint = "#5b3a29";
       let tiers = null;
+      let neon = null;
       let tryCompound = false;
 
       if (isPoliceDistrict) {
@@ -583,22 +792,23 @@ function generateWorld(seedString) {
           w = 68 + Math.floor(rng() * 38);
           h = 58 + Math.floor(rng() * 34);
           kind = "commercial";
-          height = 75 + Math.floor(rng() * 65);
+          height = 85 + Math.floor(rng() * 75);
           tint = pick(COMM_TINTS);
           roofDetail = rng() < 0.5 ? "ac" : "none";
+          neon = { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: true, side: Math.floor(rng() * 4) };
         }
       } else if (zone === "industrial") {
         if (!hasDealerHere && dealerships.length < 3 && a === 0) {
           w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490";
         } else {
-          w = 95 + Math.floor(rng() * 90);
-          h = 72 + Math.floor(rng() * 75);
+          w = 95 + Math.floor(rng() * 88);
+          h = 72 + Math.floor(rng() * 72);
           kind = "industry";
           height = 50 + Math.floor(rng() * 44);
           tint = pick(IND_TINTS);
           roofStyle = rng() < 0.45 ? "sawtooth" : "flat";
           roofDetail = rng() < 0.45 ? "stacks" : rng() < 0.75 ? "silos" : "ac";
-          tryCompound = rng() < 0.38;
+          tryCompound = rng() < 0.36;
         }
       } else if (zone === "commercial") {
         if (!hasDealerHere && dealerships.length < 3 && a === 0) {
@@ -608,61 +818,63 @@ function generateWorld(seedString) {
         } else if (!hasShopHere && a <= 3) {
           w = 94; h = 74; kind = "shop"; height = 54; tint = "#b45309";
         } else {
-          const isSkyscraper = rng() < 0.36;
+          const isSkyscraper = rng() < (isDowntown ? 0.58 : 0.34);
           if (isSkyscraper) {
-            w = 66 + Math.floor(rng() * 54);
-            h = 66 + Math.floor(rng() * 54);
-            height = 145 + Math.floor(rng() * 115); // Tall night skyline towers
+            w = 54 + Math.floor(rng() * 52);
+            h = 54 + Math.floor(rng() * 52);
+            height = isDowntown
+              ? (175 + Math.floor(rng() * 145)) // Towering Tokyo neon skyline
+              : (135 + Math.floor(rng() * 100));
             roofStyle = "stepped";
-            roofDetail = rng() < 0.65 ? "spire" : "helipad";
+            roofDetail = rng() < 0.7 ? "spire" : "helipad";
             tiers = [
-              { scale: 0.74, height: Math.round(height * 0.22) },
-              { scale: 0.48, height: Math.round(height * 0.16) }
+              { scale: 0.74, height: Math.round(height * 0.20) },
+              { scale: 0.46, height: Math.round(height * 0.14) }
             ];
           } else {
-            w = 56 + Math.floor(rng() * 72);
-            h = 52 + Math.floor(rng() * 64);
-            height = 68 + Math.floor(rng() * 68);
+            w = 48 + Math.floor(rng() * 62);
+            h = 46 + Math.floor(rng() * 56);
+            height = isDowntown ? (90 + Math.floor(rng() * 85)) : (66 + Math.floor(rng() * 65));
             roofDetail = rng() < 0.5 ? "ac" : "none";
             tryCompound = rng() < 0.34;
           }
           kind = "commercial";
           tint = pick(COMM_TINTS);
+
+          // Tokyo night neon trim bands, rooftop glow & vertical neon billboards
+          if (isDowntown || rng() < 0.45) {
+            neon = {
+              color: pick(NEON_COLORS),
+              color2: pick(NEON_COLORS),
+              bands: isDowntown ? (isSkyscraper ? 3 : 2) : 1,
+              verticalSign: isDowntown ? (rng() < 0.85) : (rng() < 0.35),
+              side: Math.floor(rng() * 4)
+            };
+          }
         }
       } else {
-        // Residential: neighborhood pharmacy + lots of varied houses & apartments
         if (!hasPharmacyHere && pharmacies.length < 6 && i % 3 === 1 && a === 0) {
           w = 88; h = 66; kind = "pharmacy"; height = 50; tint = "#047857";
         } else {
           const rType = rng();
           if (rType < 0.28) {
-            // Apartment mid-rise / high-rise
-            w = 64 + Math.floor(rng() * 58);
-            h = 56 + Math.floor(rng() * 48);
+            w = 64 + Math.floor(rng() * 56);
+            h = 56 + Math.floor(rng() * 46);
             kind = "apartment";
-            height = 88 + Math.floor(rng() * 92);
+            height = 88 + Math.floor(rng() * 90);
             tint = pick(APT_TINTS);
             roofStyle = rng() < 0.3 ? "stepped" : "flat";
             roofDetail = rng() < 0.55 ? "water_tank" : "ac";
-            if (roofStyle === "stepped") {
-              tiers = [{ scale: 0.72, height: 24 }];
-            }
+            if (roofStyle === "stepped") tiers = [{ scale: 0.72, height: 24 }];
             tryCompound = roofStyle === "flat" && rng() < 0.32;
           } else {
-            // Rentable House (small cottage, medium suburban, wide villa, or 2-story)
             const sizeRoll = rng();
             if (sizeRoll < 0.35) {
-              w = 48 + Math.floor(rng() * 18);
-              h = 44 + Math.floor(rng() * 16);
-              height = 34 + Math.floor(rng() * 8);
+              w = 48 + Math.floor(rng() * 18); h = 44 + Math.floor(rng() * 16); height = 34 + Math.floor(rng() * 8);
             } else if (sizeRoll < 0.75) {
-              w = 60 + Math.floor(rng() * 24);
-              h = 52 + Math.floor(rng() * 22);
-              height = 40 + Math.floor(rng() * 12);
+              w = 60 + Math.floor(rng() * 24); h = 52 + Math.floor(rng() * 22); height = 40 + Math.floor(rng() * 12);
             } else {
-              w = 76 + Math.floor(rng() * 24);
-              h = 58 + Math.floor(rng() * 24);
-              height = 46 + Math.floor(rng() * 14);
+              w = 76 + Math.floor(rng() * 24); h = 58 + Math.floor(rng() * 24); height = 46 + Math.floor(rng() * 14);
             }
             kind = "house";
             tint = pick(HOUSE_TINTS);
@@ -674,20 +886,27 @@ function generateWorld(seedString) {
 
       const x = Math.floor(minX + rng() * Math.max(1, maxX - minX - w));
       const y = Math.floor(minY + rng() * Math.max(1, maxY - minY - h));
+
+      let totalHeight = height;
+      if (kind === "house") totalHeight += 15;
+      else if (Array.isArray(tiers)) {
+        for (const tr of tiers) totalHeight += tr.height;
+      }
+
       const rect = {
-        x, y, w, h, height, kind, roofStyle, roofDetail, tint, roofTint, tiers,
-        territoryId: i
+        x, y, w, h, height, totalHeight, kind, roofStyle, roofDetail, tint, roofTint, tiers, neon,
+        isDowntown, territoryId: i
       };
 
-      if (!canPlace(rect, WORLD_CONFIG.alleyGap, isPoliceDistrict)) continue;
+      if (!canPlace(rect, localGap, isPoliceDistrict)) continue;
 
-      // Optional L-shaped or T-shaped wing (real second collider rect for non-box silhouettes!)
+      // Optional L-shaped or T-shaped wing (real second collider rect)
       let wingRect = null;
       if (tryCompound && kind !== "house") {
         const gId = nextGroupId++;
         rect.groupId = gId;
-        const wingW = Math.max(36, Math.floor(w * (0.45 + rng() * 0.25)));
-        const wingH = Math.max(36, Math.floor(h * (0.45 + rng() * 0.25)));
+        const wingW = Math.max(34, Math.floor(w * (0.45 + rng() * 0.25)));
+        const wingH = Math.max(34, Math.floor(h * (0.45 + rng() * 0.25)));
         const side = Math.floor(rng() * 4);
         let wx = x, wy = y;
         if (side === 0) { wx = x + w - 4; wy = y + (rng() < 0.5 ? 0 : Math.max(0, h - wingH)); }
@@ -695,23 +914,15 @@ function generateWorld(seedString) {
         else if (side === 2) { wx = x + (rng() < 0.5 ? 0 : Math.max(0, w - wingW)); wy = y + h - 4; }
         else { wx = x + (rng() < 0.5 ? 0 : Math.max(0, w - wingW)); wy = y - wingH + 4; }
 
+        const wingHVal = Math.max(38, Math.round(height * (0.65 + rng() * 0.24)));
         const candidateWing = {
-          x: Math.floor(wx),
-          y: Math.floor(wy),
-          w: wingW,
-          h: wingH,
-          height: Math.max(38, Math.round(height * (0.68 + rng() * 0.24))),
-          kind,
-          roofStyle: "flat",
-          roofDetail: "none",
-          tint,
-          roofTint,
-          tiers: null,
-          territoryId: i,
-          groupId: gId,
-          isWing: true
+          x: Math.floor(wx), y: Math.floor(wy), w: wingW, h: wingH,
+          height: wingHVal, totalHeight: wingHVal,
+          kind, roofStyle: "flat", roofDetail: "none", tint, roofTint, tiers: null,
+          neon: isDowntown ? { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: false, side: 0 } : null,
+          isDowntown, territoryId: i, groupId: gId, isWing: true
         };
-        if (canPlace(candidateWing, WORLD_CONFIG.alleyGap, isPoliceDistrict)) {
+        if (canPlace(candidateWing, localGap, isPoliceDistrict)) {
           wingRect = candidateWing;
         }
       }
@@ -721,11 +932,9 @@ function generateWorld(seedString) {
 
       if (kind === "house") {
         const houseId = "h_" + houses.length;
-        // Daily rent scales cleanly with house footprint ($80 to $180/day)
         const dailyRent = Math.max(80, Math.min(180, 60 + Math.round((w * h) / 450) * 10));
-        const rentPrice = dailyRent; // Initial first day's rent
         rect.houseId = houseId;
-        rect.rentPrice = rentPrice;
+        rect.rentPrice = dailyRent;
         rect.dailyRent = dailyRent;
         houses.push({
           id: houseId,
@@ -734,39 +943,18 @@ function generateWorld(seedString) {
           x, y, w, h,
           cx: x + w * 0.5,
           cy: y + h * 0.5,
-          rentPrice,
+          rentPrice: dailyRent,
           dailyRent
         });
       } else if (kind === "shop") {
         hasShopHere = true;
-        shops.push({
-          id: shops.length,
-          territoryId: i,
-          name: "Ammu-Street (" + name + ")",
-          x: x + w * 0.5,
-          y: y + h * 0.5,
-          w, h
-        });
+        shops.push({ id: shops.length, territoryId: i, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       } else if (kind === "dealership") {
         hasDealerHere = true;
-        dealerships.push({
-          id: dealerships.length,
-          territoryId: i,
-          name: "Auto Motors (" + name + ")",
-          x: x + w * 0.5,
-          y: y + h * 0.5,
-          w, h
-        });
+        dealerships.push({ id: dealerships.length, territoryId: i, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       } else if (kind === "pharmacy") {
         hasPharmacyHere = true;
-        pharmacies.push({
-          id: pharmacies.length,
-          territoryId: i,
-          name: "City Pharmacy (" + name + ")",
-          x: x + w * 0.5,
-          y: y + h * 0.5,
-          w, h
-        });
+        pharmacies.push({ id: pharmacies.length, territoryId: i, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
       }
 
       buildings.push(rect);
@@ -778,19 +966,21 @@ function generateWorld(seedString) {
       id: i,
       name,
       zone,
+      isDowntown,
       isCivic: isPoliceDistrict,
       income,
       site: sites[i],
-      center: { x: Math.round(center.x), y: Math.round(center.y) },
+      center: safeCenter,
       poly: poly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
       innerPoly: innerPoly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
     });
   }
 
-  // 5. Streetlights along avenue curbs (well-spaced for smooth nighttime 3D FPS)
+  // 5. Streetlights along district avenues, cross-city highway & outer perimeter sidewalk
   const MIN_LAMP_DIST_SQ = 185 * 185;
-  const tryAddLamp = (lx, ly, angle, color) => {
-    if (lx < 40 || lx > size - 40 || ly < 40 || ly > size - 40) return;
+  const tryAddLamp = (lx, ly, angle, color, allowOnHighwayEdge = false) => {
+    if (lx < 16 || lx > size - 16 || ly < 16 || ly > size - 16) return;
+    if (!allowOnHighwayEdge && ly >= highway.yMin - 10 && ly <= highway.yMax + 10) return;
     for (let i = 0; i < streetlights.length; i++) {
       const dx = streetlights[i].x - lx;
       const dy = streetlights[i].y - ly;
@@ -809,10 +999,25 @@ function generateWorld(seedString) {
     });
   };
 
+  // A. Cross-city highway lamps (both north & south sidewalks)
+  for (let hx = 140; hx <= size - 140; hx += 220) {
+    tryAddLamp(hx, highway.yMin - 8, Math.PI * 0.5, "#e0f2fe", true);
+    tryAddLamp(hx + 110, highway.yMax + 8, -Math.PI * 0.5, "#e0f2fe", true);
+  }
+
+  // B. Outer perimeter sidewalk lamps (facing inward over the wide border avenue)
+  for (let p = 180; p <= size - 180; p += 260) {
+    tryAddLamp(p, outerSW - 8, Math.PI * 0.5, "#ffb74d");
+    tryAddLamp(p, size - outerSW + 8, -Math.PI * 0.5, "#ffb74d");
+    tryAddLamp(outerSW - 8, p, 0, "#ffb74d");
+    tryAddLamp(size - outerSW + 8, p, Math.PI, "#ffb74d");
+  }
+
+  // C. Internal Voronoi district curb lamps
   for (let i = 0; i < territories.length; i++) {
     const t = territories[i];
     const ip = t.innerPoly;
-    const lampColor = t.isCivic ? "#bae6fd" : t.zone === "commercial" ? "#fef08a" : "#ffb74d";
+    const lampColor = t.isCivic ? "#bae6fd" : t.isDowntown ? "#f0abfc" : t.zone === "commercial" ? "#fef08a" : "#ffb74d";
 
     for (let e = 0; e < ip.length; e++) {
       const a = ip[e];
@@ -821,7 +1026,6 @@ function generateWorld(seedString) {
       if (edgeLen < 120) continue;
 
       const steps = Math.max(1, Math.floor(edgeLen / 220));
-      // Outward normal pointing from block center toward avenue
       const mx = (a.x + b.x) * 0.5;
       const my = (a.y + b.y) * 0.5;
       let nx = -(b.y - a.y) / edgeLen;
@@ -841,7 +1045,6 @@ function generateWorld(seedString) {
     }
   }
 
-  // Build spatial grid for O(1) nearby building queries
   const spatial = buildSpatialIndex(buildings, size, WORLD_CONFIG.spatialCellSize);
 
   return {
@@ -858,6 +1061,8 @@ function generateWorld(seedString) {
     houses,
     streetlights,
     policeStation,
+    highway,
+    perimeter,
     spatial
   };
 }
@@ -884,8 +1089,12 @@ globalThis.SCWorld = {
   getTerritoryAt,
   getNearbyBuildings,
   getNearbyStreetlights,
+  isOnGrass,
+  isOnExitHighway,
   pointInPoly,
   pointInRect,
   segmentRectHit,
-  segmentCircleHit
+  segmentCircleHit,
+  segmentBoxHit3D,
+  segmentCylinderHit3D
 };
