@@ -444,41 +444,31 @@
 
   try { document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || ""; } catch (e) {}
 
-  // ==================== THREE.JS NIGHT SCENE ====================
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+  // ==================== THREE.JS NIGHT SCENE (ULTRA-LIGHT FPS) ====================
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+  renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = false;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x070b15);
-  scene.fog = new THREE.FogExp2(0x070b15, 0.00088);
+  scene.fog = new THREE.FogExp2(0x070b15, 0.00145);
 
-  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 4, 2100);
+  const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 4, 1150);
   const raycaster = new THREE.Raycaster();
   const centerNdc = new THREE.Vector2(0, 0);
   const hitVec = new THREE.Vector3();
   const projVec = new THREE.Vector3();
   const groundPlaneFoot = new THREE.Plane(new THREE.Vector3(0, 1, 0), -18);
 
-  scene.add(new THREE.HemisphereLight(0x476899, 0x0b0f18, 0.72));
-  const moonLight = new THREE.DirectionalLight(0x9dc2f5, 0.52);
+  scene.add(new THREE.HemisphereLight(0x5276ad, 0x0e1420, 0.92));
+  const moonLight = new THREE.DirectionalLight(0x9dc2f5, 0.58);
   moonLight.position.set(400, 620, 300);
   scene.add(moonLight);
 
-  const LAMP_LIGHT_POOL_SIZE = 8;
-  const lampLightPool = [];
-  for (let i = 0; i < LAMP_LIGHT_POOL_SIZE; i++) {
-    const pl = new THREE.PointLight(0xffb74d, 1.75, 290, 0);
-    pl.visible = false;
-    scene.add(pl);
-    lampLightPool.push(pl);
-  }
-
-  const playerHeadlight = new THREE.PointLight(0xfff4cc, 2.2, 260, 0);
-  playerHeadlight.visible = false;
+  // Única PointLight da cena inteira (farol do carro / luz da casa).
+  // NUNCA alteramos .visible (só .intensity), eliminando travadas de recompilação de shader.
+  const playerHeadlight = new THREE.PointLight(0xfff4cc, 0, 260, 0);
   scene.add(playerHeadlight);
 
   let cityGroup = new THREE.Group();
@@ -487,12 +477,14 @@
   const HOUSE_ORIGIN = new THREE.Vector3(-4000, 0, -4000);
   let houseGroup = null;
   const terrOverlayMeshes = new Map();
-  const houseBuildingEntries = new Map();
+  const houseSpecs = new Map();
+  let myHouseHighlight = null;
   let activeMyHouseId = null;
 
   const playerMeshes = new Map();
   const carMeshes = new Map();
   const activeTracers = [];
+  let fpsCount = 0, fpsDisplay = 0, lastFpsMs = performance.now();
 
   // ==================== PROCEDURAL PIXEL TEXTURES ====================
   const TEX3D = {};
@@ -686,33 +678,61 @@
     return g;
   })();
 
-  // ==================== BUILD 3D NIGHT CITY ====================
+  // ==================== BUILD 3D NIGHT CITY (INSTANCED — ZERO LAG) ====================
+  const INST_MAT = {
+    apt: new THREE.MeshLambertMaterial({ map: TEX3D.wallApt, color: 0xffffff, emissive: 0xffffff, emissiveMap: TEX3D.wallAptEm, emissiveIntensity: 0.72 }),
+    comm: new THREE.MeshLambertMaterial({ map: TEX3D.wallComm, color: 0xffffff, emissive: 0xffffff, emissiveMap: TEX3D.wallCommEm, emissiveIntensity: 0.75 }),
+    ind: new THREE.MeshLambertMaterial({ map: TEX3D.wallInd, color: 0xffffff }),
+    house: new THREE.MeshLambertMaterial({ map: TEX3D.wallHouse, color: 0xffffff, emissive: 0xffffff, emissiveMap: TEX3D.wallHouseEm, emissiveIntensity: 0.65 }),
+    roofHouse: new THREE.MeshLambertMaterial({ map: TEX3D.roofHouse, color: 0xffffff }),
+    solid: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    unlit: new THREE.MeshBasicMaterial({ color: 0xffffff })
+  };
+
+  function addInstancedBatch(geo, mat, items) {
+    if (!items.length) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.rotation.set(it.rx || 0, it.ry || 0, 0);
+      dummy.scale.set(it.sx, it.sy, it.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      col.set(it.c || "#ffffff");
+      mesh.setColorAt(i, col);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    cityGroup.add(mesh);
+  }
+
   function build3DCity() {
     scene.remove(cityGroup);
     cityGroup = new THREE.Group();
     scene.add(cityGroup);
     terrOverlayMeshes.clear();
-    houseBuildingEntries.clear();
+    houseSpecs.clear();
     activeMyHouseId = null;
     if (!world) return;
+
+    const aptBoxes = [], commBoxes = [], indBoxes = [], houseBoxes = [];
+    const gableRoofs = [], hipRoofs = [], solidBoxes = [], unlitBoxes = [];
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(world.size, world.size), MAT.asphalt);
     ground.rotation.x = -Math.PI * 0.5;
     ground.position.set(world.size * 0.5, 0, world.size * 0.5);
     cityGroup.add(ground);
 
-    const borderMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    const bordersSpec = [
-      [world.size * 0.5, 14, 0, world.size, 28, 12],
-      [world.size * 0.5, 14, world.size, world.size, 28, 12],
-      [0, 14, world.size * 0.5, 12, 28, world.size],
-      [world.size, 14, world.size * 0.5, 12, 28, world.size]
-    ];
-    for (const [x, y, z, w, h, d] of bordersSpec) {
-      const m = new THREE.Mesh(UNIT_BOX, borderMat);
-      m.scale.set(w, h, d); m.position.set(x, y, z);
-      cityGroup.add(m);
-    }
+    // Perímetro vermelho da cidade
+    unlitBoxes.push(
+      { x: world.size * 0.5, y: 14, z: 0, sx: world.size, sy: 28, sz: 12, c: "#ef4444" },
+      { x: world.size * 0.5, y: 14, z: world.size, sx: world.size, sy: 28, sz: 12, c: "#ef4444" },
+      { x: 0, y: 14, z: world.size * 0.5, sx: 12, sy: 28, sz: world.size, c: "#ef4444" },
+      { x: world.size, y: 14, z: world.size * 0.5, sx: 12, sy: 28, sz: world.size, c: "#ef4444" }
+    );
 
     const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.45 });
     const curbLineMat = new THREE.LineBasicMaterial({ color: 0x475569 });
@@ -742,16 +762,13 @@
 
       if (!t.isCivic) {
         const ovMesh = new THREE.Mesh(blockGeo, new THREE.MeshBasicMaterial({
-          color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false
+          color: 0xffffff, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false
         }));
         ovMesh.rotation.x = Math.PI * 0.5;
         ovMesh.position.y = 2.1;
+        ovMesh.visible = false;
         cityGroup.add(ovMesh);
         terrOverlayMeshes.set(t.id, ovMesh);
-
-        const sign = makeSignSprite(t.name.toUpperCase(), "rgba(10,14,22,0.75)", "#475569", "#cbd5e1", 76, 17);
-        sign.position.set(t.center.x, 16, t.center.y);
-        cityGroup.add(sign);
       }
     }
 
@@ -766,136 +783,95 @@
       cityGroup.add(dpSign);
     }
 
-    const bayLineMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
     for (const pk of world.parkings) {
-      const lot = new THREE.Mesh(new THREE.PlaneGeometry(pk.w, pk.h), pk.isPoliceParking ? MAT.policeParking : MAT.parking);
-      lot.rotation.x = -Math.PI * 0.5;
-      lot.position.set(pk.cx, 2.3, pk.cy);
-      cityGroup.add(lot);
+      solidBoxes.push({ x: pk.cx, y: 2.0, z: pk.cy, sx: pk.w, sy: 0.6, sz: pk.h, c: pk.isPoliceParking ? "#142038" : "#1a2028" });
       const slots = pk.isPoliceParking ? 4 : 3;
       for (let s = 1; s < slots; s++) {
-        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(2.5, pk.h - 10), bayLineMat);
-        stripe.rotation.x = -Math.PI * 0.5;
-        stripe.position.set(pk.x + (pk.w / slots) * s, 2.5, pk.cy);
-        cityGroup.add(stripe);
+        unlitBoxes.push({ x: pk.x + (pk.w / slots) * s, y: 2.5, z: pk.cy, sx: 2.5, sy: 0.2, sz: pk.h - 10, c: "#94a3b8" });
       }
       const pkSign = makeSignSprite(pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]", pk.isPoliceParking ? "#172554" : "#1e293b", pk.isPoliceParking ? "#60a5fa" : "#94a3b8", "#f8fafc", 74, 17);
       pkSign.position.set(pk.cx, 24, pk.cy);
       cityGroup.add(pkSign);
     }
 
-    const pumpMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
-    const pillarMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
-    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x991b1b, emissive: 0x450a0a, emissiveIntensity: 0.45 });
     for (const gs of (world.gasStations || [])) {
       const pad = gs.pad;
-      const padMesh = new THREE.Mesh(new THREE.PlaneGeometry(pad.w, pad.h), MAT.fuelPad);
-      padMesh.rotation.x = -Math.PI * 0.5; padMesh.position.set(pad.cx, 2.4, pad.cy);
-      cityGroup.add(padMesh);
-      const canopy = new THREE.Mesh(UNIT_BOX, canopyMat);
-      canopy.scale.set(pad.w + 4, 6, pad.h - 4); canopy.position.set(pad.cx, 38, pad.cy);
-      cityGroup.add(canopy);
+      solidBoxes.push(
+        { x: pad.cx, y: 2.1, z: pad.cy, sx: pad.w, sy: 0.6, sz: pad.h, c: "#29181b" },
+        { x: pad.cx, y: 38, z: pad.cy, sx: pad.w + 4, sy: 6, sz: pad.h - 4, c: "#991b1b" }
+      );
       for (const [ox, oz] of [[-pad.w*0.44,-pad.h*0.38],[pad.w*0.44,-pad.h*0.38],[-pad.w*0.44,pad.h*0.38],[pad.w*0.44,pad.h*0.38]]) {
-        const pil = new THREE.Mesh(UNIT_BOX, pillarMat);
-        pil.scale.set(4, 36, 4); pil.position.set(pad.cx + ox, 20, pad.cy + oz);
-        cityGroup.add(pil);
+        solidBoxes.push({ x: pad.cx + ox, y: 20, z: pad.cy + oz, sx: 4, sy: 36, sz: 4, c: "#e2e8f0" });
       }
       for (const ox of [-18, 18]) {
-        const pump = new THREE.Mesh(UNIT_BOX, pumpMat);
-        pump.scale.set(8, 14, 6); pump.position.set(pad.cx + ox, 9, pad.y + 8);
-        cityGroup.add(pump);
+        solidBoxes.push({ x: pad.cx + ox, y: 9, z: pad.y + 8, sx: 8, sy: 14, sz: 6, c: "#ef4444" });
       }
       const gsSign = makeSignSprite("⛽ GAS STATION [E]", "#7f1d1d", "#ef4444", "#fecaca", 82, 19);
       gsSign.position.set(pad.cx, 54, pad.cy);
       cityGroup.add(gsSign);
     }
 
-    const bayBorderMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
     for (const mc of (world.mechanics || [])) {
       const bay = mc.bay;
-      const bayMesh = new THREE.Mesh(new THREE.PlaneGeometry(bay.w, bay.h), MAT.mechBay);
-      bayMesh.rotation.x = -Math.PI * 0.5; bayMesh.position.set(bay.cx, 2.4, bay.cy);
-      cityGroup.add(bayMesh);
-      const strip = new THREE.Mesh(new THREE.PlaneGeometry(bay.w - 8, 3), bayBorderMat);
-      strip.rotation.x = -Math.PI * 0.5; strip.position.set(bay.cx, 2.6, bay.y + bay.h - 4);
-      cityGroup.add(strip);
+      solidBoxes.push({ x: bay.cx, y: 2.1, z: bay.cy, sx: bay.w, sy: 0.6, sz: bay.h, c: "#261f1a" });
+      unlitBoxes.push({ x: bay.cx, y: 2.6, z: bay.y + bay.h - 4, sx: bay.w - 8, sy: 0.2, sz: 3, c: "#f97316" });
       const mcSign = makeSignSprite("🔧 MECHANIC [E]", "#7c2d12", "#f97316", "#ffedd5", 82, 19);
       mcSign.position.set(bay.cx, 62, bay.cy - 20);
       cityGroup.add(mcSign);
     }
 
+    // Coleta TODOS os prédios, telhados e detalhes em lotes instanciados
     for (const b of world.buildings) {
       const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 58;
       if (b.kind === "police_wall") {
-        const m = new THREE.Mesh(UNIT_BOX, MAT.policeWall);
-        m.scale.set(b.w, h, b.h); m.position.set(cx, h * 0.5 + 1.6, cz);
-        cityGroup.add(m); continue;
+        solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e3a8a" });
+        continue;
       }
-      let sideMat, topMat = MAT.roofFlat;
-      if (b.kind === "house") { sideMat = getBuildingMaterial("house", b.tint); topMat = getBuildingMaterial("roof_house", b.roofTint); }
-      else if (b.kind === "apartment" || b.kind === "commercial" || b.kind === "industry") sideMat = getBuildingMaterial(b.kind, b.tint);
-      else if (b.kind === "shop") sideMat = MAT.shop;
-      else if (b.kind === "dealership") sideMat = MAT.dealer;
-      else if (b.kind === "pharmacy") sideMat = MAT.pharmacy;
-      else if (b.kind === "gas_station") sideMat = MAT.gas;
-      else if (b.kind === "mechanic") sideMat = MAT.mechanic;
-      else sideMat = MAT.roofFlat;
 
-      const mats = [sideMat, sideMat, topMat, topMat, sideMat, sideMat];
-      const mesh = new THREE.Mesh(UNIT_BOX, mats);
-      mesh.scale.set(b.w, h, b.h); mesh.position.set(cx, h * 0.5 + 1.6, cz);
-      cityGroup.add(mesh);
+      const item = { x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: b.tint || "#ffffff" };
+      if (b.kind === "apartment") aptBoxes.push(item);
+      else if (b.kind === "commercial") commBoxes.push(item);
+      else if (b.kind === "industry") indBoxes.push(item);
+      else if (b.kind === "house") houseBoxes.push(item);
+      else {
+        item.c = b.kind === "shop" ? "#b45309"
+          : b.kind === "dealership" ? "#0e7490"
+          : b.kind === "pharmacy" ? "#047857"
+          : b.kind === "gas_station" ? "#b91c1c"
+          : b.kind === "mechanic" ? "#c2410c" : "#334155";
+        solidBoxes.push(item);
+      }
 
       if (b.kind === "house") {
-        const roofH = 15;
-        let roofMesh;
+        const roofH = 15, rCol = b.roofTint || "#7c3f2c";
         if (b.roofStyle === "hip") {
-          roofMesh = new THREE.Mesh(UNIT_HIP_ROOF, topMat);
-          roofMesh.scale.set((b.w + 6) / Math.SQRT2, roofH, (b.h + 6) / Math.SQRT2);
-          roofMesh.position.set(cx, h + 1.6 + roofH * 0.5, cz);
+          hipRoofs.push({ x: cx, y: h + 1.6 + roofH * 0.5, z: cz, sx: (b.w + 6) / Math.SQRT2, sy: roofH, sz: (b.h + 6) / Math.SQRT2, c: rCol });
         } else {
-          roofMesh = new THREE.Mesh(UNIT_GABLE_ROOF, topMat);
-          if (b.w >= b.h) { roofMesh.scale.set(b.h + 6, roofH, b.w + 6); roofMesh.rotation.y = Math.PI * 0.5; }
-          else roofMesh.scale.set(b.w + 6, roofH, b.h + 6);
-          roofMesh.position.set(cx, h + 1.6, cz);
+          const wide = b.w >= b.h;
+          gableRoofs.push({ x: cx, y: h + 1.6, z: cz, sx: (wide ? b.h : b.w) + 6, sy: roofH, sz: (wide ? b.w : b.h) + 6, ry: wide ? Math.PI * 0.5 : 0, c: rCol });
         }
-        cityGroup.add(roofMesh);
-        if (b.houseId) {
-          const hSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 74, 18);
-          hSign.position.set(cx, h + 30, cz); hSign.visible = false;
-          cityGroup.add(hSign);
-          houseBuildingEntries.set(b.houseId, { mesh, roofMesh, sign: hSign, origSideMat: sideMat, origRoofMat: topMat });
-        }
+        if (b.houseId) houseSpecs.set(b.houseId, b);
       } else {
         let topY = h + 1.6;
         if (Array.isArray(b.tiers)) {
+          const targetArr = b.kind === "apartment" ? aptBoxes : commBoxes;
           for (const tier of b.tiers) {
-            const tm = new THREE.Mesh(UNIT_BOX, mats);
-            tm.scale.set(b.w * tier.scale, tier.height, b.h * tier.scale);
-            tm.position.set(cx, topY + tier.height * 0.5, cz);
-            cityGroup.add(tm); topY += tier.height;
+            targetArr.push({ x: cx, y: topY + tier.height * 0.5, z: cz, sx: b.w * tier.scale, sy: tier.height, sz: b.h * tier.scale, c: b.tint || "#ffffff" });
+            topY += tier.height;
           }
         }
         if (b.roofDetail === "spire") {
-          const spire = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
-          spire.scale.set(3, 38, 3); spire.position.set(cx, topY + 19, cz);
-          const beacon = new THREE.Mesh(UNIT_BOX, MAT.beaconRed);
-          beacon.scale.set(5, 5, 5); beacon.position.set(cx, topY + 40, cz);
-          cityGroup.add(spire, beacon);
+          solidBoxes.push({ x: cx, y: topY + 19, z: cz, sx: 3, sy: 38, sz: 3, c: "#475569" });
+          unlitBoxes.push({ x: cx, y: topY + 40, z: cz, sx: 5, sy: 5, sz: 5, c: "#ff2222" });
         } else if (b.roofDetail === "stacks") {
-          for (const ox of [-b.w * 0.22, b.w * 0.22]) {
-            const st = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
-            st.scale.set(10, 26, 10); st.position.set(cx + ox, topY + 13, cz);
-            cityGroup.add(st);
-          }
+          solidBoxes.push(
+            { x: cx - b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" },
+            { x: cx + b.w * 0.22, y: topY + 13, z: cz, sx: 10, sy: 26, sz: 10, c: "#475569" }
+          );
         } else if (b.roofDetail === "water_tank" || b.roofDetail === "silos") {
-          const tk = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
-          tk.scale.set(16, 16, 16); tk.position.set(cx + b.w * 0.2, topY + 8, cz - b.h * 0.2);
-          cityGroup.add(tk);
+          solidBoxes.push({ x: cx + b.w * 0.2, y: topY + 8, z: cz - b.h * 0.2, sx: 16, sy: 16, sz: 16, c: "#475569" });
         } else if (b.roofDetail === "ac") {
-          const ac = new THREE.Mesh(UNIT_BOX, MAT.detailDark);
-          ac.scale.set(14, 7, 10); ac.position.set(cx - b.w * 0.18, topY + 3.5, cz + b.h * 0.15);
-          cityGroup.add(ac);
+          solidBoxes.push({ x: cx - b.w * 0.18, y: topY + 3.5, z: cz + b.h * 0.15, sx: 14, sy: 7, sz: 10, c: "#475569" });
         }
         if (b.kind === "shop") { const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
         else if (b.kind === "dealership") { const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
@@ -903,13 +879,34 @@
       }
     }
 
-    // Instanced Streetlights (4 draw calls for the whole city)
+    // Cria apenas 8 draw calls para TODOS os prédios, telhados e detalhes da cidade!
+    addInstancedBatch(UNIT_BOX, INST_MAT.apt, aptBoxes);
+    addInstancedBatch(UNIT_BOX, INST_MAT.comm, commBoxes);
+    addInstancedBatch(UNIT_BOX, INST_MAT.ind, indBoxes);
+    addInstancedBatch(UNIT_BOX, INST_MAT.house, houseBoxes);
+    addInstancedBatch(UNIT_GABLE_ROOF, INST_MAT.roofHouse, gableRoofs);
+    addInstancedBatch(UNIT_HIP_ROOF, INST_MAT.roofHouse, hipRoofs);
+    addInstancedBatch(UNIT_BOX, INST_MAT.solid, solidBoxes);
+    addInstancedBatch(UNIT_BOX, INST_MAT.unlit, unlitBoxes);
+
+    // Overlay único verde reutilizável para destacar apenas a casa alugada do jogador
+    myHouseHighlight = new THREE.Group();
+    myHouseHighlight.visible = false;
+    const mhWall = new THREE.Mesh(UNIT_BOX, MAT.wallMyHouse);
+    const mhGable = new THREE.Mesh(UNIT_GABLE_ROOF, MAT.roofMyHouse);
+    const mhHip = new THREE.Mesh(UNIT_HIP_ROOF, MAT.roofMyHouse);
+    const mhSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 74, 18);
+    myHouseHighlight.add(mhWall, mhGable, mhHip, mhSign);
+    myHouseHighlight.userData = { mhWall, mhGable, mhHip, mhSign };
+    cityGroup.add(myHouseHighlight);
+
+    // Postes de luz instanciados (os discos de luz aditivos no chão dão o efeito noturno sem custo de PointLight!)
     const lamps = world.streetlights || [];
     if (lamps.length > 0) {
-      const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 2.2, 46, 6), new THREE.MeshLambertMaterial({ color: 0x334155 }), lamps.length);
+      const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 2.2, 46, 5), new THREE.MeshLambertMaterial({ color: 0x334155 }), lamps.length);
       const armMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(14, 2, 2), new THREE.MeshLambertMaterial({ color: 0x475569 }), lamps.length);
       const bulbMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(6, 3, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }), lamps.length);
-      const glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(115, 115), new THREE.MeshBasicMaterial({ map: TEX3D.lampGlow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), lamps.length);
+      const glowMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(118, 118), new THREE.MeshBasicMaterial({ map: TEX3D.lampGlow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), lamps.length);
       const dummy = new THREE.Object3D(), col = new THREE.Color();
       for (let i = 0; i < lamps.length; i++) {
         const l = lamps[i], fx = Math.cos(l.angle), fz = Math.sin(l.angle);
@@ -926,7 +923,7 @@
     }
     build3DHouseRoom();
   }
-
+ 
   function build3DHouseRoom() {
     if (houseGroup) scene.remove(houseGroup);
     houseGroup = new THREE.Group();
@@ -951,8 +948,8 @@
     const cSign = makeSignSprite("📦 STORAGE [E]", "#78350f", "#f5b319", "#fef08a", 84, 20); cSign.position.set(houseRoom.stashX, 46, houseRoom.stashY);
     const mat = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x16a34a })); mat.scale.set(72, 1.5, 24); mat.position.set(houseRoom.doorX, 0.8, rh - 14);
     const eSign = makeSignSprite("EXIT [E]", "#14532d", "#4ade80", "#bbf7d0", 62, 16); eSign.position.set(houseRoom.doorX, 24, rh - 14);
-    const rl = new THREE.PointLight(0xffedd5, 2.0, 620, 0); rl.position.set(rw * 0.5, 160, rh * 0.5);
-    houseGroup.add(rug, bed, bl, pil, tbl, chest, lock, cSign, mat, eSign, rl);
+    
+    houseGroup.add(rug, bed, bl, pil, tbl, chest, lock, cSign, mat, eSign);
     scene.add(houseGroup);
   }
 
@@ -1237,9 +1234,9 @@
       terrStatesMap.set(t.id, t);
       const ov = terrOverlayMeshes.get(t.id);
       if (ov) {
-        if (t.c) { ov.material.color.set(t.c); ov.material.opacity = 0.24; }
-        else ov.material.opacity = 0.0;
-      }
+     if (t.c) { ov.material.color.set(t.c); ov.visible = true; }
+     else ov.visible = false;
+   }
     }
   }
 
@@ -1895,19 +1892,31 @@
     const me = getMe();
     if (!me || !world || me.cash === undefined) return;
 
-    if (me.house !== activeMyHouseId) {
-      if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
-        const oldE = houseBuildingEntries.get(activeMyHouseId);
-        oldE.mesh.material = [oldE.origSideMat, oldE.origSideMat, oldE.origRoofMat, oldE.origRoofMat, oldE.origSideMat, oldE.origSideMat];
-        oldE.roofMesh.material = oldE.origRoofMat; oldE.sign.visible = false;
-      }
-      activeMyHouseId = me.house || null;
-      if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
-        const newE = houseBuildingEntries.get(activeMyHouseId);
-        newE.mesh.material = [MAT.wallMyHouse, MAT.wallMyHouse, MAT.roofMyHouse, MAT.roofMyHouse, MAT.wallMyHouse, MAT.wallMyHouse];
-        newE.roofMesh.material = MAT.roofMyHouse; newE.sign.visible = true;
-      }
-    }
+    if (me.house !== activeMyHouseId && myHouseHighlight) {
+   activeMyHouseId = me.house || null;
+   const b = activeMyHouseId ? houseSpecs.get(activeMyHouseId) : null;
+   if (b) {
+     const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 44, roofH = 15;
+     const { mhWall, mhGable, mhHip, mhSign } = myHouseHighlight.userData;
+     mhWall.scale.set(b.w + 1.2, h + 0.4, b.h + 1.2);
+     mhWall.position.set(cx, h * 0.5 + 1.6, cz);
+     mhHip.visible = b.roofStyle === "hip";
+     mhGable.visible = b.roofStyle !== "hip";
+     if (b.roofStyle === "hip") {
+       mhHip.scale.set((b.w + 7) / Math.SQRT2, roofH + 0.5, (b.h + 7) / Math.SQRT2);
+       mhHip.position.set(cx, h + 1.8 + roofH * 0.5, cz);
+     } else {
+       const wide = b.w >= b.h;
+       mhGable.scale.set((wide ? b.h : b.w) + 7, roofH + 0.5, (wide ? b.w : b.h) + 7);
+       mhGable.rotation.y = wide ? Math.PI * 0.5 : 0;
+       mhGable.position.set(cx, h + 1.8, cz);
+     }
+     mhSign.position.set(cx, h + 30, cz);
+     myHouseHighlight.visible = true;
+   } else {
+     myHouseHighlight.visible = false;
+   }
+ }
 
     const badge = document.getElementById("roleBadge");
     if (me.role === "police") { badge.textContent = "🚔 POLICE OFFICER"; badge.className = "role-badge role-police"; }
@@ -1920,6 +1929,7 @@
     document.getElementById("arFill").style.width = `${me.ar}%`;
     document.getElementById("cashText").textContent = `$${me.cash}`;
     document.getElementById("onlineText").textContent = pingMs > 0 ? `${playersState.length} online • ${pingMs}ms` : `${playersState.length} online`;
+   document.getElementById("onlineText").textContent = `${playersState.length} on • ${pingMs}ms • ${fpsDisplay} FPS`;
     document.getElementById("roleStatsText").textContent = `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits}`;
 
     const myCar = findMyNearbyCar(me);
@@ -2093,15 +2103,7 @@
     }
   }
 
-  function updateDynamicStreetlights(cx, cz) {
-    const nearby = window.SCWorld.getNearbyStreetlights(world, cx, cz, 560);
-    nearby.sort((a, b) => ((a.x-cx)*(a.x-cx)+(a.y-cz)*(a.y-cz)) - ((b.x-cx)*(b.x-cx)+(b.y-cz)*(b.y-cz)));
-    for (let i = 0; i < LAMP_LIGHT_POOL_SIZE; i++) {
-      const pl = lampLightPool[i], l = nearby[i];
-      if (l) { pl.visible = true; pl.position.set(l.x + Math.cos(l.angle) * 14, 42, l.y + Math.sin(l.angle) * 14); pl.color.set(l.color || "#ffb74d"); }
-      else pl.visible = false;
-    }
-  }
+  
 
   function sync3DEntities(nowMs) {
     for (const [cid, ce] of interpCars.entries()) {
@@ -2210,81 +2212,84 @@
     }
   }
 
-  function animate(nowMs) {
-    requestAnimationFrame(animate);
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-    lastFrameMs = nowMs;
-    if (!world) return;
+  fpsCount++;
+if (nowMs - lastFpsMs >= 1000) {
+  fpsDisplay = fpsCount;
+  fpsCount = 0;
+  lastFpsMs = nowMs;
+}
+if (!world) return;
 
-    stepInterpolation(nowMs, dt);
-    const meEntry = interpPlayers.get(myId), me = meEntry ? meEntry.data : null;
+stepInterpolation(nowMs, dt);
+const meEntry = interpPlayers.get(myId), me = meEntry ? meEntry.data : null;
 
-    if (me && me.dead === 0 && me.dn === 0) {
-      if (me.carId && !me.inH) {
-        const myCar = carsState.find((c) => c.id === me.carId);
-        SFX.updateEngine(Boolean(myCar && (myCar.fuel || 0) > 0), myCar ? myCar.spd : 0);
-      } else {
-        SFX.updateEngine(false, 0);
-        if ((me.spd || 0) > 15) { stepAccum += dt; if (stepAccum >= 0.34) { stepAccum = 0; SFX.play("step", 0.55); } }
-        else stepAccum = 0.25;
-      }
-    } else SFX.updateEngine(false, 0);
-
-    sync3DEntities(nowMs);
-
-    if (meEntry && me && me.inH) {
-      playerHeadlight.visible = false;
-      const rx = HOUSE_ORIGIN.x + houseRoom.w * 0.5, rz = HOUSE_ORIGIN.z + houseRoom.h * 0.5;
-      camera.position.set(rx, 290, rz + 170);
-      camera.lookAt(rx, 10, rz + 10);
-      xhEl.classList.add("hidden");
-    } else if (meEntry && me) {
-      const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
-      const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
-      const focusZ = myCarEntry ? myCarEntry.visY : meEntry.visY;
-
-      if (!cameraInitialized) {
-        camX = focusX; camZ = focusZ; camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA; cameraInitialized = true;
-      } else if (myCarEntry) {
-        camX = focusX; camZ = focusZ;
-      } else {
-        const l = 1 - Math.exp(-15 * dt);
-        camX += (focusX - camX) * l; camZ += (focusZ - camZ) * l;
-      }
-
-      const fx = Math.cos(camAngle), fz = Math.sin(camAngle), driving = Boolean(myCarEntry);
-      if (driving && (myCarEntry.data.fuel || 0) > 0) {
-        playerHeadlight.visible = true;
-        playerHeadlight.position.set(myCarEntry.visX + Math.cos(myCarEntry.visA) * 76, 18, myCarEntry.visY + Math.sin(myCarEntry.visA) * 76);
-      } else playerHeadlight.visible = false;
-
-      let dist, height, lookAhead;
-      if (camMode === "high") {
-        dist = driving ? 235 : 195; height = driving ? 345 : 295; lookAhead = driving ? 80 : 40;
-      } else {
-        const radius = driving ? 225 : 155;
-        dist = Math.cos(camPitch) * radius;
-        height = Math.max(38, Math.sin(camPitch) * radius + 42);
-        lookAhead = driving ? 120 : 90;
-      }
-
-      camera.position.set(camX - fx * dist, height, camZ - fz * dist);
-      camera.lookAt(camX + fx * lookAhead, 20, camZ + fz * lookAhead);
-      camera.updateMatrixWorld();
-      updateDepthCrosshair(meEntry);
-
-      if (nowMs - lastLightUpdateMs > 120) { lastLightUpdateMs = nowMs; updateDynamicStreetlights(camX, camZ); }
-    } else {
-      playerHeadlight.visible = false;
-      const orb = nowMs * 0.00018, mid = world.size * 0.5;
-      camera.position.set(mid + Math.cos(orb) * 520, 320, mid + Math.sin(orb) * 520);
-      camera.lookAt(mid, 20, mid);
-      if (nowMs - lastLightUpdateMs > 250) { lastLightUpdateMs = nowMs; updateDynamicStreetlights(mid, mid); }
-    }
-
-    renderer.render(scene, camera);
-    if (nowMs - lastMinimapMs > 80) { lastMinimapMs = nowMs; drawMinimap(me); }
+if (me && me.dead === 0 && me.dn === 0) {
+  if (me.carId && !me.inH) {
+    const myCar = carsState.find((c) => c.id === me.carId);
+    SFX.updateEngine(Boolean(myCar && (myCar.fuel || 0) > 0), myCar ? myCar.spd : 0);
+  } else {
+    SFX.updateEngine(false, 0);
+    if ((me.spd || 0) > 15) { stepAccum += dt; if (stepAccum >= 0.34) { stepAccum = 0; SFX.play("step", 0.55); } }
+    else stepAccum = 0.25;
   }
+} else SFX.updateEngine(false, 0);
+
+sync3DEntities(nowMs);
+
+if (meEntry && me && me.inH) {
+  const rx = HOUSE_ORIGIN.x + houseRoom.w * 0.5, rz = HOUSE_ORIGIN.z + houseRoom.h * 0.5;
+  playerHeadlight.intensity = 2.0;
+  playerHeadlight.distance = 620;
+  playerHeadlight.position.set(rx, 160, rz);
+  camera.position.set(rx, 290, rz + 170);
+  camera.lookAt(rx, 10, rz + 10);
+  xhEl.classList.add("hidden");
+} else if (meEntry && me) {
+  const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
+  const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
+  const focusZ = myCarEntry ? myCarEntry.visY : meEntry.visY;
+
+  if (!cameraInitialized) {
+    camX = focusX; camZ = focusZ; camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA; cameraInitialized = true;
+  } else if (myCarEntry) {
+    camX = focusX; camZ = focusZ;
+  } else {
+    const l = 1 - Math.exp(-15 * dt);
+    camX += (focusX - camX) * l; camZ += (focusZ - camZ) * l;
+  }
+
+  const fx = Math.cos(camAngle), fz = Math.sin(camAngle), driving = Boolean(myCarEntry);
+  if (driving && (myCarEntry.data.fuel || 0) > 0) {
+    playerHeadlight.intensity = 2.1;
+    playerHeadlight.distance = 260;
+    playerHeadlight.position.set(myCarEntry.visX + Math.cos(myCarEntry.visA) * 76, 18, myCarEntry.visY + Math.sin(myCarEntry.visA) * 76);
+  } else {
+    playerHeadlight.intensity = 0;
+  }
+
+  let dist, height, lookAhead;
+  if (camMode === "high") {
+    dist = driving ? 235 : 195; height = driving ? 345 : 295; lookAhead = driving ? 80 : 40;
+  } else {
+    const radius = driving ? 225 : 155;
+    dist = Math.cos(camPitch) * radius;
+    height = Math.max(38, Math.sin(camPitch) * radius + 42);
+    lookAhead = driving ? 120 : 90;
+  }
+
+  camera.position.set(camX - fx * dist, height, camZ - fz * dist);
+  camera.lookAt(camX + fx * lookAhead, 20, camZ + fz * lookAhead);
+  camera.updateMatrixWorld();
+  updateDepthCrosshair(meEntry);
+} else {
+  playerHeadlight.intensity = 0;
+  const orb = nowMs * 0.00018, mid = world.size * 0.5;
+  camera.position.set(mid + Math.cos(orb) * 520, 320, mid + Math.sin(orb) * 520);
+  camera.lookAt(mid, 20, mid);
+}
+
+renderer.render(scene, camera);
+if (nowMs - lastMinimapMs > 120) { lastMinimapMs = nowMs; drawMinimap(me); }
 
   requestAnimationFrame(animate);
 </script>
