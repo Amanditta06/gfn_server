@@ -38,24 +38,9 @@
     backdrop-filter: blur(4px);
   }
 
-  #hudTopLeft {
-    top: 12px;
-    left: 12px;
-    width: 270px;
-  }
-
-  .hud-title {
-    font-weight: 800;
-    font-size: 1.02rem;
-    color: #f5b319;
-    letter-spacing: 0.5px;
-  }
-
-  .hud-sub {
-    font-size: 0.76rem;
-    color: #94a3b8;
-    margin-bottom: 6px;
-  }
+  #hudTopLeft { top: 12px; left: 12px; width: 274px; }
+  .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; }
+  .hud-sub { font-size: 0.76rem; color: #94a3b8; margin-bottom: 6px; }
 
   .role-badge {
     display: inline-block;
@@ -85,7 +70,7 @@
     border-radius: 2px;
     overflow: hidden;
   }
-  .bar-fill { height: 100%; transition: width 0.1s; }
+  .bar-fill { height: 100%; transition: width 0.12s linear; }
   #hpFill { background: #22c55e; }
   #arFill { background: #38bdf8; }
 
@@ -98,27 +83,11 @@
     justify-content: space-between;
     align-items: center;
   }
+  .stats-mini { font-size: 0.72rem; color: #94a3b8; margin-top: 3px; }
+  .regen-tag { font-size: 0.74rem; color: #34d399; font-weight: 700; margin-top: 3px; }
+  .wpn-line { font-size: 0.85rem; color: #fde047; font-weight: 700; margin-top: 4px; }
 
-  .stats-mini {
-    font-size: 0.72rem;
-    color: #94a3b8;
-    margin-top: 3px;
-  }
-
-  .wpn-line {
-    font-size: 0.85rem;
-    color: #fde047;
-    font-weight: 700;
-    margin-top: 4px;
-  }
-
-  .wpn-slots {
-    display: flex;
-    gap: 4px;
-    margin-top: 6px;
-    flex-wrap: wrap;
-  }
-
+  .wpn-slots { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
   .slot-pill {
     font-size: 0.69rem;
     font-weight: 700;
@@ -141,15 +110,16 @@
     outline: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 6px;
   }
-  #minimap { display: block; width: 185px; height: 185px; border-radius: 3px; }
+  #minimap { display: block; width: 190px; height: 190px; border-radius: 3px; }
   #districtTag { text-align: center; font-size: 0.76rem; font-weight: 700; color: #f5b319; margin-top: 4px; }
   .mm-legend {
     display: flex;
     justify-content: center;
-    gap: 7px;
-    font-size: 0.66rem;
+    gap: 6px;
+    font-size: 0.64rem;
     color: #94a3b8;
     margin-top: 4px;
+    flex-wrap: wrap;
   }
 
   #feed {
@@ -176,7 +146,7 @@
 
   #holdBarWrap {
     position: fixed;
-    bottom: 70px;
+    bottom: 74px;
     left: 50%;
     transform: translateX(-50%);
     width: 280px;
@@ -189,7 +159,7 @@
     z-index: 25;
   }
   #holdBarLabel { font-size: 0.8rem; font-weight: 800; color: #fca5a5; margin-bottom: 5px; }
-  #holdBarFill { height: 100%; background: #ef4444; width: 0%; transition: width 0.06s linear; }
+  #holdBarFill { height: 100%; background: #ef4444; width: 0%; transition: width 0.05s linear; }
 
   #respawnBanner {
     position: fixed;
@@ -214,7 +184,7 @@
     left: 50%;
     transform: translateX(-50%);
     display: flex;
-    gap: 8px;
+    gap: 7px;
     align-items: center;
     flex-wrap: wrap;
     justify-content: center;
@@ -225,18 +195,18 @@
     background: rgba(15, 23, 42, 0.88);
     border: 1.5px solid #000;
     color: #cbd5e1;
-    padding: 7px 11px;
+    padding: 7px 10px;
     border-radius: 5px;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
   }
 
   .btn {
-    padding: 8px 13px;
+    padding: 8px 12px;
     border: 2px solid #000;
     border-radius: 5px;
     font-weight: 800;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     cursor: pointer;
     background: #1f2937;
     color: #fff;
@@ -252,9 +222,10 @@
   .btn-blue:hover:not(:disabled) { background: #3b82f6; }
   .btn-green { background: #36c453; color: #041407; }
   .btn-green:hover:not(:disabled) { background: #4ade80; }
+  .btn-emerald { background: #10b981; color: #022c22; }
+  .btn-emerald:hover:not(:disabled) { background: #34d399; }
   .btn-purple { background: #a855f7; color: #fff; }
   .btn-purple:hover:not(:disabled) { background: #c084fc; color: #111; }
-  .btn-red { background: #dc2626; color: #fff; }
   .hidden { display: none !important; }
 
   .overlay {
@@ -268,7 +239,7 @@
   }
   .modal {
     width: 92%;
-    max-width: 450px;
+    max-width: 470px;
     max-height: 86vh;
     overflow-y: auto;
     background: #111519;
@@ -279,13 +250,10 @@
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
   }
   .modal h2 { margin: 0 0 6px; color: #f5b319; }
+  .modal h3 { margin: 14px 0 6px; font-size: 0.88rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
   .modal p { margin: 0 0 12px; font-size: 0.85rem; color: #cbd5e1; line-height: 1.4; }
 
-  .auth-tabs {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 14px;
-  }
+  .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
   .auth-tabs button { flex: 1; }
   .auth-error {
     background: rgba(153, 27, 27, 0.45);
@@ -343,73 +311,96 @@
     <div class="bar-track"><div id="arFill" class="bar-fill" style="width:0%"></div></div>
   </div>
   <div class="cash-line">
-    <span id="cashText">$400</span>
+    <span id="cashText">$450</span>
     <span id="onlineText" style="font-size:0.76rem; color:#94a3b8;">1 online</span>
   </div>
   <div class="stats-mini" id="roleStatsText">👮 0/0 • 🔫 0 bandidos</div>
-  <div class="wpn-line" id="wpnText">9mm Pistol — 12/12 [R]</div>
+  <div class="regen-tag hidden" id="regenTag"></div>
+  <div class="wpn-line" id="wpnText">Desarmado (Cidadão)</div>
   <div class="wpn-slots" id="wpnSlots"></div>
 </div>
 
 <!-- MINIMAPA -->
 <div id="minimapWrap" class="hidden">
-  <canvas id="minimap" width="185" height="185"></canvas>
+  <canvas id="minimap" width="190" height="190"></canvas>
   <div id="districtTag">—</div>
   <div class="mm-legend">
     <span style="color:#60a5fa;">■ DP</span>
     <span style="color:#f5b319;">■ Armas</span>
+    <span style="color:#10b981;">■ Farmácia</span>
     <span style="color:#22d3ee;">■ Carros</span>
-    <span style="color:#cbd5e1;">■ P</span>
+    <span style="color:#4ade80;">■ Casa</span>
   </div>
 </div>
 
 <!-- FEED -->
 <div id="feed"></div>
 
-<!-- BARRA DE SEGURAR F (5s PARA VIRAR BANDIDO) -->
+<!-- BARRA SEGURAR F -->
 <div id="holdBarWrap" class="hidden">
   <div id="holdBarLabel">Segurando [F] para virar BANDIDO...</div>
   <div class="bar-track"><div id="holdBarFill"></div></div>
 </div>
 
-<!-- AVISO DE RESPAWN -->
+<!-- RESPAWN -->
 <div id="respawnBanner" class="hidden">☠ NOCAUTEADO — RESPAWN EM 8s</div>
 
-<!-- BARRA INFERIOR CONTEXTUAL -->
+<!-- BARRA INFERIOR -->
 <div id="bottomBar" class="hidden">
+  <button id="invBtn" class="btn">[SHIFT] Inventário</button>
   <button id="policeBtn" class="btn btn-blue hidden">[F] Entrar na Polícia</button>
   <button id="carToggleBtn" class="btn btn-green hidden">[F] Entrar no Carro</button>
   <button id="parkingBtn" class="btn btn-blue hidden">[E] Estacionamento (P)</button>
+  <button id="pharmacyBtn" class="btn btn-emerald hidden">[E] Farmácia (+)</button>
   <button id="dealerBtn" class="btn btn-cyan hidden">[E] Concessionária</button>
   <button id="shopBtn" class="btn btn-gold hidden">[E] Loja de Armas ($)</button>
-  <button id="gangBtn" class="btn btn-purple hidden">[G] Gangue &amp; Alianças</button>
-  <button id="reloadBtn" class="btn">[R] Recarregar</button>
-  <span id="citizenHint" class="hint-chip hidden">Segure [F] 5s → Bandido | Vá na DP + [F] → Polícia</span>
+  <button id="houseBtn" class="btn btn-green hidden">[E] Alugar Casa</button>
+  <button id="gangBtn" class="btn btn-purple hidden">[G] Gangue</button>
+  <button id="reloadBtn" class="btn hidden">[R] Recarregar</button>
+  <span id="citizenHint" class="hint-chip hidden">Segure [F] 5s → Bandido | DP + [F] → Polícia</span>
 </div>
 
-<!-- MODAL DE LOGIN / REGISTRO -->
+<!-- MODAL LOGIN / REGISTRO -->
 <div id="loginOverlay" class="overlay">
   <div class="modal">
     <h2>Street Conquesters 2D</h2>
     <p id="connStatus">Carregando mapa da cidade...</p>
-
     <div class="auth-tabs">
       <button id="tabLoginBtn" class="btn btn-gold">Entrar</button>
       <button id="tabRegBtn" class="btn">Registrar</button>
     </div>
-
     <div id="authError" class="auth-error hidden"></div>
-
     <label for="nickInput">Nome de Usuário</label>
     <input type="text" id="nickInput" maxlength="18" placeholder="Ex: Any" autocomplete="username" />
-
     <label for="passInput">Senha</label>
     <input type="password" id="passInput" maxlength="32" placeholder="Mínimo 4 caracteres" autocomplete="current-password" />
-
     <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Entrar na Cidade</button>
-    <p style="margin-top:12px; font-size:0.76rem; color:#94a3b8;">
-      Controles: <b>WASD</b> andar/dirigir • <b>Espaço</b> freio de mão • <b>F</b> entrar no carro / delegacia / segurar 5s (bandido) • <b>E</b> lojas/estacionamento • <b>R</b> recarregar • <b>G</b> gangue
+    <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
+      <b>WASD</b> andar/dirigir • <b>Espaço</b> freio de mão • <b>SHIFT</b> inventário • <b>F</b> carro / delegacia / segurar 5s (bandido) • <b>E</b> lojas / farmácia / alugar casa / estacionamento • <b>G</b> gangue
     </p>
+  </div>
+</div>
+
+<!-- MODAL INVENTÁRIO (SHIFT) -->
+<div id="invOverlay" class="overlay hidden">
+  <div class="modal">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>🎒 Inventário [SHIFT]</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <div id="invContent"></div>
+  </div>
+</div>
+
+<!-- MODAL FARMÁCIA -->
+<div id="pharmacyOverlay" class="overlay hidden">
+  <div class="modal">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2>➕ Farmácia da Cidade</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <p>Bandidos e Policiais precisam de remédios para recuperar vida. Use os itens comprados apertando <b>SHIFT</b>.</p>
+    <div id="pharmacyItems"></div>
   </div>
 </div>
 
@@ -420,7 +411,7 @@
       <h2>🏪 Ammu-Street</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Compre armas, troque equipamento ou equipe colete à prova de balas.</p>
+    <p>Compre armas e coletes à prova de balas.</p>
     <div id="shopItems"></div>
   </div>
 </div>
@@ -432,7 +423,7 @@
       <h2>🚗 Concessionária Auto Motors</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Compre novos carros. Depois vá a qualquer estacionamento (P) para puxar seu veículo.</p>
+    <p>Compre novos carros e puxe em qualquer estacionamento (P).</p>
     <div id="dealerItems"></div>
   </div>
 </div>
@@ -449,7 +440,7 @@
   </div>
 </div>
 
-<!-- MODAL GANGUES E ALIANÇAS -->
+<!-- MODAL GANGUES -->
 <div id="gangOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -469,6 +460,7 @@
   const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
   const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
   const CAR_ORDER = ["sedan", "hatch", "muscle", "suv", "super"];
+  const MED_ORDER = ["bandage", "painkiller", "serum", "medkit"];
 
   const isSameBackendHost =
     location.hostname === "localhost" ||
@@ -487,7 +479,7 @@
 
   let ws = null;
   let reconnectTimer = null;
-  let authMode = "login"; // "login" ou "register"
+  let authMode = "login";
   let myId = null;
   let joined = false;
   let savedNick = "";
@@ -496,6 +488,7 @@
 
   let weaponsCatalog = {};
   let armorsCatalog = {};
+  let medsCatalog = {};
   let carsCatalog = {};
   let gangsList = [];
   let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
@@ -505,16 +498,30 @@
   let terrStatesMap = new Map();
   let tracers = [];
 
+  // Interpolação suave a 60–144 FPS
+  const interpPlayers = new Map();
+  const interpCars = new Map();
+  let lastStateMs = performance.now();
+  let avgStepMs = 40;
+  let lastFrameMs = performance.now();
+
+  // Controles e câmera rotacionada (frente sempre para cima)
   const keys = { up: false, down: false, left: false, right: false, brake: false };
   let holdingF = false;
-  let mouseX = window.innerWidth / 2;
-  let mouseY = window.innerHeight / 2;
+  let mouseX = window.innerWidth * 0.5;
+  let mouseY = window.innerHeight * 0.28;
+  let mouseOnCanvas = true;
   let mouseDown = false;
-  let camX = 1600;
-  let camY = 1600;
+  let camX = 1900;
+  let camY = 1900;
+  let camAngle = -Math.PI * 0.5; // Direção que aponta para CIMA na tela
   let cameraInitialized = false;
+
+  let lastSlotsSig = "";
   let lastShopSig = "";
   let lastDealerSig = "";
+  let lastInvSig = "";
+  let lastPharmSig = "";
 
   try {
     document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
@@ -526,6 +533,16 @@
     }[m]));
   }
 
+  function wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function lerpAngle(a, b, t) {
+    return wrapAngle(a + wrapAngle(b - a) * t);
+  }
+
   function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
@@ -534,11 +551,7 @@
   resize();
 
   function resetInputState() {
-    keys.up = false;
-    keys.down = false;
-    keys.left = false;
-    keys.right = false;
-    keys.brake = false;
+    keys.up = false; keys.down = false; keys.left = false; keys.right = false; keys.brake = false;
     mouseDown = false;
     if (holdingF) {
       holdingF = false;
@@ -548,6 +561,8 @@
 
   window.addEventListener("blur", resetInputState);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("mouseenter", () => { mouseOnCanvas = true; });
+  canvas.addEventListener("mouseleave", () => { mouseOnCanvas = false; });
 
   function addFeed(text, color = "#f5b319") {
     const el = document.createElement("div");
@@ -559,6 +574,8 @@
   }
 
   function closeModals() {
+    document.getElementById("invOverlay").classList.add("hidden");
+    document.getElementById("pharmacyOverlay").classList.add("hidden");
     document.getElementById("shopOverlay").classList.add("hidden");
     document.getElementById("dealerOverlay").classList.add("hidden");
     document.getElementById("parkingOverlay").classList.add("hidden");
@@ -568,6 +585,8 @@
   function isModalOpen() {
     return (
       !document.getElementById("loginOverlay").classList.contains("hidden") ||
+      !document.getElementById("invOverlay").classList.contains("hidden") ||
+      !document.getElementById("pharmacyOverlay").classList.contains("hidden") ||
       !document.getElementById("shopOverlay").classList.contains("hidden") ||
       !document.getElementById("dealerOverlay").classList.contains("hidden") ||
       !document.getElementById("parkingOverlay").classList.contains("hidden") ||
@@ -576,12 +595,10 @@
   }
 
   function send(obj) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
-    }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  // ==================== ABAS LOGIN / REGISTRAR ====================
+  // ==================== LOGIN / REGISTRO ====================
   function setAuthMode(mode) {
     authMode = mode;
     document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
@@ -602,14 +619,12 @@
     if (document.getElementById("authSubmitBtn").disabled) return;
     const name = document.getElementById("nickInput").value.trim();
     const password = document.getElementById("passInput").value.trim();
-
     if (name.length < 3) { showAuthError("Digite um nome com pelo menos 3 letras."); return; }
     if (password.length < 4) { showAuthError("A senha precisa ter pelo menos 4 caracteres."); return; }
 
     savedNick = name;
     savedPass = password;
     try { localStorage.setItem("sc2d_nick", name); } catch (e) {}
-
     document.getElementById("authError").classList.add("hidden");
     send({ type: authMode, name, password });
   }
@@ -618,15 +633,12 @@
   document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
   document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-  // ==================== CONEXÃO WEBSOCKET ====================
+  // ==================== WEBSOCKET + INTERPOLAÇÃO ====================
   function loadWorldGenScript(onReady) {
     if (window.SCWorld) { onReady(); return; }
     const script = document.createElement("script");
     script.src = `${HTTP_BASE}/sc2d/worldGen.js`;
-    script.onload = () => {
-      if (window.SCWorld) onReady();
-      else document.getElementById("connStatus").textContent = "Erro ao carregar worldGen.js.";
-    };
+    script.onload = () => { if (window.SCWorld) onReady(); };
     script.onerror = () => {
       document.getElementById("connStatus").textContent = "Servidor acordando — tentando novamente em 3s...";
       setTimeout(() => loadWorldGenScript(onReady), 3000);
@@ -636,10 +648,88 @@
 
   function scheduleReconnect() {
     if (reconnectTimer) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connectWS();
-    }, 2500);
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connectWS(); }, 2500);
+  }
+
+  function ingestStateSnapshot(msg) {
+    const nowMs = performance.now();
+    const step = Math.max(22, Math.min(110, nowMs - lastStateMs));
+    avgStepMs = avgStepMs * 0.78 + step * 0.22;
+    lastStateMs = nowMs;
+
+    playersState = msg.players || [];
+    carsState = msg.cars || [];
+    roleCounts = msg.counts || roleCounts;
+
+    // Atualiza tabela de interpolação de jogadores
+    const seenP = new Set();
+    for (const p of playersState) {
+      seenP.add(p.id);
+      const existing = interpPlayers.get(p.id);
+      if (!existing) {
+        interpPlayers.set(p.id, {
+          prevX: p.x, prevY: p.y, prevA: p.a,
+          currX: p.x, currY: p.y, currA: p.a,
+          visX: p.x, visY: p.y, visA: p.a,
+          data: p
+        });
+      } else {
+        const jump = Math.hypot(p.x - existing.currX, p.y - existing.currY);
+        if (jump > 220) {
+          existing.prevX = existing.currX = existing.visX = p.x;
+          existing.prevY = existing.currY = existing.visY = p.y;
+          existing.prevA = existing.currA = existing.visA = p.a;
+        } else {
+          existing.prevX = existing.currX;
+          existing.prevY = existing.currY;
+          existing.prevA = existing.currA;
+          existing.currX = p.x;
+          existing.currY = p.y;
+          existing.currA = p.a;
+        }
+        existing.data = p;
+      }
+    }
+    for (const key of interpPlayers.keys()) {
+      if (!seenP.has(key)) interpPlayers.delete(key);
+    }
+
+    // Atualiza tabela de interpolação de carros
+    const seenC = new Set();
+    for (const c of carsState) {
+      seenC.add(c.id);
+      const existing = interpCars.get(c.id);
+      if (!existing) {
+        interpCars.set(c.id, {
+          prevX: c.x, prevY: c.y, prevA: c.a,
+          currX: c.x, currY: c.y, currA: c.a,
+          visX: c.x, visY: c.y, visA: c.a,
+          data: c
+        });
+      } else {
+        const jump = Math.hypot(c.x - existing.currX, c.y - existing.currY);
+        if (jump > 240) {
+          existing.prevX = existing.currX = existing.visX = c.x;
+          existing.prevY = existing.currY = existing.visY = c.y;
+          existing.prevA = existing.currA = existing.visA = c.a;
+        } else {
+          existing.prevX = existing.currX;
+          existing.prevY = existing.currY;
+          existing.prevA = existing.currA;
+          existing.currX = c.x;
+          existing.currY = c.y;
+          existing.currA = c.a;
+        }
+        existing.data = c;
+      }
+    }
+    for (const key of interpCars.keys()) {
+      if (!seenC.has(key)) interpCars.delete(key);
+    }
+
+    terrStatesMap.clear();
+    for (const t of (msg.territories || [])) terrStatesMap.set(t.id, t);
+    for (const tr of (msg.tracers || [])) tracers.push({ ...tr, born: nowMs });
   }
 
   function connectWS() {
@@ -659,6 +749,7 @@
         myId = msg.playerId;
         weaponsCatalog = msg.weapons || {};
         armorsCatalog = msg.armors || {};
+        medsCatalog = msg.meds || {};
         carsCatalog = msg.cars || {};
         gangsList = msg.gangs || [];
         roleCounts = msg.counts || roleCounts;
@@ -688,6 +779,8 @@
         joined = false;
         world = window.SCWorld.generateWorld(msg.seed);
         terrStatesMap.clear();
+        interpPlayers.clear();
+        interpCars.clear();
         playersState = [];
         carsState = [];
         closeModals();
@@ -695,13 +788,7 @@
         addFeed(`🔥 NOVA TEMPORADA (${msg.season})! Tudo zerado — registre-se novamente!`, "#f5b319");
       }
       else if (msg.type === "state") {
-        playersState = msg.players || [];
-        carsState = msg.cars || [];
-        roleCounts = msg.counts || roleCounts;
-        terrStatesMap.clear();
-        for (const t of (msg.territories || [])) terrStatesMap.set(t.id, t);
-        const now = performance.now();
-        for (const tr of (msg.tracers || [])) tracers.push({ ...tr, born: now });
+        ingestStateSnapshot(msg);
         updateHud();
       }
       else if (msg.type === "gangs") {
@@ -725,16 +812,19 @@
   loadWorldGenScript(connectWS);
 
   function getMe() {
-    return playersState.find((p) => p.id === myId) || null;
+    const entry = interpPlayers.get(myId);
+    return entry ? entry.data : null;
   }
 
   function getProximity(me) {
     if (!me || !world) {
-      return { inPolice: false, nearShop: false, nearDealer: false, nearParking: null, nearCar: null };
+      return { inPolice: false, nearShop: false, nearDealer: false, nearPharmacy: false, nearParking: null, nearCar: null, nearHouse: null };
     }
     const inPolice = Boolean(world.policeStation && window.SCWorld.pointInRect(me.x, me.y, world.policeStation.interior));
-    const nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 135);
-    const nearDealer = world.dealerships.some((d) => Math.hypot(me.x - d.x, me.y - d.y) <= 135);
+    const nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 140);
+    const nearDealer = world.dealerships.some((d) => Math.hypot(me.x - d.x, me.y - d.y) <= 140);
+    const nearPharmacy = world.pharmacies.some((ph) => Math.hypot(me.x - ph.x, me.y - ph.y) <= 140);
+
     let nearParking = null;
     for (const pk of world.parkings) {
       const m = 42;
@@ -743,19 +833,135 @@
         break;
       }
     }
+
+    let nearHouse = null;
+    let bestHDist = 105;
+    for (const h of world.houses) {
+      const d = Math.hypot(me.x - h.cx, me.y - h.cy);
+      if (d <= bestHDist) { bestHDist = d; nearHouse = h; }
+    }
+
     let nearCar = null;
     if (!me.carId) {
       for (const c of carsState) {
-        if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 62) {
-          nearCar = c;
-          break;
-        }
+        if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 64) { nearCar = c; break; }
       }
     }
-    return { inPolice, nearShop, nearDealer, nearParking, nearCar };
+
+    return { inPolice, nearShop, nearDealer, nearPharmacy, nearParking, nearCar, nearHouse };
   }
 
   // ==================== MODAIS ====================
+  function renderInventoryModal() {
+    const me = getMe();
+    if (!me) return;
+    const box = document.getElementById("invContent");
+    box.innerHTML = "";
+
+    // 1. Medicamentos
+    const hMed = document.createElement("h3");
+    hMed.textContent = "💊 Medicamentos & Curativos";
+    box.appendChild(hMed);
+
+    let hasAnyMed = false;
+    MED_ORDER.forEach((mId) => {
+      const item = medsCatalog[mId];
+      const qty = (me.meds && me.meds[mId]) || 0;
+      if (!item || qty <= 0) return;
+      hasAnyMed = true;
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div>
+          <strong>${escapeHtml(item.name)} <span style="color:#4ade80;">x${qty}</span></strong>
+          <small>${escapeHtml(item.desc)}</small>
+        </div>
+        <button class="btn btn-emerald" ${me.hp >= 100 ? "disabled" : ""}>Usar</button>
+      `;
+      row.querySelector("button").onclick = () => send({ type: "use_med", itemId: mId });
+      box.appendChild(row);
+    });
+    if (!hasAnyMed) {
+      const p = document.createElement("p");
+      p.textContent = "Nenhum medicamento no inventário. Compre na Farmácia (+).";
+      box.appendChild(p);
+    }
+
+    // 2. Armas
+    const hWpn = document.createElement("h3");
+    hWpn.textContent = me.role === "citizen"
+      ? "🔫 Armas (Bloqueadas no modo Cidadão)"
+      : "🔫 Armas Disponíveis";
+    box.appendChild(hWpn);
+
+    WEAPON_ORDER.forEach((wId) => {
+      if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
+      const w = weaponsCatalog[wId];
+      const isEq = me.role !== "citizen" && me.wpn === w.id;
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div>
+          <strong>${escapeHtml(w.name)}</strong>
+          <small>Dano: ${w.damage} • Pente: ${w.magSize} • ${w.auto ? "Auto" : "Single"}</small>
+        </div>
+        <button class="btn ${isEq ? "btn-green" : "btn-gold"}" ${isEq || me.role === "citizen" ? "disabled" : ""}>
+          ${me.role === "citizen" ? "Bloqueada" : isEq ? "Equipada" : "Equipar"}
+        </button>
+      `;
+      if (me.role !== "citizen" && !isEq) {
+        row.querySelector("button").onclick = () => send({ type: "equip", weaponId: w.id });
+      }
+      box.appendChild(row);
+    });
+
+    // 3. Carros na garagem
+    const hCar = document.createElement("h3");
+    hCar.textContent = "🚗 Seus Veículos (spawne em um Estacionamento P)";
+    box.appendChild(hCar);
+    const carNames = (me.cars || ["sedan"]).map((cid) => (carsCatalog[cid] ? carsCatalog[cid].name : cid)).join(" • ");
+    const pCar = document.createElement("p");
+    pCar.textContent = carNames;
+    box.appendChild(pCar);
+  }
+
+  function openInventoryModal() {
+    resetInputState();
+    lastInvSig = "";
+    renderInventoryModal();
+    document.getElementById("invOverlay").classList.remove("hidden");
+  }
+
+  function renderPharmacyModal() {
+    const me = getMe();
+    if (!me) return;
+    const box = document.getElementById("pharmacyItems");
+    box.innerHTML = "";
+    MED_ORDER.forEach((mId) => {
+      const item = medsCatalog[mId];
+      if (!item) return;
+      const qty = (me.meds && me.meds[mId]) || 0;
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div>
+          <strong>💊 ${escapeHtml(item.name)} <span style="color:#94a3b8;">(Você tem: ${qty})</span></strong>
+          <small>${escapeHtml(item.desc)}</small>
+        </div>
+        <button class="btn btn-emerald">$${item.price}</button>
+      `;
+      row.querySelector("button").onclick = () => send({ type: "buy_med", itemId: item.id });
+      box.appendChild(row);
+    });
+  }
+
+  function openPharmacyModal() {
+    resetInputState();
+    lastPharmSig = "";
+    renderPharmacyModal();
+    document.getElementById("pharmacyOverlay").classList.remove("hidden");
+  }
+
   function renderShopModal() {
     const me = getMe();
     if (!me) return;
@@ -766,7 +972,7 @@
       const w = weaponsCatalog[wId];
       if (!w) return;
       const owned = me.own.includes(w.id);
-      const equipped = me.wpn === w.id;
+      const equipped = me.role !== "citizen" && me.wpn === w.id;
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
@@ -775,7 +981,7 @@
           <small>Dano: ${w.damage} • Pente: ${w.magSize} • ${w.auto ? "Auto" : "Single"} • Alcance: ${w.effectiveRange}–${w.maxRange}</small>
         </div>
         <button class="btn ${equipped ? "btn-green" : "btn-gold"}" ${equipped ? "disabled" : ""}>
-          ${equipped ? "Equipada" : owned ? "Equipar" : "$" + w.price}
+          ${equipped ? "Equipada" : owned ? (me.role === "citizen" ? "No Inv." : "Equipar") : "$" + w.price}
         </button>
       `;
       row.querySelector("button").onclick = () => {
@@ -804,7 +1010,6 @@
     if (!me) return;
     const box = document.getElementById("dealerItems");
     box.innerHTML = "";
-
     CAR_ORDER.forEach((cid) => {
       const c = carsCatalog[cid];
       if (!c) return;
@@ -835,26 +1040,21 @@
     if (me.role === "police") {
       const copCar = carsCatalog.police_cruiser;
       document.getElementById("parkingTitle").textContent = "🚔 Garagem Policial";
-      document.getElementById("parkingDesc").textContent =
-        "Em serviço policial, os estacionamentos liberam sua viatura oficial.";
+      document.getElementById("parkingDesc").textContent = "Em serviço policial, os estacionamentos liberam sua viatura oficial.";
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
           <strong style="color:#60a5fa">🚔 ${escapeHtml(copCar ? copCar.name : "Viatura Policial")}</strong>
-          <small>Vel. Máx: ${copCar ? copCar.maxSpeed : 425} • Blindagem: ${copCar ? copCar.maxHp : 210} HP • Giroflex ativo</small>
+          <small>Vel. Máx: ${copCar ? copCar.maxSpeed : 430} • Blindagem: ${copCar ? copCar.maxHp : 210} HP</small>
         </div>
         <button class="btn btn-blue">Spawnar Viatura</button>
       `;
-      row.querySelector("button").onclick = () => {
-        send({ type: "spawn_car", modelId: "police_cruiser" });
-        closeModals();
-      };
+      row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: "police_cruiser" }); closeModals(); };
       box.appendChild(row);
     } else {
       document.getElementById("parkingTitle").textContent = "🅿 Estacionamento — Seus Carros";
-      document.getElementById("parkingDesc").textContent =
-        "Escolha um dos carros que você possui para estacionar na vaga.";
+      document.getElementById("parkingDesc").textContent = "Escolha um dos carros que você possui para estacionar na vaga.";
       const ownedList = me.cars && me.cars.length ? me.cars : ["sedan"];
       ownedList.forEach((cid) => {
         const c = carsCatalog[cid];
@@ -868,28 +1068,20 @@
           </div>
           <button class="btn btn-green">Spawnar</button>
         `;
-        row.querySelector("button").onclick = () => {
-          send({ type: "spawn_car", modelId: c.id });
-          closeModals();
-        };
+        row.querySelector("button").onclick = () => { send({ type: "spawn_car", modelId: c.id }); closeModals(); };
         box.appendChild(row);
       });
     }
-
     document.getElementById("parkingOverlay").classList.remove("hidden");
   }
 
   function openShopModal() {
-    resetInputState();
-    lastShopSig = "";
-    renderShopModal();
+    resetInputState(); lastShopSig = ""; renderShopModal();
     document.getElementById("shopOverlay").classList.remove("hidden");
   }
 
   function openDealerModal() {
-    resetInputState();
-    lastDealerSig = "";
-    renderDealerModal();
+    resetInputState(); lastDealerSig = ""; renderDealerModal();
     document.getElementById("dealerOverlay").classList.remove("hidden");
   }
 
@@ -925,14 +1117,16 @@
     });
   }
 
+  document.getElementById("invBtn").onclick = openInventoryModal;
   document.getElementById("policeBtn").onclick = () => send({ type: "toggle_police" });
   document.getElementById("carToggleBtn").onclick = () => send({ type: "toggle_car" });
   document.getElementById("parkingBtn").onclick = openParkingModal;
+  document.getElementById("pharmacyBtn").onclick = openPharmacyModal;
   document.getElementById("dealerBtn").onclick = openDealerModal;
   document.getElementById("shopBtn").onclick = openShopModal;
+  document.getElementById("houseBtn").onclick = () => send({ type: "rent_house" });
   document.getElementById("gangBtn").onclick = () => {
-    resetInputState();
-    renderGangModal();
+    resetInputState(); renderGangModal();
     document.getElementById("gangOverlay").classList.remove("hidden");
   };
   document.getElementById("reloadBtn").onclick = () => send({ type: "reload" });
@@ -944,14 +1138,25 @@
   };
 
   // ==================== CONTROLES ====================
+  function screenToWorld(sx, sy) {
+    const dx = sx - canvas.width * 0.5;
+    const dy = sy - canvas.height * 0.5;
+    const invRot = camAngle + Math.PI * 0.5;
+    const cosR = Math.cos(invRot);
+    const sinR = Math.sin(invRot);
+    return {
+      x: camX + (dx * cosR - dy * sinR),
+      y: camY + (dx * sinR + dy * cosR)
+    };
+  }
+
   function sendInputs() {
     if (!joined) return;
-    const me = getMe();
-    let angle = 0;
-    if (me) {
-      const worldMouseX = mouseX + (camX - canvas.width / 2);
-      const worldMouseY = mouseY + (camY - canvas.height / 2);
-      angle = Math.atan2(worldMouseY - me.y, worldMouseX - me.x);
+    const meEntry = interpPlayers.get(myId);
+    let angle = camAngle;
+    if (meEntry && !meEntry.data.carId) {
+      const wm = screenToWorld(mouseX, mouseY);
+      angle = Math.atan2(wm.y - meEntry.visY, wm.x - meEntry.visX);
     }
     const blocked = isModalOpen();
     send({
@@ -961,6 +1166,7 @@
       left: keys.left && !blocked,
       right: keys.right && !blocked,
       brake: keys.brake && !blocked,
+      camAngle,
       angle,
       shooting: mouseDown && !blocked
     });
@@ -968,6 +1174,17 @@
 
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT") return;
+
+    // SHIFT abre/fecha Inventário
+    if (e.key === "Shift" && !e.repeat && joined) {
+      if (!document.getElementById("invOverlay").classList.contains("hidden")) {
+        closeModals();
+      } else if (!isModalOpen()) {
+        openInventoryModal();
+      }
+      return;
+    }
+
     const k = e.key.toLowerCase();
     if (k === "w" || k === "arrowup") keys.up = true;
     if (k === "s" || k === "arrowdown") keys.down = true;
@@ -987,7 +1204,6 @@
       }
     }
 
-    // Tecla F: Delegacia / Entrar-Sair do Carro / Segurar 5s para virar Bandido
     if (k === "f" && !isModalOpen() && !e.repeat) {
       const me = getMe();
       if (!me || me.dead > 0) return;
@@ -1005,28 +1221,24 @@
       }
     }
 
-    // Tecla E: Estacionamento / Concessionária / Loja de Armas
     if (k === "e") {
-      if (isModalOpen()) {
-        closeModals();
-        return;
-      }
+      if (isModalOpen()) { closeModals(); return; }
       const me = getMe();
       if (!me || me.carId || me.dead > 0) return;
       const prox = getProximity(me);
       if (prox.nearParking) openParkingModal();
+      else if (prox.nearPharmacy) openPharmacyModal();
       else if (prox.nearDealer) openDealerModal();
       else if (prox.nearShop) openShopModal();
+      else if (prox.nearHouse && me.house !== prox.nearHouse.id) send({ type: "rent_house" });
     }
 
     if (k === "g") {
       const me = getMe();
       if (!me) return;
-      if (!document.getElementById("gangOverlay").classList.contains("hidden")) {
-        closeModals();
-      } else if (me.role === "bandit") {
-        resetInputState();
-        renderGangModal();
+      if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
+      else if (me.role === "bandit") {
+        resetInputState(); renderGangModal();
         document.getElementById("gangOverlay").classList.remove("hidden");
       } else {
         addFeed("Apenas BANDIDOS podem usar gangues. Segure [F] 5s como Cidadão!", "#f87171");
@@ -1053,7 +1265,7 @@
   canvas.addEventListener("mousedown", (e) => { if (e.button === 0 && !isModalOpen()) mouseDown = true; });
   window.addEventListener("mouseup", (e) => { if (e.button === 0) mouseDown = false; });
 
-  setInterval(sendInputs, 50);
+  setInterval(sendInputs, 40);
 
   // ==================== HUD ====================
   function updateHud() {
@@ -1081,6 +1293,17 @@
     document.getElementById("roleStatsText").textContent =
       `👮 Polícia: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandidos: ${roleCounts.bandits}`;
 
+    const regenEl = document.getElementById("regenTag");
+    if (me.hot > 0) {
+      regenEl.textContent = `💊 Regeneração de remédio ativa (${me.hot}s)`;
+      regenEl.classList.remove("hidden");
+    } else if (me.role === "citizen" && me.hp < 100 && me.dead === 0) {
+      regenEl.textContent = "♥ Regeneração natural de Cidadão";
+      regenEl.classList.remove("hidden");
+    } else {
+      regenEl.classList.add("hidden");
+    }
+
     const respawnBanner = document.getElementById("respawnBanner");
     if (me.dead > 0) {
       respawnBanner.textContent = `☠ NOCAUTEADO — RESPAWN EM ${me.dead}s`;
@@ -1089,7 +1312,6 @@
       respawnBanner.classList.add("hidden");
     }
 
-    // Barra de segurar F (5s)
     const holdWrap = document.getElementById("holdBarWrap");
     if (me.bh > 0 && me.role === "citizen") {
       holdWrap.classList.remove("hidden");
@@ -1106,22 +1328,31 @@
       const spec = myCar && carsCatalog[myCar.m];
       document.getElementById("wpnText").textContent =
         `🚗 Dirigindo ${spec ? spec.name : "Veículo"} (${myCar ? myCar.hp : 0}/${myCar ? myCar.mhp : 0} HP)`;
+    } else if (me.role === "citizen") {
+      document.getElementById("wpnText").textContent = "🚫 Desarmado (Cidadão — [SHIFT] Inventário)";
     } else {
       document.getElementById("wpnText").textContent = me.dead > 0
         ? `☠ Nocauteado — Respawn em ${me.dead}s`
         : me.rel ? `${w.name} — RECARREGANDO...` : `${w.name} — ${me.ammo}/${w.magSize}`;
     }
 
-    const slotsEl = document.getElementById("wpnSlots");
-    slotsEl.innerHTML = "";
-    WEAPON_ORDER.forEach((wId, idx) => {
-      if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
-      const pill = document.createElement("span");
-      pill.className = "slot-pill" + (me.wpn === wId ? " active" : "");
-      pill.textContent = `[${idx + 1}] ${weaponsCatalog[wId].name}`;
-      pill.onclick = () => { if (me.wpn !== wId) send({ type: "equip", weaponId: wId }); };
-      slotsEl.appendChild(pill);
-    });
+    // Só reconstrói slots de arma quando mudar (zero travadinha de DOM)
+    const slotsSig = `${me.role}|${me.wpn}|${me.own.join(",")}`;
+    if (slotsSig !== lastSlotsSig) {
+      lastSlotsSig = slotsSig;
+      const slotsEl = document.getElementById("wpnSlots");
+      slotsEl.innerHTML = "";
+      if (me.role !== "citizen") {
+        WEAPON_ORDER.forEach((wId, idx) => {
+          if (!me.own.includes(wId) || !weaponsCatalog[wId]) return;
+          const pill = document.createElement("span");
+          pill.className = "slot-pill" + (me.wpn === wId ? " active" : "");
+          pill.textContent = `[${idx + 1}] ${weaponsCatalog[wId].name}`;
+          pill.onclick = () => { if (me.wpn !== wId) send({ type: "equip", weaponId: wId }); };
+          slotsEl.appendChild(pill);
+        });
+      }
+    }
 
     const prox = getProximity(me);
 
@@ -1147,22 +1378,44 @@
     }
 
     document.getElementById("parkingBtn").classList.toggle("hidden", !prox.nearParking || Boolean(me.carId));
+    document.getElementById("pharmacyBtn").classList.toggle("hidden", !prox.nearPharmacy || Boolean(me.carId));
     document.getElementById("dealerBtn").classList.toggle("hidden", !prox.nearDealer || Boolean(me.carId));
     document.getElementById("shopBtn").classList.toggle("hidden", !prox.nearShop || Boolean(me.carId));
+
+    const houseBtn = document.getElementById("houseBtn");
+    if (prox.nearHouse && !me.carId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop) {
+      houseBtn.classList.remove("hidden");
+      houseBtn.textContent = me.house === prox.nearHouse.id
+        ? "🏠 Sua Casa Alugada"
+        : `[E] Alugar Casa ($${prox.nearHouse.rentPrice})`;
+      houseBtn.disabled = me.house === prox.nearHouse.id;
+    } else {
+      houseBtn.classList.add("hidden");
+    }
+
     document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit");
-    document.getElementById("reloadBtn").classList.toggle("hidden", Boolean(me.carId));
+    document.getElementById("reloadBtn").classList.toggle("hidden", Boolean(me.carId) || me.role === "citizen");
     document.getElementById("citizenHint").classList.toggle(
       "hidden",
       me.role !== "citizen" || Boolean(me.carId) || prox.inPolice
     );
 
+    // Atualiza modais abertos apenas quando houver mudança
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
-      const sig = `${me.cash}|${me.wpn}|${me.ar}|${me.own.join(",")}`;
+      const sig = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}`;
       if (sig !== lastShopSig) { lastShopSig = sig; renderShopModal(); }
     }
     if (!document.getElementById("dealerOverlay").classList.contains("hidden")) {
       const sig = `${me.cash}|${(me.cars || []).join(",")}`;
       if (sig !== lastDealerSig) { lastDealerSig = sig; renderDealerModal(); }
+    }
+    if (!document.getElementById("invOverlay").classList.contains("hidden")) {
+      const sig = `${me.hp}|${me.role}|${me.wpn}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
+      if (sig !== lastInvSig) { lastInvSig = sig; renderInventoryModal(); }
+    }
+    if (!document.getElementById("pharmacyOverlay").classList.contains("hidden")) {
+      const sig = `${me.cash}|${JSON.stringify(me.meds)}`;
+      if (sig !== lastPharmSig) { lastPharmSig = sig; renderPharmacyModal(); }
     }
 
     const curT = window.SCWorld.getTerritoryAt(world, me.x, me.y);
@@ -1173,7 +1426,7 @@
     }
   }
 
-  // ==================== RENDERIZAÇÃO ====================
+  // ==================== RENDERIZAÇÃO SUAVE (INTERPOLADA + CÂMERA ROTACIONADA) ====================
   function hexToRgba(hex, alpha) {
     if (!hex || hex[0] !== "#") return `rgba(148,163,184,${alpha})`;
     const r = parseInt(hex.slice(1, 3), 16);
@@ -1189,27 +1442,31 @@
     c.closePath();
   }
 
-  function drawCar(car, nowMs) {
+  function drawUpright(x, y, worldRot, drawFn) {
     ctx.save();
-    ctx.translate(car.x, car.y);
-    ctx.rotate(car.a);
+    ctx.translate(x, y);
+    ctx.rotate(-worldRot);
+    drawFn();
+    ctx.restore();
+  }
 
-    // Sombra
+  function drawCar(car, vx, vy, va, nowMs, worldRot) {
+    ctx.save();
+    ctx.translate(vx, vy);
+    ctx.rotate(va);
+
     ctx.fillStyle = "rgba(0,0,0,0.45)";
     ctx.fillRect(-23, -12, 50, 28);
 
-    // Carroceria
     ctx.fillStyle = car.pol ? "#0f172a" : car.c;
     ctx.strokeStyle = "#000";
     ctx.lineWidth = 2;
     ctx.fillRect(-24, -13, 48, 26);
     ctx.strokeRect(-24, -13, 48, 26);
 
-    // Teto branco se for viatura policial
     if (car.pol) {
       ctx.fillStyle = "#f8fafc";
       ctx.fillRect(-12, -11, 22, 22);
-      // Giroflex alternando vermelho/azul
       const flash = Math.floor(nowMs / 180) % 2 === 0;
       ctx.fillStyle = flash ? "#ef4444" : "#3b82f6";
       ctx.fillRect(-3, -10, 6, 9);
@@ -1217,60 +1474,125 @@
       ctx.fillRect(-3, 1, 6, 9);
     }
 
-    // Para-brisa e vidro traseiro
     ctx.fillStyle = "#38bdf8";
     ctx.fillRect(6, -10, 8, 20);
     ctx.fillStyle = "rgba(15,23,42,0.7)";
     ctx.fillRect(-18, -9, 6, 18);
 
-    // Faróis
     ctx.fillStyle = "#fef08a";
     ctx.fillRect(22, -11, 3, 5);
     ctx.fillRect(22, 6, 3, 5);
-
     ctx.restore();
 
-    // Barra de vida do carro se estiver danificado
     if (car.hp < car.mhp) {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(car.x - 18, car.y - 24, 36, 5);
-      ctx.fillStyle = "#f59e0b";
-      ctx.fillRect(car.x - 17, car.y - 23, 34 * (car.hp / car.mhp), 3);
+      drawUpright(vx, vy, worldRot, () => {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(-18, -26, 36, 5);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(-17, -25, 34 * (car.hp / car.mhp), 3);
+      });
     }
   }
 
-  function render() {
+  function stepInterpolation(nowMs, dt) {
+    const alpha = Math.min(1.12, (nowMs - lastStateMs) / Math.max(20, avgStepMs));
+    const smooth = 1 - Math.exp(-26 * dt);
+
+    for (const e of interpPlayers.values()) {
+      const ix = e.prevX + (e.currX - e.prevX) * alpha;
+      const iy = e.prevY + (e.currY - e.prevY) * alpha;
+      const ia = lerpAngle(e.prevA, e.currA, Math.min(1, alpha));
+      e.visX += (ix - e.visX) * smooth;
+      e.visY += (iy - e.visY) * smooth;
+      e.visA = lerpAngle(e.visA, ia, smooth);
+    }
+
+    for (const e of interpCars.values()) {
+      const ix = e.prevX + (e.currX - e.prevX) * alpha;
+      const iy = e.prevY + (e.currY - e.prevY) * alpha;
+      const ia = lerpAngle(e.prevA, e.currA, Math.min(1, alpha));
+      e.visX += (ix - e.visX) * smooth;
+      e.visY += (iy - e.visY) * smooth;
+      e.visA = lerpAngle(e.visA, ia, smooth);
+    }
+  }
+
+  function render(nowMs) {
     requestAnimationFrame(render);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
     if (!world) return;
 
-    const nowMs = performance.now();
-    const me = getMe();
-    if (me) {
+    stepInterpolation(nowMs, dt);
+
+    const meEntry = interpPlayers.get(myId);
+    const me = meEntry ? meEntry.data : null;
+
+    if (meEntry) {
+      const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
+      const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
+      const focusY = myCarEntry ? myCarEntry.visY : meEntry.visY;
+
       if (!cameraInitialized) {
-        camX = me.x; camY = me.y; cameraInitialized = true;
+        camX = focusX;
+        camY = focusY;
+        camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
+        cameraInitialized = true;
       } else {
-        camX += (me.x - camX) * 0.18;
-        camY += (me.y - camY) * 0.18;
+        const posLerp = 1 - Math.exp(-12 * dt);
+        camX += (focusX - camX) * posLerp;
+        camY += (focusY - camY) * posLerp;
+
+        if (myCarEntry) {
+          // No carro: frente do carro sempre rotaciona suavemente para CIMA
+          const rotLerp = 1 - Math.exp(-7.5 * dt);
+          camAngle = lerpAngle(camAngle, myCarEntry.visA, rotLerp);
+        } else if (joined && !isModalOpen() && mouseOnCanvas && me.dead === 0) {
+          // A pé: câmera gira suavemente quando o mouse sai do cone frontal (±20°), mantendo o boneco para cima
+          const dx = mouseX - canvas.width * 0.5;
+          const dy = mouseY - canvas.height * 0.5;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 48) {
+            const screenAngle = Math.atan2(dy, dx);
+            const offsetFromUp = wrapAngle(screenAngle + Math.PI * 0.5);
+            const deadzone = 0.34; // ~19° para não girar à toa ao mirar à frente
+            if (Math.abs(offsetFromUp) > deadzone) {
+              const excess = Math.abs(offsetFromUp) - deadzone;
+              const turnSpeed = Math.min(2.6, excess * 1.85);
+              camAngle = wrapAngle(camAngle + Math.sign(offsetFromUp) * turnSpeed * dt);
+            }
+          }
+        }
       }
     }
 
-    ctx.fillStyle = "#1c2026";
+    const worldRot = -camAngle - Math.PI * 0.5;
+
+    // 1. Asfalto das avenidas largas
+    ctx.fillStyle = "#1b1f25";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.save();
-    ctx.translate(Math.round(canvas.width / 2 - camX), Math.round(canvas.height / 2 - camY));
+    ctx.translate(canvas.width * 0.5, canvas.height * 0.5);
+    ctx.rotate(worldRot);
+    ctx.translate(-camX, -camY);
 
-    // 1. Territórios orgânicos
+    // 2. Territórios orgânicos + faixas das avenidas
     for (const t of world.territories) {
       const ts = terrStatesMap.get(t.id);
 
+      // Faixa central tracejada da avenida na divisa orgânica
       drawPoly(ctx, t.poly);
+      ctx.save();
+      ctx.setLineDash([18, 16]);
       ctx.strokeStyle = t.isCivic
-        ? "rgba(59,130,246,0.5)"
-        : (ts && ts.c ? hexToRgba(ts.c, 0.55) : "rgba(255,255,255,0.12)");
+        ? "rgba(96,165,250,0.45)"
+        : (ts && ts.c ? hexToRgba(ts.c, 0.55) : "rgba(250,204,21,0.28)");
       ctx.lineWidth = 3;
       ctx.stroke();
+      ctx.restore();
 
+      // Quadra / calçada interna
       drawPoly(ctx, t.innerPoly);
       const baseFill = t.isCivic
         ? "#1e293b"
@@ -1282,36 +1604,36 @@
         ctx.fillStyle = hexToRgba(ts.c, 0.22);
         ctx.fill();
       }
-      ctx.strokeStyle = t.isCivic ? "#3b82f6" : "#3f4754";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = t.isCivic ? "#3b82f6" : "#4b5563";
+      ctx.lineWidth = 3;
       ctx.stroke();
 
       if (!t.isCivic) {
-        ctx.fillStyle = "rgba(255,255,255,0.45)";
-        ctx.font = "bold 13px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(t.name.toUpperCase(), t.center.x, t.center.y - 8);
-        ctx.font = "11px sans-serif";
-        const subLabel = ts && ts.o ? `[${ts.o}] • $${t.income}/10s` : `${t.zone.toUpperCase()} • $${t.income}/10s`;
-        ctx.fillText(subLabel, t.center.x, t.center.y + 8);
+        drawUpright(t.center.x, t.center.y, worldRot, () => {
+          ctx.fillStyle = "rgba(255,255,255,0.46)";
+          ctx.font = "bold 13px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(t.name.toUpperCase(), 0, -8);
+          ctx.font = "11px sans-serif";
+          const subLabel = ts && ts.o ? `[${ts.o}] • $${t.income}/10s` : `${t.zone.toUpperCase()} • $${t.income}/10s`;
+          ctx.fillText(subLabel, 0, 8);
 
-        if (ts && ts.p > 0) {
-          const bw = 90;
-          ctx.fillStyle = "#000";
-          ctx.fillRect(t.center.x - bw / 2, t.center.y + 15, bw, 8);
-          ctx.fillStyle = "#ff2e93";
-          ctx.fillRect(t.center.x - bw / 2 + 1, t.center.y + 16, (bw - 2) * (ts.p / 100), 6);
-        }
+          if (ts && ts.p > 0) {
+            const bw = 90;
+            ctx.fillStyle = "#000";
+            ctx.fillRect(-bw / 2, 15, bw, 8);
+            ctx.fillStyle = "#ff2e93";
+            ctx.fillRect(-bw / 2 + 1, 16, (bw - 2) * (ts.p / 100), 6);
+          }
+        });
       }
     }
 
-    // 2. Piso interior da Delegacia de Polícia
+    // 3. Delegacia (interior)
     if (world.policeStation) {
       const ps = world.policeStation;
       ctx.fillStyle = "#172554";
       ctx.fillRect(ps.x, ps.y, ps.w, ps.h);
-
-      // Tapete / balcão de alistamento no centro da delegacia
       ctx.fillStyle = "rgba(96, 165, 250, 0.22)";
       ctx.fillRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
       ctx.strokeStyle = "#60a5fa";
@@ -1320,20 +1642,21 @@
       ctx.strokeRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
       ctx.setLineDash([]);
 
-      ctx.fillStyle = "#93c5fd";
-      ctx.font = "bold 14px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("★ DELEGACIA (DP)", ps.x + ps.w * 0.5, ps.y + ps.h * 0.5 - 4);
-      ctx.font = "bold 11px sans-serif";
-      ctx.fillStyle = "#dbeafe";
-      ctx.fillText("Entre e aperte [F]", ps.x + ps.w * 0.5, ps.y + ps.h * 0.5 + 14);
-
-      // Entrada destacada
       ctx.fillStyle = "rgba(59, 130, 246, 0.35)";
       ctx.fillRect(ps.doorX, ps.doorY, ps.doorW, 14);
+
+      drawUpright(ps.x + ps.w * 0.5, ps.y + ps.h * 0.5, worldRot, () => {
+        ctx.fillStyle = "#93c5fd";
+        ctx.font = "bold 14px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("★ DELEGACIA (DP)", 0, -4);
+        ctx.font = "bold 11px sans-serif";
+        ctx.fillStyle = "#dbeafe";
+        ctx.fillText("Entre e aperte [F]", 0, 14);
+      });
     }
 
-    // 3. Estacionamentos (chão demarcado com vagas)
+    // 4. Estacionamentos
     for (const pk of world.parkings) {
       ctx.fillStyle = pk.isPoliceParking ? "#172033" : "#1f242c";
       ctx.fillRect(pk.x, pk.y, pk.w, pk.h);
@@ -1341,7 +1664,6 @@
       ctx.lineWidth = 2;
       ctx.strokeRect(pk.x, pk.y, pk.w, pk.h);
 
-      // Linhas de vagas
       ctx.strokeStyle = pk.isPoliceParking ? "rgba(96,165,250,0.45)" : "rgba(255,255,255,0.22)";
       ctx.lineWidth = 1.5;
       const slots = pk.isPoliceParking ? 4 : 3;
@@ -1353,13 +1675,15 @@
         ctx.stroke();
       }
 
-      ctx.fillStyle = pk.isPoliceParking ? "#60a5fa" : "#cbd5e1";
-      ctx.font = "bold 13px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(pk.isPoliceParking ? "🅿 VIATURAS [E]" : "🅿 ESTACIONAMENTO [E]", pk.cx, pk.cy + 5);
+      drawUpright(pk.cx, pk.cy, worldRot, () => {
+        ctx.fillStyle = pk.isPoliceParking ? "#60a5fa" : "#cbd5e1";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(pk.isPoliceParking ? "🅿 VIATURAS [E]" : "🅿 ESTACIONAMENTO [E]", 0, 4);
+      });
     }
 
-    // 4. Prédios e paredes da Delegacia
+    // 5. Prédios, Farmácias, Lojas, Concessionárias e Casas (casa alugada fica VERDE só para o dono!)
     for (const b of world.buildings) {
       if (b.kind === "police_wall") {
         ctx.fillStyle = "#1e3a8a";
@@ -1370,43 +1694,70 @@
         continue;
       }
 
+      const isMyHouse = Boolean(me && me.house && b.houseId && me.house === b.houseId);
+
       ctx.fillStyle = "rgba(0,0,0,0.42)";
       ctx.fillRect(b.x + 7, b.y + 7, b.w, b.h);
 
-      if (b.kind === "shop") ctx.fillStyle = "#92400e";
+      if (isMyHouse) ctx.fillStyle = "#15803d";
+      else if (b.kind === "shop") ctx.fillStyle = "#92400e";
       else if (b.kind === "dealership") ctx.fillStyle = "#155e75";
+      else if (b.kind === "pharmacy") ctx.fillStyle = "#065f46";
       else if (b.kind === "industry") ctx.fillStyle = "#334155";
       else if (b.kind === "commercial") ctx.fillStyle = "#3f3f46";
       else if (b.kind === "apartment") ctx.fillStyle = "#475569";
       else ctx.fillStyle = "#5c4a3e";
 
       ctx.fillRect(b.x, b.y, b.w, b.h);
-      ctx.strokeStyle = b.kind === "shop" ? "#f5b319" : b.kind === "dealership" ? "#22d3ee" : "#0f172a";
-      ctx.lineWidth = (b.kind === "shop" || b.kind === "dealership") ? 3 : 2;
+      ctx.strokeStyle = isMyHouse
+        ? "#4ade80"
+        : b.kind === "shop" ? "#f5b319"
+        : b.kind === "dealership" ? "#22d3ee"
+        : b.kind === "pharmacy" ? "#34d399"
+        : "#0f172a";
+      ctx.lineWidth = (isMyHouse || b.kind === "shop" || b.kind === "dealership" || b.kind === "pharmacy") ? 3 : 2;
       ctx.strokeRect(b.x, b.y, b.w, b.h);
 
       ctx.fillStyle = "rgba(0,0,0,0.22)";
       ctx.fillRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
 
-      if (b.kind === "shop") {
-        ctx.fillStyle = "#fde047";
-        ctx.font = "bold 16px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("$ ARMAS", b.x + b.w / 2, b.y + b.h / 2 + 5);
+      if (isMyHouse) {
+        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
+          ctx.fillStyle = "#bbf7d0";
+          ctx.font = "bold 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("🏠 MINHA CASA", 0, 4);
+        });
+      } else if (b.kind === "shop") {
+        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
+          ctx.fillStyle = "#fde047";
+          ctx.font = "bold 15px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("$ ARMAS", 0, 5);
+        });
       } else if (b.kind === "dealership") {
-        ctx.fillStyle = "#67e8f9";
-        ctx.font = "bold 14px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("🚗 CARROS", b.x + b.w / 2, b.y + b.h / 2 + 5);
+        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
+          ctx.fillStyle = "#67e8f9";
+          ctx.font = "bold 14px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("🚗 CARROS", 0, 5);
+        });
+      } else if (b.kind === "pharmacy") {
+        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
+          ctx.fillStyle = "#6ee7b7";
+          ctx.font = "bold 14px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("➕ FARMÁCIA", 0, 5);
+        });
       }
     }
 
-    // 5. Carros
-    for (const car of carsState) {
-      drawCar(car, nowMs);
+    // 6. Carros interpolados
+    for (const ce of interpCars.values()) {
+      drawCar(ce.data, ce.visX, ce.visY, ce.visA, nowMs, worldRot);
     }
 
-    // 6. Rastros de tiro
+    // 7. Rastros de tiro
     tracers = tracers.filter((tr) => nowMs - tr.born < 120);
     for (const tr of tracers) {
       const alpha = 1 - (nowMs - tr.born) / 120;
@@ -1418,9 +1769,19 @@
       ctx.stroke();
     }
 
-    // 7. Jogadores (a pé e nome acima do carro se estiver dirigindo)
-    for (const p of playersState) {
+    // 8. Jogadores interpolados
+    for (const pe of interpPlayers.values()) {
+      const p = pe.data;
       if (p.dead > 0) continue;
+
+      let px = pe.visX;
+      let py = pe.visY;
+      const pa = pe.visA;
+      if (p.carId && interpCars.has(p.carId)) {
+        const ce = interpCars.get(p.carId);
+        px = ce.visX;
+        py = ce.visY;
+      }
 
       const labelTag = p.role === "police"
         ? `[DP] ${p.name}`
@@ -1429,15 +1790,24 @@
           : p.name;
 
       if (!p.carId) {
-        ctx.strokeStyle = "#111";
-        ctx.lineWidth = 4.5;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x + Math.cos(p.a) * 21, p.y + Math.sin(p.a) * 21);
-        ctx.stroke();
+        // Cano da arma apenas para Bandido e Polícia (Cidadão fica desarmado)
+        if (p.role !== "citizen") {
+          ctx.strokeStyle = "#111";
+          ctx.lineWidth = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + Math.cos(pa) * 21, py + Math.sin(pa) * 21);
+          ctx.stroke();
+        } else {
+          // Pequeno marcador de frente do cidadão
+          ctx.fillStyle = "#cbd5e1";
+          ctx.beginPath();
+          ctx.arc(px + Math.cos(pa) * 12, py + Math.sin(pa) * 12, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+        ctx.arc(px, py, 14, 0, Math.PI * 2);
         ctx.fillStyle = p.color;
         ctx.fill();
         ctx.lineWidth = p.ar > 0 ? 3.5 : 2;
@@ -1445,29 +1815,31 @@
         ctx.stroke();
       }
 
-      ctx.fillStyle = p.role === "police" ? "#93c5fd" : "#fff";
-      ctx.font = "bold 11px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(labelTag, p.x, p.y - (p.carId ? 30 : 25));
+      drawUpright(px, py, worldRot, () => {
+        ctx.fillStyle = p.role === "police" ? "#93c5fd" : "#fff";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(labelTag, 0, p.carId ? -32 : -25);
 
-      if (!p.carId) {
-        ctx.fillStyle = "#000";
-        ctx.fillRect(p.x - 18, p.y - 21, 36, 5);
-        ctx.fillStyle = "#22c55e";
-        ctx.fillRect(p.x - 17, p.y - 20, 34 * (p.hp / 100), 3);
-      }
+        if (!p.carId) {
+          ctx.fillStyle = "#000";
+          ctx.fillRect(-18, -21, 36, 5);
+          ctx.fillStyle = "#22c55e";
+          ctx.fillRect(-17, -20, 34 * (p.hp / 100), 3);
+        }
+      });
     }
 
     // Limite da cidade
     ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 8;
     ctx.strokeRect(0, 0, world.size, world.size);
 
     ctx.restore();
-    drawMinimap();
+    drawMinimap(me);
   }
 
-  function drawMinimap() {
+  function drawMinimap(me) {
     const scale = mmCanvas.width / world.size;
     mmCtx.fillStyle = "#11151a";
     mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
@@ -1495,32 +1867,59 @@
       mmCtx.fillRect(pk.cx * scale - 1.5, pk.cy * scale - 1.5, 3, 3);
     }
 
-    // Lojas de armas (dourado)
+    // Lojas de armas
     mmCtx.fillStyle = "#f5b319";
     for (const s of world.shops) {
       mmCtx.fillRect(s.x * scale - 2, s.y * scale - 2, 4, 4);
     }
 
-    // Concessionárias (ciano)
+    // Farmácias
+    mmCtx.fillStyle = "#10b981";
+    for (const ph of world.pharmacies) {
+      mmCtx.fillRect(ph.x * scale - 2, ph.y * scale - 2, 4, 4);
+    }
+
+    // Concessionárias
     mmCtx.fillStyle = "#22d3ee";
     for (const d of world.dealerships) {
       mmCtx.fillRect(d.x * scale - 2, d.y * scale - 2, 4, 4);
     }
 
-    // Delegacia (azul destaque)
+    // Casa alugada do jogador (verde brilhante só para ele)
+    if (me && me.house) {
+      const myH = world.houses.find((h) => h.id === me.house);
+      if (myH) {
+        mmCtx.fillStyle = "#4ade80";
+        mmCtx.fillRect(myH.cx * scale - 3, myH.cy * scale - 3, 6, 6);
+      }
+    }
+
+    // Delegacia
     if (world.policeStation) {
       const ps = world.policeStation;
       mmCtx.fillStyle = "#3b82f6";
       mmCtx.fillRect((ps.x + ps.w * 0.5) * scale - 3.5, (ps.y + ps.h * 0.5) * scale - 3.5, 7, 7);
     }
 
-    // Jogadores
-    for (const p of playersState) {
+    // Jogadores (com indicação de direção no seu ponto)
+    for (const pe of interpPlayers.values()) {
+      const p = pe.data;
       if (p.dead > 0) continue;
+      const mx = pe.visX * scale;
+      const my = pe.visY * scale;
       mmCtx.fillStyle = p.id === myId ? "#ffffff" : p.color;
       mmCtx.beginPath();
-      mmCtx.arc(p.x * scale, p.y * scale, p.id === myId ? 3.5 : 2.3, 0, Math.PI * 2);
+      mmCtx.arc(mx, my, p.id === myId ? 3.5 : 2.3, 0, Math.PI * 2);
       mmCtx.fill();
+
+      if (p.id === myId) {
+        mmCtx.strokeStyle = "#ffffff";
+        mmCtx.lineWidth = 1.5;
+        mmCtx.beginPath();
+        mmCtx.moveTo(mx, my);
+        mmCtx.lineTo(mx + Math.cos(camAngle) * 7, my + Math.sin(camAngle) * 7);
+        mmCtx.stroke();
+      }
     }
   }
 
