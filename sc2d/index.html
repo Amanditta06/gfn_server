@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Street Conquesters 2D — Online</title>
-<script src="/sc2d/worldGen.js"></script>
 <style>
   * {
     box-sizing: border-box;
@@ -118,6 +117,7 @@
     background: #1e293b;
     color: #94a3b8;
     border: 1px solid #000;
+    cursor: pointer;
   }
 
   .slot-pill.active {
@@ -172,6 +172,24 @@
     font-size: 0.84rem;
     font-weight: 700;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  }
+
+  #respawnBanner {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(127, 29, 29, 0.9);
+    border: 2px solid #000;
+    outline: 1px solid #f87171;
+    border-radius: 8px;
+    padding: 14px 24px;
+    text-align: center;
+    font-weight: 800;
+    font-size: 1.1rem;
+    letter-spacing: 0.5px;
+    pointer-events: none;
+    z-index: 20;
   }
 
   #bottomBar {
@@ -310,6 +328,9 @@
 <!-- NOTIFICAÇÕES AO VIVO -->
 <div id="feed"></div>
 
+<!-- AVISO DE RESPAWN -->
+<div id="respawnBanner" class="hidden">☠ NOCAUTEADO — RESPAWN EM 8s</div>
+
 <!-- BARRA DE AÇÕES INFERIOR -->
 <div id="bottomBar" class="hidden">
   <button id="shopBtn" class="btn btn-gold hidden">[E] Abrir Loja ($)</button>
@@ -321,7 +342,7 @@
 <div id="loginOverlay" class="overlay">
   <div class="modal">
     <h2>Street Conquesters 2D</h2>
-    <p id="connStatus">Conectando ao servidor WebSocket...</p>
+    <p id="connStatus">Carregando mapa da cidade...</p>
     <label for="nickInput">Seu Nome</label>
     <input type="text" id="nickInput" maxlength="18" placeholder="Ex: Any" />
     <label for="gangInput">Nome da Gangue (opcional — crie ou entre em uma existente)</label>
@@ -365,12 +386,26 @@
   const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
   const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
 
+  const isSameBackendHost =
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1" ||
+    location.hostname.endsWith(".onrender.com");
+
+  const HTTP_BASE = isSameBackendHost
+    ? location.origin
+    : `https://${FALLBACK_RENDER_HOST}`;
+
+  const WS_URL = isSameBackendHost
+    ? `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/sc2d/ws`
+    : `wss://${FALLBACK_RENDER_HOST}/sc2d/ws`;
+
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const mmCanvas = document.getElementById("minimap");
   const mmCtx = mmCanvas.getContext("2d");
 
   let ws = null;
+  let reconnectTimer = null;
   let myId = null;
   let joined = false;
   let savedNick = "";
@@ -390,12 +425,19 @@
   let mouseDown = false;
   let camX = 1600;
   let camY = 1600;
+  let cameraInitialized = false;
+  let lastShopSignature = "";
 
-  // Carrega último nome e gangue salvos no navegador
   try {
     document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
     document.getElementById("gangInput").value = localStorage.getItem("sc2d_gang") || "";
   } catch (e) {}
+
+  function escapeHtml(str) {
+    return String(str || "").replace(/[&<>"']/g, (m) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[m]));
+  }
 
   function resize() {
     canvas.width = window.innerWidth;
@@ -403,6 +445,17 @@
   }
   window.addEventListener("resize", resize);
   resize();
+
+  function resetInputState() {
+    keys.up = false;
+    keys.down = false;
+    keys.left = false;
+    keys.right = false;
+    mouseDown = false;
+  }
+
+  window.addEventListener("blur", resetInputState);
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   function addFeed(text, color = "#f5b319") {
     const el = document.createElement("div");
@@ -427,24 +480,57 @@
   }
 
   function send(obj) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
   }
 
-  // ==================== CONEXÃO WEBSOCKET ====================
-  function connectWS() {
-    const isFile = location.protocol === "file:";
-    const wsUrl = isFile
-      ? `wss://${FALLBACK_RENDER_HOST}/sc2d/ws`
-      : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/sc2d/ws`;
+  // ==================== CARREGA worldGen.js E CONECTA WEBSOCKET ====================
+  function loadWorldGenScript(onReady) {
+    if (window.SCWorld) {
+      onReady();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = `${HTTP_BASE}/sc2d/worldGen.js`;
+    script.onload = () => {
+      if (window.SCWorld) {
+        onReady();
+      } else {
+        document.getElementById("connStatus").textContent = "Erro ao inicializar worldGen.js.";
+      }
+    };
+    script.onerror = () => {
+      document.getElementById("connStatus").textContent =
+        "Servidor acordando ou offline — tentando novamente em 3s...";
+      setTimeout(() => loadWorldGenScript(onReady), 3000);
+    };
+    document.head.appendChild(script);
+  }
 
-    ws = new WebSocket(wsUrl);
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectWS();
+    }, 2500);
+  }
+
+  function connectWS() {
+    if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
+      return;
+    }
+
+    document.getElementById("connStatus").textContent = "Conectando ao servidor WebSocket...";
+    ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
       document.getElementById("connStatus").textContent = "Conectado! Cidade procedural pronta.";
     };
 
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
 
       if (msg.type === "welcome") {
         myId = msg.playerId;
@@ -452,10 +538,11 @@
         armorsCatalog = msg.armors || {};
         gangsList = msg.gangs || [];
         world = window.SCWorld.generateWorld(msg.seed);
-        document.getElementById("seasonLabel").textContent = `Temporada ${msg.season} • ${world.territories.length} bairros`;
+        cameraInitialized = false;
+        document.getElementById("seasonLabel").textContent =
+          `Temporada ${msg.season} • ${world.territories.length} bairros`;
         document.getElementById("playBtn").disabled = false;
 
-        // Se já estava jogando e reconectou após queda rápida, reentra automaticamente
         if (joined && savedNick) {
           send({ type: "join", name: savedNick, gangName: savedGang });
         }
@@ -463,21 +550,24 @@
       else if (msg.type === "wipe") {
         world = window.SCWorld.generateWorld(msg.seed);
         terrStatesMap.clear();
-        document.getElementById("seasonLabel").textContent = `Temporada ${msg.season} • ${world.territories.length} bairros`;
+        cameraInitialized = false;
+        document.getElementById("seasonLabel").textContent =
+          `Temporada ${msg.season} • ${world.territories.length} bairros`;
         addFeed(`🔥 NOVA TEMPORADA (${msg.season})! Cidade gerada do zero!`, "#f5b319");
       }
       else if (msg.type === "state") {
-        playersState = msg.players;
+        playersState = msg.players || [];
         terrStatesMap.clear();
-        for (const t of msg.territories) terrStatesMap.set(t.id, t);
+        for (const t of (msg.territories || [])) terrStatesMap.set(t.id, t);
+
         const now = performance.now();
-        for (const tr of msg.tracers) {
+        for (const tr of (msg.tracers || [])) {
           tracers.push({ ...tr, born: now });
         }
         updateHud();
       }
       else if (msg.type === "gangs") {
-        gangsList = msg.gangs;
+        gangsList = msg.gangs || [];
         if (!document.getElementById("gangOverlay").classList.contains("hidden")) {
           renderGangModal();
         }
@@ -487,15 +577,19 @@
       }
     };
 
+    ws.onerror = () => {
+      try { ws.close(); } catch (e) {}
+    };
+
     ws.onclose = () => {
       document.getElementById("playBtn").disabled = true;
       document.getElementById("connStatus").textContent = "Reconectando ao servidor...";
       if (joined) addFeed("Conexão perdida. Reconectando...", "#f87171");
-      setTimeout(connectWS, 2500);
+      scheduleReconnect();
     };
   }
 
-  connectWS();
+  loadWorldGenScript(connectWS);
 
   // ==================== ENTRADA, LOJA E GANGUES ====================
   function enterCity() {
@@ -510,6 +604,7 @@
 
     send({ type: "join", name: savedNick, gangName: savedGang });
     joined = true;
+    cameraInitialized = false;
     document.getElementById("loginOverlay").classList.add("hidden");
     document.getElementById("hudTopLeft").classList.remove("hidden");
     document.getElementById("minimapWrap").classList.remove("hidden");
@@ -528,29 +623,30 @@
     return playersState.find((p) => p.id === myId) || null;
   }
 
-  function openShopModal() {
+  function renderShopModal() {
     const me = getMe();
     if (!me) return;
     const box = document.getElementById("shopItems");
     box.innerHTML = "";
 
-    Object.values(weaponsCatalog).forEach((w) => {
+    WEAPON_ORDER.forEach((wId) => {
+      const w = weaponsCatalog[wId];
+      if (!w) return;
       const owned = me.own.includes(w.id);
       const equipped = me.wpn === w.id;
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong>${w.name}</strong>
+          <strong>${escapeHtml(w.name)}</strong>
           <small>Dano: ${w.damage} • Pente: ${w.magSize} • ${w.auto ? "Auto" : "Single"} • Alcance: ${w.effectiveRange}–${w.maxRange}</small>
         </div>
-        <button class="btn ${equipped ? "btn-green" : "btn-gold"}">
+        <button class="btn ${equipped ? "btn-green" : "btn-gold"}" ${equipped ? "disabled" : ""}>
           ${equipped ? "Equipada" : owned ? "Equipar" : "$" + w.price}
         </button>
       `;
       row.querySelector("button").onclick = () => {
         send(owned ? { type: "equip", weaponId: w.id } : { type: "buy", itemId: w.id });
-        setTimeout(openShopModal, 180);
       };
       box.appendChild(row);
     });
@@ -560,17 +656,22 @@
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong>🛡 ${a.name}</strong>
-          <small>Absorve 75% do dano dos disparos</small>
+          <strong>🛡 ${escapeHtml(a.name)}</strong>
+          <small>Absorve 75% do dano dos disparos (Atual: ${me.ar}/100)</small>
         </div>
-        <button class="btn btn-gold">$${a.price}</button>
+        <button class="btn btn-gold" ${me.ar >= 100 ? "disabled" : ""}>$${a.price}</button>
       `;
       row.querySelector("button").onclick = () => {
         send({ type: "buy", itemId: a.id });
       };
       box.appendChild(row);
     });
+  }
 
+  function openShopModal() {
+    resetInputState();
+    lastShopSignature = "";
+    renderShopModal();
     document.getElementById("shopOverlay").classList.remove("hidden");
   }
 
@@ -587,12 +688,13 @@
     gangsList.forEach((g) => {
       const isMine = me && me.gang === g.name;
       const isAlly = me && me.gang && g.allies.includes(me.gang);
+      const alliesText = g.allies.length ? " • Aliados: " + g.allies.map(escapeHtml).join(", ") : "";
       const row = document.createElement("div");
       row.className = "item-row";
       row.innerHTML = `
         <div>
-          <strong style="color:${g.color}">${g.name} ${isMine ? "(SUA)" : ""}</strong>
-          <small>Territórios: ${g.territories}${g.allies.length ? " • Aliados: " + g.allies.join(", ") : ""}</small>
+          <strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(SUA)" : ""}</strong>
+          <small>Territórios: ${g.territories}${alliesText}</small>
         </div>
         <div style="display:flex; gap:6px;">
           ${!isMine ? `<button class="btn btn-green btn-join">Entrar</button>` : ""}
@@ -603,6 +705,7 @@
       if (jb) {
         jb.onclick = () => {
           savedGang = g.name;
+          try { localStorage.setItem("sc2d_gang", savedGang); } catch (e) {}
           send({ type: "gang", action: "set", name: g.name });
           closeModals();
         };
@@ -617,6 +720,7 @@
 
   document.getElementById("shopBtn").onclick = openShopModal;
   document.getElementById("gangBtn").onclick = () => {
+    resetInputState();
     renderGangModal();
     document.getElementById("gangOverlay").classList.remove("hidden");
   };
@@ -624,6 +728,7 @@
   document.getElementById("setGangBtn").onclick = () => {
     const val = document.getElementById("newGangInput").value.trim();
     savedGang = val;
+    try { localStorage.setItem("sc2d_gang", savedGang); } catch (e) {}
     send({ type: "gang", action: "set", name: val });
     document.getElementById("newGangInput").value = "";
     closeModals();
@@ -639,14 +744,15 @@
       const worldMouseY = mouseY + (camY - canvas.height / 2);
       angle = Math.atan2(worldMouseY - me.y, worldMouseX - me.x);
     }
+    const blocked = isModalOpen();
     send({
       type: "input",
-      up: keys.up && !isModalOpen(),
-      down: keys.down && !isModalOpen(),
-      left: keys.left && !isModalOpen(),
-      right: keys.right && !isModalOpen(),
+      up: keys.up && !blocked,
+      down: keys.down && !blocked,
+      left: keys.left && !blocked,
+      right: keys.right && !blocked,
       angle,
-      shooting: mouseDown && !isModalOpen()
+      shooting: mouseDown && !blocked
     });
   }
 
@@ -659,7 +765,6 @@
     if (k === "d" || k === "arrowright") keys.right = true;
     if (k === "r" && joined && !isModalOpen()) send({ type: "reload" });
 
-    // Troca rápida de armas compradas nas teclas 1, 2, 3, 4
     if (["1", "2", "3", "4"].includes(k) && joined && !isModalOpen()) {
       const wId = WEAPON_ORDER[Number(k) - 1];
       const me = getMe();
@@ -675,6 +780,7 @@
     if (k === "g" && joined) {
       if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
       else {
+        resetInputState();
         renderGangModal();
         document.getElementById("gangOverlay").classList.remove("hidden");
       }
@@ -695,7 +801,7 @@
     mouseY = e.clientY;
   });
   canvas.addEventListener("mousedown", (e) => {
-    if (e.button === 0) mouseDown = true;
+    if (e.button === 0 && !isModalOpen()) mouseDown = true;
   });
   window.addEventListener("mouseup", (e) => {
     if (e.button === 0) mouseDown = false;
@@ -715,12 +821,19 @@
     document.getElementById("cashText").textContent = `$${me.cash}`;
     document.getElementById("onlineText").textContent = `${playersState.length} online`;
 
+    const respawnBanner = document.getElementById("respawnBanner");
+    if (me.dead > 0) {
+      respawnBanner.textContent = `☠ NOCAUTEADO — RESPAWN EM ${me.dead}s`;
+      respawnBanner.classList.remove("hidden");
+    } else {
+      respawnBanner.classList.add("hidden");
+    }
+
     const w = weaponsCatalog[me.wpn] || { name: me.wpn, magSize: 0 };
     document.getElementById("wpnText").textContent = me.dead > 0
       ? `☠ Nocauteado — Respawn em ${me.dead}s`
       : me.rel ? `${w.name} — RECARREGANDO...` : `${w.name} — ${me.ammo}/${w.magSize}`;
 
-    // Mostra slots das armas desbloqueadas
     const slotsEl = document.getElementById("wpnSlots");
     slotsEl.innerHTML = "";
     WEAPON_ORDER.forEach((wId, idx) => {
@@ -728,11 +841,22 @@
       const pill = document.createElement("span");
       pill.className = "slot-pill" + (me.wpn === wId ? " active" : "");
       pill.textContent = `[${idx + 1}] ${weaponsCatalog[wId].name}`;
+      pill.onclick = () => {
+        if (me.wpn !== wId) send({ type: "equip", weaponId: wId });
+      };
       slotsEl.appendChild(pill);
     });
 
     const nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 135);
     document.getElementById("shopBtn").classList.toggle("hidden", !nearShop);
+
+    if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
+      const shopSig = `${me.cash}|${me.wpn}|${me.ar}|${me.own.join(",")}`;
+      if (shopSig !== lastShopSignature) {
+        lastShopSignature = shopSig;
+        renderShopModal();
+      }
+    }
 
     const curT = window.SCWorld.getTerritoryAt(world, me.x, me.y);
     if (curT) {
@@ -763,8 +887,14 @@
 
     const me = getMe();
     if (me) {
-      camX += (me.x - camX) * 0.18;
-      camY += (me.y - camY) * 0.18;
+      if (!cameraInitialized) {
+        camX = me.x;
+        camY = me.y;
+        cameraInitialized = true;
+      } else {
+        camX += (me.x - camX) * 0.18;
+        camY += (me.y - camY) * 0.18;
+      }
     }
 
     ctx.fillStyle = "#1c2026";
@@ -888,10 +1018,10 @@
     ctx.strokeRect(0, 0, world.size, world.size);
 
     ctx.restore();
-    drawMinimap(me);
+    drawMinimap();
   }
 
-  function drawMinimap(me) {
+  function drawMinimap() {
     const scale = mmCanvas.width / world.size;
     mmCtx.fillStyle = "#11151a";
     mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
