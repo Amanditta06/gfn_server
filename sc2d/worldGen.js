@@ -1,19 +1,21 @@
 // =========================================================================
-// sc2d/worldGen.js — Deterministic Procedural 3D Tokyo-Night City Generator
-// (Shared by Node.js server & Three.js browser client)
+// sc2d/worldGen.js — 3-Island Tokyo Night City Generator (Node + Browser)
+// Main Island + North Bank Island + South Airport & Speedway Island
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3800,             // City interior bounds (0..3800)
-  territoryCount: 26,     // Organic Voronoi districts (split North/South of highway)
-  roadHalfWidth: 64,      // Full 128px wide avenues (internal & border)
-  outerSidewalkWidth: 32, // Sidewalk along the inside of the perimeter wall
+  size: 3800,             // Main central island bounds (0..3800)
+  territoryCount: 26,     // Main island organic Voronoi districts
+  roadHalfWidth: 64,      // Full 128px wide avenues
+  outerSidewalkWidth: 32, // Sidewalk along inside of seawalls
   highwayWidth: 140,      // Cross-city West-East exit highway width
-  highwaySidewalk: 18,    // Pedestrian strip along both sides of the highway
-  highwayExitExt: 280,    // Highway bridge length extending past the seawall over water
-  alleyGap: 24,           // Standard gap between buildings
-  downtownAlleyGap: 16,   // Tighter Tokyo-style downtown building density
-  spatialCellSize: 200    // Spatial grid cell size for O(1) collision lookups
+  highwaySidewalk: 18,    // Pedestrian strip along highway & bridges
+  highwayExitExt: 280,    // West/East exit bridge length over water
+  bridgeWidth: 140,       // North/South island connector bridge road width
+  bridgeLength: 480,      // Water channel span between islands
+  alleyGap: 24,
+  downtownAlleyGap: 16,
+  spatialCellSize: 200
 };
 
 function hashSeed(str) {
@@ -113,8 +115,6 @@ function shrinkPolygon(poly, cx, cy, insetPx) {
   });
 }
 
-// Perpendicular edge inset: uses `hwInset` on the flat highway edge (y === hwY)
-// and `roadInset` on all other Voronoi/perimeter road edges.
 function insetVoronoiCell(poly, cx, cy, roadInset, hwY, hwInset) {
   let out = poly.slice();
   const n = poly.length;
@@ -141,7 +141,6 @@ function insetVoronoiCell(poly, cx, cy, roadInset, hwY, hwInset) {
   return out;
 }
 
-// Extracts the horizontal [x1, x2] span of any polygon edge lying on y === targetY
 function getHorizontalEdgeSpan(poly, targetY, eps = 2.0) {
   if (!poly || poly.length < 3) return null;
   let best = null;
@@ -247,7 +246,6 @@ function segmentCircleHit(x1, y1, x2, y2, cx, cy, radius) {
   return null;
 }
 
-// 3D Ray vs Building Box: (x, y) = 2D map coords, z = vertical height (0 = ground)
 function segmentBoxHit3D(x1, y1, z1, x2, y2, z2, b) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -292,7 +290,6 @@ function segmentBoxHit3D(x1, y1, z1, x2, y2, z2, b) {
   return tmin;
 }
 
-// 3D Ray vs Vertical Cylinder (Player or Car): (x, y) = 2D map coords, z = vertical height
 function segmentCylinderHit3D(x1, y1, z1, x2, y2, z2, cx, cy, radius, zMin, zMax) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -349,24 +346,28 @@ const COMM_TINTS  = ["#334155", "#3f3f46", "#2e3b4e", "#3a4252", "#263042"];
 const IND_TINTS   = ["#334155", "#3b3f46", "#44403c", "#2d3748"];
 const NEON_COLORS = ["#ff2a85", "#00f0ff", "#a855f7", "#fde047", "#22c55e", "#ff6b00", "#38bdf8", "#f43f5e"];
 
-function buildSpatialIndex(buildings, size, cellSize) {
-  const cols = Math.ceil(size / cellSize);
-  const cells = new Array(cols * cols);
+// Spatial index covering all 3 islands (handles negative North Y coordinates!)
+function buildSpatialIndex(buildings, bounds, cellSize) {
+  const minX = bounds.minX;
+  const minY = bounds.minY;
+  const cols = Math.ceil((bounds.maxX - minX) / cellSize);
+  const rows = Math.ceil((bounds.maxY - minY) / cellSize);
+  const cells = new Array(cols * rows);
   for (let i = 0; i < cells.length; i++) cells[i] = [];
 
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
-    const minCx = Math.max(0, Math.floor(b.x / cellSize));
-    const maxCx = Math.min(cols - 1, Math.floor((b.x + b.w) / cellSize));
-    const minCy = Math.max(0, Math.floor(b.y / cellSize));
-    const maxCy = Math.min(cols - 1, Math.floor((b.y + b.h) / cellSize));
+    const minCx = Math.max(0, Math.floor((b.x - minX) / cellSize));
+    const maxCx = Math.min(cols - 1, Math.floor((b.x + b.w - minX) / cellSize));
+    const minCy = Math.max(0, Math.floor((b.y - minY) / cellSize));
+    const maxCy = Math.min(rows - 1, Math.floor((b.y + b.h - minY) / cellSize));
     for (let cy = minCy; cy <= maxCy; cy++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
         cells[cy * cols + cx].push(b);
       }
     }
   }
-  return { cellSize, cols, cells };
+  return { cellSize, minX, minY, cols, rows, cells };
 }
 
 function getNearbyBuildings(world, x, y, radius) {
@@ -374,10 +375,11 @@ function getNearbyBuildings(world, x, y, radius) {
   if (!grid) return world.buildings;
   const cs = grid.cellSize;
   const cols = grid.cols;
-  const minCx = Math.max(0, Math.floor((x - radius) / cs));
-  const maxCx = Math.min(cols - 1, Math.floor((x + radius) / cs));
-  const minCy = Math.max(0, Math.floor((y - radius) / cs));
-  const maxCy = Math.min(cols - 1, Math.floor((y + radius) / cs));
+  const rows = grid.rows;
+  const minCx = Math.max(0, Math.floor((x - radius - grid.minX) / cs));
+  const maxCx = Math.min(cols - 1, Math.floor((x + radius - grid.minX) / cs));
+  const minCy = Math.max(0, Math.floor((y - radius - grid.minY) / cs));
+  const maxCy = Math.min(rows - 1, Math.floor((y + radius - grid.minY) / cs));
 
   const out = [];
   for (let cy = minCy; cy <= maxCy; cy++) {
@@ -413,9 +415,53 @@ function isOnExitHighway(world, x, y, includeSidewalk = false) {
   return y >= hw.yMin - pad && y <= hw.yMax + pad;
 }
 
+function isOnRaceTrack(world, x, y, extraPad = 0) {
+  const rt = world.raceTrack;
+  if (!rt) return false;
+  const dx = Math.max(0, Math.abs(x - rt.cx) - rt.halfStraight);
+  const dy = y - rt.cy;
+  const d = Math.hypot(dx, dy);
+  return Math.abs(d - rt.radius) <= (rt.halfWidth + extraPad);
+}
+
+function isInsideBank(world, x, y) {
+  if (!world || !world.bank) return false;
+  return pointInRect(x, y, world.bank.interior);
+}
+
 function isOnGrass(world, x, y) {
   if (!world) return false;
   if (isOnExitHighway(world, x, y, true)) return false;
+
+  // North Island is paved Financial District (no grass slowdown)
+  if (world.islands && y < world.islands.main.yMin) return false;
+
+  // South Island: grass on Speedway infield & outer margins (NOT on runway, apron, taxiways, roads, or race track!)
+  if (world.islands && y > world.islands.main.yMax) {
+    const si = world.islands.south;
+    if (y < si.yMin + 32 || y > si.yMax - 32 || x < si.xMin + 32 || x > si.xMax - 32) return false;
+    // Bridge entrance road & cross-connector road
+    if (x >= 1812 && x <= 1988 && y <= 5260) return false;
+    if (y >= 4560 && y <= 4720 && x >= 620 && x <= 2120) return false;
+    // Airport paved zones
+    if (world.airport) {
+      if (pointInRect(x, y, world.airport.runway)) return false;
+      if (pointInRect(x, y, world.airport.apron)) return false;
+      for (const tw of world.airport.taxiways) {
+        if (pointInRect(x, y, tw)) return false;
+      }
+    }
+    // Race Track asphalt + curbs
+    if (isOnRaceTrack(world, x, y, 10)) return false;
+    for (const pk of world.parkings) if (pointInRect(x, y, pk)) return false;
+    for (const gs of (world.gasStations || [])) if (pointInRect(x, y, gs.pad)) return false;
+    for (const mc of (world.mechanics || [])) if (pointInRect(x, y, mc.bay)) return false;
+    for (const hp of (world.helipads || [])) if (Math.hypot(x - hp.x, y - hp.y) <= hp.r + 6) return false;
+    // Speedway East half outside the paved track is grass (off-road!)
+    return x >= 1988;
+  }
+
+  // Main Island residential grass
   const perimEdge = (world.perimeter ? world.perimeter.roadOuterEdge : 160);
   if (x < perimEdge || x > world.size - perimEdge || y < perimEdge || y > world.size - perimEdge) return false;
 
@@ -423,39 +469,71 @@ function isOnGrass(world, x, y) {
   if (!terr || terr.zone !== "residential") return false;
   if (!pointInPoly(x, y, terr.innerPoly)) return false;
 
-  for (let i = 0; i < world.parkings.length; i++) {
-    if (pointInRect(x, y, world.parkings[i])) return false;
+  for (let i = 0; i < world.parkings.length; i++) if (pointInRect(x, y, world.parkings[i])) return false;
+  for (let i = 0; i < (world.gasStations || []).length; i++) if (pointInRect(x, y, world.gasStations[i].pad)) return false;
+  for (let i = 0; i < (world.mechanics || []).length; i++) if (pointInRect(x, y, world.mechanics[i].bay)) return false;
+  for (let i = 0; i < (world.helipads || []).length; i++) {
+    const hp = world.helipads[i];
+    if (Math.hypot(x - hp.x, y - hp.y) <= hp.r + 6) return false;
   }
-  for (let i = 0; i < (world.gasStations || []).length; i++) {
-    if (pointInRect(x, y, world.gasStations[i].pad)) return false;
+  return true;
+}
+
+// Clamps ground entities (players on foot & cars) strictly to the 3 islands + 4 bridges (never falling into water)
+function resolveLandBounds(world, entity, radius) {
+  const zones = world.navZones;
+  if (!zones || zones.length === 0) return false;
+
+  let bestX = entity.x;
+  let bestY = entity.y;
+  let bestD2 = Infinity;
+
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    const minX = z.xMin + (z.padLeft ? radius : 0);
+    const maxX = z.xMax - (z.padRight ? radius : 0);
+    const minY = z.yMin + (z.padTop ? radius : 0);
+    const maxY = z.yMax - (z.padBottom ? radius : 0);
+
+    if (entity.x >= minX && entity.x <= maxX && entity.y >= minY && entity.y <= maxY) {
+      return false; // Already safely on dry land or bridge deck
+    }
+
+    const cx = Math.max(minX, Math.min(maxX, entity.x));
+    const cy = Math.max(minY, Math.min(maxY, entity.y));
+    const dx = entity.x - cx;
+    const dy = entity.y - cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestX = cx;
+      bestY = cy;
+    }
   }
-  for (let i = 0; i < (world.mechanics || []).length; i++) {
-    if (pointInRect(x, y, world.mechanics[i].bay)) return false;
-  }
+
+  entity.x = bestX;
+  entity.y = bestY;
   return true;
 }
 
 function generateWorld(seedString) {
   const rng = mulberry32(hashSeed(seedString));
-  const size = WORLD_CONFIG.size;
+  const size = WORLD_CONFIG.size; // 3800
   const totalCount = WORLD_CONFIG.territoryCount;
   const northCount = Math.floor(totalCount / 2);
   const southCount = totalCount - northCount;
   const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 
-  // Perimeter road layout:
-  // 0..32: Outer sidewalk inside the seawall
-  // 32..160: Full 128px border avenue (Voronoi outer edge sits at 96, inset by 64 -> 160)
-  const outerSW = WORLD_CONFIG.outerSidewalkWidth;
-  const roadHW = WORLD_CONFIG.roadHalfWidth;
-  const voronoiMin = outerSW + roadHW; // 96
-  const voronoiMax = size - voronoiMin; // 3704
+  const outerSW = WORLD_CONFIG.outerSidewalkWidth; // 32
+  const roadHW = WORLD_CONFIG.roadHalfWidth;       // 64
+  const voronoiMin = outerSW + roadHW;             // 96
+  const voronoiMax = size - voronoiMin;            // 3704
 
   // Cross-city West-East exit highway (y = 1900)
-  const hwY = Math.round(size * 0.5); // 1900
+  const hwY = Math.round(size * 0.5);
   const hwHalf = Math.round(WORLD_CONFIG.highwayWidth * 0.5); // 70
-  const hwSW = WORLD_CONFIG.highwaySidewalk; // 18
-  const hwLotInset = hwHalf + hwSW; // 88 -> North lots end flat at 1812, South lots start flat at 1988
+  const hwSW = WORLD_CONFIG.highwaySidewalk;                  // 18
+  const hwLotInset = hwHalf + hwSW;                           // 88
   const highway = {
     axis: "x",
     y: hwY,
@@ -466,34 +544,133 @@ function generateWorld(seedString) {
     corridorMin: hwY - hwLotInset,
     corridorMax: hwY + hwLotInset,
     exitExtension: WORLD_CONFIG.highwayExitExt,
-    sidewalkSegments: [] // Filled strictly where lots front the highway (leaving all road intersections open!)
+    sidewalkSegments: []
   };
 
-  // Seawall perimeter segments (openings at West & East highway exits)
+  // North & South Bridges connecting Main Island to North Bank Island & South Airport/Speedway Island
+  const brX = Math.round(size * 0.5); // 1900
+  const brHalf = Math.round(WORLD_CONFIG.bridgeWidth * 0.5); // 70
+  const brSW = WORLD_CONFIG.highwaySidewalk;                 // 18
+  const brCorrHalf = brHalf + brSW;                          // 88
+  const brLen = WORLD_CONFIG.bridgeLength;                   // 480
+
+  const northIsland = {
+    id: "north",
+    name: "North Financial Island",
+    xMin: 700,
+    xMax: 3100,
+    yMin: -brLen - 1500, // -1980
+    yMax: -brLen,        // -480
+    w: 2400,
+    h: 1500
+  };
+
+  const southIsland = {
+    id: "south",
+    name: "South Airport & Speedway Island",
+    xMin: 500,
+    xMax: 3300,
+    yMin: size + brLen,        // 4280
+    yMax: size + brLen + 1600, // 5880
+    w: 2800,
+    h: 1600
+  };
+
+  const mainIsland = {
+    id: "main",
+    name: "Central Tokyo Island",
+    xMin: 0,
+    xMax: size,
+    yMin: 0,
+    yMax: size,
+    w: size,
+    h: size
+  };
+
+  const islands = { main: mainIsland, north: northIsland, south: southIsland };
+
+  const northBridge = {
+    id: "north_bridge",
+    name: "North Financial Bridge",
+    x: brX,
+    width: WORLD_CONFIG.bridgeWidth,
+    sidewalk: brSW,
+    xMin: brX - brHalf,
+    xMax: brX + brHalf,
+    corridorMin: brX - brCorrHalf, // 1812
+    corridorMax: brX + brCorrHalf, // 1988
+    yMin: northIsland.yMax,        // -480
+    yMax: 0
+  };
+
+  const southBridge = {
+    id: "south_bridge",
+    name: "South Speedway Bridge",
+    x: brX,
+    width: WORLD_CONFIG.bridgeWidth,
+    sidewalk: brSW,
+    xMin: brX - brHalf,
+    xMax: brX + brHalf,
+    corridorMin: brX - brCorrHalf,
+    corridorMax: brX + brCorrHalf,
+    yMin: size,                    // 3800
+    yMax: southIsland.yMin         // 4280
+  };
+
+  const bridges = [northBridge, southBridge];
+
   const wallT = 12;
   const wallH = 16;
   const perimeter = {
     sidewalkWidth: outerSW,
     roadWidth: roadHW * 2,
-    roadOuterEdge: outerSW + roadHW * 2, // 160
+    roadOuterEdge: outerSW + roadHW * 2,
     wallThickness: wallT,
     wallHeight: wallH,
     waterLevel: -28,
     walls: [
-      { x: -wallT, y: -wallT, w: size + wallT * 2, h: wallT, height: wallH },
-      { x: -wallT, y: size, w: size + wallT * 2, h: wallT, height: wallH },
+      // --- MAIN ISLAND SEAWALLS (openings at West/East Highway & North/South Bridges) ---
+      { x: -wallT, y: -wallT, w: northBridge.corridorMin + wallT, h: wallT, height: wallH },
+      { x: northBridge.corridorMax, y: -wallT, w: size + wallT - northBridge.corridorMax, h: wallT, height: wallH },
+      { x: -wallT, y: size, w: southBridge.corridorMin + wallT, h: wallT, height: wallH },
+      { x: southBridge.corridorMax, y: size, w: size + wallT - southBridge.corridorMax, h: wallT, height: wallH },
       { x: -wallT, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
       { x: -wallT, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH },
       { x: size, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
-      { x: size, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH }
+      { x: size, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH },
+
+      // --- NORTH ISLAND SEAWALLS (opening on South side for North Bridge) ---
+      { x: northIsland.xMin - wallT, y: northIsland.yMin - wallT, w: northIsland.w + wallT * 2, h: wallT, height: wallH },
+      { x: northIsland.xMin - wallT, y: northIsland.yMin, w: wallT, h: northIsland.h, height: wallH },
+      { x: northIsland.xMax, y: northIsland.yMin, w: wallT, h: northIsland.h, height: wallH },
+      { x: northIsland.xMin - wallT, y: northIsland.yMax, w: northBridge.corridorMin - (northIsland.xMin - wallT), h: wallT, height: wallH },
+      { x: northBridge.corridorMax, y: northIsland.yMax, w: (northIsland.xMax + wallT) - northBridge.corridorMax, h: wallT, height: wallH },
+
+      // --- SOUTH ISLAND SEAWALLS (opening on North side for South Bridge) ---
+      { x: southIsland.xMin - wallT, y: southIsland.yMax, w: southIsland.w + wallT * 2, h: wallT, height: wallH },
+      { x: southIsland.xMin - wallT, y: southIsland.yMin, w: wallT, h: southIsland.h, height: wallH },
+      { x: southIsland.xMax, y: southIsland.yMin, w: wallT, h: southIsland.h, height: wallH },
+      { x: southIsland.xMin - wallT, y: southIsland.yMin - wallT, w: southBridge.corridorMin - (southIsland.xMin - wallT), h: wallT, height: wallH },
+      { x: southBridge.corridorMax, y: southIsland.yMin - wallT, w: (southIsland.xMax + wallT) - southBridge.corridorMax, h: wallT, height: wallH }
     ]
   };
 
-  // Generate North & South Voronoi halves independently so ALL highway-bordering lots are 100% straight along the highway!
+  // Navigable dry-land & bridge union rectangles (bridges overlap 48px into islands for seamless transitions)
+  const navZones = [
+    { xMin: 0, xMax: size, yMin: 0, yMax: size, padLeft: true, padRight: true, padTop: true, padBottom: true },
+    { xMin: northIsland.xMin, xMax: northIsland.xMax, yMin: northIsland.yMin, yMax: northIsland.yMax, padLeft: true, padRight: true, padTop: true, padBottom: true },
+    { xMin: southIsland.xMin, xMax: southIsland.xMax, yMin: southIsland.yMin, yMax: southIsland.yMax, padLeft: true, padRight: true, padTop: true, padBottom: true },
+    { xMin: northBridge.corridorMin, xMax: northBridge.corridorMax, yMin: northIsland.yMax - 48, yMax: 48, padLeft: true, padRight: true, padTop: false, padBottom: false },
+    { xMin: southBridge.corridorMin, xMax: southBridge.corridorMax, yMin: size - 48, yMax: southIsland.yMin + 48, padLeft: true, padRight: true, padTop: false, padBottom: false },
+    { xMin: -highway.exitExtension, xMax: size + highway.exitExtension, yMin: highway.corridorMin, yMax: highway.corridorMax, padLeft: false, padRight: false, padTop: true, padBottom: true }
+  ];
+
+  // =========================================================================
+  // PART 1: MAIN CENTRAL ISLAND (VORONOI DISTRICTS + TOKYO DOWNTOWN)
+  // =========================================================================
   function buildHalfVoronoi(count, minY, maxY, halfLabel) {
     let sites = [];
-    const padX = 110;
-    const padY = 110;
+    const padX = 110, padY = 110;
     for (let i = 0; i < count; i++) {
       sites.push({
         x: voronoiMin + padX + rng() * (voronoiMax - voronoiMin - padX * 2),
@@ -501,7 +678,6 @@ function generateWorld(seedString) {
       });
     }
     let cells = buildVoronoiCellsRect(sites, voronoiMin, minY, voronoiMax, maxY);
-    // 3 passes of Lloyd relaxation for neat, well-angled intersections along the highway
     for (let pass = 0; pass < 3; pass++) {
       sites = cells.map((poly, idx) => {
         if (poly.length < 3) return sites[idx];
@@ -513,18 +689,12 @@ function generateWorld(seedString) {
       });
       cells = buildVoronoiCellsRect(sites, voronoiMin, minY, voronoiMax, maxY);
     }
-    return cells.map((poly, idx) => ({
-      poly,
-      site: sites[idx],
-      half: halfLabel
-    }));
+    return cells.map((poly, idx) => ({ poly, site: sites[idx], half: halfLabel }));
   }
 
-  const northCells = buildHalfVoronoi(northCount, voronoiMin, hwY, "north");
-  const southCells = buildHalfVoronoi(southCount, hwY, voronoiMax, "south");
-  const allCells = northCells.concat(southCells);
+  const allCells = buildHalfVoronoi(northCount, voronoiMin, hwY, "north")
+    .concat(buildHalfVoronoi(southCount, hwY, voronoiMax, "south"));
 
-  // Precompute innerPoly, roadEdgePoly & centroids for every cell
   const cellMeta = allCells.map((entry) => {
     const poly = entry.poly;
     if (poly.length < 3) return null;
@@ -533,19 +703,14 @@ function generateWorld(seedString) {
     const roadEdgePoly = insetVoronoiCell(poly, polyCenter.x, polyCenter.y, roadHW, hwY, hwHalf);
     const innerCenter = polygonCentroid(innerPoly);
     return {
-      poly,
-      site: entry.site,
-      half: entry.half,
-      innerPoly,
-      roadEdgePoly,
+      poly, site: entry.site, half: entry.half, innerPoly, roadEdgePoly,
       center: { x: Math.round(innerCenter.x), y: Math.round(innerCenter.y) },
       innerArea: innerCenter.area
     };
   });
 
-  // Pick Police HQ district in North half closest to central downtown that comfortably fits HQ + Patrol Parking
   const HQ_W = 186, HQ_H = 128, HQ_LOT_W = 172, HQ_LOT_H = 70, HQ_GAP = 26;
-  const HQ_TOTAL_H = HQ_H + HQ_GAP + HQ_LOT_H; // 224
+  const HQ_TOTAL_H = HQ_H + HQ_GAP + HQ_LOT_H;
   let policeCellIdx = 0;
   let bestPoliceScore = Infinity;
 
@@ -555,16 +720,12 @@ function generateWorld(seedString) {
     const testRect = {
       x: Math.round(m.center.x - HQ_W * 0.5),
       y: Math.round(m.center.y - HQ_TOTAL_H * 0.5),
-      w: HQ_W,
-      h: HQ_TOTAL_H
+      w: HQ_W, h: HQ_TOTAL_H
     };
     const fitsClean = rectInsidePoly(testRect, m.innerPoly, 10);
     const dist = Math.hypot(m.center.x - size * 0.5, m.center.y - (hwY - 460));
     const score = dist + (fitsClean ? 0 : 10000 - m.innerArea * 0.01);
-    if (score < bestPoliceScore) {
-      bestPoliceScore = score;
-      policeCellIdx = i;
-    }
+    if (score < bestPoliceScore) { bestPoliceScore = score; policeCellIdx = i; }
   }
 
   const territories = [];
@@ -576,12 +737,13 @@ function generateWorld(seedString) {
   const mechanics = [];
   const parkings = [];
   const houses = [];
+  const helipads = [];
   const streetlights = [];
   let policeStation = null;
   let nextGroupId = 1;
   const usedNames = new Set();
+  let mainIslandHelipads = 0;
 
-  // Add short outer-sidewalk connector pieces at x = 0..32 and x = size-32..size so bridge sidewalks meet the outer seawall sidewalk
   highway.sidewalkSegments.push(
     { side: "north", x1: 0, x2: outerSW, y: highway.corridorMin, h: hwSW, isLotFrontage: false },
     { side: "south", x1: 0, x2: outerSW, y: highway.yMax, h: hwSW, isLotFrontage: false },
@@ -595,9 +757,8 @@ function generateWorld(seedString) {
 
     const { poly, innerPoly, roadEdgePoly, site, half, center } = meta;
     const isPoliceDistrict = i === policeCellIdx;
+    const terrId = territories.length;
 
-    // Extract highway-facing sidewalk segment strictly along this lot's straight frontage
-    // Clipped by BOTH innerPoly (y=1812/1988) and roadEdgePoly (y=1830/1970) so sidewalks NEVER poke into connecting side roads!
     const lotY = half === "north" ? highway.corridorMin : highway.corridorMax;
     const roadY = half === "north" ? highway.yMin : highway.yMax;
     const lotSpan = getHorizontalEdgeSpan(innerPoly, lotY, 2.5);
@@ -608,13 +769,9 @@ function generateWorld(seedString) {
       const sx2 = Math.round(Math.min(lotSpan.x2, roadSpan.x2) - 2);
       if (sx2 - sx1 >= 18) {
         highway.sidewalkSegments.push({
-          side: half,
-          x1: sx1,
-          x2: sx2,
+          side: half, x1: sx1, x2: sx2,
           y: half === "north" ? highway.corridorMin : highway.yMax,
-          h: hwSW,
-          isLotFrontage: true,
-          territoryId: territories.length
+          h: hwSW, isLotFrontage: true, territoryId: terrId
         });
       }
     }
@@ -622,44 +779,31 @@ function generateWorld(seedString) {
     const distFromCenter = Math.hypot(center.x - size * 0.5, center.y - size * 0.5);
     let zone = "residential";
     let isDowntown = false;
-
-    if (isPoliceDistrict) {
-      zone = "civic";
-    } else if (distFromCenter < size * 0.29) {
-      zone = "commercial";
-      isDowntown = true;
-    } else if (distFromCenter > size * 0.41) {
-      zone = rng() < 0.50 ? "industrial" : "residential";
-    } else {
+    if (isPoliceDistrict) { zone = "civic"; }
+    else if (distFromCenter < size * 0.29) { zone = "commercial"; isDowntown = true; }
+    else if (distFromCenter > size * 0.41) { zone = rng() < 0.50 ? "industrial" : "residential"; }
+    else {
       const r = rng();
       zone = r < 0.34 ? "commercial" : r < 0.55 ? "industrial" : "residential";
       if (zone === "commercial" && distFromCenter < size * 0.36) isDowntown = true;
     }
 
     let name = "";
-    if (isPoliceDistrict) {
-      name = "Central Police HQ";
-    } else {
+    if (isPoliceDistrict) { name = "Central Police HQ"; }
+    else {
       for (let tries = 0; tries < 24; tries++) {
         const candidate = pick(DISTRICT_PREFIX) + " " + pick(DISTRICT_SUFFIX);
-        if (!usedNames.has(candidate)) {
-          name = candidate;
-          usedNames.add(candidate);
-          break;
-        }
+        if (!usedNames.has(candidate)) { name = candidate; usedNames.add(candidate); break; }
       }
-      if (!name) name = "Sector " + (territories.length + 1);
+      if (!name) name = "Sector " + (terrId + 1);
     }
 
     let minX = size, minY = size, maxX = 0, maxY = 0;
     for (const p of innerPoly) {
-      if (p.x < minX) minX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y > maxY) maxY = p.y;
+      if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
     }
 
-    const terrId = territories.length;
     const income = zone === "civic" ? 0 : isDowntown ? 35 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
     const localBlocked = [];
 
@@ -682,25 +826,14 @@ function generateWorld(seedString) {
         const y = Math.floor(minY + rng() * Math.max(1, maxY - minY - totalH));
         const combined = { x, y, w: bldgW, h: totalH };
         if (!canPlace(combined, 18, isPoliceDistrict)) continue;
-
         const hVal = kind === "gas_station" ? 42 : 48;
         const bRect = {
-          x, y, w: bldgW, h: bldgH,
-          height: hVal,
-          totalHeight: hVal,
-          kind,
+          x, y, w: bldgW, h: bldgH, height: hVal, totalHeight: hVal, kind,
           roofStyle: kind === "gas_station" ? "canopy" : "flat",
           roofDetail: kind === "gas_station" ? "fuel_sign" : "garage_sign",
-          tint: kind === "gas_station" ? "#b91c1c" : "#ea580c",
-          territoryId: terrId
+          tint: kind === "gas_station" ? "#b91c1c" : "#ea580c", territoryId: terrId
         };
-
-        const padRect = {
-          x, y: y + bldgH, w: bldgW, h: padDepth,
-          cx: x + bldgW * 0.5,
-          cy: y + bldgH + padDepth * 0.5
-        };
-
+        const padRect = { x, y: y + bldgH, w: bldgW, h: padDepth, cx: x + bldgW * 0.5, cy: y + bldgH + padDepth * 0.5 };
         localBlocked.push(combined);
         buildings.push(bRect);
         return { bRect, padRect };
@@ -708,28 +841,20 @@ function generateWorld(seedString) {
       return null;
     };
 
-    // 1. Police HQ + Patrol Parking Lot
     if (isPoliceDistrict) {
-      const wt = 14, doorW = 64;
-      const sideWallW = Math.floor((HQ_W - doorW) * 0.5);
-
+      const wt = 14, doorW = 64, sideWallW = Math.floor((HQ_W - doorW) * 0.5);
       let sx = Math.round(center.x - HQ_W * 0.5);
       let sy = Math.round(center.y - HQ_TOTAL_H * 0.5);
-
-      // Fine-search inside innerPoly if centered placement is slightly tight
       if (!rectInsidePoly({ x: sx, y: sy, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
         outerSearch:
         for (let dy = -120; dy <= 120; dy += 24) {
           for (let dx = -120; dx <= 120; dx += 24) {
-            const tx = sx + dx, ty = sy + dy;
-            if (rectInsidePoly({ x: tx, y: ty, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
-              sx = tx; sy = ty;
-              break outerSearch;
+            if (rectInsidePoly({ x: sx + dx, y: sy + dy, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
+              sx += dx; sy += dy; break outerSearch;
             }
           }
         }
       }
-
       buildings.push(
         { x: sx, y: sy, w: HQ_W, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
         { x: sx, y: sy, w: wt, h: HQ_H, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
@@ -737,55 +862,47 @@ function generateWorld(seedString) {
         { x: sx, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
         { x: sx + HQ_W - sideWallW, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId }
       );
-
       policeStation = {
-        territoryId: terrId,
-        name: "Central Police HQ",
-        x: sx, y: sy, w: HQ_W, h: HQ_H,
-        doorX: sx + sideWallW,
-        doorY: sy + HQ_H - wt,
-        doorW,
+        territoryId: terrId, name: "Central Police HQ",
+        x: sx, y: sy, w: HQ_W, h: HQ_H, doorX: sx + sideWallW, doorY: sy + HQ_H - wt, doorW,
         interior: { x: sx + wt, y: sy + wt, w: HQ_W - wt * 2, h: HQ_H - wt * 2 }
       };
-
-      const px = Math.round(sx + (HQ_W - HQ_LOT_W) * 0.5);
-      const py = sy + HQ_H + HQ_GAP;
-
+      const px = Math.round(sx + (HQ_W - HQ_LOT_W) * 0.5), py = sy + HQ_H + HQ_GAP;
       parkings.push({
-        id: parkings.length,
-        territoryId: terrId,
-        name: "Police HQ Parking",
-        x: px, y: py, w: HQ_LOT_W, h: HQ_LOT_H,
-        cx: px + HQ_LOT_W * 0.5,
-        cy: py + HQ_LOT_H * 0.5,
-        spawnX: px + HQ_LOT_W * 0.5,
-        spawnY: py + HQ_LOT_H * 0.5,
-        spawnAngle: 0,
-        isPoliceParking: true
+        id: parkings.length, territoryId: terrId, name: "Police HQ Parking",
+        x: px, y: py, w: HQ_LOT_W, h: HQ_LOT_H, cx: px + HQ_LOT_W * 0.5, cy: py + HQ_LOT_H * 0.5,
+        spawnX: px + HQ_LOT_W * 0.5, spawnY: py + HQ_LOT_H * 0.5, spawnAngle: 0, isPoliceParking: true
       });
-
-      localBlocked.push({
-        x: Math.min(sx, px) - 22,
-        y: sy - 20,
-        w: Math.max(HQ_W, HQ_LOT_W) + 44,
-        h: HQ_TOTAL_H + 42
-      });
+      localBlocked.push({ x: Math.min(sx, px) - 22, y: sy - 20, w: Math.max(HQ_W, HQ_LOT_W) + 44, h: HQ_TOTAL_H + 42 });
 
       const civicGas = tryPlaceDriveInPOI("gas_station", 96, 46, 56, 24);
       if (civicGas) {
-        gasStations.push({
-          id: gasStations.length,
-          territoryId: terrId,
-          districtName: name,
-          name: "Metro Fuel (" + name + ")",
-          x: civicGas.padRect.cx,
-          y: civicGas.padRect.cy,
-          bldg: civicGas.bRect,
-          pad: civicGas.padRect
-        });
+        gasStations.push({ id: gasStations.length, territoryId: terrId, districtName: name, name: "Metro Fuel (" + name + ")", x: civicGas.padRect.cx, y: civicGas.padRect.cy, bldg: civicGas.bRect, pad: civicGas.padRect });
       }
     } else {
-      // 2. Public Parking Lots
+      // Main Island Helipads (2 capturable helipads: 1 Downtown + 1 Industrial/Commercial)
+      if (mainIslandHelipads < 2 && ((mainIslandHelipads === 0 && isDowntown) || (mainIslandHelipads === 1 && zone === "industrial"))) {
+        for (let ha = 0; ha < 22; ha++) {
+          const hwSize = 112;
+          const hx = Math.floor(minX + rng() * Math.max(1, maxX - minX - hwSize));
+          const hy = Math.floor(minY + rng() * Math.max(1, maxY - minY - hwSize));
+          const hpRect = { x: hx, y: hy, w: hwSize, h: hwSize };
+          if (!canPlace(hpRect, 18, false)) continue;
+          localBlocked.push(hpRect);
+          helipads.push({
+            id: helipads.length,
+            name: "Helipad (" + name + ")",
+            x: Math.round(hx + hwSize * 0.5),
+            y: Math.round(hy + hwSize * 0.5),
+            r: 48,
+            territoryId: terrId,
+            island: "main"
+          });
+          mainIslandHelipads++;
+          break;
+        }
+      }
+
       if (terrId % 2 === 0 || zone === "commercial") {
         for (let pa = 0; pa < 24; pa++) {
           const pw = 132, ph = 64;
@@ -793,68 +910,33 @@ function generateWorld(seedString) {
           const py = Math.floor(minY + rng() * Math.max(1, maxY - minY - ph));
           const lotRect = { x: px, y: py, w: pw, h: ph };
           if (!canPlace(lotRect, 16, false)) continue;
-
           localBlocked.push(lotRect);
           parkings.push({
-            id: parkings.length,
-            territoryId: terrId,
-            name: "Parking (" + name + ")",
-            x: px, y: py, w: pw, h: ph,
-            cx: px + pw * 0.5,
-            cy: py + ph * 0.5,
-            spawnX: px + pw * 0.5,
-            spawnY: py + ph * 0.5,
-            spawnAngle: 0,
-            isPoliceParking: false
+            id: parkings.length, territoryId: terrId, name: "Parking (" + name + ")",
+            x: px, y: py, w: pw, h: ph, cx: px + pw * 0.5, cy: py + ph * 0.5,
+            spawnX: px + pw * 0.5, spawnY: py + ph * 0.5, spawnAngle: 0, isPoliceParking: false
           });
           break;
         }
       }
 
-      // 3. Dedicated Gas Stations & Mechanic Shops
       const wantGas = (zone === "commercial" && gasStations.length < 7 && terrId % 2 === 1) ||
                       (zone === "industrial" && gasStations.length < 7) ||
                       (zone === "residential" && gasStations.length < 6 && terrId % 4 === 0);
       if (wantGas) {
         const res = tryPlaceDriveInPOI("gas_station", 98, 46, 58, 28);
-        if (res) {
-          gasStations.push({
-            id: gasStations.length,
-            territoryId: terrId,
-            districtName: name,
-            name: "GFN Fuel (" + name + ")",
-            x: res.padRect.cx,
-            y: res.padRect.cy,
-            bldg: res.bRect,
-            pad: res.padRect
-          });
-        }
+        if (res) gasStations.push({ id: gasStations.length, territoryId: terrId, districtName: name, name: "GFN Fuel (" + name + ")", x: res.padRect.cx, y: res.padRect.cy, bldg: res.bRect, pad: res.padRect });
       }
 
       const wantMechanic = (zone === "industrial" && mechanics.length < 6) ||
                            (zone === "commercial" && mechanics.length < 6 && terrId % 2 === 0);
       if (wantMechanic) {
         const res = tryPlaceDriveInPOI("mechanic", 104, 58, 54, 28);
-        if (res) {
-          mechanics.push({
-            id: mechanics.length,
-            territoryId: terrId,
-            districtName: name,
-            name: "Street Auto Repair (" + name + ")",
-            x: res.padRect.cx,
-            y: res.padRect.cy,
-            bldg: res.bRect,
-            bay: res.padRect
-          });
-        }
+        if (res) mechanics.push({ id: mechanics.length, territoryId: terrId, districtName: name, name: "Street Auto Repair (" + name + ")", x: res.padRect.cx, y: res.padRect.cy, bldg: res.bRect, bay: res.padRect });
       }
     }
 
-    // 4. Fill districts with Shops, Dealerships, Pharmacies & dense Tokyo-style Downtown towers
-    let hasShopHere = false;
-    let hasDealerHere = false;
-    let hasPharmacyHere = false;
-
+    let hasShopHere = false, hasDealerHere = false, hasPharmacyHere = false;
     const localGap = isDowntown ? WORLD_CONFIG.downtownAlleyGap : WORLD_CONFIG.alleyGap;
     const attempts = isPoliceDistrict ? 18 : isDowntown ? 85 : zone === "residential" ? 56 : zone === "commercial" ? 54 : 36;
     const maxBuildings = isPoliceDistrict ? 3 : isDowntown ? 18 : zone === "residential" ? 13 : zone === "commercial" ? 12 : 8;
@@ -862,127 +944,75 @@ function generateWorld(seedString) {
 
     for (let a = 0; a < attempts && builtCount < maxBuildings; a++) {
       let w, h, kind, height, roofStyle = "flat", roofDetail = "none", tint = "#475569", roofTint = "#5b3a29";
-      let tiers = null;
-      let neon = null;
-      let tryCompound = false;
+      let tiers = null, neon = null, tryCompound = false;
 
       if (isPoliceDistrict) {
-        if (!hasPharmacyHere) {
-          w = 90; h = 68; kind = "pharmacy"; height = 52; tint = "#047857";
-        } else {
-          w = 68 + Math.floor(rng() * 38);
-          h = 58 + Math.floor(rng() * 34);
-          kind = "commercial";
-          height = 85 + Math.floor(rng() * 75);
-          tint = pick(COMM_TINTS);
-          roofDetail = rng() < 0.5 ? "ac" : "none";
+        if (!hasPharmacyHere) { w = 90; h = 68; kind = "pharmacy"; height = 52; tint = "#047857"; }
+        else {
+          w = 68 + Math.floor(rng() * 38); h = 58 + Math.floor(rng() * 34); kind = "commercial";
+          height = 85 + Math.floor(rng() * 75); tint = pick(COMM_TINTS); roofDetail = rng() < 0.5 ? "ac" : "none";
           neon = { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: true, side: Math.floor(rng() * 4) };
         }
       } else if (zone === "industrial") {
-        if (!hasDealerHere && dealerships.length < 3 && a === 0) {
-          w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490";
-        } else {
-          w = 95 + Math.floor(rng() * 88);
-          h = 72 + Math.floor(rng() * 72);
-          kind = "industry";
-          height = 50 + Math.floor(rng() * 44);
-          tint = pick(IND_TINTS);
-          roofStyle = rng() < 0.45 ? "sawtooth" : "flat";
-          roofDetail = rng() < 0.45 ? "stacks" : rng() < 0.75 ? "silos" : "ac";
+        if (!hasDealerHere && dealerships.length < 3 && a === 0) { w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490"; }
+        else {
+          w = 95 + Math.floor(rng() * 88); h = 72 + Math.floor(rng() * 72); kind = "industry";
+          height = 50 + Math.floor(rng() * 44); tint = pick(IND_TINTS);
+          roofStyle = rng() < 0.45 ? "sawtooth" : "flat"; roofDetail = rng() < 0.45 ? "stacks" : rng() < 0.75 ? "silos" : "ac";
           tryCompound = rng() < 0.36;
         }
       } else if (zone === "commercial") {
-        if (!hasDealerHere && dealerships.length < 3 && a === 0) {
-          w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490";
-        } else if (!hasPharmacyHere && pharmacies.length < 6 && a === 1) {
-          w = 92; h = 70; kind = "pharmacy"; height = 52; tint = "#047857";
-        } else if (!hasShopHere && a <= 3) {
-          w = 94; h = 74; kind = "shop"; height = 54; tint = "#b45309";
-        } else {
+        if (!hasDealerHere && dealerships.length < 3 && a === 0) { w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490"; }
+        else if (!hasPharmacyHere && pharmacies.length < 6 && a === 1) { w = 92; h = 70; kind = "pharmacy"; height = 52; tint = "#047857"; }
+        else if (!hasShopHere && a <= 3) { w = 94; h = 74; kind = "shop"; height = 54; tint = "#b45309"; }
+        else {
           const isSkyscraper = rng() < (isDowntown ? 0.58 : 0.34);
           if (isSkyscraper) {
-            w = 54 + Math.floor(rng() * 52);
-            h = 54 + Math.floor(rng() * 52);
+            w = 54 + Math.floor(rng() * 52); h = 54 + Math.floor(rng() * 52);
             height = isDowntown ? (175 + Math.floor(rng() * 145)) : (135 + Math.floor(rng() * 100));
-            roofStyle = "stepped";
-            roofDetail = rng() < 0.7 ? "spire" : "helipad";
-            tiers = [
-              { scale: 0.74, height: Math.round(height * 0.20) },
-              { scale: 0.46, height: Math.round(height * 0.14) }
-            ];
+            roofStyle = "stepped"; roofDetail = rng() < 0.7 ? "spire" : "helipad";
+            tiers = [{ scale: 0.74, height: Math.round(height * 0.20) }, { scale: 0.46, height: Math.round(height * 0.14) }];
           } else {
-            w = 48 + Math.floor(rng() * 62);
-            h = 46 + Math.floor(rng() * 56);
+            w = 48 + Math.floor(rng() * 62); h = 46 + Math.floor(rng() * 56);
             height = isDowntown ? (90 + Math.floor(rng() * 85)) : (66 + Math.floor(rng() * 65));
-            roofDetail = rng() < 0.5 ? "ac" : "none";
-            tryCompound = rng() < 0.34;
+            roofDetail = rng() < 0.5 ? "ac" : "none"; tryCompound = rng() < 0.34;
           }
-          kind = "commercial";
-          tint = pick(COMM_TINTS);
-
+          kind = "commercial"; tint = pick(COMM_TINTS);
           if (isDowntown || rng() < 0.45) {
-            neon = {
-              color: pick(NEON_COLORS),
-              color2: pick(NEON_COLORS),
-              bands: isDowntown ? (isSkyscraper ? 3 : 2) : 1,
-              verticalSign: isDowntown ? (rng() < 0.85) : (rng() < 0.35),
-              side: Math.floor(rng() * 4)
-            };
+            neon = { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: isDowntown ? (isSkyscraper ? 3 : 2) : 1, verticalSign: isDowntown ? (rng() < 0.85) : (rng() < 0.35), side: Math.floor(rng() * 4) };
           }
         }
       } else {
-        if (!hasPharmacyHere && pharmacies.length < 6 && terrId % 3 === 1 && a === 0) {
-          w = 88; h = 66; kind = "pharmacy"; height = 50; tint = "#047857";
-        } else {
-          const rType = rng();
-          if (rType < 0.28) {
-            w = 64 + Math.floor(rng() * 56);
-            h = 56 + Math.floor(rng() * 46);
-            kind = "apartment";
-            height = 88 + Math.floor(rng() * 90);
-            tint = pick(APT_TINTS);
-            roofStyle = rng() < 0.3 ? "stepped" : "flat";
-            roofDetail = rng() < 0.55 ? "water_tank" : "ac";
+        if (!hasPharmacyHere && pharmacies.length < 6 && terrId % 3 === 1 && a === 0) { w = 88; h = 66; kind = "pharmacy"; height = 50; tint = "#047857"; }
+        else {
+          if (rng() < 0.28) {
+            w = 64 + Math.floor(rng() * 56); h = 56 + Math.floor(rng() * 46); kind = "apartment";
+            height = 88 + Math.floor(rng() * 90); tint = pick(APT_TINTS);
+            roofStyle = rng() < 0.3 ? "stepped" : "flat"; roofDetail = rng() < 0.55 ? "water_tank" : "ac";
             if (roofStyle === "stepped") tiers = [{ scale: 0.72, height: 24 }];
             tryCompound = roofStyle === "flat" && rng() < 0.32;
           } else {
-            const sizeRoll = rng();
-            if (sizeRoll < 0.35) {
-              w = 48 + Math.floor(rng() * 18); h = 44 + Math.floor(rng() * 16); height = 34 + Math.floor(rng() * 8);
-            } else if (sizeRoll < 0.75) {
-              w = 60 + Math.floor(rng() * 24); h = 52 + Math.floor(rng() * 22); height = 40 + Math.floor(rng() * 12);
-            } else {
-              w = 76 + Math.floor(rng() * 24); h = 58 + Math.floor(rng() * 24); height = 46 + Math.floor(rng() * 14);
-            }
-            kind = "house";
-            tint = pick(HOUSE_TINTS);
-            roofTint = pick(ROOF_TINTS);
-            roofStyle = rng() < 0.65 ? "pitched" : "hip";
+            const sr = rng();
+            if (sr < 0.35) { w = 48 + Math.floor(rng() * 18); h = 44 + Math.floor(rng() * 16); height = 34 + Math.floor(rng() * 8); }
+            else if (sr < 0.75) { w = 60 + Math.floor(rng() * 24); h = 52 + Math.floor(rng() * 22); height = 40 + Math.floor(rng() * 12); }
+            else { w = 76 + Math.floor(rng() * 24); h = 58 + Math.floor(rng() * 24); height = 46 + Math.floor(rng() * 14); }
+            kind = "house"; tint = pick(HOUSE_TINTS); roofTint = pick(ROOF_TINTS); roofStyle = rng() < 0.65 ? "pitched" : "hip";
           }
         }
       }
 
       const x = Math.floor(minX + rng() * Math.max(1, maxX - minX - w));
       const y = Math.floor(minY + rng() * Math.max(1, maxY - minY - h));
-
       let totalHeight = height;
       if (kind === "house") totalHeight += 15;
-      else if (Array.isArray(tiers)) {
-        for (const tr of tiers) totalHeight += tr.height;
-      }
+      else if (Array.isArray(tiers)) for (const tr of tiers) totalHeight += tr.height;
 
-      const rect = {
-        x, y, w, h, height, totalHeight, kind, roofStyle, roofDetail, tint, roofTint, tiers, neon,
-        isDowntown, territoryId: terrId
-      };
-
+      const rect = { x, y, w, h, height, totalHeight, kind, roofStyle, roofDetail, tint, roofTint, tiers, neon, isDowntown, territoryId: terrId };
       if (!canPlace(rect, localGap, isPoliceDistrict)) continue;
 
-      // Optional L-shaped or T-shaped wing
       let wingRect = null;
       if (tryCompound && kind !== "house") {
-        const gId = nextGroupId++;
-        rect.groupId = gId;
+        const gId = nextGroupId++; rect.groupId = gId;
         const wingW = Math.max(34, Math.floor(w * (0.45 + rng() * 0.25)));
         const wingH = Math.max(34, Math.floor(h * (0.45 + rng() * 0.25)));
         const side = Math.floor(rng() * 4);
@@ -991,18 +1021,9 @@ function generateWorld(seedString) {
         else if (side === 1) { wx = x - wingW + 4; wy = y + (rng() < 0.5 ? 0 : Math.max(0, h - wingH)); }
         else if (side === 2) { wx = x + (rng() < 0.5 ? 0 : Math.max(0, w - wingW)); wy = y + h - 4; }
         else { wx = x + (rng() < 0.5 ? 0 : Math.max(0, w - wingW)); wy = y - wingH + 4; }
-
         const wingHVal = Math.max(38, Math.round(height * (0.65 + rng() * 0.24)));
-        const candidateWing = {
-          x: Math.floor(wx), y: Math.floor(wy), w: wingW, h: wingH,
-          height: wingHVal, totalHeight: wingHVal,
-          kind, roofStyle: "flat", roofDetail: "none", tint, roofTint, tiers: null,
-          neon: isDowntown ? { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: false, side: 0 } : null,
-          isDowntown, territoryId: terrId, groupId: gId, isWing: true
-        };
-        if (canPlace(candidateWing, localGap, isPoliceDistrict)) {
-          wingRect = candidateWing;
-        }
+        const cw = { x: Math.floor(wx), y: Math.floor(wy), w: wingW, h: wingH, height: wingHVal, totalHeight: wingHVal, kind, roofStyle: "flat", roofDetail: "none", tint, roofTint, tiers: null, neon: isDowntown ? { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 1, verticalSign: false, side: 0 } : null, isDowntown, territoryId: terrId, groupId: gId, isWing: true };
+        if (canPlace(cw, localGap, isPoliceDistrict)) wingRect = cw;
       }
 
       localBlocked.push(rect);
@@ -1011,29 +1032,11 @@ function generateWorld(seedString) {
       if (kind === "house") {
         const houseId = "h_" + houses.length;
         const dailyRent = Math.max(80, Math.min(180, 60 + Math.round((w * h) / 450) * 10));
-        rect.houseId = houseId;
-        rect.rentPrice = dailyRent;
-        rect.dailyRent = dailyRent;
-        houses.push({
-          id: houseId,
-          territoryId: terrId,
-          districtName: name,
-          x, y, w, h,
-          cx: x + w * 0.5,
-          cy: y + h * 0.5,
-          rentPrice: dailyRent,
-          dailyRent
-        });
-      } else if (kind === "shop") {
-        hasShopHere = true;
-        shops.push({ id: shops.length, territoryId: terrId, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
-      } else if (kind === "dealership") {
-        hasDealerHere = true;
-        dealerships.push({ id: dealerships.length, territoryId: terrId, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
-      } else if (kind === "pharmacy") {
-        hasPharmacyHere = true;
-        pharmacies.push({ id: pharmacies.length, territoryId: terrId, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h });
-      }
+        rect.houseId = houseId; rect.rentPrice = dailyRent; rect.dailyRent = dailyRent;
+        houses.push({ id: houseId, territoryId: terrId, districtName: name, x, y, w, h, cx: x + w * 0.5, cy: y + h * 0.5, rentPrice: dailyRent, dailyRent });
+      } else if (kind === "shop") { hasShopHere = true; shops.push({ id: shops.length, territoryId: terrId, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
+      else if (kind === "dealership") { hasDealerHere = true; dealerships.push({ id: dealerships.length, territoryId: terrId, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
+      else if (kind === "pharmacy") { hasPharmacyHere = true; pharmacies.push({ id: pharmacies.length, territoryId: terrId, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
 
       buildings.push(rect);
       if (wingRect) buildings.push(wingRect);
@@ -1041,24 +1044,226 @@ function generateWorld(seedString) {
     }
 
     territories.push({
-      id: terrId,
-      name,
-      zone,
-      half,
-      isDowntown,
-      isCivic: isPoliceDistrict,
-      income,
-      site,
-      center,
+      id: terrId, name, zone, half, island: "main", isDowntown, isCivic: isPoliceDistrict, income, site, center,
       poly: poly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
       innerPoly: innerPoly.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
     });
   }
 
-  // 5. Streetlights respecting ALL road intersections!
+  // =========================================================================
+  // PART 2: NORTH ISLAND — FINANCIAL DISTRICT & CITY BANK (4 VAULTS)
+  // =========================================================================
+  const nWestId = territories.length;
+  const nEastId = territories.length + 1;
+
+  territories.push(
+    {
+      id: nWestId, name: "Financial West (Bank)", zone: "commercial", island: "north",
+      isDowntown: true, isCivic: false, income: 40,
+      site: { x: 1300, y: -1230 }, center: { x: 1300, y: -1230 },
+      poly: [{ x: 732, y: -1948 }, { x: 1900, y: -1948 }, { x: 1900, y: -512 }, { x: 732, y: -512 }],
+      innerPoly: [{ x: 830, y: -1840 }, { x: 1830, y: -1840 }, { x: 1830, y: -620 }, { x: 830, y: -620 }]
+    },
+    {
+      id: nEastId, name: "Financial East (Heli)", zone: "commercial", island: "north",
+      isDowntown: true, isCivic: false, income: 40,
+      site: { x: 2500, y: -1230 }, center: { x: 2500, y: -1230 },
+      poly: [{ x: 1900, y: -1948 }, { x: 3068, y: -1948 }, { x: 3068, y: -512 }, { x: 1900, y: -512 }],
+      innerPoly: [{ x: 1970, y: -1840 }, { x: 2970, y: -1840 }, { x: 2970, y: -620 }, { x: 1970, y: -620 }]
+    }
+  );
+
+  // City Bank (walkable marble fortress with 4 high-security vaults!)
+  const bkW = 340, bkH = 240, bkT = 16, bkDoorW = 84;
+  const bkX = 1900 - bkW * 0.5;   // 1730
+  const bkY = -1580;              // -1580 .. -1340
+  const bkSideW = Math.floor((bkW - bkDoorW) * 0.5);
+  const bkDivY = bkY + 126;       // Inner security divider separating lobby & vault hall
+  const bkDivDoorW = 72;
+  const bkDivSideW = Math.floor((bkW - bkT * 2 - bkDivDoorW) * 0.5);
+
+  buildings.push(
+    { x: bkX, y: bkY, w: bkW, h: bkT, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
+    { x: bkX, y: bkY, w: bkT, h: bkH, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
+    { x: bkX + bkW - bkT, y: bkY, w: bkT, h: bkH, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
+    { x: bkX, y: bkY + bkH - bkT, w: bkSideW, h: bkT, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
+    { x: bkX + bkW - bkSideW, y: bkY + bkH - bkT, w: bkSideW, h: bkT, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
+    // Inner armored vault security wall with center doorway
+    { x: bkX + bkT, y: bkDivY, w: bkDivSideW, h: 12, height: 52, totalHeight: 52, kind: "bank_wall", territoryId: nWestId },
+    { x: bkX + bkW - bkT - bkDivSideW, y: bkDivY, w: bkDivSideW, h: 12, height: 52, totalHeight: 52, kind: "bank_wall", territoryId: nWestId }
+  );
+
+  const bank = {
+    name: "Tokyo Central Reserve Bank",
+    territoryId: nWestId,
+    x: bkX, y: bkY, w: bkW, h: bkH,
+    doorX: bkX + bkSideW,
+    doorY: bkY + bkH - bkT,
+    doorW: bkDoorW,
+    interior: { x: bkX + bkT, y: bkY + bkT, w: bkW - bkT * 2, h: bkH - bkT * 2 },
+    vaults: [
+      { id: 0, name: "Vault A (Gold)",     x: bkX + 60,        y: bkY + 46 },
+      { id: 1, name: "Vault B (Bonds)",    x: bkX + 132,       y: bkY + 46 },
+      { id: 2, name: "Vault C (Cash)",     x: bkX + bkW - 132, y: bkY + 46 },
+      { id: 3, name: "Vault D (Diamonds)", x: bkX + bkW - 60,  y: bkY + 46 }
+    ]
+  };
+
+  // North Island Services (Helipad, Parking, Gas Station, Gun Shop, Pharmacy)
+  helipads.push({
+    id: helipads.length, name: "Financial Plaza Helipad",
+    x: 2450, y: -1460, r: 50, territoryId: nEastId, island: "north"
+  });
+
+  parkings.push(
+    { id: parkings.length, territoryId: nWestId, name: "Bank Plaza Parking", x: 1420, y: -1120, w: 150, h: 68, cx: 1495, cy: -1086, spawnX: 1495, spawnY: -1086, spawnAngle: 0, isPoliceParking: false },
+    { id: parkings.length + 1, territoryId: nEastId, name: "Financial East Parking", x: 2230, y: -1120, w: 150, h: 68, cx: 2305, cy: -1086, spawnX: 2305, spawnY: -1086, spawnAngle: Math.PI, isPoliceParking: false }
+  );
+
+  const nGasB = { x: 2240, y: -880, w: 100, h: 46, height: 42, totalHeight: 42, kind: "gas_station", roofStyle: "canopy", tint: "#b91c1c", territoryId: nEastId };
+  const nGasP = { x: 2240, y: -834, w: 100, h: 58, cx: 2290, cy: -805 };
+  buildings.push(nGasB);
+  gasStations.push({ id: gasStations.length, territoryId: nEastId, districtName: "Financial East", name: "Reserve Fuel", x: nGasP.cx, y: nGasP.cy, bldg: nGasB, pad: nGasP });
+
+  const nPharmB = { x: 1450, y: -860, w: 92, h: 70, height: 52, totalHeight: 52, kind: "pharmacy", roofStyle: "flat", tint: "#047857", territoryId: nWestId };
+  buildings.push(nPharmB);
+  pharmacies.push({ id: pharmacies.length, territoryId: nWestId, name: "Financial Pharmacy", x: 1496, y: -825, w: 92, h: 70 });
+
+  // Financial Neon Skyscrapers flanking West & East blocks of North Island
+  const northSkyline = [
+    { x: 870,  y: -1780, w: 120, h: 110, height: 220, tid: nWestId },
+    { x: 1040, y: -1780, w: 110, h: 100, height: 260, tid: nWestId },
+    { x: 1210, y: -1790, w: 130, h: 110, height: 195, tid: nWestId },
+    { x: 870,  y: -1580, w: 115, h: 130, height: 245, tid: nWestId },
+    { x: 1050, y: -1560, w: 125, h: 115, height: 185, tid: nWestId },
+    { x: 1250, y: -1540, w: 120, h: 120, height: 215, tid: nWestId },
+    { x: 880,  y: -1350, w: 130, h: 120, height: 175, tid: nWestId },
+    { x: 1080, y: -1330, w: 120, h: 110, height: 205, tid: nWestId },
+    { x: 880,  y: -1120, w: 125, h: 115, height: 190, tid: nWestId },
+    { x: 1080, y: -1080, w: 130, h: 110, height: 165, tid: nWestId },
+    { x: 890,  y: -890,  w: 135, h: 115, height: 155, tid: nWestId },
+    { x: 1120, y: -870,  w: 130, h: 110, height: 175, tid: nWestId },
+
+    { x: 2240, y: -1790, w: 125, h: 115, height: 235, tid: nEastId },
+    { x: 2440, y: -1790, w: 130, h: 110, height: 270, tid: nEastId },
+    { x: 2650, y: -1780, w: 130, h: 120, height: 210, tid: nEastId },
+    { x: 2820, y: -1760, w: 110, h: 130, height: 185, tid: nEastId },
+    { x: 2640, y: -1560, w: 135, h: 125, height: 245, tid: nEastId },
+    { x: 2820, y: -1540, w: 115, h: 120, height: 195, tid: nEastId },
+    { x: 2640, y: -1340, w: 130, h: 115, height: 220, tid: nEastId },
+    { x: 2820, y: -1320, w: 115, h: 115, height: 175, tid: nEastId },
+    { x: 2560, y: -1120, w: 130, h: 115, height: 195, tid: nEastId },
+    { x: 2760, y: -1100, w: 140, h: 115, height: 165, tid: nEastId },
+    { x: 2520, y: -890,  w: 135, h: 115, height: 170, tid: nEastId },
+    { x: 2740, y: -880,  w: 140, h: 115, height: 155, tid: nEastId }
+  ];
+  for (const nb of northSkyline) {
+    const t1 = Math.round(nb.height * 0.18);
+    buildings.push({
+      x: nb.x, y: nb.y, w: nb.w, h: nb.h,
+      height: nb.height, totalHeight: nb.height + t1,
+      kind: "commercial", roofStyle: "stepped", roofDetail: rng() < 0.6 ? "spire" : "ac",
+      tint: pick(COMM_TINTS), tiers: [{ scale: 0.72, height: t1 }],
+      neon: { color: pick(NEON_COLORS), color2: pick(NEON_COLORS), bands: 3, verticalSign: true, side: Math.floor(rng() * 4) },
+      isDowntown: true, territoryId: nb.tid
+    });
+  }
+
+  // =========================================================================
+  // PART 3: SOUTH ISLAND — INTERNATIONAL AIRPORT (WEST) & SPEEDWAY (EAST)
+  // =========================================================================
+  const sAirId = territories.length;
+  const sTrackId = territories.length + 1;
+
+  territories.push(
+    {
+      id: sAirId, name: "Tokyo Airfield", zone: "industrial", island: "south",
+      isDowntown: false, isCivic: false, income: 35,
+      site: { x: 1200, y: 5080 }, center: { x: 1200, y: 5080 },
+      poly: [{ x: 532, y: 4312 }, { x: 1900, y: 4312 }, { x: 1900, y: 5848 }, { x: 532, y: 5848 }],
+      innerPoly: [{ x: 580, y: 4360 }, { x: 1830, y: 4360 }, { x: 1830, y: 5800 }, { x: 580, y: 5800 }]
+    },
+    {
+      id: sTrackId, name: "Bayshore Speedway", zone: "commercial", island: "south",
+      isDowntown: false, isCivic: false, income: 35,
+      site: { x: 2600, y: 5080 }, center: { x: 2600, y: 5080 },
+      poly: [{ x: 1900, y: 4312 }, { x: 3268, y: 4312 }, { x: 3268, y: 5848 }, { x: 1900, y: 5848 }],
+      innerPoly: [{ x: 1970, y: 4360 }, { x: 3220, y: 4360 }, { x: 3220, y: 5800 }, { x: 1970, y: 5800 }]
+    }
+  );
+
+  // Airport layout (West half of South Island)
+  const airport = {
+    name: "Tokyo International Airport",
+    territoryId: sAirId,
+    runway: { x: 610, y: 5420, w: 1190, h: 210 },
+    apron:  { x: 650, y: 4960, w: 1110, h: 300 },
+    taxiways: [
+      { x: 740, y: 5260, w: 110, h: 160 },
+      { x: 1550, y: 5260, w: 110, h: 160 }
+    ],
+    terminal: { x: 960, y: 4740, w: 480, h: 150, height: 66, totalHeight: 66, kind: "airport_terminal", tint: "#334155", territoryId: sAirId },
+    tower:    { x: 1560, y: 4740, w: 92, h: 92, height: 185, totalHeight: 205, kind: "control_tower", tint: "#475569", territoryId: sAirId },
+    hangars: [
+      { x: 650, y: 4740, w: 220, h: 150, height: 56, totalHeight: 56, kind: "hangar", tint: "#3b4454", territoryId: sAirId },
+      { x: 650, y: 4410, w: 220, h: 130, height: 54, totalHeight: 54, kind: "hangar", tint: "#334155", territoryId: sAirId }
+    ]
+  };
+  buildings.push(airport.terminal, airport.tower, airport.hangars[0], airport.hangars[1]);
+
+  // Airport Helipad, Parking, Gas Station & Mechanic
+  helipads.push({
+    id: helipads.length, name: "Airport Tarmac Helipad",
+    x: 1590, y: 5110, r: 52, territoryId: sAirId, island: "south"
+  });
+
+  parkings.push({
+    id: parkings.length, territoryId: sAirId, name: "Airport Parking",
+    x: 1020, y: 4430, w: 180, h: 72, cx: 1110, cy: 4466, spawnX: 1110, spawnY: 4466, spawnAngle: 0, isPoliceParking: false
+  });
+
+  const sGasB = { x: 1290, y: 4390, w: 100, h: 46, height: 42, totalHeight: 42, kind: "gas_station", roofStyle: "canopy", tint: "#b91c1c", territoryId: sAirId };
+  const sGasP = { x: 1290, y: 4436, w: 100, h: 58, cx: 1340, cy: 4465 };
+  buildings.push(sGasB);
+  gasStations.push({ id: gasStations.length, territoryId: sAirId, districtName: "Tokyo Airfield", name: "Aviation Fuel", x: sGasP.cx, y: sGasP.cy, bldg: sGasB, pad: sGasP });
+
+  const sMechB = { x: 1510, y: 4390, w: 108, h: 58, height: 48, totalHeight: 48, kind: "mechanic", roofStyle: "flat", tint: "#ea580c", territoryId: sAirId };
+  const sMechBay = { x: 1510, y: 4448, w: 108, h: 56, cx: 1564, cy: 4476 };
+  buildings.push(sMechB);
+  mechanics.push({ id: mechanics.length, territoryId: sAirId, districtName: "Tokyo Airfield", name: "Speedway Pit Garage", x: sMechBay.cx, y: sMechBay.cy, bldg: sMechB, bay: sMechBay });
+
+  // Race Track (East half of South Island — Stadium Oval Circuit!)
+  const raceTrack = {
+    name: "Bayshore Oval Speedway",
+    territoryId: sTrackId,
+    cx: 2600,
+    cy: 5110,
+    halfStraight: 220,
+    radius: 295,
+    halfWidth: 64
+  };
+
+  // Race Track Grandstands, Parking & Trackside Helipad
+  buildings.push(
+    { x: 2360, y: 4540, w: 480, h: 86, height: 58, totalHeight: 58, kind: "grandstand", tint: "#334155", territoryId: sTrackId },
+    { x: 2360, y: 5590, w: 480, h: 86, height: 58, totalHeight: 58, kind: "grandstand", tint: "#334155", territoryId: sTrackId }
+  );
+
+  parkings.push({
+    id: parkings.length, territoryId: sTrackId, name: "Speedway Paddock Parking",
+    x: 2040, y: 4430, w: 170, h: 72, cx: 2125, cy: 4466, spawnX: 2125, spawnY: 4466, spawnAngle: 0, isPoliceParking: false
+  });
+
+  helipads.push({
+    id: helipads.length, name: "Speedway Infield Helipad",
+    x: 2600, y: 5110, r: 52, territoryId: sTrackId, island: "south"
+  });
+
+  // =========================================================================
+  // PART 4: STREETLIGHTS ACROSS ALL 3 ISLANDS & BRIDGES
+  // =========================================================================
   const MIN_LAMP_DIST_SQ = 175 * 175;
   const tryAddLamp = (lx, ly, angle, color, allowOnHighwayEdge = false) => {
-    if (lx < 14 || lx > size - 14 || ly < 14 || ly > size - 14) return;
     if (!allowOnHighwayEdge && ly >= highway.corridorMin - 6 && ly <= highway.corridorMax + 6) return;
     for (let i = 0; i < streetlights.length; i++) {
       const dx = streetlights[i].x - lx;
@@ -1069,90 +1274,102 @@ function generateWorld(seedString) {
       const b = buildings[i];
       if (lx >= b.x - 10 && lx <= b.x + b.w + 10 && ly >= b.y - 10 && ly <= b.y + b.h + 10) return;
     }
-    streetlights.push({
-      id: streetlights.length,
-      x: Math.round(lx),
-      y: Math.round(ly),
-      angle: Number(angle.toFixed(2)),
-      color
-    });
+    streetlights.push({ id: streetlights.length, x: Math.round(lx), y: Math.round(ly), angle: Number(angle.toFixed(2)), color });
   };
 
-  // A. Cross-city highway lamps: ONLY placed on actual lot-frontage sidewalk segments (zero lamps in road intersections!)
+  // A. Cross-city highway lamps (ONLY on lot-frontage sidewalk segments)
   for (let i = 0; i < highway.sidewalkSegments.length; i++) {
     const seg = highway.sidewalkSegments[i];
     if (!seg.isLotFrontage) continue;
-
-    const marginEnd = 28;
-    const usableStart = seg.x1 + marginEnd;
-    const usableEnd = seg.x2 - marginEnd;
-    const usableLen = usableEnd - usableStart;
-    if (usableLen < 0) continue;
-
+    const usableStart = seg.x1 + 28, usableEnd = seg.x2 - 28;
+    if (usableEnd < usableStart) continue;
     const lampY = seg.side === "north" ? (highway.yMin - 7) : (highway.yMax + 7);
     const armAngle = seg.side === "north" ? Math.PI * 0.5 : -Math.PI * 0.5;
-    const lampCount = Math.max(1, Math.floor(usableLen / 210) + 1);
-
+    const lampCount = Math.max(1, Math.floor((usableEnd - usableStart) / 210) + 1);
     for (let k = 0; k < lampCount; k++) {
       const frac = lampCount === 1 ? 0.5 : k / (lampCount - 1);
-      const lx = usableStart + usableLen * frac;
-      tryAddLamp(lx, lampY, armAngle, "#e0f2fe", true);
+      tryAddLamp(usableStart + (usableEnd - usableStart) * frac, lampY, armAngle, "#e0f2fe", true);
     }
   }
 
-  // B. Outer perimeter sidewalk lamps (skipping highway exit openings)
+  // B. Main Island outer perimeter lamps (skipping highway & N/S bridge openings)
   for (let p = 180; p <= size - 180; p += 260) {
-    tryAddLamp(p, outerSW - 8, Math.PI * 0.5, "#ffb74d");
-    tryAddLamp(p, size - outerSW + 8, -Math.PI * 0.5, "#ffb74d");
+    if (p < northBridge.corridorMin - 30 || p > northBridge.corridorMax + 30) {
+      tryAddLamp(p, outerSW - 8, Math.PI * 0.5, "#ffb74d");
+      tryAddLamp(p, size - outerSW + 8, -Math.PI * 0.5, "#ffb74d");
+    }
     if (p < highway.corridorMin - 30 || p > highway.corridorMax + 30) {
       tryAddLamp(outerSW - 8, p, 0, "#ffb74d");
       tryAddLamp(size - outerSW + 8, p, Math.PI, "#ffb74d");
     }
   }
 
-  // C. Internal Voronoi district curb lamps (skipping highway-fronting edges already lit in step A)
+  // C. North & South Bridge lamps
+  for (const br of bridges) {
+    for (let by = br.yMin + 70; by <= br.yMax - 70; by += 170) {
+      tryAddLamp(br.xMin - 8, by, 0, "#38bdf8", true);
+      tryAddLamp(br.xMax + 8, by, Math.PI, "#38bdf8", true);
+    }
+  }
+
+  // D. North Island boulevard & Bank Plaza lamps
+  for (let ny = -1240; ny <= -580; ny += 200) {
+    tryAddLamp(1822, ny, 0, "#f0abfc", true);
+    tryAddLamp(1978, ny, Math.PI, "#f0abfc", true);
+  }
+  for (let nx = 900; nx <= 2900; nx += 280) {
+    tryAddLamp(nx, -1870, Math.PI * 0.5, "#f0abfc", true);
+    if (nx < 1760 || nx > 2040) tryAddLamp(nx, -590, -Math.PI * 0.5, "#f0abfc", true);
+  }
+
+  // E. South Island entrance road & Speedway lamps
+  for (let sy = 4380; sy <= 5120; sy += 210) {
+    tryAddLamp(1822, sy, 0, "#fef08a", true);
+    tryAddLamp(1978, sy, Math.PI, "#fef08a", true);
+  }
+
+  // F. Internal Main Island Voronoi district curb lamps
   for (let i = 0; i < territories.length; i++) {
     const t = territories[i];
+    if (t.island !== "main") continue;
     const ip = t.innerPoly;
     const lampColor = t.isCivic ? "#bae6fd" : t.isDowntown ? "#f0abfc" : t.zone === "commercial" ? "#fef08a" : "#ffb74d";
 
     for (let e = 0; e < ip.length; e++) {
-      const a = ip[e];
-      const b = ip[(e + 1) % ip.length];
-
-      // Skip highway-bordering edge (handled cleanly by sidewalkSegments above)
-      const isNorthHwEdge = Math.abs(a.y - highway.corridorMin) < 3 && Math.abs(b.y - highway.corridorMin) < 3;
-      const isSouthHwEdge = Math.abs(a.y - highway.corridorMax) < 3 && Math.abs(b.y - highway.corridorMax) < 3;
-      if (isNorthHwEdge || isSouthHwEdge) continue;
+      const a = ip[e], b = ip[(e + 1) % ip.length];
+      if ((Math.abs(a.y - highway.corridorMin) < 3 && Math.abs(b.y - highway.corridorMin) < 3) ||
+          (Math.abs(a.y - highway.corridorMax) < 3 && Math.abs(b.y - highway.corridorMax) < 3)) continue;
 
       const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
       if (edgeLen < 120) continue;
-
       const steps = Math.max(1, Math.floor(edgeLen / 220));
-      const mx = (a.x + b.x) * 0.5;
-      const my = (a.y + b.y) * 0.5;
-      let nx = -(b.y - a.y) / edgeLen;
-      let ny = (b.x - a.x) / edgeLen;
-      if ((mx - t.center.x) * nx + (my - t.center.y) * ny < 0) {
-        nx = -nx;
-        ny = -ny;
-      }
+      const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+      let nx = -(b.y - a.y) / edgeLen, ny = (b.x - a.x) / edgeLen;
+      if ((mx - t.center.x) * nx + (my - t.center.y) * ny < 0) { nx = -nx; ny = -ny; }
       const armAngle = Math.atan2(ny, nx);
 
       for (let s = 1; s <= steps; s++) {
         const frac = s / (steps + 1);
-        const lx = a.x + (b.x - a.x) * frac + nx * 6;
-        const ly = a.y + (b.y - a.y) * frac + ny * 6;
-        tryAddLamp(lx, ly, armAngle, lampColor);
+        tryAddLamp(a.x + (b.x - a.x) * frac + nx * 6, a.y + (b.y - a.y) * frac + ny * 6, armAngle, lampColor);
       }
     }
   }
 
-  const spatial = buildSpatialIndex(buildings, size, WORLD_CONFIG.spatialCellSize);
+  const bounds = {
+    minX: -highway.exitExtension - 40,
+    maxX: size + highway.exitExtension + 40,
+    minY: northIsland.yMin - 60,
+    maxY: southIsland.yMax + 60
+  };
+  const spatial = buildSpatialIndex(buildings, bounds, WORLD_CONFIG.spatialCellSize);
 
   return {
     seed: seedString,
     size,
+    bounds,
+    islands,
+    bridges,
+    navZones,
     territories,
     buildings,
     shops,
@@ -1162,6 +1379,10 @@ function generateWorld(seedString) {
     mechanics,
     parkings,
     houses,
+    helipads,
+    bank,
+    airport,
+    raceTrack,
     streetlights,
     policeStation,
     highway,
@@ -1173,10 +1394,16 @@ function generateWorld(seedString) {
 function getTerritoryAt(world, x, y) {
   let best = null;
   let bestD2 = Infinity;
-  const wantHalf = world.highway ? (y < world.highway.y ? "north" : "south") : null;
+
+  let wantIsland = "main";
+  if (world.islands && y < world.islands.main.yMin - 200) wantIsland = "north";
+  else if (world.islands && y > world.islands.main.yMax + 200) wantIsland = "south";
+
+  const wantHalf = (wantIsland === "main" && world.highway) ? (y < world.highway.y ? "north" : "south") : null;
 
   for (let i = 0; i < world.territories.length; i++) {
     const t = world.territories[i];
+    if (t.island && t.island !== wantIsland) continue;
     if (wantHalf && t.half && t.half !== wantHalf) continue;
     const dx = x - t.site.x;
     const dy = y - t.site.y;
@@ -1197,6 +1424,9 @@ globalThis.SCWorld = {
   getNearbyStreetlights,
   isOnGrass,
   isOnExitHighway,
+  isOnRaceTrack,
+  isInsideBank,
+  resolveLandBounds,
   pointInPoly,
   pointInRect,
   segmentRectHit,
