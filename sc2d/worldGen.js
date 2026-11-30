@@ -1,15 +1,14 @@
 // =========================================================================
-// worldGen.js — Gerador Procedural Determinístico (Node.js + Navegador)
+// sc2d/worldGen.js — Gerador Procedural Determinístico (Node.js + Navegador)
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3200,          // Limite fixo da cidade (3200x3200 px) — nunca fica infinito
+  size: 3200,          // Limite fixo da cidade (3200x3200 px)
   territoryCount: 26,  // Quantidade de bairros orgânicos
   roadHalfWidth: 34,   // Largura das avenidas entre territórios
   alleyGap: 26         // Espaço entre prédios para o jogador passar
 };
 
-// Gerador pseudoaleatório determinístico (mesma Seed = mesma cidade sempre)
 function hashSeed(str) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) {
@@ -30,7 +29,6 @@ function mulberry32(seedInt) {
   };
 }
 
-// Recorte de polígono por semiplano (Sutherland-Hodgman) -> cria polígonos Voronoi exatos
 function clipPolygon(poly, mx, my, nx, ny) {
   const out = [];
   const len = poly.length;
@@ -142,7 +140,6 @@ function rectsOverlap(a, b, gap) {
   );
 }
 
-// Raycast 2D: segmento (x1,y1)->(x2,y2) contra retângulo (prédio)
 function segmentRectHit(x1, y1, x2, y2, r) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -174,7 +171,6 @@ function segmentRectHit(x1, y1, x2, y2, r) {
   return tmin;
 }
 
-// Raycast 2D: segmento contra círculo (jogador)
 function segmentCircleHit(x1, y1, x2, y2, cx, cy, radius) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -207,7 +203,6 @@ function generateWorld(seedString) {
   const size = WORLD_CONFIG.size;
   const count = WORLD_CONFIG.territoryCount;
 
-  // 1. Espalha pontos iniciais orgânicos
   let sites = [];
   const margin = 160;
   for (let i = 0; i < count; i++) {
@@ -217,7 +212,6 @@ function generateWorld(seedString) {
     });
   }
 
-  // 2. Relaxamento de Lloyd (2 passadas) -> bairros orgânicos bem proporcionados
   let cells = buildVoronoiCells(sites, size);
   for (let pass = 0; pass < 2; pass++) {
     sites = cells.map((poly, idx) => {
@@ -241,7 +235,6 @@ function generateWorld(seedString) {
     if (poly.length < 3) continue;
     const center = polygonCentroid(poly);
 
-    // Define zona pela distância do centro da cidade (Comercial no miolo, Industrial nas bordas)
     const distFromCenter = Math.hypot(center.x - size * 0.5, center.y - size * 0.5);
     let zone = "residential";
     if (distFromCenter < size * 0.24) {
@@ -253,7 +246,6 @@ function generateWorld(seedString) {
       zone = r < 0.28 ? "commercial" : r < 0.52 ? "industrial" : "residential";
     }
 
-    // Nome único para o bairro
     let name = "";
     for (let tries = 0; tries < 20; tries++) {
       const candidate =
@@ -269,7 +261,6 @@ function generateWorld(seedString) {
 
     const innerPoly = shrinkPolygon(poly, center.x, center.y, WORLD_CONFIG.roadHalfWidth);
 
-    // Bounding box do polígono interno para espalhar prédios
     let minX = size, minY = size, maxX = 0, maxY = 0;
     for (const p of innerPoly) {
       if (p.x < minX) minX = p.x;
@@ -302,7 +293,6 @@ function generateWorld(seedString) {
           kind = "commercial";
         }
       } else {
-        // Residencial: mistura casas menores e blocos de apartamentos
         const isApt = rng() < 0.28;
         w = isApt ? 95 + Math.floor(rng() * 45) : 55 + Math.floor(rng() * 38);
         h = isApt ? 75 + Math.floor(rng() * 40) : 50 + Math.floor(rng() * 35);
@@ -313,7 +303,6 @@ function generateWorld(seedString) {
       const y = Math.floor(minY + rng() * Math.max(1, maxY - minY - h));
       const rect = { x, y, w, h, kind, territoryId: i };
 
-      // Garante espaço livre bem no ponto central do bairro (ponto de captura)
       const distToCenter = Math.hypot(x + w * 0.5 - center.x, y + h * 0.5 - center.y);
       if (distToCenter < 75) continue;
 
@@ -360,7 +349,6 @@ function generateWorld(seedString) {
   return { seed: seedString, size, territories, buildings, shops };
 }
 
-// Como o mapa é Voronoi exato, descobrir o território de (x,y) é só achar o site mais próximo!
 function getTerritoryAt(world, x, y) {
   let best = null;
   let bestD2 = Infinity;
@@ -376,22 +364,11 @@ function getTerritoryAt(world, x, y) {
   return best;
 }
 
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = {
-    WORLD_CONFIG,
-    generateWorld,
-    getTerritoryAt,
-    pointInPoly,
-    segmentRectHit,
-    segmentCircleHit
-  };
-} else {
-  window.SCWorld = {
-    WORLD_CONFIG,
-    generateWorld,
-    getTerritoryAt,
-    pointInPoly,
-    segmentRectHit,
-    segmentCircleHit
-  };
-}
+globalThis.SCWorld = {
+  WORLD_CONFIG,
+  generateWorld,
+  getTerritoryAt,
+  pointInPoly,
+  segmentRectHit,
+  segmentCircleHit
+};
