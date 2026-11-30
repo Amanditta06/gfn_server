@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Street Conquesters 2D — Online</title>
+<title>Street Conquesters 3D — Online</title>
 <style>
   * {
     box-sizing: border-box;
@@ -16,7 +16,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #14171a;
+    background: #0f141a;
     color: #fff;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
@@ -30,12 +30,13 @@
 
   .hud-box {
     position: fixed;
-    background: rgba(10, 12, 14, 0.88);
+    background: rgba(10, 12, 14, 0.86);
     border: 2px solid #000;
     outline: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 6px;
     padding: 10px 14px;
     backdrop-filter: blur(4px);
+    z-index: 5;
   }
 
   #hudTopLeft { top: 12px; left: 12px; width: 280px; }
@@ -109,6 +110,7 @@
     border: 2px solid #000;
     outline: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 6px;
+    z-index: 5;
   }
   #minimap { display: block; width: 190px; height: 190px; border-radius: 3px; }
   #districtTag { text-align: center; font-size: 0.76rem; font-weight: 700; color: #f5b319; margin-top: 4px; }
@@ -121,6 +123,23 @@
     margin-top: 4px;
     flex-wrap: wrap;
   }
+
+  #captureHud {
+    position: fixed;
+    top: 68px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 240px;
+    background: rgba(10, 12, 14, 0.9);
+    border: 2px solid #000;
+    outline: 1px solid #ec4899;
+    border-radius: 6px;
+    padding: 6px 10px;
+    text-align: center;
+    z-index: 12;
+  }
+  #captureHudLabel { font-size: 0.76rem; font-weight: 800; color: #f9a8d4; margin-bottom: 4px; }
+  #captureHudFill { height: 100%; background: #ec4899; width: 0%; transition: width 0.1s linear; }
 
   #feed {
     position: fixed;
@@ -197,6 +216,7 @@
     flex-wrap: wrap;
     justify-content: center;
     max-width: 96vw;
+    z-index: 15;
   }
 
   .hint-chip {
@@ -318,7 +338,7 @@
 
 <!-- TOP-LEFT HUD -->
 <div id="hudTopLeft" class="hud-box hidden">
-  <div class="hud-title">STREET CONQUESTERS 2D</div>
+  <div class="hud-title">STREET CONQUESTERS 3D</div>
   <div class="hud-sub" id="seasonLabel">Season —</div>
   <div id="roleBadge" class="role-badge role-citizen">CITIZEN</div>
   <div class="bar-row">
@@ -352,6 +372,12 @@
   </div>
 </div>
 
+<!-- DISTRICT CAPTURE PROGRESS -->
+<div id="captureHud" class="hidden">
+  <div id="captureHudLabel">Capturing district...</div>
+  <div class="bar-track"><div id="captureHudFill"></div></div>
+</div>
+
 <!-- LIVE FEED -->
 <div id="feed"></div>
 
@@ -366,6 +392,7 @@
 
 <!-- CONTEXTUAL BOTTOM BAR -->
 <div id="bottomBar" class="hidden">
+  <button id="camModeBtn" class="btn" title="Switch 3D Camera">[V] 3rd Person</button>
   <button id="muteBtn" class="btn" title="Toggle Sound">🔊 SFX</button>
   <button id="invBtn" class="btn">[SHIFT] Inventory</button>
   <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest Suspect (+$250)</button>
@@ -383,15 +410,15 @@
   <button id="houseBtn" class="btn btn-green hidden">[E] Rent House</button>
   <button id="gangBtn" class="btn btn-purple hidden">[G] Gangs</button>
   <button id="reloadBtn" class="btn hidden">[R] Reload</button>
-  <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer</span>
+  <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer | Right-Drag orbits camera</span>
   <span id="driveHint" class="hint-chip hidden">Drive: [W/S] Gas/Reverse • Mouse Steers • [Space] Handbrake • [F] Exit</span>
 </div>
 
 <!-- LOGIN / REGISTER MODAL -->
 <div id="loginOverlay" class="overlay">
   <div class="modal">
-    <h2>Street Conquesters 2D</h2>
-    <p id="connStatus">Loading city generator...</p>
+    <h2>Street Conquesters 3D</h2>
+    <p id="connStatus">Loading 3D engine &amp; city generator...</p>
     <div class="auth-tabs">
       <button id="tabLoginBtn" class="btn btn-gold">Sign In</button>
       <button id="tabRegBtn" class="btn">Register</button>
@@ -401,14 +428,14 @@
     <input type="text" id="nickInput" maxlength="18" placeholder="e.g. StreetKing" autocomplete="username" />
     <label for="passInput">Password</label>
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
-    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the City</button>
+    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the 3D City</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>WASD</b> walk • <b>Car:</b> W/S gas &amp; reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact / revive / arrest / house • <b>X</b> finish downed • <b>G</b> gangs
+      <b>WASD</b> walk • <b>Right-Drag / Edges</b> rotate camera • <b>V</b> switch camera • <b>Car:</b> W/S gas &amp; reverse, Mouse steers, Space handbrake • <b>SHIFT</b> inventory • <b>F</b> car / Police HQ / hold 5s (Bandit) • <b>E</b> interact / revive / arrest / house • <b>X</b> finish downed • <b>G</b> gangs
     </p>
   </div>
 </div>
 
-<!-- INVENTORY MODAL (SHIFT) -->
+<!-- INVENTORY MODAL -->
 <div id="invOverlay" class="overlay hidden">
   <div class="modal">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -495,7 +522,9 @@
   </div>
 </div>
 
-<script>
+<script type="module">
+  import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js";
+
   const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
   const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
   const CAR_ORDER = ["sedan", "hatch", "muscle", "suv", "super"];
@@ -512,7 +541,6 @@
     : `wss://${FALLBACK_RENDER_HOST}/sc2d/ws`;
 
   const canvas = document.getElementById("gameCanvas");
-  const ctx = canvas.getContext("2d");
   const mmCanvas = document.getElementById("minimap");
   const mmCtx = mmCanvas.getContext("2d");
 
@@ -537,26 +565,29 @@
   let playersState = [];
   let carsState = [];
   let terrStatesMap = new Map();
-  let tracers = [];
 
-  // Smooth 60–144 FPS interpolation
+  // Interpolation state
   const interpPlayers = new Map();
   const interpCars = new Map();
   let lastStateMs = performance.now();
   let avgStepMs = 40;
   let lastFrameMs = performance.now();
 
-  // Controls & rotated camera
+  // Controls & 3D camera
   const keys = { up: false, down: false, left: false, right: false, brake: false };
   let holdingF = false;
   let mouseX = window.innerWidth * 0.5;
-  let mouseY = window.innerHeight * 0.28;
+  let mouseY = window.innerHeight * 0.42;
   let mouseOnCanvas = true;
   let mouseDown = false;
+  let rightDragging = false;
+  let lastDragX = 0;
+
   let camX = 1900;
-  let camY = 1900;
+  let camZ = 1900;
   let camAngle = -Math.PI * 0.5;
   let cameraInitialized = false;
+  let camMode = "third"; // "third" (GTA 3rd person) or "high" (high angled 3D)
   let stepAccum = 0;
 
   let lastSlotsSig = "";
@@ -570,140 +601,774 @@
     document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || "";
   } catch (e) {}
 
-  // ==================== PROCEDURAL PIXEL-ART TEXTURES ====================
-  const TEX = {};
+  // ==================== THREE.JS SCENE SETUP ====================
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
 
-  function makePixelPattern(size, paintFn) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1f2d3d);
+  scene.fog = new THREE.FogExp2(0x1f2d3d, 0.00072);
+
+  const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 4, 2400);
+  const raycaster = new THREE.Raycaster();
+  const ndcVec = new THREE.Vector2();
+  const hitVec = new THREE.Vector3();
+  const groundPlaneFoot = new THREE.Plane(new THREE.Vector3(0, 1, 0), -18);
+  const groundPlaneCar = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const groundPlaneHouse = new THREE.Plane(new THREE.Vector3(0, 1, 0), -16);
+
+  // Golden-hour urban lighting
+  const hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x38322b, 0.85);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xffe7c2, 1.35);
+  sunLight.position.set(1900 + 360, 620, 1900 + 280);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 100;
+  sunLight.shadow.camera.far = 1600;
+  const shadowHalf = 460;
+  sunLight.shadow.camera.left = -shadowHalf;
+  sunLight.shadow.camera.right = shadowHalf;
+  sunLight.shadow.camera.top = shadowHalf;
+  sunLight.shadow.camera.bottom = -shadowHalf;
+  sunLight.shadow.bias = -0.0008;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  // Groups for dynamic cleanup
+  let cityGroup = new THREE.Group();
+  scene.add(cityGroup);
+
+  const HOUSE_ORIGIN = new THREE.Vector3(-4000, 0, -4000);
+  let houseGroup = null;
+  let houseLight = null;
+
+  const terrOverlayMeshes = new Map(); // terrId -> Mesh
+  const houseBuildingEntries = new Map(); // houseId -> { wallMesh, roofMesh, signSprite }
+  let activeMyHouseId = null;
+
+  const playerMeshes = new Map(); // playerId -> { group, legs, arms, vest, weapons, labelSprite, ... }
+  const carMeshes = new Map();    // carId -> { group, redLight, blueLight, hpSprite, ... }
+  const activeTracers = [];       // [{ line, born }]
+
+  // ==================== PROCEDURAL PIXEL-ART 3D TEXTURES ====================
+  const TEX3D = {};
+
+  function makeCanvasTex(size, repeatX, repeatY, paintFn) {
     const c = document.createElement("canvas");
     c.width = size;
     c.height = size;
     const g = c.getContext("2d");
     g.imageSmoothingEnabled = false;
     paintFn(g, size);
-    return ctx.createPattern(c, "repeat");
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    return tex;
   }
 
-  function buildTextures() {
-    // 1. Speckled Asphalt Road
-    TEX.asphalt = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#1c2026";
+  function makeSignSprite(text, bgColor, borderColor, textColor, scaleW = 72, scaleH = 18) {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 64;
+    const g = c.getContext("2d");
+    g.fillStyle = bgColor;
+    g.fillRect(4, 4, 248, 56);
+    g.strokeStyle = borderColor;
+    g.lineWidth = 6;
+    g.strokeRect(4, 4, 248, 56);
+    g.fillStyle = textColor;
+    g.font = "bold 26px sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, 128, 34);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(scaleW, scaleH, 1);
+    return sp;
+  }
+
+  function build3DTextures() {
+    TEX3D.asphalt = makeCanvasTex(32, 95, 95, (g, s) => {
+      g.fillStyle = "#1d2128";
       g.fillRect(0, 0, s, s);
-      const dots = [[3,4,"#252a33"],[11,9,"#16191e"],[19,3,"#282e38"],[27,13,"#15181d"],[7,21,"#262c35"],[17,26,"#14171c"],[28,28,"#242932"],[14,15,"#232830"]];
-      for (const [x, y, col] of dots) { g.fillStyle = col; g.fillRect(x, y, 2, 2); }
+      const pts = [[3,5,"#272d36"],[12,8,"#15181d"],[21,4,"#2b323c"],[27,15,"#14171c"],[6,22,"#262c35"],[17,27,"#13161b"],[28,28,"#242932"],[15,15,"#232830"]];
+      for (const [x, y, col] of pts) { g.fillStyle = col; g.fillRect(x, y, 2, 2); }
     });
 
-    // 2. Residential Grass / Turf
-    TEX.grass = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#263327";
+    TEX3D.grass = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
+      g.fillStyle = "#2b3e2c";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#2d3d2e";
+      g.fillStyle = "#364f37";
       g.fillRect(2, 4, 2, 4); g.fillRect(14, 18, 2, 4); g.fillRect(24, 8, 2, 4); g.fillRect(8, 26, 2, 4);
-      g.fillStyle = "#1f2a20";
-      g.fillRect(10, 6, 2, 2); g.fillRect(22, 22, 2, 2); g.fillRect(28, 16, 2, 2);
+      g.fillStyle = "#223123";
+      g.fillRect(10, 6, 2, 2); g.fillRect(22, 22, 2, 2);
     });
 
-    // 3. Commercial Sidewalk Tiles
-    TEX.commercial = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#2c313a";
+    TEX3D.commercial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
+      g.fillStyle = "#353c47";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#23272f";
+      g.fillStyle = "#272c35";
       g.fillRect(0, 0, s, 2); g.fillRect(0, 16, s, 2);
       g.fillRect(0, 0, 2, s); g.fillRect(16, 0, 2, s);
-      g.fillStyle = "#343a45";
+      g.fillStyle = "#404856";
       g.fillRect(4, 4, 4, 4); g.fillRect(20, 20, 4, 4);
     });
 
-    // 4. Industrial Gritty Concrete
-    TEX.industrial = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#252931";
+    TEX3D.industrial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
+      g.fillStyle = "#2b303a";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#1e2229";
+      g.fillStyle = "#20242c";
       g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
-      g.fillStyle = "#323844";
-      g.fillRect(6, 10, 4, 2); g.fillRect(18, 22, 6, 2); g.fillRect(22, 6, 2, 4);
+      g.fillStyle = "#3b4250";
+      g.fillRect(6, 10, 6, 2); g.fillRect(18, 22, 6, 2);
     });
 
-    // 5. Civic / Police Plaza
-    TEX.civic = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#1e293b";
+    TEX3D.civic = makeCanvasTex(32, 0.02, 0.02, (g, s) => {
+      g.fillStyle = "#223149";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#243247";
+      g.fillStyle = "#2a3c59";
       g.fillRect(0, 0, 16, 16); g.fillRect(16, 16, 16, 16);
     });
 
-    // 6. House Roof Shingles (Terracotta)
-    TEX.roofHouse = makePixelPattern(16, (g, s) => {
-      g.fillStyle = "#6e4736";
+    // Building Facades (Windows!)
+    TEX3D.wallApt = makeCanvasTex(32, 2, 3, (g, s) => {
+      g.fillStyle = "#475569";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#59382a";
-      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
-      g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
-      g.fillStyle = "#805542";
-      g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
-    });
-
-    // 7. My Rented House Roof (Green Shingles)
-    TEX.roofMyHouse = makePixelPattern(16, (g, s) => {
-      g.fillStyle = "#15803d";
-      g.fillRect(0, 0, s, s);
-      g.fillStyle = "#14532d";
-      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
-      g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
-      g.fillStyle = "#22c55e";
-      g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
-    });
-
-    // 8. Industrial Corrugated Metal Roof
-    TEX.roofInd = makePixelPattern(16, (g, s) => {
       g.fillStyle = "#334155";
-      g.fillRect(0, 0, s, s);
-      g.fillStyle = "#273344";
-      g.fillRect(0, 0, s, 2); g.fillRect(0, 8, s, 2);
-      g.fillStyle = "#475569";
-      g.fillRect(0, 4, s, 2); g.fillRect(0, 12, s, 2);
+      g.fillRect(0, 0, s, 2);
+      for (let r = 4; r < s; r += 10) {
+        for (let c = 3; c < s; c += 10) {
+          g.fillStyle = ((r + c) % 20 === 7) ? "#fde68a" : "#1e293b";
+          g.fillRect(c, r, 6, 6);
+        }
+      }
     });
 
-    // 9. Apartment / Commercial Roof
-    TEX.roofApt = makePixelPattern(24, (g, s) => {
-      g.fillStyle = "#475569";
-      g.fillRect(0, 0, s, s);
-      g.fillStyle = "#3b4758";
-      g.fillRect(2, 2, 8, 8); g.fillRect(14, 14, 8, 8);
-      g.fillStyle = "#5a697f";
-      g.fillRect(4, 4, 4, 4);
-    });
-
-    TEX.roofComm = makePixelPattern(24, (g, s) => {
+    TEX3D.wallComm = makeCanvasTex(32, 2, 2, (g, s) => {
       g.fillStyle = "#3f3f46";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#323238";
-      g.fillRect(0, 0, s, 2); g.fillRect(0, 0, 2, s);
-      g.fillStyle = "#52525b";
-      g.fillRect(6, 6, 4, 4);
+      for (let r = 3; r < s; r += 9) {
+        for (let c = 2; c < s; c += 8) {
+          g.fillStyle = "#38bdf8";
+          g.fillRect(c, r, 5, 5);
+          g.fillStyle = "rgba(255,255,255,0.28)";
+          g.fillRect(c, r, 5, 2);
+        }
+      }
     });
 
-    // 10. Wooden Floor (Private House Interior)
-    TEX.woodFloor = makePixelPattern(32, (g, s) => {
-      g.fillStyle = "#5c3d28";
+    TEX3D.wallInd = makeCanvasTex(32, 3, 2, (g, s) => {
+      g.fillStyle = "#334155";
       g.fillRect(0, 0, s, s);
-      g.fillStyle = "#4a301f";
+      for (let x = 0; x < s; x += 4) {
+        g.fillStyle = x % 8 === 0 ? "#273344" : "#3e4e66";
+        g.fillRect(x, 0, 2, s);
+      }
+      g.fillStyle = "#64748b";
+      g.fillRect(0, 12, s, 3);
+    });
+
+    TEX3D.wallHouse = makeCanvasTex(32, 2, 1, (g, s) => {
+      g.fillStyle = "#d6c5b3";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#bfa993";
+      g.fillRect(0, 26, s, 6);
+      // Pixel windows
+      g.fillStyle = "#1e293b";
+      g.fillRect(5, 8, 7, 9);
+      g.fillRect(20, 8, 7, 9);
+      g.fillStyle = "#fef08a";
+      g.fillRect(6, 9, 5, 7);
+      g.fillRect(21, 9, 5, 7);
+    });
+
+    TEX3D.wallMyHouse = makeCanvasTex(32, 2, 1, (g, s) => {
+      g.fillStyle = "#86efac";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#22c55e";
+      g.fillRect(0, 26, s, 6);
+      g.fillStyle = "#064e3b";
+      g.fillRect(5, 8, 7, 9);
+      g.fillRect(20, 8, 7, 9);
+      g.fillStyle = "#fef08a";
+      g.fillRect(6, 9, 5, 7);
+      g.fillRect(21, 9, 5, 7);
+    });
+
+    TEX3D.roofHouse = makeCanvasTex(16, 3, 3, (g, s) => {
+      g.fillStyle = "#7c3f2c";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#5f2e1f";
+      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
+      g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
+    });
+
+    TEX3D.roofMyHouse = makeCanvasTex(16, 3, 3, (g, s) => {
+      g.fillStyle = "#16a34a";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#15803d";
+      g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
+      g.fillStyle = "#4ade80";
+      g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
+    });
+
+    TEX3D.woodFloor = makeCanvasTex(32, 10, 7, (g, s) => {
+      g.fillStyle = "#6e492e";
+      g.fillRect(0, 0, s, s);
+      g.fillStyle = "#523520";
       g.fillRect(0, 7, s, 1); g.fillRect(0, 15, s, 1); g.fillRect(0, 23, s, 1); g.fillRect(0, 31, s, 1);
-      g.fillRect(12, 0, 1, 8); g.fillRect(24, 8, 1, 8); g.fillRect(6, 16, 1, 8); g.fillRect(20, 24, 1, 8);
-      g.fillStyle = "#6e4b32";
+      g.fillRect(12, 0, 1, 8); g.fillRect(24, 8, 1, 8); g.fillRect(6, 16, 1, 8);
+      g.fillStyle = "#855a3b";
       g.fillRect(2, 2, 8, 3); g.fillRect(14, 18, 10, 3);
     });
 
-    // 11. Police HQ Floor
-    TEX.policeFloor = makePixelPattern(24, (g, s) => {
+    TEX3D.policeFloor = makeCanvasTex(24, 6, 4, (g, s) => {
       g.fillStyle = "#172554";
       g.fillRect(0, 0, s, s);
       g.fillStyle = "#1e3a8a";
       g.fillRect(0, 0, 12, 12); g.fillRect(12, 12, 12, 12);
     });
   }
-  buildTextures();
+  build3DTextures();
 
-  // ==================== WEB AUDIO SYNTHESIZER (GENERIC SFX) ====================
+  // Shared materials
+  const MAT = {
+    asphalt: new THREE.MeshLambertMaterial({ map: TEX3D.asphalt }),
+    grass: new THREE.MeshLambertMaterial({ map: TEX3D.grass, side: THREE.DoubleSide }),
+    commercial: new THREE.MeshLambertMaterial({ map: TEX3D.commercial, side: THREE.DoubleSide }),
+    industrial: new THREE.MeshLambertMaterial({ map: TEX3D.industrial, side: THREE.DoubleSide }),
+    civic: new THREE.MeshLambertMaterial({ map: TEX3D.civic, side: THREE.DoubleSide }),
+    wallApt: new THREE.MeshLambertMaterial({ map: TEX3D.wallApt }),
+    wallComm: new THREE.MeshLambertMaterial({ map: TEX3D.wallComm }),
+    wallInd: new THREE.MeshLambertMaterial({ map: TEX3D.wallInd }),
+    wallHouse: new THREE.MeshLambertMaterial({ map: TEX3D.wallHouse }),
+    wallMyHouse: new THREE.MeshLambertMaterial({ map: TEX3D.wallMyHouse }),
+    roofHouse: new THREE.MeshLambertMaterial({ map: TEX3D.roofHouse }),
+    roofMyHouse: new THREE.MeshLambertMaterial({ map: TEX3D.roofMyHouse }),
+    roofFlat: new THREE.MeshLambertMaterial({ color: 0x334155 }),
+    shop: new THREE.MeshLambertMaterial({ color: 0xb45309 }),
+    dealer: new THREE.MeshLambertMaterial({ color: 0x0e7490 }),
+    pharmacy: new THREE.MeshLambertMaterial({ color: 0x047857 }),
+    policeWall: new THREE.MeshLambertMaterial({ color: 0x1e3a8a }),
+    policeFloor: new THREE.MeshLambertMaterial({ map: TEX3D.policeFloor }),
+    parking: new THREE.MeshLambertMaterial({ color: 0x1e242d }),
+    policeParking: new THREE.MeshLambertMaterial({ color: 0x17223a })
+  };
+
+  // ==================== BUILD 3D CITY FROM worldGen.js ====================
+  function build3DCity() {
+    scene.remove(cityGroup);
+    cityGroup = new THREE.Group();
+    scene.add(cityGroup);
+    terrOverlayMeshes.clear();
+    houseBuildingEntries.clear();
+    activeMyHouseId = null;
+
+    if (!world) return;
+
+    // 1. Base asphalt ground
+    const groundGeo = new THREE.PlaneGeometry(world.size, world.size);
+    const groundMesh = new THREE.Mesh(groundGeo, MAT.asphalt);
+    groundMesh.rotation.x = -Math.PI * 0.5;
+    groundMesh.position.set(world.size * 0.5, 0, world.size * 0.5);
+    groundMesh.receiveShadow = true;
+    cityGroup.add(groundMesh);
+
+    // Red city perimeter wall
+    const borderMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const bw = 12;
+    const bh = 28;
+    const bordersSpec = [
+      [world.size * 0.5, bh * 0.5, 0, world.size, bh, bw],
+      [world.size * 0.5, bh * 0.5, world.size, world.size, bh, bw],
+      [0, bh * 0.5, world.size * 0.5, bw, bh, world.size],
+      [world.size, bh * 0.5, world.size * 0.5, bw, bh, world.size]
+    ];
+    for (const [x, y, z, w, h, d] of bordersSpec) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), borderMat);
+      m.position.set(x, y, z);
+      cityGroup.add(m);
+    }
+
+    // 2. Organic Voronoi districts + road center stripes
+    const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.45 });
+    const curbLineMat = new THREE.LineBasicMaterial({ color: 0x64748b });
+
+    for (const t of world.territories) {
+      // Road divider line on outer polygon
+      const outerPts = t.poly.map((p) => new THREE.Vector3(p.x, 0.5, p.y));
+      outerPts.push(outerPts[0].clone());
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(outerPts);
+      const roadLine = new THREE.Line(lineGeo, roadLineMat);
+      roadLine.computeLineDistances();
+      cityGroup.add(roadLine);
+
+      // Raised sidewalk / district block
+      const shape = new THREE.Shape();
+      shape.moveTo(t.innerPoly[0].x, t.innerPoly[0].y);
+      for (let i = 1; i < t.innerPoly.length; i++) shape.lineTo(t.innerPoly[i].x, t.innerPoly[i].y);
+      shape.closePath();
+
+      const blockGeo = new THREE.ShapeGeometry(shape);
+      const blockMat = t.isCivic ? MAT.civic : t.zone === "industrial" ? MAT.industrial : t.zone === "commercial" ? MAT.commercial : MAT.grass;
+      const blockMesh = new THREE.Mesh(blockGeo, blockMat);
+      blockMesh.rotation.x = Math.PI * 0.5;
+      blockMesh.position.y = 1.6;
+      blockMesh.receiveShadow = true;
+      cityGroup.add(blockMesh);
+
+      // Curb outline
+      const innerPts = t.innerPoly.map((p) => new THREE.Vector3(p.x, 2.0, p.y));
+      innerPts.push(innerPts[0].clone());
+      cityGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(innerPts), curbLineMat));
+
+      // Gang ownership color overlay mesh (updated dynamically)
+      if (!t.isCivic) {
+        const ovMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.0,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const ovMesh = new THREE.Mesh(blockGeo, ovMat);
+        ovMesh.rotation.x = Math.PI * 0.5;
+        ovMesh.position.y = 2.1;
+        cityGroup.add(ovMesh);
+        terrOverlayMeshes.set(t.id, ovMesh);
+
+        // District center marker sign
+        const sign = makeSignSprite(t.name.toUpperCase(), "rgba(15,23,42,0.72)", "#64748b", "#e2e8f0", 78, 17);
+        sign.position.set(t.center.x, 16, t.center.y);
+        cityGroup.add(sign);
+      }
+    }
+
+    // 3. Police HQ Floor + Sign
+    if (world.policeStation) {
+      const ps = world.policeStation;
+      const pFloor = new THREE.Mesh(new THREE.PlaneGeometry(ps.w, ps.h), MAT.policeFloor);
+      pFloor.rotation.x = -Math.PI * 0.5;
+      pFloor.position.set(ps.x + ps.w * 0.5, 2.4, ps.y + ps.h * 0.5);
+      pFloor.receiveShadow = true;
+      cityGroup.add(pFloor);
+
+      const dpSign = makeSignSprite("★ POLICE HQ [F]", "#172554", "#60a5fa", "#dbeafe", 86, 20);
+      dpSign.position.set(ps.x + ps.w * 0.5, 62, ps.y + ps.h * 0.5);
+      cityGroup.add(dpSign);
+    }
+
+    // 4. Parking Lots
+    const bayLineMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
+    for (const pk of world.parkings) {
+      const lot = new THREE.Mesh(
+        new THREE.PlaneGeometry(pk.w, pk.h),
+        pk.isPoliceParking ? MAT.policeParking : MAT.parking
+      );
+      lot.rotation.x = -Math.PI * 0.5;
+      lot.position.set(pk.cx, 2.3, pk.cy);
+      lot.receiveShadow = true;
+      cityGroup.add(lot);
+
+      const slots = pk.isPoliceParking ? 4 : 3;
+      for (let s = 1; s < slots; s++) {
+        const lx = pk.x + (pk.w / slots) * s;
+        const stripe = new THREE.Mesh(new THREE.PlaneGeometry(2.5, pk.h - 10), bayLineMat);
+        stripe.rotation.x = -Math.PI * 0.5;
+        stripe.position.set(lx, 2.5, pk.cy);
+        cityGroup.add(stripe);
+      }
+
+      const pkSign = makeSignSprite(
+        pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]",
+        pk.isPoliceParking ? "#172554" : "#1e293b",
+        pk.isPoliceParking ? "#60a5fa" : "#94a3b8",
+        "#f8fafc",
+        74,
+        17
+      );
+      pkSign.position.set(pk.cx, 24, pk.cy);
+      cityGroup.add(pkSign);
+    }
+
+    // 5. 3D Buildings
+    for (const b of world.buildings) {
+      const cx = b.x + b.w * 0.5;
+      const cz = b.y + b.h * 0.5;
+
+      if (b.kind === "police_wall") {
+        const h = 42;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), MAT.policeWall);
+        m.position.set(cx, h * 0.5 + 1.6, cz);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        cityGroup.add(m);
+        continue;
+      }
+
+      let h = 60;
+      let sideMat = MAT.wallComm;
+      let topMat = MAT.roofFlat;
+
+      if (b.kind === "house") {
+        h = 44;
+        sideMat = MAT.wallHouse;
+        topMat = MAT.roofHouse;
+      } else if (b.kind === "apartment") {
+        h = 115 + ((b.w * 7 + b.h * 3) % 55);
+        sideMat = MAT.wallApt;
+      } else if (b.kind === "industry") {
+        h = 62 + ((b.w + b.h) % 24);
+        sideMat = MAT.wallInd;
+      } else if (b.kind === "shop") {
+        h = 54;
+        sideMat = MAT.shop;
+      } else if (b.kind === "dealership") {
+        h = 56;
+        sideMat = MAT.dealer;
+      } else if (b.kind === "pharmacy") {
+        h = 52;
+        sideMat = MAT.pharmacy;
+      } else {
+        h = 78 + ((b.w * 3 + b.h * 5) % 45);
+        sideMat = MAT.wallComm;
+      }
+
+      const mats = [sideMat, sideMat, topMat, topMat, sideMat, sideMat];
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, h, b.h), mats);
+      mesh.position.set(cx, h * 0.5 + 1.6, cz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      cityGroup.add(mesh);
+
+      if (b.kind === "house") {
+        // Pitched / stepped pixel roof cap
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 6, 10, b.h + 6), MAT.roofHouse);
+        cap.position.set(cx, h + 6.6, cz);
+        cap.castShadow = true;
+        cityGroup.add(cap);
+
+        if (b.houseId) {
+          const hSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 72, 18);
+          hSign.position.set(cx, h + 28, cz);
+          hSign.visible = false;
+          cityGroup.add(hSign);
+          houseBuildingEntries.set(b.houseId, { mesh, cap, sign: hSign });
+        }
+      } else if (b.kind === "shop") {
+        const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19);
+        s.position.set(cx, h + 20, cz);
+        cityGroup.add(s);
+      } else if (b.kind === "dealership") {
+        const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19);
+        s.position.set(cx, h + 20, cz);
+        cityGroup.add(s);
+      } else if (b.kind === "pharmacy") {
+        const s = makeSignSprite("➕ PHARMACY [E]", "#064e3b", "#34d399", "#d1fae5", 78, 19);
+        s.position.set(cx, h + 20, cz);
+        cityGroup.add(s);
+      }
+    }
+
+    build3DHouseRoom();
+  }
+
+  function build3DHouseRoom() {
+    if (houseGroup) scene.remove(houseGroup);
+    houseGroup = new THREE.Group();
+    houseGroup.position.copy(HOUSE_ORIGIN);
+
+    const rw = houseRoom.w;
+    const rh = houseRoom.h;
+
+    // Floor
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(rw, rh),
+      new THREE.MeshLambertMaterial({ map: TEX3D.woodFloor })
+    );
+    floor.rotation.x = -Math.PI * 0.5;
+    floor.position.set(rw * 0.5, 0, rh * 0.5);
+    floor.receiveShadow = true;
+    houseGroup.add(floor);
+
+    // Walls (Back, Left, Right, low Front border so camera sees inside clearly)
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const wallSpecs = [
+      [rw * 0.5, 36, -5, rw + 10, 72, 10],
+      [-5, 36, rh * 0.5, 10, 72, rh],
+      [rw + 5, 36, rh * 0.5, 10, 72, rh],
+      [rw * 0.5, 6, rh + 5, rw + 10, 12, 10]
+    ];
+    for (const [x, y, z, w, h, d] of wallSpecs) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      m.position.set(x, y, z);
+      houseGroup.add(m);
+    }
+
+    // Carpet
+    const rug = new THREE.Mesh(
+      new THREE.BoxGeometry(160, 1.5, 100),
+      new THREE.MeshLambertMaterial({ color: 0x991b1b })
+    );
+    rug.position.set(220, 0.8, 150);
+    houseGroup.add(rug);
+
+    // Bed (top-left)
+    const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(96, 14, 58), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    bedFrame.position.set(72, 7, 54);
+    houseGroup.add(bedFrame);
+    const blanket = new THREE.Mesh(new THREE.BoxGeometry(66, 6, 52), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+    blanket.position.set(85, 16, 54);
+    houseGroup.add(blanket);
+    const pillow = new THREE.Mesh(new THREE.BoxGeometry(20, 6, 46), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+    pillow.position.set(39, 16, 54);
+    houseGroup.add(pillow);
+
+    // Table (bottom-left)
+    const table = new THREE.Mesh(new THREE.BoxGeometry(72, 22, 48), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+    table.position.set(70, 11, 220);
+    houseGroup.add(table);
+
+    // Golden Storage Chest (top-right)
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(56, 28, 36), new THREE.MeshLambertMaterial({ color: 0x92400e }));
+    chest.position.set(houseRoom.stashX, 14, houseRoom.stashY);
+    houseGroup.add(chest);
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(10, 8, 4), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    lock.position.set(houseRoom.stashX, 18, houseRoom.stashY + 18);
+    houseGroup.add(lock);
+    const chestSign = makeSignSprite("📦 STORAGE [E]", "#78350f", "#f5b319", "#fef08a", 84, 20);
+    chestSign.position.set(houseRoom.stashX, 46, houseRoom.stashY);
+    houseGroup.add(chestSign);
+
+    // Exit Mat
+    const mat = new THREE.Mesh(new THREE.BoxGeometry(72, 1.5, 24), new THREE.MeshBasicMaterial({ color: 0x16a34a }));
+    mat.position.set(houseRoom.doorX, 0.8, rh - 14);
+    houseGroup.add(mat);
+    const exitSign = makeSignSprite("EXIT [E]", "#14532d", "#4ade80", "#bbf7d0", 62, 16);
+    exitSign.position.set(houseRoom.doorX, 24, rh - 14);
+    houseGroup.add(exitSign);
+
+    houseLight = new THREE.PointLight(0xffedd5, 2.2, 620, 1.0);
+    houseLight.position.set(rw * 0.5, 160, rh * 0.5);
+    houseGroup.add(houseLight);
+
+    scene.add(houseGroup);
+  }
+
+  // ==================== 3D CHARACTER & CAR FACTORIES ====================
+  function createLabelSprite() {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 64;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    sp.scale.set(56, 14, 1);
+    return { sprite: sp, canvas: c, ctx: c.getContext("2d"), tex, sig: "" };
+  }
+
+  function updateLabelSprite(lbl, text, hp, downedSec, isPolice, hideBar) {
+    const sig = `${text}|${hp}|${downedSec}|${isPolice}|${hideBar}`;
+    if (lbl.sig === sig) return;
+    lbl.sig = sig;
+
+    const g = lbl.ctx;
+    g.clearRect(0, 0, 256, 64);
+
+    // Name pill
+    g.font = "bold 22px sans-serif";
+    g.textAlign = "center";
+    g.fillStyle = "rgba(0,0,0,0.65)";
+    g.fillRect(14, 4, 228, 30);
+    g.fillStyle = downedSec > 0 ? "#fca5a5" : (isPolice ? "#93c5fd" : "#ffffff");
+    g.fillText(downedSec > 0 ? `🩸 ${text} (${downedSec}s)` : text, 128, 26);
+
+    if (!hideBar && downedSec === 0) {
+      g.fillStyle = "#000";
+      g.fillRect(48, 40, 160, 14);
+      g.fillStyle = hp > 35 ? "#22c55e" : "#ef4444";
+      g.fillRect(51, 43, 154 * Math.max(0, Math.min(1, hp / 100)), 8);
+    }
+    lbl.tex.needsUpdate = true;
+  }
+
+  function create3DPlayer() {
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    root.add(body);
+
+    const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
+    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const jacketMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const hatMat = new THREE.MeshLambertMaterial({ color: 0x3f2e21 });
+
+    // Legs (pivoted at hip)
+    const legGeo = new THREE.BoxGeometry(6, 12, 6);
+    const legL = new THREE.Mesh(legGeo, pantsMat);
+    legL.position.set(0, 6, -4);
+    legL.castShadow = true;
+    const legR = new THREE.Mesh(legGeo, pantsMat);
+    legR.position.set(0, 6, 4);
+    legR.castShadow = true;
+    body.add(legL, legR);
+
+    // Torso (facing +X!)
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(10, 13, 15), jacketMat);
+    torso.position.set(0, 18, 0);
+    torso.castShadow = true;
+    body.add(torso);
+
+    // Armor Vest
+    const vest = new THREE.Mesh(
+      new THREE.BoxGeometry(11.2, 11.5, 16),
+      new THREE.MeshLambertMaterial({ color: 0x0284c7 })
+    );
+    vest.position.set(0, 18.2, 0);
+    vest.visible = false;
+    body.add(vest);
+
+    // Arms
+    const armGeo = new THREE.BoxGeometry(5, 11, 4.5);
+    const armL = new THREE.Mesh(armGeo, jacketMat);
+    armL.position.set(2, 18, -9.5);
+    const armR = new THREE.Mesh(armGeo, jacketMat);
+    armR.position.set(2, 18, 9.5);
+    body.add(armL, armR);
+
+    // Head
+    const head = new THREE.Mesh(new THREE.BoxGeometry(9.5, 9.5, 9.5), skinMat);
+    head.position.set(0.5, 29.5, 0);
+    head.castShadow = true;
+    body.add(head);
+
+    // Hair / Cap / Bandana
+    const hat = new THREE.Mesh(new THREE.BoxGeometry(10.4, 4.5, 10.4), hatMat);
+    hat.position.set(0.2, 33.5, 0);
+    body.add(hat);
+
+    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(5, 1.5, 9.5), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    capBrim.position.set(6, 32, 0);
+    capBrim.visible = false;
+    body.add(capBrim);
+
+    // Weapon mesh attached forward (+X)
+    const gunMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+    const gunGroup = new THREE.Group();
+    gunGroup.position.set(8, 19.5, 4);
+    const gunBarrel = new THREE.Mesh(new THREE.BoxGeometry(14, 3, 2.5), gunMat);
+    gunBarrel.position.set(6, 0, 0);
+    gunGroup.add(gunBarrel);
+    body.add(gunGroup);
+
+    // Downed pulsing ring on floor
+    const downRing = new THREE.Mesh(
+      new THREE.RingGeometry(16, 21, 24),
+      new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+    );
+    downRing.rotation.x = -Math.PI * 0.5;
+    downRing.position.y = 3;
+    downRing.visible = false;
+    root.add(downRing);
+
+    const lbl = createLabelSprite();
+    lbl.sprite.position.set(0, 46, 0);
+    root.add(lbl.sprite);
+
+    scene.add(root);
+    return {
+      root, body, legL, legR, armL, armR,
+      jacketMat, hatMat, vest, capBrim, gunGroup, gunBarrel, downRing, lbl
+    };
+  }
+
+  function create3DCar(car) {
+    const root = new THREE.Group();
+    const chassisMat = new THREE.MeshLambertMaterial({ color: car.pol ? 0x0f172a : new THREE.Color(car.c) });
+
+    // Lower body (facing +X, length 48, width 26)
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(48, 11, 26), chassisMat);
+    lower.position.set(0, 8.5, 0);
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    root.add(lower);
+
+    // Cabin
+    const cabinMat = new THREE.MeshLambertMaterial({ color: car.pol ? 0xf8fafc : new THREE.Color(car.c).offsetHSL(0, 0, 0.06) });
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(24, 9, 22), cabinMat);
+    cabin.position.set(-2, 18, 0);
+    cabin.castShadow = true;
+    root.add(cabin);
+
+    // Windshields
+    const glassMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(2, 7, 19), glassMat);
+    frontGlass.position.set(10.2, 17.5, 0);
+    const backGlass = new THREE.Mesh(new THREE.BoxGeometry(2, 6.5, 19), glassMat);
+    backGlass.position.set(-14.2, 17.5, 0);
+    root.add(frontGlass, backGlass);
+
+    // 4 Wheels
+    const wheelGeo = new THREE.CylinderGeometry(5, 5, 4, 10);
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+    const wPos = [[15, 5, -13], [15, 5, 13], [-15, 5, -13], [-15, 5, 13]];
+    for (const [wx, wy, wz] of wPos) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.x = Math.PI * 0.5;
+      w.position.set(wx, wy, wz);
+      root.add(w);
+    }
+
+    // Headlights & Taillights
+    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const tlMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const hlL = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), hlMat); hlL.position.set(24.2, 9.5, -8.5);
+    const hlR = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), hlMat); hlR.position.set(24.2, 9.5, 8.5);
+    const tlL = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), tlMat); tlL.position.set(-24.2, 9.5, -8.5);
+    const tlR = new THREE.Mesh(new THREE.BoxGeometry(2, 3.5, 5), tlMat); tlR.position.set(-24.2, 9.5, 8.5);
+    root.add(hlL, hlR, tlL, tlR);
+
+    // Police lightbar
+    let redLight = null;
+    let blueLight = null;
+    if (car.pol) {
+      redLight = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+      redLight.position.set(-2, 24, -4.5);
+      blueLight = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 8), new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
+      blueLight.position.set(-2, 24, 4.5);
+      root.add(redLight, blueLight);
+    }
+
+    scene.add(root);
+    return { root, redLight, blueLight };
+  }
+
+  function spawn3DTracer(tr, nowMs) {
+    const pts = [new THREE.Vector3(tr.x1, 20, tr.y1), new THREE.Vector3(tr.x2, 20, tr.y2)];
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({
+      color: tr.hit ? 0xff3b5c : 0xfde047,
+      transparent: true,
+      opacity: 0.95
+    });
+    const line = new THREE.Line(geo, mat);
+    scene.add(line);
+    activeTracers.push({ line, geo, mat, born: nowMs });
+  }
+
+  // ==================== WEB AUDIO SYNTHESIZER ====================
   const SFX = (() => {
     let actx = null;
     let muted = false;
@@ -830,9 +1495,7 @@
 
     function toggleMute() {
       muted = !muted;
-      if (muted && engineGain && actx) {
-        engineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
-      }
+      if (muted && engineGain && actx) engineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
       return muted;
     }
 
@@ -845,6 +1508,12 @@
     const isMuted = SFX.toggleMute();
     document.getElementById("muteBtn").textContent = isMuted ? "🔇 Muted" : "🔊 SFX";
   };
+
+  function toggleCamMode() {
+    camMode = camMode === "third" ? "high" : "third";
+    document.getElementById("camModeBtn").textContent = camMode === "third" ? "[V] 3rd Person" : "[V] High 3D";
+  }
+  document.getElementById("camModeBtn").onclick = toggleCamMode;
 
   // ==================== HELPERS ====================
   function escapeHtml(str) {
@@ -870,16 +1539,17 @@
     return false;
   }
 
-  function resize() {
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+  function onResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
   }
-  window.addEventListener("resize", resize);
-  resize();
+  window.addEventListener("resize", onResize);
 
   function resetInputState() {
     keys.up = false; keys.down = false; keys.left = false; keys.right = false; keys.brake = false;
     mouseDown = false;
+    rightDragging = false;
     if (holdingF) {
       holdingF = false;
       send({ type: "bandit_hold", active: false });
@@ -889,7 +1559,7 @@
   window.addEventListener("blur", resetInputState);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("mouseenter", () => { mouseOnCanvas = true; });
-  canvas.addEventListener("mouseleave", () => { mouseOnCanvas = false; });
+  canvas.addEventListener("mouseleave", () => { mouseOnCanvas = false; rightDragging = false; });
 
   function addFeed(text, color = "#f5b319") {
     const el = document.createElement("div");
@@ -909,6 +1579,7 @@
     document.getElementById("parkingOverlay").classList.add("hidden");
     document.getElementById("gangOverlay").classList.add("hidden");
   }
+  window.closeModals = closeModals;
 
   function isModalOpen() {
     return (
@@ -927,12 +1598,12 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  // ==================== AUTH (SIGN IN / REGISTER) ====================
+  // ==================== AUTH ====================
   function setAuthMode(mode) {
     authMode = mode;
     document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
     document.getElementById("tabRegBtn").className = mode === "register" ? "btn btn-gold" : "btn";
-    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter the City" : "Create Account & Enter";
+    document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter the 3D City" : "Create Account & Enter";
     document.getElementById("authError").classList.add("hidden");
   }
   document.getElementById("tabLoginBtn").onclick = () => setAuthMode("login");
@@ -1027,7 +1698,11 @@
       }
     }
     for (const key of interpPlayers.keys()) {
-      if (!seenP.has(key)) interpPlayers.delete(key);
+      if (!seenP.has(key)) {
+        interpPlayers.delete(key);
+        const pm = playerMeshes.get(key);
+        if (pm) { scene.remove(pm.root); playerMeshes.delete(key); }
+      }
     }
 
     const seenC = new Set();
@@ -1055,14 +1730,29 @@
       }
     }
     for (const key of interpCars.keys()) {
-      if (!seenC.has(key)) interpCars.delete(key);
+      if (!seenC.has(key)) {
+        interpCars.delete(key);
+        const cm = carMeshes.get(key);
+        if (cm) { scene.remove(cm.root); carMeshes.delete(key); }
+      }
     }
 
     terrStatesMap.clear();
-    for (const t of (msg.territories || [])) terrStatesMap.set(t.id, t);
-    for (const tr of (msg.tracers || [])) tracers.push({ ...tr, born: nowMs });
+    for (const t of (msg.territories || [])) {
+      terrStatesMap.set(t.id, t);
+      const ov = terrOverlayMeshes.get(t.id);
+      if (ov) {
+        if (t.c) {
+          ov.material.color.set(t.c);
+          ov.material.opacity = 0.25;
+        } else {
+          ov.material.opacity = 0.0;
+        }
+      }
+    }
 
-    // Positional SFX playback
+    for (const tr of (msg.tracers || [])) spawn3DTracer(tr, nowMs);
+
     const me = getMe();
     if (me && !me.inH && Array.isArray(msg.sfx)) {
       for (const s of msg.sfx) {
@@ -1099,9 +1789,10 @@
         gangsList = msg.gangs || [];
         roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
+        build3DCity();
         cameraInitialized = false;
         document.getElementById("seasonLabel").textContent =
-          `Season ${msg.season} • ${world.territories.length} districts`;
+          `Season ${msg.season} • ${world.territories.length} districts (3D)`;
         document.getElementById("authSubmitBtn").disabled = false;
 
         if (joined && savedNick && savedPass) {
@@ -1122,9 +1813,7 @@
       }
       else if (msg.type === "stash") {
         myStash = msg.stash || { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 } };
-        if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
-          renderStashModal();
-        }
+        if (!document.getElementById("stashOverlay").classList.contains("hidden")) renderStashModal();
       }
       else if (msg.type === "sfx_me") {
         SFX.play(msg.k, 0.9, msg.e || "");
@@ -1132,9 +1821,14 @@
       else if (msg.type === "wipe") {
         joined = false;
         world = window.SCWorld.generateWorld(msg.seed);
+        build3DCity();
         terrStatesMap.clear();
         interpPlayers.clear();
         interpCars.clear();
+        for (const pm of playerMeshes.values()) scene.remove(pm.root);
+        for (const cm of carMeshes.values()) scene.remove(cm.root);
+        playerMeshes.clear();
+        carMeshes.clear();
         playersState = [];
         carsState = [];
         closeModals();
@@ -1210,7 +1904,6 @@
         if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 64) { res.nearCar = c; break; }
       }
 
-      // Check nearby downed or injured players
       let bestDownD = 68;
       let bestInjD = 68;
       for (const p of playersState) {
@@ -1235,7 +1928,7 @@
     return res;
   }
 
-  // ==================== MODALS ====================
+  // ==================== MODALS (UNCHANGED GAMEPLAY) ====================
   function renderInventoryModal() {
     const me = getMe();
     if (!me) return;
@@ -1271,9 +1964,7 @@
     }
 
     const hWpn = document.createElement("h3");
-    hWpn.textContent = me.role === "citizen"
-      ? "🔫 Firearms (Locked in Citizen Mode)"
-      : "🔫 Firearms";
+    hWpn.textContent = me.role === "citizen" ? "🔫 Firearms (Locked in Citizen Mode)" : "🔫 Firearms";
     box.appendChild(hWpn);
 
     let hasAnyWpn = false;
@@ -1324,7 +2015,6 @@
     const grid = document.getElementById("stashContent");
     grid.innerHTML = "";
 
-    // Left column: Carried Inventory -> Deposit
     const colInv = document.createElement("div");
     colInv.innerHTML = "<h3>🎒 Your Inventory</h3>";
     let invCount = 0;
@@ -1352,7 +2042,6 @@
     });
     if (invCount === 0) colInv.innerHTML += "<p>Nothing to store.</p>";
 
-    // Right column: House Storage -> Withdraw
     const colBox = document.createElement("div");
     colBox.innerHTML = "<h3>📦 House Chest</h3>";
     let boxCount = 0;
@@ -1604,36 +2293,32 @@
     closeModals();
   };
 
-  // ==================== CONTROLS & CURSOR CAR STEERING ====================
-  function screenToWorld(sx, sy) {
-    const dx = sx - canvas.width * 0.5;
-    const dy = sy - canvas.height * 0.5;
-    const invRot = camAngle + Math.PI * 0.5;
-    const cosR = Math.cos(invRot);
-    const sinR = Math.sin(invRot);
+  // ==================== 3D RAYCAST AIMING & CURSOR STEERING ====================
+  function screenToWorld3D(sx, sy, plane) {
+    ndcVec.x = (sx / window.innerWidth) * 2 - 1;
+    ndcVec.y = -(sy / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(ndcVec, camera);
+    const hit = raycaster.ray.intersectPlane(plane, hitVec);
+    if (hit) return { x: hit.x, y: hit.z };
+    // Fallback if cursor points above horizon
+    const dir = raycaster.ray.direction;
     return {
-      x: camX + (dx * cosR - dy * sinR),
-      y: camY + (dx * sinR + dy * cosR)
+      x: camera.position.x + dir.x * 500,
+      y: camera.position.z + dir.z * 500
     };
   }
 
   function computeCarSteer(carEntry) {
     if (!mouseOnCanvas || isModalOpen()) return 0;
-    const dxS = mouseX - canvas.width * 0.5;
-    const dyS = mouseY - canvas.height * 0.5;
-    if (Math.hypot(dxS, dyS) < 22) return 0;
-
-    const wm = screenToWorld(mouseX, mouseY);
+    const wm = screenToWorld3D(mouseX, mouseY, groundPlaneCar);
     const targetAng = Math.atan2(wm.y - carEntry.visY, wm.x - carEntry.visX);
     let diff = wrapAngle(targetAng - carEntry.visA);
 
-    // Deadzone so driving straight is effortless
-    const dead = 0.05;
+    const dead = 0.06;
     if (Math.abs(diff) <= dead) return 0;
     diff = Math.sign(diff) * (Math.abs(diff) - dead);
 
-    // Progressive steering curve: gentle near front, sharper toward the sides
-    const norm = Math.max(-1, Math.min(1, diff / (Math.PI * 0.45)));
+    const norm = Math.max(-1, Math.min(1, diff / (Math.PI * 0.42)));
     const absN = Math.abs(norm);
     return Math.sign(norm) * (0.28 * absN + 0.72 * absN * absN);
   }
@@ -1649,13 +2334,14 @@
 
     if (meEntry && me) {
       if (me.inH) {
-        const roomOffX = (canvas.width - houseRoom.w) * 0.5;
-        const roomOffY = (canvas.height - houseRoom.h) * 0.5;
-        angle = Math.atan2((mouseY - roomOffY) - meEntry.visHy, (mouseX - roomOffX) - meEntry.visHx);
+        const wm = screenToWorld3D(mouseX, mouseY, groundPlaneHouse);
+        const lx = wm.x - HOUSE_ORIGIN.x;
+        const ly = wm.y - HOUSE_ORIGIN.z;
+        angle = Math.atan2(ly - meEntry.visHy, lx - meEntry.visHx);
       } else if (me.carId && interpCars.has(me.carId)) {
         steer = computeCarSteer(interpCars.get(me.carId));
       } else {
-        const wm = screenToWorld(mouseX, mouseY);
+        const wm = screenToWorld3D(mouseX, mouseY, groundPlaneFoot);
         angle = Math.atan2(wm.y - meEntry.visY, wm.x - meEntry.visX);
       }
     }
@@ -1665,7 +2351,7 @@
       type: "input",
       up: keys.up && !blocked,
       down: keys.down && !blocked,
-      left: !inCar && keys.left && !blocked,   // No A/D steering inside cars
+      left: !inCar && keys.left && !blocked,
       right: !inCar && keys.right && !blocked,
       brake: keys.brake && !blocked,
       steer: blocked ? 0 : steer,
@@ -1679,11 +2365,8 @@
     if (e.target.tagName === "INPUT") return;
 
     if (e.key === "Shift" && !e.repeat && joined) {
-      if (!document.getElementById("invOverlay").classList.contains("hidden")) {
-        closeModals();
-      } else if (!isModalOpen()) {
-        openInventoryModal();
-      }
+      if (!document.getElementById("invOverlay").classList.contains("hidden")) closeModals();
+      else if (!isModalOpen()) openInventoryModal();
       return;
     }
 
@@ -1696,6 +2379,7 @@
 
     if (!joined) return;
 
+    if (k === "v" && !e.repeat && !isModalOpen()) toggleCamMode();
     if (k === "r" && !isModalOpen()) send({ type: "reload" });
 
     if (["1", "2", "3", "4"].includes(k) && !isModalOpen()) {
@@ -1706,29 +2390,18 @@
       }
     }
 
-    if (k === "h" && !isModalOpen()) {
-      send({ type: "revive_player" });
-    }
-
-    if (k === "x" && !isModalOpen()) {
-      send({ type: "finish_player" });
-    }
+    if (k === "h" && !isModalOpen()) send({ type: "revive_player" });
+    if (k === "x" && !isModalOpen()) send({ type: "finish_player" });
 
     if (k === "f" && !isModalOpen() && !e.repeat) {
       const me = getMe();
       if (!me || me.dead > 0 || me.dn > 0) return;
-      if (me.inH) {
-        send({ type: "exit_house" });
-        return;
-      }
+      if (me.inH) { send({ type: "exit_house" }); return; }
       const prox = getProximity(me);
-      if (me.carId) {
-        send({ type: "toggle_car" });
-      } else if (prox.inPolice) {
-        send({ type: "toggle_police" });
-      } else if (prox.nearCar) {
-        send({ type: "toggle_car" });
-      } else if (me.role === "citizen") {
+      if (me.carId) send({ type: "toggle_car" });
+      else if (prox.inPolice) send({ type: "toggle_police" });
+      else if (prox.nearCar) send({ type: "toggle_car" });
+      else if (me.role === "citizen") {
         holdingF = true;
         send({ type: "bandit_hold", active: true });
       }
@@ -1788,16 +2461,48 @@
     }
   });
 
-  canvas.addEventListener("mousemove", (e) => { mouseX = e.clientX; mouseY = e.clientY; });
-  canvas.addEventListener("mousedown", (e) => { if (e.button === 0 && !isModalOpen()) mouseDown = true; });
-  window.addEventListener("mouseup", (e) => { if (e.button === 0) mouseDown = false; });
+  canvas.addEventListener("mousemove", (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+    if (rightDragging) {
+      const dx = e.clientX - lastDragX;
+      lastDragX = e.clientX;
+      camAngle = wrapAngle(camAngle + dx * 0.0065);
+    }
+  });
+  canvas.addEventListener("mousedown", (e) => {
+    if (isModalOpen()) return;
+    if (e.button === 0) mouseDown = true;
+    if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; }
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (e.button === 0) mouseDown = false;
+    if (e.button === 2) rightDragging = false;
+  });
 
   setInterval(sendInputs, 40);
 
-  // ==================== HUD ====================
+  // ==================== HUD UPDATE ====================
   function updateHud() {
     const me = getMe();
     if (!me || !world) return;
+
+    // Highlight player's rented house in 3D green
+    if (me.house !== activeMyHouseId) {
+      if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
+        const oldE = houseBuildingEntries.get(activeMyHouseId);
+        oldE.mesh.material = [MAT.wallHouse, MAT.wallHouse, MAT.roofHouse, MAT.roofHouse, MAT.wallHouse, MAT.wallHouse];
+        oldE.cap.material = MAT.roofHouse;
+        oldE.sign.visible = false;
+      }
+      activeMyHouseId = me.house || null;
+      if (activeMyHouseId && houseBuildingEntries.has(activeMyHouseId)) {
+        const newE = houseBuildingEntries.get(activeMyHouseId);
+        newE.mesh.material = [MAT.wallMyHouse, MAT.wallMyHouse, MAT.roofMyHouse, MAT.roofMyHouse, MAT.wallMyHouse, MAT.wallMyHouse];
+        newE.cap.material = MAT.roofMyHouse;
+        newE.sign.visible = true;
+      }
+    }
 
     const badge = document.getElementById("roleBadge");
     if (me.role === "police") {
@@ -1958,7 +2663,6 @@
     );
     document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !activeAlive);
 
-    // Live-refresh open modals only when data changes
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
       const sig = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${(myStash.weapons || []).join(",")}`;
       if (sig !== lastShopSig) { lastShopSig = sig; renderShopModal(); }
@@ -1980,344 +2684,30 @@
       if (sig !== lastStashSig) { lastStashSig = sig; renderStashModal(); }
     }
 
+    const capHud = document.getElementById("captureHud");
     if (me.inH) {
       document.getElementById("districtTag").textContent = "🏠 Private House Interior";
+      capHud.classList.add("hidden");
     } else {
       const curT = window.SCWorld.getTerritoryAt(world, me.x, me.y);
       if (curT) {
         const ts = terrStatesMap.get(curT.id);
         const ownerStr = curT.isCivic ? "Police Zone" : (ts && ts.o ? `[${ts.o}]` : "Neutral");
         document.getElementById("districtTag").textContent = `${curT.name} (${ownerStr})`;
+
+        if (ts && ts.p > 0) {
+          capHud.classList.remove("hidden");
+          document.getElementById("captureHudLabel").textContent =
+            `${ts.cg || "Gang"} capturing ${curT.name}: ${ts.p}%`;
+          document.getElementById("captureHudFill").style.width = `${ts.p}%`;
+        } else {
+          capHud.classList.add("hidden");
+        }
       }
     }
   }
 
-  // ==================== TOP-DOWN CHARACTER & VEHICLE RENDERING ====================
-  function hexToRgba(hex, alpha) {
-    if (!hex || hex[0] !== "#") return `rgba(148,163,184,${alpha})`;
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
-    return `rgba(${r},${g},${b},${alpha})`;
-  }
-
-  function drawPoly(c, poly) {
-    c.beginPath();
-    c.moveTo(poly[0].x, poly[0].y);
-    for (let i = 1; i < poly.length; i++) c.lineTo(poly[i].x, poly[i].y);
-    c.closePath();
-  }
-
-  function drawUpright(x, y, worldRot, drawFn) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(-worldRot);
-    drawFn();
-    ctx.restore();
-  }
-
-  function drawTopDownHuman(p, x, y, angle, nowMs) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-
-    // Downed pose (lying on ground with pulsing bleed ring)
-    if (p.dn > 0) {
-      const pulse = 0.55 + 0.35 * Math.sin(nowMs * 0.008);
-      ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, 20, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Blood pool
-      ctx.fillStyle = "rgba(153, 27, 27, 0.55)";
-      ctx.beginPath();
-      ctx.ellipse(-2, 2, 16, 11, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Legs stretched out
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(-16, -6, 12, 5);
-      ctx.fillRect(-16, 1, 12, 5);
-      // Torso lying flat
-      ctx.fillStyle = p.color || "#94a3b8";
-      ctx.fillRect(-6, -8, 13, 16);
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(-6, -8, 13, 16);
-      // Head
-      ctx.fillStyle = "#f1c27d";
-      ctx.beginPath();
-      ctx.arc(10, 0, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-      return;
-    }
-
-    const walking = (p.spd || 0) > 8;
-    const stride = walking ? Math.sin(nowMs * 0.015) * 5 : 0;
-    const armed = p.role !== "citizen" && p.wpn && p.wpn !== "none" && !p.inH;
-
-    // Ground shadow
-    ctx.fillStyle = "rgba(0,0,0,0.38)";
-    ctx.beginPath();
-    ctx.ellipse(-1, 2, 13, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Stepping shoes
-    ctx.fillStyle = "#111827";
-    ctx.fillRect(-4 + stride, -9, 7, 4);
-    ctx.fillRect(-4 - stride, 5, 7, 4);
-
-    // Torso / Shoulders (top-down jacket)
-    ctx.fillStyle = p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1");
-    ctx.strokeStyle = "#090d12";
-    ctx.lineWidth = 2;
-    ctx.fillRect(-7, -12, 13, 24);
-    ctx.strokeRect(-7, -12, 13, 24);
-
-    // Tactical armor vest overlay
-    if (p.ar > 0) {
-      ctx.fillStyle = "#0284c7";
-      ctx.fillRect(-5, -9, 9, 18);
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(-5, -9, 9, 18);
-    }
-
-    // Police shoulder tabs
-    if (p.role === "police") {
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(-3, -11, 4, 3);
-      ctx.fillRect(-3, 8, 4, 3);
-    }
-
-    // Arms & Weapon
-    if (armed) {
-      // Arms reaching forward to grip weapon
-      ctx.fillStyle = p.role === "police" ? "#1e40af" : (p.color || "#94a3b8");
-      ctx.fillRect(3, -11, 10, 5);
-      ctx.fillRect(3, 6, 10, 5);
-
-      // Hands
-      ctx.fillStyle = "#f1c27d";
-      ctx.fillRect(11, -7, 4, 4);
-      ctx.fillRect(11, 3, 4, 4);
-
-      // Firearm sprite by weapon id
-      ctx.fillStyle = "#1f2937";
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1;
-      if (p.wpn === "pistol") {
-        ctx.fillRect(13, -2, 10, 4);
-        ctx.strokeRect(13, -2, 10, 4);
-      } else if (p.wpn === "uzi") {
-        ctx.fillRect(11, -3, 13, 6);
-        ctx.fillRect(18, -1.5, 6, 3);
-      } else if (p.wpn === "hk416") {
-        ctx.fillRect(9, -2.5, 19, 5);
-        ctx.fillStyle = "#475569";
-        ctx.fillRect(14, -2, 6, 4);
-      } else {
-        // FN FAL 7.62 (long barrel + wood stock tint)
-        ctx.fillStyle = "#78350f";
-        ctx.fillRect(7, -2.5, 6, 5);
-        ctx.fillStyle = "#111827";
-        ctx.fillRect(12, -2, 20, 4);
-      }
-    } else {
-      // Unarmed arms swinging slightly while walking
-      const armSwing = walking ? stride * 0.6 : 0;
-      ctx.fillStyle = p.role === "police" ? "#1e40af" : (p.color || "#cbd5e1");
-      ctx.fillRect(-2 + armSwing, -14, 7, 4);
-      ctx.fillRect(-2 - armSwing, 10, 7, 4);
-      ctx.fillStyle = "#f1c27d";
-      ctx.fillRect(4 + armSwing, -14, 3, 4);
-      ctx.fillRect(4 - armSwing, 10, 3, 4);
-    }
-
-    // Head
-    ctx.fillStyle = "#f1c27d";
-    ctx.strokeStyle = "#090d12";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(2, 0, 6.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Hair / Police Cap / Bandit Bandana
-    if (p.role === "police") {
-      ctx.fillStyle = "#172554";
-      ctx.beginPath();
-      ctx.arc(1, 0, 6.8, Math.PI * 0.45, Math.PI * 1.55);
-      ctx.fill();
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(4, -5, 4, 10); // Cap brim
-      ctx.fillStyle = "#facc15";
-      ctx.fillRect(4, -1.5, 2, 3); // Gold badge on cap
-    } else if (p.role === "bandit") {
-      ctx.fillStyle = p.color || "#dc2626";
-      ctx.beginPath();
-      ctx.arc(1, 0, 6.8, Math.PI * 0.4, Math.PI * 1.6);
-      ctx.fill();
-      // Bandana knot behind head
-      ctx.fillRect(-7, -3, 3, 6);
-    } else {
-      ctx.fillStyle = "#3f2e21";
-      ctx.beginPath();
-      ctx.arc(0.5, 0, 6.6, Math.PI * 0.45, Math.PI * 1.55);
-      ctx.fill();
-    }
-
-    ctx.restore();
-  }
-
-  function drawCar(car, vx, vy, va, nowMs, worldRot) {
-    ctx.save();
-    ctx.translate(vx, vy);
-    ctx.rotate(va);
-
-    // Shadow
-    ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.fillRect(-23, -12, 50, 28);
-
-    // Tires
-    ctx.fillStyle = "#09090b";
-    ctx.fillRect(-18, -15, 9, 3);
-    ctx.fillRect(10, -15, 9, 3);
-    ctx.fillRect(-18, 12, 9, 3);
-    ctx.fillRect(10, 12, 9, 3);
-
-    // Body
-    ctx.fillStyle = car.pol ? "#0f172a" : car.c;
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 2;
-    ctx.fillRect(-24, -13, 48, 26);
-    ctx.strokeRect(-24, -13, 48, 26);
-
-    // Roof details
-    if (car.pol) {
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(-12, -11, 22, 22);
-      const flash = Math.floor(nowMs / 170) % 2 === 0;
-      ctx.fillStyle = flash ? "#ef4444" : "#3b82f6";
-      ctx.fillRect(-3, -10, 6, 9);
-      ctx.fillStyle = flash ? "#3b82f6" : "#ef4444";
-      ctx.fillRect(-3, 1, 6, 9);
-    } else {
-      ctx.fillStyle = "rgba(255,255,255,0.16)";
-      ctx.fillRect(-13, -10, 20, 20);
-    }
-
-    // Windshields
-    ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(7, -10, 8, 20);
-    ctx.fillStyle = "rgba(15,23,42,0.75)";
-    ctx.fillRect(-19, -9, 6, 18);
-
-    // Headlights & Taillights
-    ctx.fillStyle = "#fef08a";
-    ctx.fillRect(22, -11, 3, 5);
-    ctx.fillRect(22, 6, 3, 5);
-    ctx.fillStyle = "#ef4444";
-    ctx.fillRect(-25, -11, 2, 5);
-    ctx.fillRect(-25, 6, 2, 5);
-
-    ctx.restore();
-
-    if (car.hp < car.mhp) {
-      drawUpright(vx, vy, worldRot, () => {
-        ctx.fillStyle = "#000";
-        ctx.fillRect(-18, -28, 36, 5);
-        ctx.fillStyle = "#f59e0b";
-        ctx.fillRect(-17, -27, 34 * (car.hp / car.mhp), 3);
-      });
-    }
-  }
-
-  function renderHouseInterior(meEntry, nowMs) {
-    const me = meEntry.data;
-    ctx.fillStyle = "#0b0e12";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const ox = Math.round((canvas.width - houseRoom.w) * 0.5);
-    const oy = Math.round((canvas.height - houseRoom.h) * 0.5);
-
-    ctx.save();
-    ctx.translate(ox, oy);
-
-    // Wooden pixel floor
-    ctx.fillStyle = TEX.woodFloor || "#5c3d28";
-    ctx.fillRect(0, 0, houseRoom.w, houseRoom.h);
-
-    // Living rug
-    ctx.fillStyle = "#7f1d1d";
-    ctx.fillRect(140, 100, 160, 100);
-    ctx.strokeStyle = "#f59e0b";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(146, 106, 148, 88);
-
-    // Bed (top-left)
-    ctx.fillStyle = "#1e293b";
-    ctx.fillRect(24, 24, 96, 58);
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillRect(28, 28, 22, 50);
-    ctx.fillStyle = "#2563eb";
-    ctx.fillRect(54, 28, 62, 50);
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(24, 24, 96, 58);
-
-    // Table (bottom-left)
-    ctx.fillStyle = "#451a03";
-    ctx.fillRect(34, 195, 72, 48);
-    ctx.strokeRect(34, 195, 72, 48);
-
-    // Storage Chest (top-right)
-    const cx = houseRoom.stashX;
-    const cy = houseRoom.stashY;
-    ctx.fillStyle = "#78350f";
-    ctx.fillRect(cx - 28, cy - 18, 56, 36);
-    ctx.strokeStyle = "#f5b319";
-    ctx.lineWidth = 3;
-    ctx.strokeRect(cx - 28, cy - 18, 56, 36);
-    ctx.fillStyle = "#facc15";
-    ctx.fillRect(cx - 5, cy - 3, 10, 6);
-    ctx.fillStyle = "#fef08a";
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("STORAGE CHEST [E]", cx, cy + 32);
-
-    // Exit Door Mat (bottom-center)
-    ctx.fillStyle = "#166534";
-    ctx.fillRect(houseRoom.doorX - 34, houseRoom.h - 24, 68, 20);
-    ctx.strokeStyle = "#4ade80";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(houseRoom.doorX - 34, houseRoom.h - 24, 68, 20);
-    ctx.fillStyle = "#bbf7d0";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("EXIT [E]", houseRoom.doorX, houseRoom.h - 10);
-
-    // Walls frame
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 10;
-    ctx.strokeRect(0, 0, houseRoom.w, houseRoom.h);
-    ctx.strokeStyle = "#4ade80";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(0, 0, houseRoom.w, houseRoom.h);
-
-    // Draw player inside house
-    drawTopDownHuman(me, meEntry.visHx, meEntry.visHy, meEntry.visA, nowMs);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(me.name, meEntry.visHx, meEntry.visHy - 22);
-
-    ctx.restore();
-  }
-
+  // ==================== 3D RENDER LOOP & MINIMAP ====================
   function stepInterpolation(nowMs, dt) {
     const alpha = Math.min(1.12, (nowMs - lastStateMs) / Math.max(20, avgStepMs));
     const smooth = 1 - Math.exp(-26 * dt);
@@ -2346,308 +2736,45 @@
     }
   }
 
-  function render(nowMs) {
-    requestAnimationFrame(render);
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-    lastFrameMs = nowMs;
-    if (!world) return;
-
-    stepInterpolation(nowMs, dt);
-
-    const meEntry = interpPlayers.get(myId);
-    const me = meEntry ? meEntry.data : null;
-
-    // Footstep & engine audio updates
-    if (me && me.dead === 0 && me.dn === 0) {
-      if (me.carId && !me.inH) {
-        const myCar = carsState.find((c) => c.id === me.carId);
-        SFX.updateEngine(true, myCar ? myCar.spd : 0);
-      } else {
-        SFX.updateEngine(false, 0);
-        if ((me.spd || 0) > 15) {
-          stepAccum += dt;
-          if (stepAccum >= 0.34) {
-            stepAccum = 0;
-            SFX.play("step", 0.55);
-          }
-        } else {
-          stepAccum = 0.25;
-        }
+  function sync3DEntities(nowMs, me) {
+    // 1. Sync 3D Cars
+    for (const [cid, ce] of interpCars.entries()) {
+      const c = ce.data;
+      let cm = carMeshes.get(cid);
+      if (!cm) {
+        cm = create3DCar(c);
+        carMeshes.set(cid, cm);
       }
-    } else {
-      SFX.updateEngine(false, 0);
-    }
-
-    // If inside rented house, render private interior
-    if (meEntry && me && me.inH) {
-      renderHouseInterior(meEntry, nowMs);
-      drawMinimap(me);
-      return;
-    }
-
-    if (meEntry && me) {
-      const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
-      const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
-      const focusY = myCarEntry ? myCarEntry.visY : meEntry.visY;
-
-      if (!cameraInitialized) {
-        camX = focusX; camY = focusY;
-        camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
-        cameraInitialized = true;
-      } else {
-        const posLerp = 1 - Math.exp(-12 * dt);
-        camX += (focusX - camX) * posLerp;
-        camY += (focusY - camY) * posLerp;
-
-        if (myCarEntry) {
-          const rotLerp = 1 - Math.exp(-7.5 * dt);
-          camAngle = lerpAngle(camAngle, myCarEntry.visA, rotLerp);
-        } else if (joined && !isModalOpen() && mouseOnCanvas && me.dead === 0 && me.dn === 0) {
-          const dx = mouseX - canvas.width * 0.5;
-          const dy = mouseY - canvas.height * 0.5;
-          if (Math.hypot(dx, dy) > 48) {
-            const screenAngle = Math.atan2(dy, dx);
-            const offsetFromUp = wrapAngle(screenAngle + Math.PI * 0.5);
-            const deadzone = 0.34;
-            if (Math.abs(offsetFromUp) > deadzone) {
-              const excess = Math.abs(offsetFromUp) - deadzone;
-              const turnSpeed = Math.min(2.6, excess * 1.85);
-              camAngle = wrapAngle(camAngle + Math.sign(offsetFromUp) * turnSpeed * dt);
-            }
-          }
-        }
+      cm.root.position.set(ce.visX, 1.5, ce.visY);
+      cm.root.rotation.y = -ce.visA;
+      if (cm.redLight && cm.blueLight) {
+        const flash = Math.floor(nowMs / 170) % 2 === 0;
+        cm.redLight.material.color.setHex(flash ? 0xff2222 : 0x3b82f6);
+        cm.blueLight.material.color.setHex(flash ? 0x3b82f6 : 0xff2222);
       }
     }
 
-    const worldRot = -camAngle - Math.PI * 0.5;
-
-    // 1. Background asphalt
-    ctx.fillStyle = "#1b1f25";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    ctx.save();
-    ctx.translate(canvas.width * 0.5, canvas.height * 0.5);
-    ctx.rotate(worldRot);
-    ctx.translate(-camX, -camY);
-
-    // Textured city asphalt surface
-    ctx.fillStyle = TEX.asphalt || "#1c2026";
-    ctx.fillRect(0, 0, world.size, world.size);
-
-    // 2. Organic Voronoi districts + textured blocks + road lines
-    for (const t of world.territories) {
-      const ts = terrStatesMap.get(t.id);
-
-      drawPoly(ctx, t.poly);
-      ctx.save();
-      ctx.setLineDash([18, 16]);
-      ctx.strokeStyle = t.isCivic
-        ? "rgba(96,165,250,0.48)"
-        : (ts && ts.c ? hexToRgba(ts.c, 0.58) : "rgba(250,204,21,0.32)");
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.restore();
-
-      drawPoly(ctx, t.innerPoly);
-      ctx.fillStyle = t.isCivic
-        ? (TEX.civic || "#1e293b")
-        : t.zone === "industrial" ? (TEX.industrial || "#262b33")
-        : t.zone === "commercial" ? (TEX.commercial || "#2a2e37")
-        : (TEX.grass || "#252c26");
-      ctx.fill();
-
-      if (ts && ts.c && !t.isCivic) {
-        ctx.fillStyle = hexToRgba(ts.c, 0.23);
-        ctx.fill();
-      }
-      ctx.strokeStyle = t.isCivic ? "#3b82f6" : "#525d6d";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      if (!t.isCivic) {
-        drawUpright(t.center.x, t.center.y, worldRot, () => {
-          ctx.fillStyle = "rgba(255,255,255,0.52)";
-          ctx.font = "bold 13px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText(t.name.toUpperCase(), 0, -8);
-          ctx.font = "11px sans-serif";
-          const subLabel = ts && ts.o ? `[${ts.o}] • $${t.income}/10s` : `${t.zone.toUpperCase()} • $${t.income}/10s`;
-          ctx.fillText(subLabel, 0, 8);
-
-          if (ts && ts.p > 0) {
-            const bw = 90;
-            ctx.fillStyle = "#000";
-            ctx.fillRect(-bw / 2, 15, bw, 8);
-            ctx.fillStyle = "#ff2e93";
-            ctx.fillRect(-bw / 2 + 1, 16, (bw - 2) * (ts.p / 100), 6);
-          }
-        });
-      }
-    }
-
-    // 3. Police HQ interior
-    if (world.policeStation) {
-      const ps = world.policeStation;
-      ctx.fillStyle = TEX.policeFloor || "#172554";
-      ctx.fillRect(ps.x, ps.y, ps.w, ps.h);
-      ctx.fillStyle = "rgba(96, 165, 250, 0.22)";
-      ctx.fillRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
-      ctx.strokeStyle = "#60a5fa";
-      ctx.setLineDash([5, 4]);
-      ctx.lineWidth = 2;
-      ctx.strokeRect(ps.interior.x + 12, ps.interior.y + 12, ps.interior.w - 24, ps.interior.h - 24);
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = "rgba(59, 130, 246, 0.4)";
-      ctx.fillRect(ps.doorX, ps.doorY, ps.doorW, 14);
-
-      drawUpright(ps.x + ps.w * 0.5, ps.y + ps.h * 0.5, worldRot, () => {
-        ctx.fillStyle = "#93c5fd";
-        ctx.font = "bold 14px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("★ POLICE HQ", 0, -4);
-        ctx.font = "bold 11px sans-serif";
-        ctx.fillStyle = "#dbeafe";
-        ctx.fillText("Enter & Press [F]", 0, 14);
-      });
-    }
-
-    // 4. Parking Lots
-    for (const pk of world.parkings) {
-      ctx.fillStyle = pk.isPoliceParking ? "#172033" : "#1f242c";
-      ctx.fillRect(pk.x, pk.y, pk.w, pk.h);
-      ctx.strokeStyle = pk.isPoliceParking ? "#3b82f6" : "#64748b";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(pk.x, pk.y, pk.w, pk.h);
-
-      ctx.strokeStyle = pk.isPoliceParking ? "rgba(96,165,250,0.45)" : "rgba(255,255,255,0.22)";
-      ctx.lineWidth = 1.5;
-      const slots = pk.isPoliceParking ? 4 : 3;
-      for (let s = 1; s < slots; s++) {
-        const lx = pk.x + (pk.w / slots) * s;
-        ctx.beginPath();
-        ctx.moveTo(lx, pk.y + 4);
-        ctx.lineTo(lx, pk.y + pk.h - 4);
-        ctx.stroke();
+    // 2. Sync 3D Players
+    for (const [pid, pe] of interpPlayers.entries()) {
+      const p = pe.data;
+      let pm = playerMeshes.get(pid);
+      if (!pm) {
+        pm = create3DPlayer();
+        playerMeshes.set(pid, pm);
       }
 
-      drawUpright(pk.cx, pk.cy, worldRot, () => {
-        ctx.fillStyle = pk.isPoliceParking ? "#60a5fa" : "#cbd5e1";
-        ctx.font = "bold 12px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(pk.isPoliceParking ? "🅿 PATROL LOT [E]" : "🅿 PARKING [E]", 0, 4);
-      });
-    }
-
-    // 5. Buildings with pixel textures
-    for (const b of world.buildings) {
-      if (b.kind === "police_wall") {
-        ctx.fillStyle = "#1e3a8a";
-        ctx.fillRect(b.x, b.y, b.w, b.h);
-        ctx.strokeStyle = "#60a5fa";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(b.x, b.y, b.w, b.h);
+      const hideOtherInHouse = Boolean(p.inH && p.id !== myId);
+      if (p.dead > 0 || hideOtherInHouse) {
+        pm.root.visible = false;
         continue;
       }
+      pm.root.visible = true;
 
-      const isMyHouse = Boolean(me && me.house && b.houseId && me.house === b.houseId);
-
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillRect(b.x + 8, b.y + 8, b.w, b.h);
-
-      if (isMyHouse) ctx.fillStyle = TEX.roofMyHouse || "#15803d";
-      else if (b.kind === "shop") ctx.fillStyle = "#92400e";
-      else if (b.kind === "dealership") ctx.fillStyle = "#155e75";
-      else if (b.kind === "pharmacy") ctx.fillStyle = "#065f46";
-      else if (b.kind === "industry") ctx.fillStyle = TEX.roofInd || "#334155";
-      else if (b.kind === "commercial") ctx.fillStyle = TEX.roofComm || "#3f3f46";
-      else if (b.kind === "apartment") ctx.fillStyle = TEX.roofApt || "#475569";
-      else ctx.fillStyle = TEX.roofHouse || "#6e4736";
-
-      ctx.fillRect(b.x, b.y, b.w, b.h);
-      ctx.strokeStyle = isMyHouse
-        ? "#4ade80"
-        : b.kind === "shop" ? "#f5b319"
-        : b.kind === "dealership" ? "#22d3ee"
-        : b.kind === "pharmacy" ? "#34d399"
-        : "#0f172a";
-      ctx.lineWidth = (isMyHouse || b.kind === "shop" || b.kind === "dealership" || b.kind === "pharmacy") ? 3 : 2;
-      ctx.strokeRect(b.x, b.y, b.w, b.h);
-
-      // Roof ledge / ridge detail
-      if (b.kind === "house") {
-        ctx.strokeStyle = "rgba(0,0,0,0.35)";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(b.x + 6, b.y + b.h * 0.5);
-        ctx.lineTo(b.x + b.w - 6, b.y + b.h * 0.5);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = "rgba(0,0,0,0.18)";
-        ctx.fillRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
-      }
-
-      if (isMyHouse) {
-        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
-          ctx.fillStyle = "#bbf7d0";
-          ctx.font = "bold 12px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText("🏠 MY HOUSE [E]", 0, 4);
-        });
-      } else if (b.kind === "shop") {
-        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
-          ctx.fillStyle = "#fde047";
-          ctx.font = "bold 15px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText("$ GUN SHOP", 0, 5);
-        });
-      } else if (b.kind === "dealership") {
-        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
-          ctx.fillStyle = "#67e8f9";
-          ctx.font = "bold 14px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText("🚗 DEALER", 0, 5);
-        });
-      } else if (b.kind === "pharmacy") {
-        drawUpright(b.x + b.w * 0.5, b.y + b.h * 0.5, worldRot, () => {
-          ctx.fillStyle = "#6ee7b7";
-          ctx.font = "bold 14px sans-serif";
-          ctx.textAlign = "center";
-          ctx.fillText("➕ PHARMACY", 0, 5);
-        });
-      }
-    }
-
-    // 6. Interpolated Cars
-    for (const ce of interpCars.values()) {
-      drawCar(ce.data, ce.visX, ce.visY, ce.visA, nowMs, worldRot);
-    }
-
-    // 7. Bullet Tracers
-    tracers = tracers.filter((tr) => nowMs - tr.born < 120);
-    for (const tr of tracers) {
-      const alpha = 1 - (nowMs - tr.born) / 120;
-      ctx.strokeStyle = tr.hit ? `rgba(255,60,90,${alpha})` : `rgba(253,224,71,${alpha})`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(tr.x1, tr.y1);
-      ctx.lineTo(tr.x2, tr.y2);
-      ctx.stroke();
-    }
-
-    // 8. Top-Down Characters
-    for (const pe of interpPlayers.values()) {
-      const p = pe.data;
-      if (p.dead > 0 || p.inH) continue;
-
-      let px = pe.visX;
-      let py = pe.visY;
-      const pa = pe.visA;
-      if (p.carId && interpCars.has(p.carId)) {
-        const ce = interpCars.get(p.carId);
-        px = ce.visX;
-        py = ce.visY;
-      }
+      // Appearance by role
+      pm.jacketMat.color.set(p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1"));
+      pm.hatMat.color.set(p.role === "police" ? "#172554" : p.role === "bandit" ? (p.color || "#dc2626") : "#3f2e21");
+      pm.capBrim.visible = p.role === "police";
+      pm.vest.visible = p.ar > 0;
 
       const labelTag = p.role === "police"
         ? `[PD] ${p.name}`
@@ -2655,51 +2782,84 @@
           ? (p.gang ? `[${p.gang}] ${p.name}` : `[B] ${p.name}`)
           : p.name;
 
-      if (!p.carId) {
-        drawTopDownHuman(p, px, py, pa, nowMs);
+      // Driving a car: hide body, keep floating nametag above vehicle
+      if (p.carId && interpCars.has(p.carId)) {
+        const ce = interpCars.get(p.carId);
+        pm.root.position.set(ce.visX, 2, ce.visY);
+        pm.body.visible = false;
+        pm.downRing.visible = false;
+        pm.lbl.sprite.position.set(0, 38, 0);
+        updateLabelSprite(pm.lbl, labelTag, p.hp, 0, p.role === "police", true);
+        continue;
       }
 
-      drawUpright(px, py, worldRot, () => {
-        ctx.fillStyle = p.dn > 0 ? "#fca5a5" : (p.role === "police" ? "#93c5fd" : "#fff");
-        ctx.font = "bold 11px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(p.dn > 0 ? `🩸 ${labelTag} (${p.dn}s)` : labelTag, 0, p.carId ? -32 : -26);
+      pm.body.visible = true;
+      if (p.inH && p.id === myId) {
+        pm.root.position.set(HOUSE_ORIGIN.x + pe.visHx, 1, HOUSE_ORIGIN.z + pe.visHy);
+      } else {
+        pm.root.position.set(pe.visX, 2, pe.visY);
+      }
+      pm.body.rotation.y = -pe.visA;
 
-        if (!p.carId && p.dn === 0) {
-          ctx.fillStyle = "#000";
-          ctx.fillRect(-18, -22, 36, 5);
-          ctx.fillStyle = "#22c55e";
-          ctx.fillRect(-17, -21, 34 * (p.hp / 100), 3);
+      if (p.dn > 0) {
+        pm.body.rotation.z = Math.PI * 0.5;
+        pm.body.position.y = 4;
+        pm.gunGroup.visible = false;
+        pm.downRing.visible = true;
+        pm.downRing.material.opacity = 0.45 + 0.35 * Math.sin(nowMs * 0.008);
+        pm.lbl.sprite.position.set(0, 26, 0);
+      } else {
+        pm.body.rotation.z = 0;
+        pm.body.position.y = 0;
+        pm.downRing.visible = false;
+        pm.lbl.sprite.position.set(0, 46, 0);
+
+        const armed = p.role !== "citizen" && p.wpn && p.wpn !== "none" && !p.inH;
+        pm.gunGroup.visible = armed;
+        if (armed) {
+          const len = p.wpn === "fal" ? 21 : p.wpn === "hk416" ? 18 : p.wpn === "uzi" ? 12 : 9;
+          pm.gunBarrel.scale.set(len / 14, 1, 1);
+          pm.armL.rotation.z = Math.PI * 0.42;
+          pm.armR.rotation.z = Math.PI * 0.42;
+        } else {
+          const walkSwing = (p.spd || 0) > 10 ? Math.sin(nowMs * 0.015) * 0.55 : 0;
+          pm.armL.rotation.z = walkSwing;
+          pm.armR.rotation.z = -walkSwing;
         }
-      });
+
+        const legSwing = (p.spd || 0) > 10 ? Math.sin(nowMs * 0.015) * 0.65 : 0;
+        pm.legL.rotation.z = -legSwing;
+        pm.legR.rotation.z = legSwing;
+      }
+
+      updateLabelSprite(pm.lbl, labelTag, p.hp, p.dn, p.role === "police", false);
     }
 
-    // City boundary
-    ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 8;
-    ctx.strokeRect(0, 0, world.size, world.size);
-
-    ctx.restore();
-
-    // Subtle cursor steering guide while driving
-    if (me && me.carId && !isModalOpen() && mouseOnCanvas) {
-      const cx = canvas.width * 0.5;
-      const cy = canvas.height * 0.5;
-      ctx.save();
-      ctx.strokeStyle = "rgba(250, 204, 21, 0.35)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(mouseX, mouseY);
-      ctx.stroke();
-      ctx.restore();
+    // 3. Fade & dispose 3D Bullet Tracers
+    for (let i = activeTracers.length - 1; i >= 0; i--) {
+      const tr = activeTracers[i];
+      const age = nowMs - tr.born;
+      if (age >= 130) {
+        scene.remove(tr.line);
+        tr.geo.dispose();
+        tr.mat.dispose();
+        activeTracers.splice(i, 1);
+      } else {
+        tr.mat.opacity = 1 - age / 130;
+      }
     }
+  }
 
-    drawMinimap(me);
+  function hexToRgba(hex, alpha) {
+    if (!hex || hex[0] !== "#") return `rgba(148,163,184,${alpha})`;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
   }
 
   function drawMinimap(me) {
+    if (!world) return;
     const scale = mmCanvas.width / world.size;
     mmCtx.fillStyle = "#11151a";
     mmCtx.fillRect(0, 0, mmCanvas.width, mmCanvas.height);
@@ -2708,9 +2868,7 @@
       const ts = terrStatesMap.get(t.id);
       mmCtx.beginPath();
       mmCtx.moveTo(t.poly[0].x * scale, t.poly[0].y * scale);
-      for (let i = 1; i < t.poly.length; i++) {
-        mmCtx.lineTo(t.poly[i].x * scale, t.poly[i].y * scale);
-      }
+      for (let i = 1; i < t.poly.length; i++) mmCtx.lineTo(t.poly[i].x * scale, t.poly[i].y * scale);
       mmCtx.closePath();
       mmCtx.fillStyle = t.isCivic
         ? "rgba(37,99,235,0.45)"
@@ -2723,13 +2881,10 @@
 
     mmCtx.fillStyle = "#cbd5e1";
     for (const pk of world.parkings) mmCtx.fillRect(pk.cx * scale - 1.5, pk.cy * scale - 1.5, 3, 3);
-
     mmCtx.fillStyle = "#f5b319";
     for (const s of world.shops) mmCtx.fillRect(s.x * scale - 2, s.y * scale - 2, 4, 4);
-
     mmCtx.fillStyle = "#10b981";
     for (const ph of world.pharmacies) mmCtx.fillRect(ph.x * scale - 2, ph.y * scale - 2, 4, 4);
-
     mmCtx.fillStyle = "#22d3ee";
     for (const d of world.dealerships) mmCtx.fillRect(d.x * scale - 2, d.y * scale - 2, 4, 4);
 
@@ -2768,7 +2923,111 @@
     }
   }
 
-  requestAnimationFrame(render);
+  function animate(nowMs) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
+    if (!world) return;
+
+    stepInterpolation(nowMs, dt);
+
+    const meEntry = interpPlayers.get(myId);
+    const me = meEntry ? meEntry.data : null;
+
+    // Footstep & engine audio
+    if (me && me.dead === 0 && me.dn === 0) {
+      if (me.carId && !me.inH) {
+        const myCar = carsState.find((c) => c.id === me.carId);
+        SFX.updateEngine(true, myCar ? myCar.spd : 0);
+      } else {
+        SFX.updateEngine(false, 0);
+        if ((me.spd || 0) > 15) {
+          stepAccum += dt;
+          if (stepAccum >= 0.34) {
+            stepAccum = 0;
+            SFX.play("step", 0.55);
+          }
+        } else {
+          stepAccum = 0.25;
+        }
+      }
+    } else {
+      SFX.updateEngine(false, 0);
+    }
+
+    sync3DEntities(nowMs, me);
+
+    // Camera positioning
+    if (meEntry && me && me.inH) {
+      const rx = HOUSE_ORIGIN.x + houseRoom.w * 0.5;
+      const rz = HOUSE_ORIGIN.z + houseRoom.h * 0.5;
+      camera.position.set(rx, 290, rz + 170);
+      camera.lookAt(rx, 10, rz + 10);
+    } else {
+      if (meEntry && me) {
+        const myCarEntry = me.carId ? interpCars.get(me.carId) : null;
+        const focusX = myCarEntry ? myCarEntry.visX : meEntry.visX;
+        const focusZ = myCarEntry ? myCarEntry.visY : meEntry.visY;
+
+        if (!cameraInitialized) {
+          camX = focusX;
+          camZ = focusZ;
+          camAngle = myCarEntry ? myCarEntry.visA : meEntry.visA;
+          cameraInitialized = true;
+        } else {
+          const posLerp = 1 - Math.exp(-11 * dt);
+          camX += (focusX - camX) * posLerp;
+          camZ += (focusZ - camZ) * posLerp;
+
+          if (myCarEntry) {
+            const rotLerp = 1 - Math.exp(-6.5 * dt);
+            camAngle = lerpAngle(camAngle, myCarEntry.visA, rotLerp);
+          } else if (joined && !isModalOpen() && mouseOnCanvas && !rightDragging && me.dead === 0 && me.dn === 0) {
+            // Smooth horizontal camera turn near left/right screen edges on foot
+            const nx = (mouseX - window.innerWidth * 0.5) / (window.innerWidth * 0.5);
+            const dead = 0.38;
+            if (Math.abs(nx) > dead) {
+              const excess = (Math.abs(nx) - dead) / (1 - dead);
+              camAngle = wrapAngle(camAngle + Math.sign(nx) * excess * 2.1 * dt);
+            }
+          }
+        }
+
+        const fx = Math.cos(camAngle);
+        const fz = Math.sin(camAngle);
+        const driving = Boolean(myCarEntry);
+
+        let backDist, height, lookAhead;
+        if (camMode === "high") {
+          backDist = driving ? 220 : 185;
+          height = driving ? 340 : 300;
+          lookAhead = driving ? 70 : 35;
+        } else {
+          backDist = driving ? 195 : 140;
+          height = driving ? 118 : 112;
+          lookAhead = driving ? 105 : 65;
+        }
+
+        camera.position.set(camX - fx * backDist, height, camZ - fz * backDist);
+        camera.lookAt(camX + fx * lookAhead, 18, camZ + fz * lookAhead);
+
+        // Keep shadow frustum centered around player
+        sunLight.position.set(camX + 340, 560, camZ + 260);
+        sunLight.target.position.set(camX, 0, camZ);
+      } else {
+        // Gentle orbital city preview behind login modal
+        const orb = nowMs * 0.00018;
+        const mid = world.size * 0.5;
+        camera.position.set(mid + Math.cos(orb) * 520, 320, mid + Math.sin(orb) * 520);
+        camera.lookAt(mid, 20, mid);
+      }
+    }
+
+    renderer.render(scene, camera);
+    drawMinimap(me);
+  }
+
+  requestAnimationFrame(animate);
 </script>
 </body>
 </html>
