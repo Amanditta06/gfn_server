@@ -3,10 +3,10 @@
 // =========================================================================
 
 const WORLD_CONFIG = {
-  size: 3200,          // Limite fixo da cidade (3200x3200 px)
+  size: 3800,          // Limite fixo da cidade (3800x3800 px)
   territoryCount: 24,  // Quantidade de bairros orgânicos
-  roadHalfWidth: 34,   // Largura das avenidas entre territórios
-  alleyGap: 26         // Espaço mínimo entre prédios
+  roadHalfWidth: 64,   // Avenidas largas (128 px de largura total)
+  alleyGap: 32         // Espaço entre prédios
 };
 
 function hashSeed(str) {
@@ -100,7 +100,7 @@ function shrinkPolygon(poly, cx, cy, insetPx) {
     const dx = p.x - cx;
     const dy = p.y - cy;
     const dist = Math.hypot(dx, dy) || 1;
-    const shift = Math.min(insetPx, dist * 0.35);
+    const shift = Math.min(insetPx, dist * 0.38);
     const scale = (dist - shift) / dist;
     return { x: cx + dx * scale, y: cy + dy * scale };
   });
@@ -208,7 +208,7 @@ function generateWorld(seedString) {
   const count = WORLD_CONFIG.territoryCount;
 
   let sites = [];
-  const margin = 170;
+  const margin = 220;
   for (let i = 0; i < count; i++) {
     sites.push({
       x: margin + rng() * (size - margin * 2),
@@ -222,14 +222,14 @@ function generateWorld(seedString) {
       if (poly.length < 3) return sites[idx];
       const c = polygonCentroid(poly);
       return {
-        x: Math.max(130, Math.min(size - 130, c.x)),
-        y: Math.max(130, Math.min(size - 130, c.y))
+        x: Math.max(180, Math.min(size - 180, c.x)),
+        y: Math.max(180, Math.min(size - 180, c.y))
       };
     });
     cells = buildVoronoiCells(sites, size);
   }
 
-  // Encontra o bairro mais central para colocar a Delegacia de Polícia
+  // Bairro mais central vira Delegacia de Polícia
   let policeCellIdx = 0;
   let bestCenterDist = Infinity;
   const cellCentroids = cells.map((poly) => polygonCentroid(poly));
@@ -246,7 +246,9 @@ function generateWorld(seedString) {
   const buildings = [];
   const shops = [];
   const dealerships = [];
+  const pharmacies = [];
   const parkings = [];
+  const houses = [];
   let policeStation = null;
   const usedNames = new Set();
 
@@ -263,10 +265,10 @@ function generateWorld(seedString) {
     } else if (distFromCenter < size * 0.27) {
       zone = rng() < 0.72 ? "commercial" : "residential";
     } else if (distFromCenter > size * 0.42) {
-      zone = rng() < 0.55 ? "industrial" : "residential";
+      zone = rng() < 0.52 ? "industrial" : "residential";
     } else {
       const r = rng();
-      zone = r < 0.30 ? "commercial" : r < 0.54 ? "industrial" : "residential";
+      zone = r < 0.30 ? "commercial" : r < 0.52 ? "industrial" : "residential";
     }
 
     let name = "";
@@ -299,23 +301,23 @@ function generateWorld(seedString) {
     const income = zone === "civic" ? 0 : zone === "industrial" ? 35 : zone === "commercial" ? 25 : 15;
     const localBlocked = [];
 
-    // 1. Delegacia de Polícia com interior acessível + estacionamentinho bem na frente
+    // 1. Delegacia + Estacionamento da Delegacia
     if (isPoliceDistrict) {
-      const sw = 180;
-      const sh = 124;
+      const sw = 186;
+      const sh = 128;
       const sx = Math.round(center.x - sw * 0.5);
-      const sy = Math.round(center.y - sh * 0.5 - 38);
+      const sy = Math.round(center.y - sh * 0.5 - 44);
       const wt = 14;
-      const doorW = 60;
+      const doorW = 64;
       const sideWallW = Math.floor((sw - doorW) * 0.5);
 
-      const wallTop = { x: sx, y: sy, w: sw, h: wt, kind: "police_wall", territoryId: i };
-      const wallLeft = { x: sx, y: sy, w: wt, h: sh, kind: "police_wall", territoryId: i };
-      const wallRight = { x: sx + sw - wt, y: sy, w: wt, h: sh, kind: "police_wall", territoryId: i };
-      const wallBotL = { x: sx, y: sy + sh - wt, w: sideWallW, h: wt, kind: "police_wall", territoryId: i };
-      const wallBotR = { x: sx + sw - sideWallW, y: sy + sh - wt, w: sideWallW, h: wt, kind: "police_wall", territoryId: i };
-
-      buildings.push(wallTop, wallLeft, wallRight, wallBotL, wallBotR);
+      buildings.push(
+        { x: sx, y: sy, w: sw, h: wt, kind: "police_wall", territoryId: i },
+        { x: sx, y: sy, w: wt, h: sh, kind: "police_wall", territoryId: i },
+        { x: sx + sw - wt, y: sy, w: wt, h: sh, kind: "police_wall", territoryId: i },
+        { x: sx, y: sy + sh - wt, w: sideWallW, h: wt, kind: "police_wall", territoryId: i },
+        { x: sx + sw - sideWallW, y: sy + sh - wt, w: sideWallW, h: wt, kind: "police_wall", territoryId: i }
+      );
 
       policeStation = {
         territoryId: i,
@@ -327,21 +329,15 @@ function generateWorld(seedString) {
         doorX: sx + sideWallW,
         doorY: sy + sh - wt,
         doorW,
-        interior: {
-          x: sx + wt,
-          y: sy + wt,
-          w: sw - wt * 2,
-          h: sh - wt * 2
-        }
+        interior: { x: sx + wt, y: sy + wt, w: sw - wt * 2, h: sh - wt * 2 }
       };
 
-      // Estacionamentinho bem na frente da entrada sul da delegacia
-      const pw = 160;
-      const ph = 64;
+      const pw = 172;
+      const ph = 70;
       const px = Math.round(center.x - pw * 0.5);
-      const py = sy + sh + 22;
+      const py = sy + sh + 26;
 
-      const policeLot = {
+      parkings.push({
         id: parkings.length,
         territoryId: i,
         name: "Estacionamento da Delegacia",
@@ -355,28 +351,26 @@ function generateWorld(seedString) {
         spawnY: py + ph * 0.5,
         spawnAngle: 0,
         isPoliceParking: true
-      };
-      parkings.push(policeLot);
+      });
 
-      // Reserva espaço livre em volta do complexo inteiro (delegacia + estacionamento)
       localBlocked.push({
-        x: Math.min(sx, px) - 24,
-        y: sy - 20,
-        w: Math.max(sw, pw) + 48,
-        h: (py + ph - sy) + 46
+        x: Math.min(sx, px) - 26,
+        y: sy - 22,
+        w: Math.max(sw, pw) + 52,
+        h: (py + ph - sy) + 48
       });
     } else {
-      // 2. Tenta colocar 1 estacionamento público em ~50% dos bairros
+      // 2. Estacionamento público nos bairros
       if (i % 2 === 0 || zone === "commercial") {
-        for (let pa = 0; pa < 16; pa++) {
-          const pw = 122;
-          const ph = 58;
+        for (let pa = 0; pa < 18; pa++) {
+          const pw = 132;
+          const ph = 64;
           const px = Math.floor(minX + rng() * Math.max(1, maxX - minX - pw));
           const py = Math.floor(minY + rng() * Math.max(1, maxY - minY - ph));
           const lotRect = { x: px, y: py, w: pw, h: ph };
 
           const distToCenter = Math.hypot(px + pw * 0.5 - center.x, py + ph * 0.5 - center.y);
-          if (distToCenter < 70) continue;
+          if (distToCenter < 72) continue;
           if (!rectInsidePoly(lotRect, innerPoly, 14)) continue;
 
           localBlocked.push(lotRect);
@@ -402,45 +396,53 @@ function generateWorld(seedString) {
 
     let hasShopHere = false;
     let hasDealerHere = false;
-    const attempts = isPoliceDistrict ? 10 : zone === "residential" ? 30 : zone === "commercial" ? 26 : 18;
-    const maxBuildings = isPoliceDistrict ? 2 : zone === "residential" ? 8 : zone === "commercial" ? 6 : 4;
+    let hasPharmacyHere = false;
+
+    const attempts = isPoliceDistrict ? 12 : zone === "residential" ? 36 : zone === "commercial" ? 30 : 20;
+    const maxBuildings = isPoliceDistrict ? 2 : zone === "residential" ? 9 : zone === "commercial" ? 7 : 4;
     let builtCount = 0;
 
     for (let a = 0; a < attempts && builtCount < maxBuildings; a++) {
       let w, h, kind;
+
       if (isPoliceDistrict) {
-        w = 70 + Math.floor(rng() * 35);
-        h = 60 + Math.floor(rng() * 30);
-        kind = "commercial";
+        if (!hasPharmacyHere) {
+          w = 92; h = 70; kind = "pharmacy";
+        } else {
+          w = 72 + Math.floor(rng() * 35);
+          h = 62 + Math.floor(rng() * 30);
+          kind = "commercial";
+        }
       } else if (zone === "industrial") {
         if (!hasDealerHere && dealerships.length < 3 && a === 1) {
-          w = 118;
-          h = 80;
-          kind = "dealership";
+          w = 120; h = 82; kind = "dealership";
         } else {
-          w = 110 + Math.floor(rng() * 80);
-          h = 85 + Math.floor(rng() * 70);
+          w = 115 + Math.floor(rng() * 80);
+          h = 90 + Math.floor(rng() * 70);
           kind = "industry";
         }
       } else if (zone === "commercial") {
         if (!hasDealerHere && dealerships.length < 3 && a === 0) {
-          w = 118;
-          h = 80;
-          kind = "dealership";
-        } else if (!hasShopHere && a >= 1) {
-          w = 95;
-          h = 74;
-          kind = "shop";
+          w = 120; h = 82; kind = "dealership";
+        } else if (!hasPharmacyHere && pharmacies.length < 6 && a === 1) {
+          w = 94; h = 72; kind = "pharmacy";
+        } else if (!hasShopHere && a >= 2) {
+          w = 96; h = 76; kind = "shop";
         } else {
-          w = 82 + Math.floor(rng() * 70);
-          h = 72 + Math.floor(rng() * 60);
+          w = 84 + Math.floor(rng() * 72);
+          h = 74 + Math.floor(rng() * 62);
           kind = "commercial";
         }
       } else {
-        const isApt = rng() < 0.28;
-        w = isApt ? 92 + Math.floor(rng() * 42) : 55 + Math.floor(rng() * 36);
-        h = isApt ? 72 + Math.floor(rng() * 38) : 50 + Math.floor(rng() * 34);
-        kind = isApt ? "apartment" : "house";
+        // Residencial: Farmácia de bairro (ocasional) + Casas alugáveis + Prédios
+        if (!hasPharmacyHere && pharmacies.length < 6 && i % 3 === 1 && a === 0) {
+          w = 90; h = 68; kind = "pharmacy";
+        } else {
+          const isApt = rng() < 0.24;
+          w = isApt ? 94 + Math.floor(rng() * 42) : 60 + Math.floor(rng() * 34);
+          h = isApt ? 74 + Math.floor(rng() * 38) : 54 + Math.floor(rng() * 30);
+          kind = isApt ? "apartment" : "house";
+        }
       }
 
       const x = Math.floor(minX + rng() * Math.max(1, maxX - minX - w));
@@ -448,7 +450,7 @@ function generateWorld(seedString) {
       const rect = { x, y, w, h, kind, territoryId: i };
 
       const distToCenter = Math.hypot(x + w * 0.5 - center.x, y + h * 0.5 - center.y);
-      if (!isPoliceDistrict && distToCenter < 75) continue;
+      if (!isPoliceDistrict && distToCenter < 76) continue;
       if (!rectInsidePoly(rect, innerPoly, 12)) continue;
 
       let overlaps = false;
@@ -461,10 +463,26 @@ function generateWorld(seedString) {
       if (overlaps) continue;
 
       localBlocked.push(rect);
-      buildings.push(rect);
-      builtCount++;
 
-      if (kind === "shop") {
+      if (kind === "house") {
+        const houseId = "h_" + houses.length;
+        const rentPrice = 300 + Math.round(((w * h) - 3000) / 1500) * 50;
+        const safeRent = Math.max(300, Math.min(550, rentPrice));
+        rect.houseId = houseId;
+        rect.rentPrice = safeRent;
+        houses.push({
+          id: houseId,
+          territoryId: i,
+          districtName: name,
+          x,
+          y,
+          w,
+          h,
+          cx: x + w * 0.5,
+          cy: y + h * 0.5,
+          rentPrice: safeRent
+        });
+      } else if (kind === "shop") {
         hasShopHere = true;
         shops.push({
           id: shops.length,
@@ -486,7 +504,21 @@ function generateWorld(seedString) {
           w,
           h
         });
+      } else if (kind === "pharmacy") {
+        hasPharmacyHere = true;
+        pharmacies.push({
+          id: pharmacies.length,
+          territoryId: i,
+          name: "Farmácia (" + name + ")",
+          x: x + w * 0.5,
+          y: y + h * 0.5,
+          w,
+          h
+        });
       }
+
+      buildings.push(rect);
+      builtCount++;
     }
 
     territories.push({
@@ -509,7 +541,9 @@ function generateWorld(seedString) {
     buildings,
     shops,
     dealerships,
+    pharmacies,
     parkings,
+    houses,
     policeStation
   };
 }
