@@ -1,16 +1,19 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Hangar Builder (Weight • Power • Torque) • Squad Lobby • Walkable 4-Legged Deck
+// Live 3D Hangar (Blender Camera, Snap ON/OFF, Rotation, Deck Expansion)
+// Walkable 4-Legged Deck Expedition • Autonomous Helm
 // =========================================================================
 
 import {
-  ODNR_CONFIG,
+  DECK_TIERS,
   PARTS,
   RARITIES,
   SCRAPS,
   SCRAP_ORDER,
   computeWalkerStats,
-  createStarterBlueprint
+  createStarterBlueprint,
+  getDeckDimensions,
+  getModuleRotRad
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createWorld3D } from "./clientWorld.js";
@@ -28,6 +31,9 @@ let party = null;
 let draftBp = createStarterBlueprint();
 let hangarTab = "equip";       // "equip" | "craft"
 let selectedPartId = "cannon_common";
+let selectedModUid = null;
+let snapEnabled = true;
+let curRotRad = 0;
 
 let inExpedition = false;
 let latestExpFrame = null;
@@ -35,10 +41,13 @@ let pointerLocked = false;
 let camAngle = 0;
 let aimPitch = -0.06;
 let rightDragging = false, lastDragX = 0, lastDragY = 0;
+let hangarOrbiting = false, hangarLastX = 0, hangarLastY = 0, hangarMoved = false;
+
 let activeWeapon = "sniper";
 let primaryContextFn = null;
 let lastActionSig = "";
 let stepAccum = 0;
+let lastLegSoundPhase = 0;
 let lastFrameMs = performance.now();
 
 const keys = { up: false, down: false, left: false, right: false, sprint: false };
@@ -105,7 +114,9 @@ const net = createNetClient({
       if (!profile.unlockedParts.includes(selectedPartId)) {
         selectedPartId = profile.unlockedParts.find((id) => PARTS[id]?.slot === "deck") || "cannon_common";
       }
+      if (!draftBp.modules.some((m) => m.uid === selectedModUid)) selectedModUid = null;
       renderHangar();
+      world.rebuildDeckModules(draftBp, selectedModUid);
     }
     else if (msg.type === "party_sync") {
       party = msg;
@@ -120,14 +131,14 @@ const net = createNetClient({
       latestExpFrame = null;
       camAngle = 0;
       aimPitch = -0.06;
-      document.getElementById("hangarScreen").classList.add("hidden");
+      document.getElementById("hangarHud").classList.add("hidden");
       document.getElementById("helmOverlay").classList.add("hidden");
       canvas.classList.remove("hidden");
       document.getElementById("hudTopLeft").classList.remove("hidden");
       document.getElementById("hudTopRight").classList.remove("hidden");
       document.getElementById("weaponBar").classList.remove("hidden");
       document.getElementById("actionBar").classList.remove("hidden");
-      world.rebuildDeckModules(msg.blueprint);
+      world.rebuildDeckModules(msg.blueprint, null);
       updateLockUI();
     }
     else if (msg.type === "exp_frame") {
@@ -153,14 +164,16 @@ const net = createNetClient({
 net.connect();
 
 function showHangarScreen() {
-  canvas.classList.add("hidden");
   document.getElementById("crosshair").classList.add("hidden");
   document.getElementById("lockPrompt").classList.add("hidden");
   document.getElementById("hudTopLeft").classList.add("hidden");
   document.getElementById("hudTopRight").classList.add("hidden");
   document.getElementById("weaponBar").classList.add("hidden");
   document.getElementById("actionBar").classList.add("hidden");
-  document.getElementById("hangarScreen").classList.remove("hidden");
+  canvas.classList.remove("hidden");
+  document.getElementById("hangarHud").classList.remove("hidden");
+  world.focusHangarOn(null);
+  world.rebuildDeckModules(draftBp, selectedModUid);
   renderHangar();
   renderPartyBox();
 }
@@ -170,7 +183,7 @@ function setAuthMode(mode) {
   authMode = mode;
   document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
   document.getElementById("tabRegBtn").className = mode === "register" ? "btn btn-gold" : "btn";
-  document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter Hangar" : "Create Outlaw";
+  document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter 3D Hangar" : "Create Outlaw";
   document.getElementById("authError").classList.add("hidden");
 }
 document.getElementById("tabLoginBtn").onclick = () => setAuthMode("login");
@@ -193,12 +206,12 @@ document.getElementById("authSubmitBtn").onclick = submitAuth;
 document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-// ==================== HANGAR BUILDER & SQUAD UI ====================
+// ==================== HANGAR 3D BUILDER & SQUAD UI ====================
 function renderPartyBox() {
   const box = document.getElementById("partyInfo");
   if (!party) { box.textContent = "Solo"; return; }
   const names = (party.members || []).map((m) => `${escapeHtml(m.name)}${m.isLeader ? " ★" : ""}`).join(", ");
-  box.innerHTML = `Invite Code: <b style="color:#facc15;letter-spacing:1px;">${escapeHtml(party.code)}</b> (${party.members.length}/${party.maxSize})<br/><span style="color:#cbd5e1;">Crew: ${names || "You"}</span>`;
+  box.innerHTML = `Code: <b style="color:#facc15;letter-spacing:1px;">${escapeHtml(party.code)}</b> (${party.members.length}/${party.maxSize})<br/><span style="color:#cbd5e1;">${names || "You"}</span>`;
 }
 
 document.getElementById("joinPartyBtn").onclick = () => {
@@ -209,32 +222,52 @@ document.getElementById("newPartyBtn").onclick = () => net.send({ type: "new_par
 
 function renderHangar() {
   if (!profile) return;
-  document.getElementById("hangarMeta").textContent = `Outlaw: ${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • ${profile.credits} Cr`;
+  document.getElementById("hangarMeta").textContent = `${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • ${profile.credits} Cr`;
   document.getElementById("walkerNameInput").value = draftBp.name || "Walker";
 
-  // Scrap stash
   document.getElementById("scrapStashTxt").innerHTML = SCRAP_ORDER.map((k) => {
     const sc = SCRAPS[k];
     return `<span style="color:${sc.color};font-weight:800;">${sc.icon} ${sc.name}: ${profile.scraps[k] || 0}</span>`;
-  }).join("<br/>");
+  }).join(" • ");
 
-  // 4-leg spider chassis dropdown
   const legsSel = document.getElementById("legsSelect");
   legsSel.innerHTML = "";
   const unlockedLegs = Object.values(PARTS).filter((pt) => pt.slot === "legs" && profile.unlockedParts.includes(pt.id));
   for (const l of unlockedLegs) {
     const opt = document.createElement("option");
     opt.value = l.id;
-    opt.textContent = `${l.name} (${RARITIES[l.rarity]?.name})`;
+    opt.textContent = `${l.name} [${RARITIES[l.rarity]?.name}]`;
     legsSel.appendChild(opt);
   }
   legsSel.value = draftBp.legsId;
-  legsSel.onchange = () => { draftBp.legsId = legsSel.value; renderEngineeringSpecs(); };
+  legsSel.onchange = () => {
+    draftBp.legsId = legsSel.value;
+    renderEngineeringSpecs();
+    world.rebuildDeckModules(draftBp, selectedModUid);
+  };
+
+  // Deck size & expand button
+  const dim = getDeckDimensions(draftBp.deckLevel || 0);
+  const nextTier = DECK_TIERS[(draftBp.deckLevel || 0) + 1];
+  document.getElementById("deckSizeLabel").textContent = `${dim.name}`;
+  const expBtn = document.getElementById("expandDeckBtn");
+  if (!nextTier) {
+    expBtn.textContent = "MAX Deck";
+    expBtn.disabled = true;
+  } else {
+    const costTxt = Object.entries(nextTier.cost).map(([k, q]) => `${q} ${k}`).join(", ");
+    expBtn.textContent = `Expand (${costTxt})`;
+    expBtn.disabled = false;
+  }
 
   renderEngineeringSpecs();
-  renderDeckGrid();
   renderCatalogTabs();
 }
+
+document.getElementById("expandDeckBtn").onclick = () => {
+  net.send({ type: "save_blueprint", blueprint: draftBp });
+  setTimeout(() => net.send({ type: "expand_deck" }), 60);
+};
 
 function renderEngineeringSpecs() {
   const st = computeWalkerStats(draftBp);
@@ -259,59 +292,15 @@ function renderEngineeringSpecs() {
 
   document.getElementById("engSpeedTxt").textContent = `${st.maxSpeed.toFixed(1)} u/s`;
   const rInfo = RARITIES[st.smokeRarity] || RARITIES.common;
-  document.getElementById("engSmokeTxt").innerHTML = `<span style="color:${rInfo.color};font-weight:900;">● ${rInfo.name} (${rInfo.color === "#22c55e" ? "Green" : rInfo.color === "#3b82f6" ? "Blue" : rInfo.color === "#a855f7" ? "Purple" : rInfo.color === "#eab308" ? "Yellow" : "Red"})</span>`;
+  document.getElementById("engSmokeTxt").innerHTML = `<span style="color:${rInfo.color};font-weight:900;">● ${rInfo.name}</span>`;
 
   const iss = document.getElementById("engIssues");
   if (st.canDeploy) {
     iss.style.color = "#4ade80";
-    iss.textContent = "✔ Walker balanced & ready for desert deployment!";
+    iss.textContent = "✔ Balanced & ready to deploy!";
   } else {
     iss.style.color = "#f87171";
     iss.textContent = "⚠ " + st.issues.join(" • ");
-  }
-}
-
-function renderDeckGrid() {
-  const grid = document.getElementById("deckGrid");
-  grid.innerHTML = "";
-  const modMap = new Map();
-  for (const m of (draftBp.modules || [])) modMap.set(`${m.gx},${m.gz}`, m);
-
-  for (let gz = 0; gz < ODNR_CONFIG.deckRows; gz++) {
-    for (let gx = 0; gx < ODNR_CONFIG.deckCols; gx++) {
-      const key = `${gx},${gz}`;
-      const existing = modMap.get(key);
-      const cell = document.createElement("div");
-      cell.className = "deck-cell" + (existing ? " has-mod" : "");
-
-      if (existing && PARTS[existing.partId]) {
-        const pt = PARTS[existing.partId];
-        const rCol = RARITIES[pt.rarity]?.color || "#22c55e";
-        cell.style.borderColor = rCol;
-        cell.innerHTML = `<span style="color:${rCol};">●</span><span>${escapeHtml(pt.name.split(" ")[0])}</span>`;
-      } else {
-        cell.innerHTML = `<span style="opacity:0.45;">+</span>`;
-      }
-
-      cell.onclick = () => {
-        const idx = draftBp.modules.findIndex((x) => x.gx === gx && x.gz === gz);
-        if (idx >= 0) {
-          // Toggle off if already placed
-          draftBp.modules.splice(idx, 1);
-        } else if (selectedPartId && PARTS[selectedPartId]?.slot === "deck" && profile.unlockedParts.includes(selectedPartId)) {
-          draftBp.modules.push({
-            uid: `m_${gx}_${gz}_${Date.now().toString(36).slice(-3)}`,
-            partId: selectedPartId,
-            gx,
-            gz,
-            rot: 0
-          });
-        }
-        renderEngineeringSpecs();
-        renderDeckGrid();
-      };
-      grid.appendChild(cell);
-    }
   }
 }
 
@@ -327,8 +316,8 @@ function renderCatalogTabs() {
       const rCol = RARITIES[pt.rarity]?.color || "#22c55e";
       const chip = document.createElement("div");
       chip.className = "part-chip" + (selectedPartId === pt.id ? " selected" : "");
-      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong> <small style="color:#cbb696;">[${RARITIES[pt.rarity]?.name}] • ${pt.weight}kg • ${pt.powerOut ? "+" + pt.powerOut + "W" : pt.powerUse + "W"} • ${pt.torque ? pt.torque + "Nm" : ""}</small></div>
-        <button class="btn ${selectedPartId === pt.id ? "btn-green" : ""}">${selectedPartId === pt.id ? "Selected" : "Pick"}</button>`;
+      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong><br/><small style="color:#cbb696;">${pt.weight}kg • ${pt.powerOut ? "+" + pt.powerOut + "W" : pt.powerUse + "W"}${pt.torque ? ` • ${pt.torque}Nm` : ""}</small></div>
+        <button class="btn ${selectedPartId === pt.id ? "btn-green" : ""}">${selectedPartId === pt.id ? "Active" : "Pick"}</button>`;
       chip.onclick = () => { selectedPartId = pt.id; renderCatalogTabs(); };
       box.appendChild(chip);
     }
@@ -341,22 +330,54 @@ function renderCatalogTabs() {
     const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
       const have = profile.scraps[k] || 0;
       const col = have >= q ? "#4ade80" : "#fca5a5";
-      return `<span style="color:${col};">${SCRAPS[k]?.icon || ""} ${k}: ${have}/${q}</span>`;
+      return `<span style="color:${col};">${k}: ${have}/${q}</span>`;
     }).join(" • ");
 
     const chip = document.createElement("div");
     chip.className = "part-chip";
-    chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#cbb696;">${rInfo.name} (${pt.slot === "legs" ? `Max ${pt.maxWeight}kg • Req ${pt.reqTorque}Nm` : `${pt.weight}kg${pt.powerOut ? ` • +${pt.powerOut}W` : pt.powerUse ? ` • ${pt.powerUse}W` : ""}${pt.torque ? ` • ${pt.torque}Nm` : ""}`})<br/>${costStr}</small></div>
-      <button class="btn ${owned ? "btn-green" : "btn-gold"}" ${owned ? "disabled" : ""}>${owned ? "Crafted" : "Craft"}</button>`;
-    if (!owned) {
-      chip.querySelector("button").onclick = () => net.send({ type: "craft_part", partId: pt.id });
-    }
+    chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[${rInfo.name}]</small><br/><small style="color:#cbb696;">${costStr}</small></div>
+      <button class="btn ${owned ? "btn-green" : "btn-gold"}" ${owned ? "disabled" : ""}>${owned ? "Owned" : "Craft"}</button>`;
+    if (!owned) chip.querySelector("button").onclick = () => net.send({ type: "craft_part", partId: pt.id });
     box.appendChild(chip);
   }
 }
 
 document.getElementById("tabDeckEquipBtn").onclick = () => { hangarTab = "equip"; renderCatalogTabs(); };
 document.getElementById("tabCraftBtn").onclick = () => { hangarTab = "craft"; renderCatalogTabs(); };
+
+// Snap ON/OFF & Rotation Controls in Hangar
+const snapBtn = document.getElementById("snapToggleBtn");
+snapBtn.onclick = () => {
+  snapEnabled = !snapEnabled;
+  snapBtn.textContent = snapEnabled ? "Snap: ON" : "Snap: OFF";
+  snapBtn.className = snapEnabled ? "btn btn-green" : "btn btn-blue";
+  addFeed(snapEnabled ? "🧲 Grid Snap ENABLED" : "🕊 Free Placement (Snap OFF)", "#facc15");
+};
+
+function rotateSelectedOrCurrent(deltaRad) {
+  curRotRad = wrapAngle(curRotRad + deltaRad);
+  if (selectedModUid) {
+    const m = draftBp.modules.find((x) => x.uid === selectedModUid);
+    if (m) {
+      m.rotRad = wrapAngle(getModuleRotRad(m) + deltaRad);
+      world.rebuildDeckModules(draftBp, selectedModUid);
+    }
+  }
+}
+document.getElementById("rotLeftBtn").onclick = () => rotateSelectedOrCurrent(-0.26);
+document.getElementById("rotRightBtn").onclick = () => rotateSelectedOrCurrent(0.26);
+document.getElementById("rot90Btn").onclick = () => rotateSelectedOrCurrent(Math.PI * 0.5);
+
+document.getElementById("focusPartBtn").onclick = () => world.focusHangarOn(selectedModUid);
+document.getElementById("focusWalkerBtn").onclick = () => world.focusHangarOn(null);
+
+document.getElementById("removeSelectedBtn").onclick = () => {
+  if (!selectedModUid) return;
+  draftBp.modules = draftBp.modules.filter((m) => m.uid !== selectedModUid);
+  selectedModUid = null;
+  renderEngineeringSpecs();
+  world.rebuildDeckModules(draftBp, null);
+};
 
 document.getElementById("saveBpBtn").onclick = () => {
   draftBp.name = document.getElementById("walkerNameInput").value.trim() || "Walker";
@@ -365,22 +386,80 @@ document.getElementById("saveBpBtn").onclick = () => {
 
 document.getElementById("deployBtn").onclick = () => {
   draftBp.name = document.getElementById("walkerNameInput").value.trim() || "Walker";
-  net.send({ type: "save_blueprint", blueprint: draftBp });
-  setTimeout(() => net.send({ type: "deploy_expedition" }), 80);
+  net.send({ type: "deploy_expedition", blueprint: draftBp });
 };
 
-// ==================== EXPEDITION HUD, AUTONOMOUS HELM & CONTROLS ====================
+// Hangar 3D Viewport Mouse Orbit, Zoom & Module Placement
+canvas.addEventListener("pointerdown", (e) => {
+  if (!joined || inExpedition) return;
+  hangarOrbiting = true;
+  hangarLastX = e.clientX;
+  hangarLastY = e.clientY;
+  hangarMoved = false;
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (!joined || inExpedition || !hangarOrbiting) return;
+  const dx = e.clientX - hangarLastX;
+  const dy = e.clientY - hangarLastY;
+  if (Math.hypot(dx, dy) > 3) hangarMoved = true;
+  hangarLastX = e.clientX;
+  hangarLastY = e.clientY;
+  world.orbitHangarCamera(dx, dy);
+});
+
+window.addEventListener("pointerup", (e) => {
+  if (!joined || inExpedition || !hangarOrbiting) return;
+  hangarOrbiting = false;
+  if (!hangarMoved && e.target === canvas) {
+    const picked = world.pickHangarDeckPoint(e.clientX, e.clientY, canvas.getBoundingClientRect());
+    if (!picked) return;
+
+    if (picked.hitType === "module") {
+      selectedModUid = picked.uid;
+      world.rebuildDeckModules(draftBp, selectedModUid);
+      return;
+    }
+
+    if (picked.hitType === "deck" && selectedPartId && PARTS[selectedPartId]?.slot === "deck" && profile?.unlockedParts.includes(selectedPartId)) {
+      const uid = `m_${Date.now().toString(36)}_${Math.floor(Math.random() * 99)}`;
+      const newMod = {
+        uid,
+        partId: selectedPartId,
+        gx: picked.gx,
+        gz: picked.gz,
+        rotRad: curRotRad
+      };
+      if (!snapEnabled) {
+        newMod.lx = Math.round(picked.lx * 100) / 100;
+        newMod.lz = Math.round(picked.lz * 100) / 100;
+      }
+      draftBp.modules.push(newMod);
+      selectedModUid = uid;
+      renderEngineeringSpecs();
+      world.rebuildDeckModules(draftBp, selectedModUid);
+    }
+  }
+});
+
+canvas.addEventListener("wheel", (e) => {
+  if (!joined || inExpedition) return;
+  e.preventDefault();
+  world.zoomHangarCamera(e.deltaY);
+}, { passive: false });
+
+// ==================== EXPEDITION HUD, HELM & WALKABLE DECK ====================
 function updateExpHud(f) {
   const w = f.walker;
-  const rInfo = RARITIES[f.smokeColor] ? null : Object.values(RARITIES).find((r) => r.color === f.smokeColor);
+  const rInfo = Object.values(RARITIES).find((r) => r.color === f.smokeColor);
   const badge = document.getElementById("smokeBadge");
   badge.style.color = f.smokeColor || "#4ade80";
   badge.textContent = `● ${rInfo ? rInfo.name.toUpperCase() : "ENGINE"} SMOKE`;
 
   document.getElementById("walkerStatusTag").textContent = `Speed: ${w.speed.toFixed(1)} u/s • Throttle ${w.throttle} • Steer ${Math.round(w.helmAngle * 45)}°`;
   document.getElementById("hudPowerTag").textContent = `${f.canDeploy ? "ONLINE" : "OFFLINE"} (Max ${f.maxSpeed} u/s)`;
-  document.getElementById("hudWeightTag").textContent = `Pos (${Math.round(w.x)}, ${Math.round(w.z)})`;
-  document.getElementById("hudExtractTag").textContent = f.nearExtraction ? "🟢 IN EXTRACTION ZONE" : "";
+  document.getElementById("hudWeightTag").textContent = `(${Math.round(w.x)}, ${Math.round(w.z)})`;
+  document.getElementById("hudExtractTag").textContent = f.nearExtraction ? "🟢 EXTRACTION ZONE" : "";
 }
 
 function updateDeckContext(f) {
@@ -431,7 +510,6 @@ document.getElementById("closeHelmBtn").onclick = () => {
   document.getElementById("helmOverlay").classList.add("hidden");
   updateLockUI();
 };
-
 document.getElementById("helmOpenBtn").onclick = openHelmModal;
 document.getElementById("hangarReturnBtn").onclick = () => net.send({ type: "return_hangar" });
 document.getElementById("muteBtn").onclick = () => {
@@ -449,15 +527,13 @@ document.querySelectorAll("[data-thr]").forEach((btn) => {
 document.getElementById("helmAngleSlider").oninput = (e) => {
   const ang = parseFloat(e.target.value) || 0;
   document.getElementById("helmAngleVal").textContent = `${Math.round(ang * 45)}°`;
-  const thr = latestExpFrame?.walker?.throttle ?? 0;
-  net.send({ type: "set_helm", throttle: thr, helmAngle: ang });
+  net.send({ type: "set_helm", throttle: latestExpFrame?.walker?.throttle ?? 0, helmAngle: ang });
 };
 
 document.getElementById("centerHelmBtn").onclick = () => {
   document.getElementById("helmAngleSlider").value = 0;
   document.getElementById("helmAngleVal").textContent = "0°";
-  const thr = latestExpFrame?.walker?.throttle ?? 0;
-  net.send({ type: "set_helm", throttle: thr, helmAngle: 0 });
+  net.send({ type: "set_helm", throttle: latestExpFrame?.walker?.throttle ?? 0, helmAngle: 0 });
 };
 
 document.querySelectorAll(".w-slot").forEach((el) => {
@@ -468,7 +544,7 @@ document.querySelectorAll(".w-slot").forEach((el) => {
 });
 
 window.addEventListener("resize", () => world.resize());
-window.addEventListener("blur", () => { keys.up = keys.down = keys.left = keys.right = keys.sprint = rightDragging = false; });
+window.addEventListener("blur", () => { keys.up = keys.down = keys.left = keys.right = keys.sprint = rightDragging = hangarOrbiting = false; });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 canvas.addEventListener("mousedown", (e) => {
@@ -503,7 +579,13 @@ window.addEventListener("keydown", (e) => {
   if (k === "a" || k === "arrowleft") keys.left = true;
   if (k === "d" || k === "arrowright") keys.right = true;
   if (e.key === "Shift") keys.sprint = true;
-  if (!inExpedition || e.repeat) return;
+  if (!joined || e.repeat) return;
+
+  if (!inExpedition) {
+    if (k === "f") world.focusHangarOn(selectedModUid);
+    else if (k === "r") rotateSelectedOrCurrent(0.26);
+    return;
+  }
 
   if (k === "escape" && isHelmOpen()) {
     document.getElementById("helmOverlay").classList.add("hidden");
@@ -545,12 +627,15 @@ setInterval(() => {
   });
 }, 50);
 
-let lastLegSoundPhase = 0;
-
 function animate(nowMs) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
+
+  if (joined && !inExpedition) {
+    world.renderHangarPreview(nowMs, dt, draftBp);
+    return;
+  }
 
   if (inExpedition && latestExpFrame?.walker) {
     const w = latestExpFrame.walker;
