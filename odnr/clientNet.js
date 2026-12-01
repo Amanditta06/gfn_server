@@ -81,24 +81,18 @@ export const SFX = (() => {
   function play(k) {
     if (muted) return;
     const c = ensure(); if (!c) return;
-    if (k === "craft") {
-      tone(c, "triangle", 220, 440, 0.09, 0.16);
-      noise(c, 0.07, 1600, 0.12, "bandpass");
-    } else if (k === "helm") {
-      tone(c, "sine", 290, 440, 0.08, 0.14);
-      noise(c, 0.09, 850, 0.10, "bandpass");
-    } else if (k === "cannon") {
-      noise(c, 0.42, 160, 0.38, "lowpass");
-      tone(c, "sawtooth", 120, 32, 0.35, 0.28);
-    } else if (k === "bump") {
-      noise(c, 0.22, 110, 0.30, "lowpass");
-      tone(c, "triangle", 85, 34, 0.18, 0.24);
-    } else if (k === "step") {
-      noise(c, 0.045, 420, 0.09, "lowpass");
-    } else if (k === "legStep") {
-      noise(c, 0.09, 145, 0.17, "lowpass");
-      tone(c, "triangle", 95, 48, 0.08, 0.12);
-    }
+    if (k === "craft") { tone(c, "triangle", 220, 440, 0.09, 0.16); noise(c, 0.07, 1600, 0.12); }
+    else if (k === "helm") { tone(c, "sine", 290, 440, 0.08, 0.14); noise(c, 0.09, 850, 0.10); }
+    else if (k === "ladder") { tone(c, "triangle", 190, 290, 0.07, 0.14); tone(c, "triangle", 250, 350, 0.07, 0.14, 0.08); }
+    else if (k === "loot") { tone(c, "sine", 520, 780, 0.09, 0.15); tone(c, "sine", 780, 1080, 0.14, 0.16, 0.07); }
+    else if (k === "extract") { tone(c, "triangle", 340, 680, 0.25, 0.16); tone(c, "triangle", 510, 880, 0.30, 0.16, 0.16); }
+    else if (k === "cannon") { noise(c, 0.44, 155, 0.40, "lowpass"); tone(c, "sawtooth", 115, 30, 0.36, 0.30); }
+    else if (k === "explode") { noise(c, 0.78, 120, 0.45, "lowpass"); tone(c, "sawtooth", 90, 24, 0.65, 0.32); }
+    else if (k === "sniper") { noise(c, 0.18, 1300, 0.28); tone(c, "sawtooth", 680, 110, 0.14, 0.22); }
+    else if (k === "pistol") { noise(c, 0.09, 1500, 0.20); tone(c, "square", 440, 120, 0.08, 0.15); }
+    else if (k === "bump") { noise(c, 0.22, 110, 0.30, "lowpass"); tone(c, "triangle", 85, 34, 0.18, 0.24); }
+    else if (k === "step") { noise(c, 0.045, 420, 0.09, "lowpass"); }
+    else if (k === "legStep") { noise(c, 0.09, 145, 0.17, "lowpass"); tone(c, "triangle", 95, 48, 0.08, 0.12); }
   }
 
   function toggleMute() { muted = !muted; return muted; }
