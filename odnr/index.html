@@ -21,7 +21,6 @@
   }
   #gameCanvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; z-index: 5; }
 
-  /* SANDSTORM SCREEN VIGNETTE */
   #stormVignette {
     position: fixed; inset: 0; pointer-events: none; z-index: 9;
     background: radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 35%, rgba(154, 52, 18, 0.72) 100%);
@@ -62,7 +61,6 @@
     pointer-events: none; z-index: 18;
   }
 
-  /* WORLD ROTATION / SANDSTORM & EXTRACTION COUNTDOWN BANNERS */
   #worldBanner {
     position: fixed; top: 48px; left: 50%; transform: translateX(-50%);
     background: rgba(24, 17, 11, 0.88); backdrop-filter: blur(8px);
@@ -95,7 +93,7 @@
     border-radius: 12px; padding: 11px 13px; z-index: 10;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
   }
-  #hudTopLeft { top: 14px; left: 14px; width: 304px; }
+  #hudTopLeft { top: 14px; left: 14px; width: 310px; }
   .hud-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
   .hud-title { font-weight: 900; font-size: 0.9rem; color: #facc15; letter-spacing: 0.4px; }
   #smokeBadge {
@@ -106,6 +104,17 @@
   .stat-line { display: flex; justify-content: space-between; font-size: 0.73rem; font-weight: 700; margin: 3px 0; color: #e7ddd0; }
   .hp-track { height: 7px; background: rgba(255,255,255,0.12); border-radius: 999px; overflow: hidden; margin: 2px 0 6px; }
   #hpFill { height: 100%; background: linear-gradient(90deg, #16a34a, #4ade80); width: 100%; transition: width 0.12s; }
+  #vitalsRow {
+    display: flex; gap: 6px; margin: 5px 0;
+  }
+  .vital-pill {
+    flex: 1; text-align: center; font-size: 0.68rem; font-weight: 800;
+    padding: 3px 6px; border-radius: 6px; background: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.45); color: #86efac;
+  }
+  .vital-pill.dead {
+    background: rgba(220, 38, 38, 0.25); border-color: #ef4444; color: #fca5a5;
+  }
   #lootBagBox {
     margin-top: 6px; padding: 6px 8px; border-radius: 8px;
     background: rgba(0,0,0,0.32); border: 1px solid rgba(234, 179, 8, 0.25);
@@ -121,7 +130,7 @@
     background: rgba(24, 17, 11, 0.84); backdrop-filter: blur(10px);
     border: 1px solid rgba(217, 169, 92, 0.28);
     border-radius: 10px; padding: 7px 12px; font-size: 0.73rem; font-weight: 700;
-    color: #fef3c7; max-width: 320px; text-align: right;
+    color: #fef3c7; max-width: 330px; text-align: right;
   }
 
   #feed {
@@ -214,7 +223,6 @@
     font-size: 0.86rem; user-select: text;
   }
 
-  /* BLENDER-STYLE 3D HANGAR OVERLAY */
   #hangarHud { position: fixed; inset: 0; pointer-events: none; z-index: 15; }
   .hangar-float {
     pointer-events: auto;
@@ -227,10 +235,10 @@
     display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
   }
   #hangarLeftCol {
-    position: fixed; top: 68px; left: 10px; width: 274px; max-height: calc(100vh - 134px); overflow-y: auto;
+    position: fixed; top: 68px; left: 10px; width: 278px; max-height: calc(100vh - 134px); overflow-y: auto;
   }
   #hangarRightCol {
-    position: fixed; top: 68px; right: 10px; width: 320px; max-height: calc(100vh - 134px); overflow-y: auto;
+    position: fixed; top: 68px; right: 10px; width: 326px; max-height: calc(100vh - 134px); overflow-y: auto;
   }
   #hangarGizmoBar {
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
@@ -277,6 +285,10 @@
   </div>
   <div class="stat-line"><span>♥ Outlaw HP:</span><span id="hpText">100/100</span></div>
   <div class="hp-track"><div id="hpFill"></div></div>
+  <div id="vitalsRow">
+    <div id="vitalEngine" class="vital-pill">⚙ Engine: OK</div>
+    <div id="vitalGen" class="vital-pill">⚡ Generator: OK</div>
+  </div>
   <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • On Deck</div>
   <div class="stat-line"><span>🧭 Helm Lock:</span><span id="hudHelmLockTag">Thr 0% • Turn 0° • Str 0%</span></div>
   <div class="stat-line"><span>📍 Position:</span><span id="hudPosTag">(0, 0)</span></div>
@@ -319,7 +331,7 @@
   <div class="w-slot" data-w="wrench">[3] 🔧 Wrench</div>
 </div>
 
-<!-- EMERGENCY RETREAT CONFIRMATION MODAL (OUTSIDE EXTRACTION ZONE) -->
+<!-- EMERGENCY RETREAT CONFIRMATION MODAL -->
 <div id="retreatOverlay" class="overlay hidden">
   <div class="modal">
     <h2 style="color:#f87171;">⚠ WARNING: OUTSIDE EXTRACTION POINT!</h2>
@@ -379,7 +391,7 @@
     </div>
 
     <h3>⚖ Engineering Balance</h3>
-    <div class="stat-line"><span>Weight</span><span id="engWeightTxt">0 / 520 kg</span></div>
+    <div class="stat-line"><span>Weight</span><span id="engWeightTxt">0 / 540 kg</span></div>
     <div class="eng-bar"><div id="engWeightBar" class="eng-fill" style="width:0%; background:#22c55e;"></div></div>
 
     <div class="stat-line"><span>Energy Grid</span><span id="engPowerTxt">0 / 45 W</span></div>
@@ -391,7 +403,7 @@
     <div class="stat-line"><span>Deck Panels</span><span id="engPanelsTxt">15 panels</span></div>
     <div class="stat-line"><span>Cruise Speed</span><span id="engSpeedTxt">18.0 u/s</span></div>
     <div class="stat-line"><span>Engine Smoke</span><span id="engSmokeTxt">● Basic</span></div>
-    <div id="engIssues" style="margin-top:6px; font-size:0.72rem; font-weight:700;"></div>
+    <div id="engIssues" style="margin-top:6px; font-size:0.72rem; font-weight:700; line-height:1.38;"></div>
 
     <h3>🔩 Scrap Stash</h3>
     <div id="scrapStashTxt" style="font-size:0.73rem; line-height:1.45;"></div>
@@ -407,7 +419,7 @@
       <button id="tabCraftBtn" class="btn">🔨 Craft</button>
     </div>
     <p id="catalogHint" style="font-size:0.71rem; color:#cbb696; margin-bottom:6px;">
-      Add Wood/Metal panels, walls, windows, doors, roofs &amp; ladders — drag with 3D gizmos!
+      Add Wood/Metal panels, walls, wide windshields, doors, roofs &amp; ladders — attach everything to the deck!
     </p>
     <div id="hangarCatalogBox"></div>
   </div>
