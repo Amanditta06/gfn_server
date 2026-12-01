@@ -13,6 +13,7 @@ import pkg from "pg";
 import crypto from "crypto";
 import http from "http";
 import { attachSC2D } from "./sc2d/gameServer.js";
+import { attachWFS } from "./wfs/gameServer.js";
 
 const { Pool } = pkg;
 
@@ -5611,4 +5612,5 @@ app.get("/faction/version", (req, res) => {
 app.get("/", (req, res) => res.json({ status: "ok" }));
 const server = http.createServer(app);
 attachSC2D(app, server, db);
-server.listen(PORT, () => console.log("API + SC2D running on port", PORT));
+attachWFS(app, server, db);
+server.listen(PORT, () => console.log("API + SC2D + WFS running on port", PORT));
