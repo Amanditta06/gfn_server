@@ -1,6 +1,7 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Blender 3D Base Builder • Wood/Metal Swap • Ladder Climb • Extraction
+// Real Part Inventory Quantities • Anti-Clip/Float Highlights • ±70° Cannon
+// Working Wrench [3] Repair • Vital Engine/Generator HUD • Extraction
 // =========================================================================
 
 import {
@@ -10,9 +11,11 @@ import {
   SCRAPS,
   SCRAP_ORDER,
   computeWalkerStats,
+  countBlueprintParts,
   createStarterBlueprint,
   getModulePos,
-  getModuleRotRad
+  getModuleRotRad,
+  clampCannonRelativeYaw
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createWorld3D } from "./clientWorld.js";
@@ -24,6 +27,7 @@ const WOOD_METAL_SWAP = {
   panel_wood: "panel_iron", panel_iron: "panel_wood",
   wall_wood: "wall_metal", wall_metal: "wall_wood",
   window_wood: "window_metal", window_metal: "window_wood",
+  windshield_wood: "windshield_metal", windshield_metal: "windshield_wood",
   door_wood: "door_metal", door_metal: "door_wood",
   roof_wood: "roof_metal", roof_metal: "roof_wood",
   roof_hatch_wood: "roof_hatch_metal", roof_hatch_metal: "roof_hatch_wood"
@@ -47,7 +51,6 @@ let latestExpFrame = null;
 let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
-let lastWorldAim = { worldYaw: 0, aimPitch: 0 };
 
 let pointerLocked = false;
 let localYaw = 0;
@@ -137,8 +140,8 @@ const net = createNetClient({
       draftBp = JSON.parse(JSON.stringify(msg.blueprint || createStarterBlueprint()));
       if (!draftBp.modules.some((m) => m.uid === selectedModUid)) selectedModUid = null;
       if (!inExpedition) {
-        renderHangar();
         world.rebuildWalker(draftBp, selectedModUid);
+        renderHangar();
         updateSelectedTag();
       }
     }
@@ -177,11 +180,14 @@ const net = createNetClient({
       if (msg.players && profile) {
         const self = msg.players.find((p) => p.name === profile.name);
         if (self) {
-          // Convert camera yaw seamlessly when stepping off Walker <-> Desert Floor!
           if (prevOnWalkerId && !self.onWalkerId) {
             localYaw = wrapAngle((msg.walker?.yaw || 0) + localYaw);
           } else if (!prevOnWalkerId && self.onWalkerId) {
             localYaw = wrapAngle(localYaw - (msg.walker?.yaw || 0));
+          }
+          // When grabbing a cannon, center view neatly inside its ±70° arc!
+          if (self.stationType === "cannon" && myPlayerState?.stationUid !== self.stationUid) {
+            localYaw = world.getModuleBaseRot(self.stationUid);
           }
           prevOnWalkerId = self.onWalkerId;
           mySessionId = self.id;
@@ -201,6 +207,9 @@ const net = createNetClient({
     else if (msg.type === "cannon_fired") {
       SFX.play("cannon");
       world.spawnCannonShot(msg);
+    }
+    else if (msg.type === "explosion") {
+      world.spawnExplosion(msg.x, msg.y, msg.z, msg.scale || 5.5);
     }
     else if (msg.type === "hangar_enter") {
       inExpedition = false;
@@ -258,7 +267,16 @@ document.getElementById("authSubmitBtn").onclick = submitAuth;
 document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-// ==================== BLENDER 3D HANGAR FORGE UI ====================
+// ==================== BLENDER 3D HANGAR FORGE (WITH REAL QUANTITIES) ====================
+function getPartStock(partId) {
+  return (profile && profile.partInventory && profile.partInventory[partId]) || 0;
+}
+
+function getPartUsed(partId) {
+  const used = countBlueprintParts(draftBp);
+  return used[partId] || 0;
+}
+
 function renderPartyBox() {
   const box = document.getElementById("partyInfo");
   if (!party) { box.textContent = "Solo"; return; }
@@ -281,9 +299,14 @@ function updateSelectedTag() {
   } else {
     tag.textContent = `Selected: ${PARTS[mod.partId].name}`;
     const swapTarget = WOOD_METAL_SWAP[mod.partId];
-    const canSwap = Boolean(swapTarget && profile?.unlockedParts.includes(swapTarget));
-    swapBtn.classList.toggle("hidden", !canSwap);
-    if (canSwap) swapBtn.textContent = `⇄ Swap to ${PARTS[swapTarget].material === "metal" ? "Metal" : "Wood"}`;
+    if (swapTarget && PARTS[swapTarget]) {
+      const avail = getPartStock(swapTarget) - getPartUsed(swapTarget);
+      swapBtn.classList.remove("hidden");
+      swapBtn.disabled = avail <= 0;
+      swapBtn.textContent = `⇄ ${PARTS[swapTarget].material === "metal" ? "Metal" : "Wood"} (${Math.max(0, avail)} free)`;
+    } else {
+      swapBtn.classList.add("hidden");
+    }
   }
 }
 
@@ -292,10 +315,15 @@ document.getElementById("swapMatBtn").onclick = () => {
   const mod = draftBp.modules.find((m) => m.uid === selectedModUid);
   if (!mod) return;
   const target = WOOD_METAL_SWAP[mod.partId];
-  if (!target || !profile?.unlockedParts.includes(target)) return;
+  if (!target) return;
+  if (getPartUsed(target) >= getPartStock(target)) {
+    addFeed(`Out of ${PARTS[target].name}! Craft more in the Craft tab.`, "#f87171");
+    return;
+  }
   mod.partId = target;
   world.rebuildWalker(draftBp, selectedModUid);
   renderEngineeringSpecs();
+  renderCatalogTabs();
   updateSelectedTag();
   SFX.play("craft");
 };
@@ -312,11 +340,11 @@ function renderHangar() {
 
   const legsSel = document.getElementById("legsSelect");
   legsSel.innerHTML = "";
-  const unlockedLegs = Object.values(PARTS).filter((pt) => pt.slot === "legs" && profile.unlockedParts.includes(pt.id));
-  for (const l of unlockedLegs) {
+  const ownedLegs = Object.values(PARTS).filter((pt) => pt.slot === "legs" && getPartStock(pt.id) > 0);
+  for (const l of ownedLegs) {
     const opt = document.createElement("option");
     opt.value = l.id;
-    opt.textContent = `${l.name} [${RARITIES[l.rarity]?.name}]`;
+    opt.textContent = `${l.name} [${RARITIES[l.rarity]?.name}] (x${getPartStock(l.id)})`;
     legsSel.appendChild(opt);
   }
   legsSel.value = draftBp.legsId;
@@ -331,7 +359,7 @@ function renderHangar() {
 }
 
 function renderEngineeringSpecs() {
-  const st = computeWalkerStats(draftBp);
+  const st = computeWalkerStats(draftBp, null, profile?.partInventory || null);
   const wPct = Math.min(100, Math.round((st.weight / Math.max(1, st.maxWeight)) * 100));
   const pPct = Math.min(100, Math.round((st.powerUse / Math.max(1, st.powerOut)) * 100));
   const tPct = Math.min(100, Math.round((st.torque / Math.max(1, st.reqTorque)) * 100));
@@ -355,18 +383,34 @@ function renderEngineeringSpecs() {
 
   const iss = document.getElementById("engIssues");
   iss.style.color = st.canDeploy ? "#4ade80" : "#f87171";
-  iss.textContent = st.canDeploy ? "✔ Balanced & ready to deploy!" : ("⚠ " + st.issues.join(" • "));
+  iss.textContent = st.canDeploy ? "✔ Balanced, connected & ready to deploy!" : ("⚠ " + st.issues.join(" • "));
+
+  // Update 3D red/orange warning cages around clipping/floating pieces!
+  world.setInvalidModules(st.overlappingUids, st.floatingUids);
+}
+
+function canAddAnotherPart(partId) {
+  const spec = PARTS[partId];
+  if (!spec || spec.slot !== "deck") return { ok: false, reason: "Invalid part" };
+  const stock = getPartStock(partId);
+  const used = getPartUsed(partId);
+  if (used >= stock) return { ok: false, reason: `No spare ${spec.name} left (${used}/${stock}) — craft more!` };
+  const st = computeWalkerStats(draftBp);
+  if (spec.category === "engine" && st.totalEngineCount >= 1) return { ok: false, reason: "Max 1 Steam Engine allowed per Walker! Delete your current one first." };
+  if (spec.category === "generator" && st.totalGenCount >= 1) return { ok: false, reason: "Max 1 Power Generator allowed per Walker! Delete your current one first." };
+  return { ok: true };
 }
 
 function spawnPartOntoWalker(partId) {
-  const spec = PARTS[partId];
-  if (!spec || spec.slot !== "deck") return;
+  const chk = canAddAnotherPart(partId);
+  if (!chk.ok) { addFeed(`⚠ ${chk.reason}`, "#f87171"); return; }
 
+  const spec = PARTS[partId];
   let lx = 0, ly = 0, lz = 0, rotRad = 0;
   const sel = selectedModUid ? draftBp.modules.find((m) => m.uid === selectedModUid) : null;
   if (sel) {
     const p = getModulePos(sel);
-    lx = p.lx + (spec.category === "panel" || spec.category === "roof" ? ODNR_CONFIG.deckTileSize : 1.7);
+    lx = p.lx + (spec.category === "panel" || spec.category === "roof" ? ODNR_CONFIG.deckTileSize : 2.2);
     ly = spec.category === "panel" ? 0 : p.ly;
     lz = p.lz;
     rotRad = getModuleRotRad(sel);
@@ -380,6 +424,7 @@ function spawnPartOntoWalker(partId) {
   world.rebuildWalker(draftBp, selectedModUid);
   world.focusHangarOn(selectedModUid);
   renderEngineeringSpecs();
+  renderCatalogTabs();
   updateSelectedTag();
   SFX.play("craft");
 }
@@ -388,9 +433,12 @@ function duplicateSelectedPart() {
   if (!selectedModUid) return;
   const src = draftBp.modules.find((m) => m.uid === selectedModUid);
   if (!src) return;
+  const chk = canAddAnotherPart(src.partId);
+  if (!chk.ok) { addFeed(`⚠ ${chk.reason}`, "#f87171"); return; }
+
   const spec = PARTS[src.partId];
   const p = getModulePos(src);
-  const step = (spec?.category === "panel" || spec?.category === "roof") ? ODNR_CONFIG.deckTileSize : 1.7;
+  const step = (spec?.category === "panel" || spec?.category === "roof") ? ODNR_CONFIG.deckTileSize : 2.2;
   const uid = `m_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
   draftBp.modules.push({
     uid, partId: src.partId,
@@ -400,6 +448,7 @@ function duplicateSelectedPart() {
   selectedModUid = uid;
   world.rebuildWalker(draftBp, selectedModUid);
   renderEngineeringSpecs();
+  renderCatalogTabs();
   updateSelectedTag();
   SFX.play("craft");
 }
@@ -410,44 +459,53 @@ function deleteSelectedPart() {
   selectedModUid = null;
   world.rebuildWalker(draftBp, null);
   renderEngineeringSpecs();
+  renderCatalogTabs();
   updateSelectedTag();
 }
 
 const ARCH_CATS = new Set(["panel", "wall", "door", "roof", "ladder"]);
 
 function renderCatalogTabs() {
+  if (!profile) return;
   document.getElementById("tabBuildBtn").className = hangarTab === "build" ? "btn btn-gold" : "btn";
   document.getElementById("tabTechBtn").className  = hangarTab === "tech"  ? "btn btn-gold" : "btn";
   document.getElementById("tabCraftBtn").className = hangarTab === "craft" ? "btn btn-gold" : "btn";
 
   const box = document.getElementById("hangarCatalogBox");
   box.innerHTML = "";
+  const usedCounts = countBlueprintParts(draftBp);
+  const st = computeWalkerStats(draftBp);
 
   if (hangarTab === "build" || hangarTab === "tech") {
     document.getElementById("catalogHint").textContent = hangarTab === "build"
-      ? "Build a full Wood or Metal fortress on your platform — swap Wood ↔ Metal anytime!"
-      : "Place Engines (rarity smoke!), Generators, Cannons, Helm & Loot Chests.";
+      ? "Red cages = clipping • Orange cages = floating. Everything must attach to the platform!"
+      : "Max 1 Engine & 1 Generator per Walker. Every piece uses your real inventory stock!";
 
     const list = Object.values(PARTS).filter((pt) =>
       pt.slot === "deck" &&
-      profile.unlockedParts.includes(pt.id) &&
+      getPartStock(pt.id) > 0 &&
       (hangarTab === "build" ? ARCH_CATS.has(pt.category) : !ARCH_CATS.has(pt.category))
     );
     for (const pt of list) {
       const rCol = RARITIES[pt.rarity]?.color || "#22c55e";
+      const stock = getPartStock(pt.id);
+      const used = usedCounts[pt.id] || 0;
+      const free = Math.max(0, stock - used);
+      const limitBlocked = (pt.category === "engine" && st.totalEngineCount >= 1) || (pt.category === "generator" && st.totalGenCount >= 1);
+
       const chip = document.createElement("div");
       chip.className = "part-chip";
-      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong><br/><small style="color:#cbb696;">${pt.weight}kg${pt.powerOut ? ` • +${pt.powerOut}W` : pt.powerUse ? ` • -${pt.powerUse}W` : ""}${pt.torque ? ` • ${pt.torque}Nm` : ""}</small></div>
-        <button class="btn btn-green">+ Add</button>`;
-      chip.querySelector("button").onclick = () => spawnPartOntoWalker(pt.id);
+      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong> <span style="color:${free > 0 ? "#4ade80" : "#f87171"};font-weight:800;">(${used}/${stock})</span><br/><small style="color:#cbb696;">${pt.weight}kg${pt.powerOut ? ` • +${pt.powerOut}W` : pt.powerUse ? ` • -${pt.powerUse}W` : ""}${pt.torque ? ` • ${pt.torque}Nm` : ""}</small></div>
+        <button class="btn btn-green" ${free <= 0 || limitBlocked ? "disabled" : ""}>${limitBlocked ? "MAX 1" : free > 0 ? "+ Add" : "0 Free"}</button>`;
+      if (free > 0 && !limitBlocked) chip.querySelector("button").onclick = () => spawnPartOntoWalker(pt.id);
       box.appendChild(chip);
     }
     return;
   }
 
-  document.getElementById("catalogHint").textContent = "Craft upgraded Legs, Engines, Generators & Cannons using extracted desert scrap!";
+  document.getElementById("catalogHint").textContent = "Craft additional quantities of any panel, windshield, wall, weapon or engine!";
   for (const pt of Object.values(PARTS)) {
-    const owned = profile.unlockedParts.includes(pt.id);
+    const stock = getPartStock(pt.id);
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
     const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
       const have = profile.scraps[k] || 0;
@@ -456,9 +514,9 @@ function renderCatalogTabs() {
 
     const chip = document.createElement("div");
     chip.className = "part-chip";
-    chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[${rInfo.name}]</small><br/><small style="color:#cbb696;">${costStr}</small></div>
-      <button class="btn ${owned ? "btn-green" : "btn-gold"}" ${owned ? "disabled" : ""}>${owned ? "Owned" : "Craft"}</button>`;
-    if (!owned) chip.querySelector("button").onclick = () => net.send({ type: "craft_part", partId: pt.id });
+    chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${stock}]</small><br/><small style="color:#cbb696;">${costStr}</small></div>
+      <button class="btn btn-gold">+${pt.craftQty || 1} Craft</button>`;
+    chip.querySelector("button").onclick = () => net.send({ type: "craft_part", partId: pt.id });
     box.appendChild(chip);
   }
 }
@@ -508,13 +566,23 @@ canvas.addEventListener("pointerup", (e) => {
   updateSelectedTag();
 });
 
-// ==================== EXPEDITION HUD, EXTRACTION, STORM & INTERACTION ====================
+// ==================== EXPEDITION HUD, VITALS, REPAIR & INTERACTION ====================
 function updateExpHud(f) {
   const w = f.walker;
   const hp = myPlayerState ? myPlayerState.hp : 100;
   document.getElementById("hpText").textContent = `${hp}/100`;
   document.getElementById("hpFill").style.width = `${Math.max(0, Math.min(100, hp))}%`;
   document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
+
+  // Vital Systems Status (Engine + Generator both 0 HP = Walker Destroyed!)
+  const engAlive = (f.aliveEngineCount ?? 1) > 0;
+  const genAlive = (f.aliveGenCount ?? 1) > 0;
+  const ve = document.getElementById("vitalEngine");
+  const vg = document.getElementById("vitalGen");
+  ve.classList.toggle("dead", !engAlive);
+  vg.classList.toggle("dead", !genAlive);
+  ve.textContent = engAlive ? "⚙ Engine: ONLINE" : "⚙ Engine: 0 HP!";
+  vg.textContent = genAlive ? "⚡ Gen: ONLINE" : "⚡ Gen: 0 HP!";
 
   const rInfo = Object.values(RARITIES).find((r) => r.color === f.smokeColor);
   const badge = document.getElementById("smokeBadge");
@@ -533,7 +601,6 @@ function updateExpHud(f) {
   document.getElementById("hudHelmLockTag").textContent = `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`;
   document.getElementById("hudPosTag").textContent = `(${Math.round(w.x)}, ${Math.round(w.z)})`;
 
-  // World Rotation & Lethal Sandstorm Banner
   const wb = document.getElementById("worldBanner");
   wb.classList.remove("closing", "storm");
   if (f.stormActive) {
@@ -547,11 +614,8 @@ function updateExpHud(f) {
   }
   document.getElementById("stormVignette").classList.toggle("hidden", !f.stormActive);
 
-  // Extraction Button (Green when inside Extraction Point!)
-  const extBtn = document.getElementById("extractBtn");
-  extBtn.classList.toggle("hidden", !f.inExtractZone || Boolean(f.exitStatus));
+  document.getElementById("extractBtn").classList.toggle("hidden", !f.inExtractZone || Boolean(f.exitStatus));
 
-  // Active 2:00 Extraction OR 1:00 Emergency Retreat Countdown Banner
   const eb = document.getElementById("exitTimerBanner");
   if (f.exitStatus) {
     eb.classList.remove("hidden");
@@ -569,7 +633,6 @@ function updateExpHud(f) {
     eb.classList.add("hidden");
   }
 
-  // Expedition Loot Bag Summary
   const bag = f.lootBag || { scraps: {}, parts: [] };
   const scrapItems = SCRAP_ORDER.filter((k) => (bag.scraps[k] || 0) > 0).map((k) => `${SCRAPS[k].icon}${bag.scraps[k]}`).join(" ");
   const partItems = (bag.parts || []).map((pid) => `★${PARTS[pid]?.name || pid}`).join(", ");
@@ -577,7 +640,6 @@ function updateExpHud(f) {
     ? `🎒 Bag: ${scrapItems}${partItems ? " | " + partItems : ""}`
     : "🎒 Bag: Empty — Loot villages & Fortress Bot wrecks, then Extract!";
 
-  // Direct In-World Helm Gauge
   const onHelm = myPlayerState && myPlayerState.stationType === "helm";
   document.getElementById("helmGaugeHud").classList.toggle("hidden", !onHelm);
   if (onHelm) {
@@ -596,27 +658,37 @@ function updateCrosshairInteraction() {
     promptEl.classList.remove("hidden");
     promptEl.textContent = onStation === "helm"
       ? "[F] Step Off Helm (Settings Stay Locked!)"
-      : "[Left-Click] Fire Cannon • [F] Release Cannon";
+      : "[Left-Click] Fire Cannon (±70° Arc) • [F] Release Cannon";
     return;
   }
 
   const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
-  const hit = world.raycastExpeditionCrosshair(isOnGround);
+  const holdingWrench = activeWeapon === "wrench" && !isOnGround;
+  const hit = world.raycastExpeditionCrosshair(isOnGround, holdingWrench);
   hoveredHit = hit;
 
   if (hit && hit.kind === "crate") {
     promptEl.classList.remove("hidden");
-    promptEl.textContent = hit.tier === "bot_wreck"
-      ? "[F] 📦 Loot Fortress Bot Wreckage (Purple/Golden Part!)"
-      : "[F] 📦 Loot Desert Crate";
+    promptEl.textContent = hit.tier === "player_wreck"
+      ? "[F] 📦 Loot Fallen Outlaw Wreckage!"
+      : hit.tier === "bot_wreck"
+        ? "[F] 📦 Loot Fortress Bot Wreckage (Purple/Golden Part!)"
+        : "[F] 📦 Loot Desert Crate";
     document.getElementById("deckInspector").textContent = `Looking at Loot Crate (${hit.distance.toFixed(1)}m)`;
   } else if (hit && hit.kind === "module") {
-    if (hit.category === "helm") {
+    const maxHp = PARTS[hit.partId]?.hp || 100;
+    const curHp = latestExpFrame?.moduleHps?.[hit.uid] ?? maxHp;
+    const hpTag = `${curHp}/${maxHp} HP`;
+
+    if (holdingWrench && curHp < maxHp) {
       promptEl.classList.remove("hidden");
-      promptEl.textContent = "[F] 🧭 Take Helm Controls";
+      promptEl.textContent = `[Left-Click] 🔧 Repair ${hit.name} (${hpTag})`;
+    } else if (hit.category === "helm") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = curHp <= 0 ? `💥 ${hit.name} BROKEN (0 HP) — Use Wrench [3]!` : "[F] 🧭 Take Helm Controls";
     } else if (hit.category === "cannon") {
       promptEl.classList.remove("hidden");
-      promptEl.textContent = `[F] 💥 Man ${hit.name}`;
+      promptEl.textContent = curHp <= 0 ? `💥 ${hit.name} BROKEN (0 HP) — Use Wrench [3]!` : `[F] 💥 Man ${hit.name}`;
     } else if (hit.category === "ladder") {
       promptEl.classList.remove("hidden");
       promptEl.textContent = hit.ladderType === "interior"
@@ -625,7 +697,7 @@ function updateCrosshairInteraction() {
     } else {
       promptEl.classList.add("hidden");
     }
-    document.getElementById("deckInspector").textContent = `Looking at ${hit.name} (${hit.distance.toFixed(1)}m)`;
+    document.getElementById("deckInspector").textContent = `⚙ ${hit.name} • ${hpTag}${curHp < maxHp ? " (Needs Wrench [3])" : ""}`;
   } else if (hit && hit.kind === "bot") {
     promptEl.classList.add("hidden");
     document.getElementById("deckInspector").textContent = `☠ Armored Fortress Bot (${hit.distance.toFixed(0)}m) — Fire Cannon or Sniper!`;
@@ -633,11 +705,10 @@ function updateCrosshairInteraction() {
     promptEl.classList.add("hidden");
     document.getElementById("deckInspector").textContent = isOnGround
       ? "On Desert Sand — Loot crates [F] or climb back up your Boarding Ladder [F]"
-      : "Look at Helm, Cannon or Ladder & press [F] • Drive to green beacon to Extract";
+      : "Look at Helm, Cannon or Ladder [F] • Equip Wrench [3] & Click damaged parts to repair";
   }
 }
 
-// Extraction & Emergency Retreat Buttons
 document.getElementById("extractBtn").onclick = () => net.send({ type: "start_extract" });
 document.getElementById("hangarReturnBtn").onclick = () => {
   if (latestExpFrame?.inExtractZone) {
@@ -685,26 +756,43 @@ canvas.addEventListener("mousedown", (e) => {
       return;
     }
     if (myPlayerState && myPlayerState.stationType === "cannon") {
-      net.send({ type: "fire_cannon", aimYaw: lastWorldAim.worldYaw, aimPitch: lastWorldAim.aimPitch });
-    } else if ((!myPlayerState || !myPlayerState.stationType) && (activeWeapon === "sniper" || activeWeapon === "pistol")) {
-      const targetBot = (hoveredHit && hoveredHit.kind === "bot") ? hoveredHit.botId : "";
-      net.send({ type: "fire_gun", botId: targetBot });
+      net.send({ type: "fire_cannon", localYaw, aimPitch });
+    } else if (!myPlayerState || !myPlayerState.stationType) {
+      if (activeWeapon === "wrench") {
+        if (hoveredHit && hoveredHit.kind === "module") {
+          net.send({ type: "repair_module", modUid: hoveredHit.uid });
+        } else {
+          addFeed("Aim your Wrench [3] directly at a damaged Walker part to repair it!", "#f59e0b");
+        }
+      } else if (activeWeapon === "sniper" || activeWeapon === "pistol") {
+        const targetBot = (hoveredHit && hoveredHit.kind === "bot") ? hoveredHit.botId : "";
+        net.send({ type: "fire_gun", botId: targetBot });
+      }
     }
   }
 });
 
 window.addEventListener("mouseup", (e) => { if (e.button === 2) rightDragging = false; });
 
+function applyLookDelta(dx, dy) {
+  let nextYaw = wrapAngle(localYaw - dx);
+  // Enforce ±70° horizontal rotation limit while manning a Cannon!
+  if (myPlayerState && myPlayerState.stationType === "cannon" && myPlayerState.stationUid) {
+    const baseRot = world.getModuleBaseRot(myPlayerState.stationUid);
+    nextYaw = wrapAngle(baseRot + clampCannonRelativeYaw(nextYaw - baseRot));
+  }
+  localYaw = nextYaw;
+  aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - dy));
+}
+
 window.addEventListener("mousemove", (e) => {
   if (!inExpedition || isModalOpen()) return;
   if (pointerLocked) {
-    localYaw = wrapAngle(localYaw - e.movementX * 0.0025);
-    aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - e.movementY * 0.0023));
+    applyLookDelta(e.movementX * 0.0025, e.movementY * 0.0023);
   } else if (rightDragging) {
     const dx = e.clientX - lastDragX, dy = e.clientY - lastDragY;
     lastDragX = e.clientX; lastDragY = e.clientY;
-    localYaw = wrapAngle(localYaw - dx * 0.0055);
-    aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - dy * 0.0045));
+    applyLookDelta(dx * 0.0055, dy * 0.0045);
   }
 });
 
@@ -740,18 +828,14 @@ window.addEventListener("keydown", (e) => {
   }
   if (isModalOpen()) return;
 
-  // DIRECT CONTEXT INTERACTION [F]: HELM, CANNON, LADDER (UP/DOWN) OR LOOT CRATE!
   if (k === "f") {
     if (myPlayerState && myPlayerState.stationType) {
       net.send({ type: "toggle_station", modUid: myPlayerState.stationUid });
     } else if (hoveredHit && hoveredHit.kind === "crate") {
       net.send({ type: "loot_crate", crateId: hoveredHit.crateId });
     } else if (hoveredHit && hoveredHit.kind === "module") {
-      if (hoveredHit.category === "ladder") {
-        net.send({ type: "use_ladder", modUid: hoveredHit.uid });
-      } else if (hoveredHit.category === "helm" || hoveredHit.category === "cannon") {
-        net.send({ type: "toggle_station", modUid: hoveredHit.uid });
-      }
+      if (hoveredHit.category === "ladder") net.send({ type: "use_ladder", modUid: hoveredHit.uid });
+      else if (hoveredHit.category === "helm" || hoveredHit.category === "cannon") net.send({ type: "toggle_station", modUid: hoveredHit.uid });
     } else {
       addFeed("Look directly at a Helm, Cannon, Ladder or Loot Crate while close, then press [F]!", "#f59e0b");
     }
@@ -798,7 +882,7 @@ function animate(nowMs) {
   lastFrameMs = nowMs;
 
   if (joined && !inExpedition) {
-    const st = computeWalkerStats(draftBp);
+    const st = computeWalkerStats(draftBp, null, profile?.partInventory || null);
     world.renderHangar(nowMs, dt, st.smokeColor);
     return;
   }
@@ -811,7 +895,7 @@ function animate(nowMs) {
       if (stepAccum >= (keys.sprint ? 0.25 : 0.36)) { stepAccum = 0; SFX.play("step"); }
     }
 
-    lastWorldAim = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
+    world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
     updateCrosshairInteraction();
   }
 }
