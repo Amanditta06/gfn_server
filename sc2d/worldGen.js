@@ -1,6 +1,7 @@
 // =========================================================================
 // sc2d/worldGen.js — 3-Island Tokyo Night City Generator (Node + Browser)
 // Main Island + North Bank Island + South Airport & Speedway Island
+// + Robbable Stores (Jewelry / Electronics) & Smugglers
 // =========================================================================
 
 const WORLD_CONFIG = {
@@ -346,7 +347,6 @@ const COMM_TINTS  = ["#334155", "#3f3f46", "#2e3b4e", "#3a4252", "#263042"];
 const IND_TINTS   = ["#334155", "#3b3f46", "#44403c", "#2d3748"];
 const NEON_COLORS = ["#ff2a85", "#00f0ff", "#a855f7", "#fde047", "#22c55e", "#ff6b00", "#38bdf8", "#f43f5e"];
 
-// Spatial index covering all 3 islands (handles negative North Y coordinates!)
 function buildSpatialIndex(buildings, bounds, cellSize) {
   const minX = bounds.minX;
   const minY = bounds.minY;
@@ -433,35 +433,26 @@ function isOnGrass(world, x, y) {
   if (!world) return false;
   if (isOnExitHighway(world, x, y, true)) return false;
 
-  // North Island is paved Financial District (no grass slowdown)
   if (world.islands && y < world.islands.main.yMin) return false;
 
-  // South Island: grass on Speedway infield & outer margins (NOT on runway, apron, taxiways, roads, or race track!)
   if (world.islands && y > world.islands.main.yMax) {
     const si = world.islands.south;
     if (y < si.yMin + 32 || y > si.yMax - 32 || x < si.xMin + 32 || x > si.xMax - 32) return false;
-    // Bridge entrance road & cross-connector road
     if (x >= 1812 && x <= 1988 && y <= 5260) return false;
     if (y >= 4560 && y <= 4720 && x >= 620 && x <= 2120) return false;
-    // Airport paved zones
     if (world.airport) {
       if (pointInRect(x, y, world.airport.runway)) return false;
       if (pointInRect(x, y, world.airport.apron)) return false;
-      for (const tw of world.airport.taxiways) {
-        if (pointInRect(x, y, tw)) return false;
-      }
+      for (const tw of world.airport.taxiways) if (pointInRect(x, y, tw)) return false;
     }
-    // Race Track asphalt + curbs
     if (isOnRaceTrack(world, x, y, 10)) return false;
     for (const pk of world.parkings) if (pointInRect(x, y, pk)) return false;
     for (const gs of (world.gasStations || [])) if (pointInRect(x, y, gs.pad)) return false;
     for (const mc of (world.mechanics || [])) if (pointInRect(x, y, mc.bay)) return false;
     for (const hp of (world.helipads || [])) if (Math.hypot(x - hp.x, y - hp.y) <= hp.r + 6) return false;
-    // Speedway East half outside the paved track is grass (off-road!)
     return x >= 1988;
   }
 
-  // Main Island residential grass
   const perimEdge = (world.perimeter ? world.perimeter.roadOuterEdge : 160);
   if (x < perimEdge || x > world.size - perimEdge || y < perimEdge || y > world.size - perimEdge) return false;
 
@@ -479,7 +470,6 @@ function isOnGrass(world, x, y) {
   return true;
 }
 
-// Clamps ground entities (players on foot & cars) strictly to the 3 islands + 4 bridges (never falling into water)
 function resolveLandBounds(world, entity, radius) {
   const zones = world.navZones;
   if (!zones || zones.length === 0) return false;
@@ -496,7 +486,7 @@ function resolveLandBounds(world, entity, radius) {
     const maxY = z.yMax - (z.padBottom ? radius : 0);
 
     if (entity.x >= minX && entity.x <= maxX && entity.y >= minY && entity.y <= maxY) {
-      return false; // Already safely on dry land or bridge deck
+      return false;
     }
 
     const cx = Math.max(minX, Math.min(maxX, entity.x));
@@ -529,7 +519,6 @@ function generateWorld(seedString) {
   const voronoiMin = outerSW + roadHW;             // 96
   const voronoiMax = size - voronoiMin;            // 3704
 
-  // Cross-city West-East exit highway (y = 1900)
   const hwY = Math.round(size * 0.5);
   const hwHalf = Math.round(WORLD_CONFIG.highwayWidth * 0.5); // 70
   const hwSW = WORLD_CONFIG.highwaySidewalk;                  // 18
@@ -547,7 +536,6 @@ function generateWorld(seedString) {
     sidewalkSegments: []
   };
 
-  // North & South Bridges connecting Main Island to North Bank Island & South Airport/Speedway Island
   const brX = Math.round(size * 0.5); // 1900
   const brHalf = Math.round(WORLD_CONFIG.bridgeWidth * 0.5); // 70
   const brSW = WORLD_CONFIG.highwaySidewalk;                 // 18
@@ -555,72 +543,36 @@ function generateWorld(seedString) {
   const brLen = WORLD_CONFIG.bridgeLength;                   // 480
 
   const northIsland = {
-    id: "north",
-    name: "North Financial Island",
-    xMin: 700,
-    xMax: 3100,
-    yMin: -brLen - 1500, // -1980
-    yMax: -brLen,        // -480
-    w: 2400,
-    h: 1500
+    id: "north", name: "North Financial Island",
+    xMin: 700, xMax: 3100, yMin: -brLen - 1500, yMax: -brLen, w: 2400, h: 1500
   };
-
   const southIsland = {
-    id: "south",
-    name: "South Airport & Speedway Island",
-    xMin: 500,
-    xMax: 3300,
-    yMin: size + brLen,        // 4280
-    yMax: size + brLen + 1600, // 5880
-    w: 2800,
-    h: 1600
+    id: "south", name: "South Airport & Speedway Island",
+    xMin: 500, xMax: 3300, yMin: size + brLen, yMax: size + brLen + 1600, w: 2800, h: 1600
   };
-
   const mainIsland = {
-    id: "main",
-    name: "Central Tokyo Island",
-    xMin: 0,
-    xMax: size,
-    yMin: 0,
-    yMax: size,
-    w: size,
-    h: size
+    id: "main", name: "Central Tokyo Island",
+    xMin: 0, xMax: size, yMin: 0, yMax: size, w: size, h: size
   };
-
   const islands = { main: mainIsland, north: northIsland, south: southIsland };
 
   const northBridge = {
-    id: "north_bridge",
-    name: "North Financial Bridge",
-    x: brX,
-    width: WORLD_CONFIG.bridgeWidth,
-    sidewalk: brSW,
-    xMin: brX - brHalf,
-    xMax: brX + brHalf,
-    corridorMin: brX - brCorrHalf, // 1812
-    corridorMax: brX + brCorrHalf, // 1988
-    yMin: northIsland.yMax,        // -480
-    yMax: 0
+    id: "north_bridge", name: "North Financial Bridge",
+    x: brX, width: WORLD_CONFIG.bridgeWidth, sidewalk: brSW,
+    xMin: brX - brHalf, xMax: brX + brHalf,
+    corridorMin: brX - brCorrHalf, corridorMax: brX + brCorrHalf,
+    yMin: northIsland.yMax, yMax: 0
   };
-
   const southBridge = {
-    id: "south_bridge",
-    name: "South Speedway Bridge",
-    x: brX,
-    width: WORLD_CONFIG.bridgeWidth,
-    sidewalk: brSW,
-    xMin: brX - brHalf,
-    xMax: brX + brHalf,
-    corridorMin: brX - brCorrHalf,
-    corridorMax: brX + brCorrHalf,
-    yMin: size,                    // 3800
-    yMax: southIsland.yMin         // 4280
+    id: "south_bridge", name: "South Speedway Bridge",
+    x: brX, width: WORLD_CONFIG.bridgeWidth, sidewalk: brSW,
+    xMin: brX - brHalf, xMax: brX + brHalf,
+    corridorMin: brX - brCorrHalf, corridorMax: brX + brCorrHalf,
+    yMin: size, yMax: southIsland.yMin
   };
-
   const bridges = [northBridge, southBridge];
 
-  const wallT = 12;
-  const wallH = 16;
+  const wallT = 12, wallH = 16;
   const perimeter = {
     sidewalkWidth: outerSW,
     roadWidth: roadHW * 2,
@@ -629,7 +581,6 @@ function generateWorld(seedString) {
     wallHeight: wallH,
     waterLevel: -28,
     walls: [
-      // --- MAIN ISLAND SEAWALLS (openings at West/East Highway & North/South Bridges) ---
       { x: -wallT, y: -wallT, w: northBridge.corridorMin + wallT, h: wallT, height: wallH },
       { x: northBridge.corridorMax, y: -wallT, w: size + wallT - northBridge.corridorMax, h: wallT, height: wallH },
       { x: -wallT, y: size, w: southBridge.corridorMin + wallT, h: wallT, height: wallH },
@@ -639,14 +590,12 @@ function generateWorld(seedString) {
       { x: size, y: 0, w: wallT, h: highway.corridorMin, height: wallH },
       { x: size, y: highway.corridorMax, w: wallT, h: size - highway.corridorMax, height: wallH },
 
-      // --- NORTH ISLAND SEAWALLS (opening on South side for North Bridge) ---
       { x: northIsland.xMin - wallT, y: northIsland.yMin - wallT, w: northIsland.w + wallT * 2, h: wallT, height: wallH },
       { x: northIsland.xMin - wallT, y: northIsland.yMin, w: wallT, h: northIsland.h, height: wallH },
       { x: northIsland.xMax, y: northIsland.yMin, w: wallT, h: northIsland.h, height: wallH },
       { x: northIsland.xMin - wallT, y: northIsland.yMax, w: northBridge.corridorMin - (northIsland.xMin - wallT), h: wallT, height: wallH },
       { x: northBridge.corridorMax, y: northIsland.yMax, w: (northIsland.xMax + wallT) - northBridge.corridorMax, h: wallT, height: wallH },
 
-      // --- SOUTH ISLAND SEAWALLS (opening on North side for South Bridge) ---
       { x: southIsland.xMin - wallT, y: southIsland.yMax, w: southIsland.w + wallT * 2, h: wallT, height: wallH },
       { x: southIsland.xMin - wallT, y: southIsland.yMin, w: wallT, h: southIsland.h, height: wallH },
       { x: southIsland.xMax, y: southIsland.yMin, w: wallT, h: southIsland.h, height: wallH },
@@ -655,7 +604,6 @@ function generateWorld(seedString) {
     ]
   };
 
-  // Navigable dry-land & bridge union rectangles (bridges overlap 48px into islands for seamless transitions)
   const navZones = [
     { xMin: 0, xMax: size, yMin: 0, yMax: size, padLeft: true, padRight: true, padTop: true, padBottom: true },
     { xMin: northIsland.xMin, xMax: northIsland.xMax, yMin: northIsland.yMin, yMax: northIsland.yMax, padLeft: true, padRight: true, padTop: true, padBottom: true },
@@ -738,11 +686,14 @@ function generateWorld(seedString) {
   const parkings = [];
   const houses = [];
   const helipads = [];
+  const robStores = [];    // Robbable Jewelry & Electronics stores
+  const smugglers = [];    // Black-market contrabandists to sell stolen loot
   const streetlights = [];
   let policeStation = null;
   let nextGroupId = 1;
   const usedNames = new Set();
   let mainIslandHelipads = 0;
+  let mainIslandSmugglers = 0;
 
   highway.sidewalkSegments.push(
     { side: "north", x1: 0, x2: outerSW, y: highway.corridorMin, h: hwSW, isLotFrontage: false },
@@ -880,7 +831,7 @@ function generateWorld(seedString) {
         gasStations.push({ id: gasStations.length, territoryId: terrId, districtName: name, name: "Metro Fuel (" + name + ")", x: civicGas.padRect.cx, y: civicGas.padRect.cy, bldg: civicGas.bRect, pad: civicGas.padRect });
       }
     } else {
-      // Main Island Helipads (2 capturable helipads: 1 Downtown + 1 Industrial/Commercial)
+      // Main Island Helipads
       if (mainIslandHelipads < 2 && ((mainIslandHelipads === 0 && isDowntown) || (mainIslandHelipads === 1 && zone === "industrial"))) {
         for (let ha = 0; ha < 22; ha++) {
           const hwSize = 112;
@@ -890,15 +841,33 @@ function generateWorld(seedString) {
           if (!canPlace(hpRect, 18, false)) continue;
           localBlocked.push(hpRect);
           helipads.push({
-            id: helipads.length,
-            name: "Helipad (" + name + ")",
-            x: Math.round(hx + hwSize * 0.5),
-            y: Math.round(hy + hwSize * 0.5),
-            r: 48,
+            id: helipads.length, name: "Helipad (" + name + ")",
+            x: Math.round(hx + hwSize * 0.5), y: Math.round(hy + hwSize * 0.5),
+            r: 48, territoryId: terrId, island: "main"
+          });
+          mainIslandHelipads++;
+          break;
+        }
+      }
+
+      // Main Island Smugglers (3 black-market dealers tucked into industrial/outer districts)
+      if (mainIslandSmugglers < 3 && (zone === "industrial" || (zone === "residential" && terrId % 5 === 2))) {
+        for (let sa = 0; sa < 20; sa++) {
+          const sw = 54, sh = 54;
+          const sx = Math.floor(minX + rng() * Math.max(1, maxX - minX - sw));
+          const sy = Math.floor(minY + rng() * Math.max(1, maxY - minY - sh));
+          const sRect = { x: sx, y: sy, w: sw, h: sh };
+          if (!canPlace(sRect, 14, false)) continue;
+          localBlocked.push(sRect);
+          smugglers.push({
+            id: smugglers.length,
+            name: "Smuggler (" + name + ")",
+            x: Math.round(sx + sw * 0.5),
+            y: Math.round(sy + sh * 0.5),
             territoryId: terrId,
             island: "main"
           });
-          mainIslandHelipads++;
+          mainIslandSmugglers++;
           break;
         }
       }
@@ -936,7 +905,7 @@ function generateWorld(seedString) {
       }
     }
 
-    let hasShopHere = false, hasDealerHere = false, hasPharmacyHere = false;
+    let hasShopHere = false, hasDealerHere = false, hasPharmacyHere = false, hasRobStoreHere = false;
     const localGap = isDowntown ? WORLD_CONFIG.downtownAlleyGap : WORLD_CONFIG.alleyGap;
     const attempts = isPoliceDistrict ? 18 : isDowntown ? 85 : zone === "residential" ? 56 : zone === "commercial" ? 54 : 36;
     const maxBuildings = isPoliceDistrict ? 3 : isDowntown ? 18 : zone === "residential" ? 13 : zone === "commercial" ? 12 : 8;
@@ -964,7 +933,16 @@ function generateWorld(seedString) {
       } else if (zone === "commercial") {
         if (!hasDealerHere && dealerships.length < 3 && a === 0) { w = 118; h = 80; kind = "dealership"; height = 56; tint = "#0e7490"; }
         else if (!hasPharmacyHere && pharmacies.length < 6 && a === 1) { w = 92; h = 70; kind = "pharmacy"; height = 52; tint = "#047857"; }
-        else if (!hasShopHere && a <= 3) { w = 94; h = 74; kind = "shop"; height = 54; tint = "#b45309"; }
+        else if (!hasRobStoreHere && robStores.length < 8 && a <= 4) {
+          const isJewelry = robStores.length % 2 === 0;
+          w = isJewelry ? 88 : 92;
+          h = isJewelry ? 68 : 70;
+          kind = isJewelry ? "jewelry" : "electronics";
+          height = 56;
+          tint = isJewelry ? "#0369a1" : "#6d28d9";
+          neon = { color: isJewelry ? "#38bdf8" : "#c084fc", color2: isJewelry ? "#fef08a" : "#22d3ee", bands: 1, verticalSign: false, side: 0 };
+        }
+        else if (!hasShopHere && a <= 5) { w = 94; h = 74; kind = "shop"; height = 54; tint = "#b45309"; }
         else {
           const isSkyscraper = rng() < (isDowntown ? 0.58 : 0.34);
           if (isSkyscraper) {
@@ -1031,12 +1009,29 @@ function generateWorld(seedString) {
 
       if (kind === "house") {
         const houseId = "h_" + houses.length;
-        const dailyRent = Math.max(80, Math.min(180, 60 + Math.round((w * h) / 450) * 10));
+        // Rebalanced higher daily rent ($220 - $520 / day)
+        const dailyRent = Math.max(220, Math.min(520, 140 + Math.round((w * h) / 380) * 20));
         rect.houseId = houseId; rect.rentPrice = dailyRent; rect.dailyRent = dailyRent;
         houses.push({ id: houseId, territoryId: terrId, districtName: name, x, y, w, h, cx: x + w * 0.5, cy: y + h * 0.5, rentPrice: dailyRent, dailyRent });
       } else if (kind === "shop") { hasShopHere = true; shops.push({ id: shops.length, territoryId: terrId, name: "Ammu-Street (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
       else if (kind === "dealership") { hasDealerHere = true; dealerships.push({ id: dealerships.length, territoryId: terrId, name: "Auto Motors (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
       else if (kind === "pharmacy") { hasPharmacyHere = true; pharmacies.push({ id: pharmacies.length, territoryId: terrId, name: "City Pharmacy (" + name + ")", x: x + w * 0.5, y: y + h * 0.5, w, h }); }
+      else if (kind === "jewelry" || kind === "electronics") {
+        hasRobStoreHere = true;
+        const storeId = robStores.length;
+        rect.robStoreId = storeId;
+        robStores.push({
+          id: storeId,
+          kind,
+          lootType: kind === "jewelry" ? "jewelry" : "electronics",
+          territoryId: terrId,
+          districtName: name,
+          name: (kind === "jewelry" ? "Diamond Jewelry" : "Cyber Electronics") + " (" + name + ")",
+          x: Math.round(x + w * 0.5),
+          y: Math.round(y + h * 0.5),
+          w, h
+        });
+      }
 
       buildings.push(rect);
       if (wingRect) buildings.push(wingRect);
@@ -1073,12 +1068,12 @@ function generateWorld(seedString) {
     }
   );
 
-  // City Bank (walkable marble fortress with 4 high-security vaults!)
+  // City Bank (4 Vaults: Gold, Bonds, Cash, Diamonds — Gold/Bonds/Diamonds must be fenced to Smugglers!)
   const bkW = 340, bkH = 240, bkT = 16, bkDoorW = 84;
-  const bkX = 1900 - bkW * 0.5;   // 1730
-  const bkY = -1580;              // -1580 .. -1340
+  const bkX = 1900 - bkW * 0.5;
+  const bkY = -1580;
   const bkSideW = Math.floor((bkW - bkDoorW) * 0.5);
-  const bkDivY = bkY + 126;       // Inner security divider separating lobby & vault hall
+  const bkDivY = bkY + 126;
   const bkDivDoorW = 72;
   const bkDivSideW = Math.floor((bkW - bkT * 2 - bkDivDoorW) * 0.5);
 
@@ -1088,7 +1083,6 @@ function generateWorld(seedString) {
     { x: bkX + bkW - bkT, y: bkY, w: bkT, h: bkH, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
     { x: bkX, y: bkY + bkH - bkT, w: bkSideW, h: bkT, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
     { x: bkX + bkW - bkSideW, y: bkY + bkH - bkT, w: bkSideW, h: bkT, height: 74, totalHeight: 74, kind: "bank_wall", territoryId: nWestId },
-    // Inner armored vault security wall with center doorway
     { x: bkX + bkT, y: bkDivY, w: bkDivSideW, h: 12, height: 52, totalHeight: 52, kind: "bank_wall", territoryId: nWestId },
     { x: bkX + bkW - bkT - bkDivSideW, y: bkDivY, w: bkDivSideW, h: 12, height: 52, totalHeight: 52, kind: "bank_wall", territoryId: nWestId }
   );
@@ -1097,22 +1091,39 @@ function generateWorld(seedString) {
     name: "Tokyo Central Reserve Bank",
     territoryId: nWestId,
     x: bkX, y: bkY, w: bkW, h: bkH,
-    doorX: bkX + bkSideW,
-    doorY: bkY + bkH - bkT,
-    doorW: bkDoorW,
+    doorX: bkX + bkSideW, doorY: bkY + bkH - bkT, doorW: bkDoorW,
     interior: { x: bkX + bkT, y: bkY + bkT, w: bkW - bkT * 2, h: bkH - bkT * 2 },
     vaults: [
-      { id: 0, name: "Vault A (Gold)",     x: bkX + 60,        y: bkY + 46 },
-      { id: 1, name: "Vault B (Bonds)",    x: bkX + 132,       y: bkY + 46 },
-      { id: 2, name: "Vault C (Cash)",     x: bkX + bkW - 132, y: bkY + 46 },
-      { id: 3, name: "Vault D (Diamonds)", x: bkX + bkW - 60,  y: bkY + 46 }
+      { id: 0, name: "Vault A (Gold Bars)",    lootType: "gold",     x: bkX + 60,        y: bkY + 46 },
+      { id: 1, name: "Vault B (Bearer Bonds)", lootType: "bonds",    x: bkX + 132,       y: bkY + 46 },
+      { id: 2, name: "Vault C (Cash Stack)",   lootType: "cash",     x: bkX + bkW - 132, y: bkY + 46 },
+      { id: 3, name: "Vault D (Diamonds)",     lootType: "diamonds", x: bkX + bkW - 60,  y: bkY + 46 }
     ]
   };
 
-  // North Island Services (Helipad, Parking, Gas Station, Gun Shop, Pharmacy)
   helipads.push({
     id: helipads.length, name: "Financial Plaza Helipad",
     x: 2450, y: -1460, r: 50, territoryId: nEastId, island: "north"
+  });
+
+  // North Island High-End Jewelry Store + Back-Alley Smuggler
+  const nJewelId = robStores.length;
+  const nJewelB = {
+    x: 1460, y: -1490, w: 92, h: 70, height: 58, totalHeight: 58,
+    kind: "jewelry", robStoreId: nJewelId, tint: "#0369a1",
+    neon: { color: "#38bdf8", color2: "#fef08a", bands: 1, verticalSign: false, side: 0 },
+    territoryId: nWestId
+  };
+  buildings.push(nJewelB);
+  robStores.push({
+    id: nJewelId, kind: "jewelry", lootType: "jewelry", territoryId: nWestId,
+    districtName: "Financial West", name: "Imperial Jewelers (Financial West)",
+    x: 1506, y: -1455, w: 92, h: 70
+  });
+
+  smugglers.push({
+    id: smugglers.length, name: "North Docks Smuggler",
+    x: 785, y: -1895, territoryId: nWestId, island: "north"
   });
 
   parkings.push(
@@ -1129,7 +1140,6 @@ function generateWorld(seedString) {
   buildings.push(nPharmB);
   pharmacies.push({ id: pharmacies.length, territoryId: nWestId, name: "Financial Pharmacy", x: 1496, y: -825, w: 92, h: 70 });
 
-  // Financial Neon Skyscrapers flanking West & East blocks of North Island
   const northSkyline = [
     { x: 870,  y: -1780, w: 120, h: 110, height: 220, tid: nWestId },
     { x: 1040, y: -1780, w: 110, h: 100, height: 260, tid: nWestId },
@@ -1192,7 +1202,6 @@ function generateWorld(seedString) {
     }
   );
 
-  // Airport layout (West half of South Island)
   const airport = {
     name: "Tokyo International Airport",
     territoryId: sAirId,
@@ -1211,7 +1220,26 @@ function generateWorld(seedString) {
   };
   buildings.push(airport.terminal, airport.tower, airport.hangars[0], airport.hangars[1]);
 
-  // Airport Helipad, Parking, Gas Station & Mechanic
+  // South Island Airport Duty-Free Electronics Store + Dockside Smuggler
+  const sElecId = robStores.length;
+  const sElecB = {
+    x: 1688, y: 4745, w: 94, h: 72, height: 56, totalHeight: 56,
+    kind: "electronics", robStoreId: sElecId, tint: "#6d28d9",
+    neon: { color: "#c084fc", color2: "#22d3ee", bands: 1, verticalSign: false, side: 0 },
+    territoryId: sAirId
+  };
+  buildings.push(sElecB);
+  robStores.push({
+    id: sElecId, kind: "electronics", lootType: "electronics", territoryId: sAirId,
+    districtName: "Tokyo Airfield", name: "Duty-Free Tech (Airport)",
+    x: 1735, y: 4781, w: 94, h: 72
+  });
+
+  smugglers.push({
+    id: smugglers.length, name: "South Airfield Smuggler",
+    x: 585, y: 5755, territoryId: sAirId, island: "south"
+  });
+
   helipads.push({
     id: helipads.length, name: "Airport Tarmac Helipad",
     x: 1590, y: 5110, r: 52, territoryId: sAirId, island: "south"
@@ -1232,18 +1260,12 @@ function generateWorld(seedString) {
   buildings.push(sMechB);
   mechanics.push({ id: mechanics.length, territoryId: sAirId, districtName: "Tokyo Airfield", name: "Speedway Pit Garage", x: sMechBay.cx, y: sMechBay.cy, bldg: sMechB, bay: sMechBay });
 
-  // Race Track (East half of South Island — Stadium Oval Circuit!)
   const raceTrack = {
     name: "Bayshore Oval Speedway",
     territoryId: sTrackId,
-    cx: 2600,
-    cy: 5110,
-    halfStraight: 220,
-    radius: 295,
-    halfWidth: 64
+    cx: 2600, cy: 5110, halfStraight: 220, radius: 295, halfWidth: 64
   };
 
-  // Race Track Grandstands, Parking & Trackside Helipad
   buildings.push(
     { x: 2360, y: 4540, w: 480, h: 86, height: 58, totalHeight: 58, kind: "grandstand", tint: "#334155", territoryId: sTrackId },
     { x: 2360, y: 5590, w: 480, h: 86, height: 58, totalHeight: 58, kind: "grandstand", tint: "#334155", territoryId: sTrackId }
@@ -1277,7 +1299,6 @@ function generateWorld(seedString) {
     streetlights.push({ id: streetlights.length, x: Math.round(lx), y: Math.round(ly), angle: Number(angle.toFixed(2)), color });
   };
 
-  // A. Cross-city highway lamps (ONLY on lot-frontage sidewalk segments)
   for (let i = 0; i < highway.sidewalkSegments.length; i++) {
     const seg = highway.sidewalkSegments[i];
     if (!seg.isLotFrontage) continue;
@@ -1292,7 +1313,6 @@ function generateWorld(seedString) {
     }
   }
 
-  // B. Main Island outer perimeter lamps (skipping highway & N/S bridge openings)
   for (let p = 180; p <= size - 180; p += 260) {
     if (p < northBridge.corridorMin - 30 || p > northBridge.corridorMax + 30) {
       tryAddLamp(p, outerSW - 8, Math.PI * 0.5, "#ffb74d");
@@ -1304,7 +1324,6 @@ function generateWorld(seedString) {
     }
   }
 
-  // C. North & South Bridge lamps
   for (const br of bridges) {
     for (let by = br.yMin + 70; by <= br.yMax - 70; by += 170) {
       tryAddLamp(br.xMin - 8, by, 0, "#38bdf8", true);
@@ -1312,7 +1331,6 @@ function generateWorld(seedString) {
     }
   }
 
-  // D. North Island boulevard & Bank Plaza lamps
   for (let ny = -1240; ny <= -580; ny += 200) {
     tryAddLamp(1822, ny, 0, "#f0abfc", true);
     tryAddLamp(1978, ny, Math.PI, "#f0abfc", true);
@@ -1322,13 +1340,11 @@ function generateWorld(seedString) {
     if (nx < 1760 || nx > 2040) tryAddLamp(nx, -590, -Math.PI * 0.5, "#f0abfc", true);
   }
 
-  // E. South Island entrance road & Speedway lamps
   for (let sy = 4380; sy <= 5120; sy += 210) {
     tryAddLamp(1822, sy, 0, "#fef08a", true);
     tryAddLamp(1978, sy, Math.PI, "#fef08a", true);
   }
 
-  // F. Internal Main Island Voronoi district curb lamps
   for (let i = 0; i < territories.length; i++) {
     const t = territories[i];
     if (t.island !== "main") continue;
@@ -1380,6 +1396,8 @@ function generateWorld(seedString) {
     parkings,
     houses,
     helipads,
+    robStores,
+    smugglers,
     bank,
     airport,
     raceTrack,
