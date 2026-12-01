@@ -4,11 +4,95 @@
 // =========================================================================
 
 const WFS_CONFIG = {
-  gridCols: 32,          // Max farm width in tiles (X: 0..31)
-  gridRows: 32,          // Max farm depth in tiles (Z: 0..31, South = 31)
-  tileSize: 28,          // World units per tile (total 896 x 896)
-  hillThreshold: 3.5,    // Tiles taller than 3.5 cannot be tilled/planted until leveled by Tractor Excavator
-  inactivityWipeDays: 30 // Accounts inactive > 30 days wipe non-paid items
+  gridCols: 32,                 // Max farm width in tiles (X: 0..31)
+  gridRows: 32,                 // Max farm depth in tiles (Z: 0..31, South = 31)
+  tileSize: 28,                 // World units per tile (total 896 x 896)
+  hillThreshold: 3.5,           // Tiles taller than 3.5 cannot be tilled/planted until leveled by Tractor Excavator
+  inactivityWipeDays: 30,       // Accounts inactive > 30 days wipe non-paid items
+  maxTownInstancePlayers: 10    // Max 10 players per 3D Town Zone instance before spawning a copy
+};
+
+// Seed drop chances on harvest (0 to 3 seeds), boosted by Watering Can tier!
+// Values are [chance1Seed, chance2Seeds, chance3Seeds]; remainder = 0 seeds.
+const SEED_DROP_TABLE = [
+  { canLevel: 0, p1: 0.16, p2: 0.04, p3: 0.01 }, // Tin Can: 21% total chance
+  { canLevel: 1, p1: 0.22, p2: 0.08, p3: 0.03 }, // Copper Can: 33% total chance
+  { canLevel: 2, p1: 0.27, p2: 0.13, p3: 0.06 }, // Galvanized Can: 46% total chance
+  { canLevel: 3, p1: 0.30, p2: 0.18, p3: 0.11 }  // Pressure Sprayer: 59% total chance
+];
+
+// 5 Global Multiplayer 3D Town Locations (each supports dynamic 10-player instances)
+const TOWN_ZONES = {
+  cityhall: {
+    id: "cityhall",
+    name: "Valley City Hall",
+    subtitle: "Licenses, Land & Farm Expansions",
+    w: 440, d: 340,
+    spawnX: 220, spawnZ: 280,
+    doorX: 220, doorZ: 318,
+    counterX: 220, counterZ: 88,
+    npcName: "Mayor Helena",
+    npcColor: "#1d4ed8",
+    floorColor: "#d6dce5",
+    wallColor: "#cbd5e1",
+    accentColor: "#eab308"
+  },
+  materials: {
+    id: "materials",
+    name: "Valley Materials Yard",
+    subtitle: "Timber, Nails, Stone, Glass, Concrete & Steel",
+    w: 480, d: 360,
+    spawnX: 240, spawnZ: 300,
+    doorX: 240, doorZ: 338,
+    counterX: 240, counterZ: 96,
+    npcName: "Foreman Bruno",
+    npcColor: "#ea580c",
+    floorColor: "#9c8d79",
+    wallColor: "#78573c",
+    accentColor: "#f59e0b"
+  },
+  supplies: {
+    id: "supplies",
+    name: "Seed, Feed & Bait Co.",
+    subtitle: "Crop Seeds, Livestock Feed & Fishing Baits",
+    w: 440, d: 340,
+    spawnX: 220, spawnZ: 280,
+    doorX: 220, doorZ: 318,
+    counterX: 220, counterZ: 88,
+    npcName: "Clara",
+    npcColor: "#16a34a",
+    floorColor: "#8f6745",
+    wallColor: "#d9ccb8",
+    accentColor: "#22c55e"
+  },
+  animals: {
+    id: "animals",
+    name: "Valley Animal & Fish Market",
+    subtitle: "Chickens, Pigs, Dairy Cows & Pond Fish Fry",
+    w: 480, d: 360,
+    spawnX: 240, spawnZ: 300,
+    doorX: 240, doorZ: 338,
+    counterX: 240, counterZ: 96,
+    npcName: "Rancher Mateo",
+    npcColor: "#b45309",
+    floorColor: "#5c8c4c",
+    wallColor: "#854d27",
+    accentColor: "#4ade80"
+  },
+  tools: {
+    id: "tools",
+    name: "Hardware & Tractor Dealership",
+    subtitle: "Upgraded Tools, Rods & End-Game Universal Tractor",
+    w: 500, d: 380,
+    spawnX: 250, spawnZ: 320,
+    doorX: 250, doorZ: 358,
+    counterX: 250, counterZ: 100,
+    npcName: "Mechanic Otto",
+    npcColor: "#0284c7",
+    floorColor: "#64748b",
+    wallColor: "#475569",
+    accentColor: "#38bdf8"
+  }
 };
 
 // Land Expansion Tiers (defines active playable tile bounds [minX..maxX, minZ..maxZ])
@@ -93,7 +177,7 @@ const STAND_TIERS = [
   }
 ];
 
-// Building Materials (Sold at Materials Store)
+// Building Materials (Sold at Materials Yard)
 const MATERIALS = {
   wood:     { id: "wood",     name: "Timber Planks",   price: 28,  icon: "🪵" },
   nails:    { id: "nails",    name: "Iron Nails Box",  price: 22,  icon: "🔩" },
@@ -126,8 +210,8 @@ const STRUCTURES = {
     id: "pigpen", name: "Pig Pen", license: "pigpen", animalType: "pig",
     tileRect: { x: 8, z: 20, w: 4, h: 4 },
     tiers: [
-      { level: 1, name: "Muddy Pen",    reqLand: 1, capacity: 6,  price: 1100, materials: { wood: 18, nails: 12, stone: 10 } },
-      { level: 2, name: "Fenced Sty",   reqLand: 2, capacity: 14, price: 3600, materials: { wood: 36, nails: 24, stone: 20, concrete: 10 } },
+      { level: 1, name: "Muddy Pen",      reqLand: 1, capacity: 6,  price: 1100, materials: { wood: 18, nails: 12, stone: 10 } },
+      { level: 2, name: "Fenced Sty",     reqLand: 2, capacity: 14, price: 3600, materials: { wood: 36, nails: 24, stone: 20, concrete: 10 } },
       { level: 3, name: "Modern Piggery", reqLand: 3, capacity: 24, price: 9200, materials: { wood: 55, concrete: 28, steel: 12 } }
     ]
   },
@@ -135,8 +219,8 @@ const STRUCTURES = {
     id: "barn", name: "Cattle Barn", license: "barn", animalType: "cow",
     tileRect: { x: 22, z: 13, w: 5, h: 5 },
     tiers: [
-      { level: 1, name: "Red Timber Barn", reqLand: 2, capacity: 6,  price: 3200, materials: { wood: 40, nails: 30, stone: 22, concrete: 12 } },
-      { level: 2, name: "Dairy Barn",      reqLand: 3, capacity: 14, price: 8800, materials: { wood: 70, nails: 50, concrete: 28, steel: 14 } },
+      { level: 1, name: "Red Timber Barn", reqLand: 2, capacity: 6,  price: 3200,  materials: { wood: 40, nails: 30, stone: 22, concrete: 12 } },
+      { level: 2, name: "Dairy Barn",      reqLand: 3, capacity: 14, price: 8800,  materials: { wood: 70, nails: 50, concrete: 28, steel: 14 } },
       { level: 3, name: "Ranch Mega-Barn", reqLand: 4, capacity: 24, price: 19500, materials: { wood: 110, concrete: 55, steel: 32, glass: 16 } }
     ]
   },
@@ -144,26 +228,25 @@ const STRUCTURES = {
     id: "pond", name: "Fishing Pond", license: "pond", animalType: "fish",
     tileRect: { x: 20, z: 19, w: 4, h: 4 },
     tiers: [
-      { level: 1, name: "Small Farm Pond",  reqLand: 1, capacity: 14, radius: 42, price: 650,  materials: { stone: 12, wood: 8 } },
+      { level: 1, name: "Small Farm Pond",    reqLand: 1, capacity: 14, radius: 42, price: 650,  materials: { stone: 12, wood: 8 } },
       { level: 2, name: "Stocked Creek Pond", reqLand: 2, capacity: 32, radius: 58, price: 2900, materials: { stone: 28, concrete: 14, wood: 16 } },
-      { level: 3, name: "Crystal Lake",     reqLand: 3, capacity: 65, radius: 76, price: 8400, materials: { stone: 55, concrete: 34, wood: 26, steel: 10 } }
+      { level: 3, name: "Crystal Lake",       reqLand: 3, capacity: 65, radius: 76, price: 8400, materials: { stone: 55, concrete: 34, wood: 26, steel: 10 } }
     ]
   }
 };
 
 // Crops (Idle real-proportion scaled growth times: 2 min up to 90 min!)
-// Watering cuts growth time by 35% and is required to reach full harvest!
 const CROPS = {
-  radish:     { id: "radish",     name: "Radish",     seedPrice: 12,  sellPrice: 34,  growSec: 120,  yieldQty: 1, color: "#e11d48", leaf: "#22c55e", height: 9  }, // 2 min
-  lettuce:    { id: "lettuce",    name: "Lettuce",    seedPrice: 22,  sellPrice: 58,  growSec: 240,  yieldQty: 1, color: "#84cc16", leaf: "#4ade80", height: 10 }, // 4 min
-  carrot:     { id: "carrot",     name: "Carrot",     seedPrice: 36,  sellPrice: 95,  growSec: 420,  yieldQty: 1, color: "#f97316", leaf: "#22c55e", height: 12 }, // 7 min
-  wheat:      { id: "wheat",      name: "Wheat",      seedPrice: 48,  sellPrice: 130, growSec: 600,  yieldQty: 2, color: "#eab308", leaf: "#ca8a04", height: 22 }, // 10 min
-  potato:     { id: "potato",     name: "Potato",     seedPrice: 62,  sellPrice: 165, growSec: 900,  yieldQty: 2, color: "#b45309", leaf: "#16a34a", height: 13 }, // 15 min
-  tomato:     { id: "tomato",     name: "Tomato",     seedPrice: 88,  sellPrice: 245, growSec: 1200, yieldQty: 2, color: "#dc2626", leaf: "#15803d", height: 24 }, // 20 min
-  corn:       { id: "corn",       name: "Sweet Corn", seedPrice: 120, sellPrice: 340, growSec: 1800, yieldQty: 2, color: "#facc15", leaf: "#22c55e", height: 34 }, // 30 min
-  strawberry: { id: "strawberry", name: "Strawberry", seedPrice: 165, sellPrice: 470, growSec: 2700, yieldQty: 3, color: "#f43f5e", leaf: "#16a34a", height: 14 }, // 45 min
-  pumpkin:    { id: "pumpkin",    name: "Pumpkin",    seedPrice: 240, sellPrice: 720, growSec: 3600, yieldQty: 1, color: "#ea580c", leaf: "#15803d", height: 18 }, // 60 min
-  watermelon: { id: "watermelon", name: "Watermelon", seedPrice: 360, sellPrice: 1150, growSec: 5400, yieldQty: 1, color: "#15803d", leaf: "#22c55e", height: 19 } // 90 min
+  radish:     { id: "radish",     name: "Radish",     seedPrice: 12,  sellPrice: 34,   growSec: 120,  yieldQty: 1, color: "#e11d48", leaf: "#22c55e", height: 9  },
+  lettuce:    { id: "lettuce",    name: "Lettuce",    seedPrice: 22,  sellPrice: 58,   growSec: 240,  yieldQty: 1, color: "#84cc16", leaf: "#4ade80", height: 10 },
+  carrot:     { id: "carrot",     name: "Carrot",     seedPrice: 36,  sellPrice: 95,   growSec: 420,  yieldQty: 1, color: "#f97316", leaf: "#22c55e", height: 12 },
+  wheat:      { id: "wheat",      name: "Wheat",      seedPrice: 48,  sellPrice: 130,  growSec: 600,  yieldQty: 2, color: "#eab308", leaf: "#ca8a04", height: 22 },
+  potato:     { id: "potato",     name: "Potato",     seedPrice: 62,  sellPrice: 165,  growSec: 900,  yieldQty: 2, color: "#b45309", leaf: "#16a34a", height: 13 },
+  tomato:     { id: "tomato",     name: "Tomato",     seedPrice: 88,  sellPrice: 245,  growSec: 1200, yieldQty: 2, color: "#dc2626", leaf: "#15803d", height: 24 },
+  corn:       { id: "corn",       name: "Sweet Corn", seedPrice: 120, sellPrice: 340,  growSec: 1800, yieldQty: 2, color: "#facc15", leaf: "#22c55e", height: 34 },
+  strawberry: { id: "strawberry", name: "Strawberry", seedPrice: 165, sellPrice: 470,  growSec: 2700, yieldQty: 3, color: "#f43f5e", leaf: "#16a34a", height: 14 },
+  pumpkin:    { id: "pumpkin",    name: "Pumpkin",    seedPrice: 240, sellPrice: 720,  growSec: 3600, yieldQty: 1, color: "#ea580c", leaf: "#15803d", height: 18 },
+  watermelon: { id: "watermelon", name: "Watermelon", seedPrice: 360, sellPrice: 1150, growSec: 5400, yieldQty: 1, color: "#15803d", leaf: "#22c55e", height: 19 }
 };
 
 // Livestock & Fish Species (require feeding to produce goods & breed!)
@@ -186,16 +269,16 @@ const ANIMALS = {
   }
 };
 
-// Animal & Fish Feeds (Sold at Livestock Supply Store)
+// Animal & Fish Feeds
 const FEEDS = {
-  poultry_feed:   { id: "poultry_feed",   name: "Chicken Grain Bag (10)",  price: 65,  amount: 10, icon: "🌾" },
+  poultry_feed:   { id: "poultry_feed",   name: "Chicken Grain Bag (10)",   price: 65,  amount: 10, icon: "🌾" },
   livestock_feed: { id: "livestock_feed", name: "Livestock Feed Bale (10)", price: 130, amount: 10, icon: "🌿" },
-  fish_feed:      { id: "fish_feed",      name: "Pond Fish Pellets (10)",  price: 85,  amount: 10, icon: "🐟" }
+  fish_feed:      { id: "fish_feed",      name: "Pond Fish Pellets (10)",   price: 85,  amount: 10, icon: "🐟" }
 };
 
-// Caught Pond Fish Species (Sold on Farm Stand!)
+// Caught Pond Fish Species
 const FISH_SPECIES = {
-  tilapia:  { id: "tilapia",  name: "Silver Tilapia", sellPrice: 95,  speed: 1.0, rarity: 0.45, color: "#94a3b8" },
+  tilapia:  { id: "tilapia",  name: "Silver Tilapia", sellPrice: 95,  speed: 1.0,  rarity: 0.45, color: "#94a3b8" },
   catfish:  { id: "catfish",  name: "Mud Catfish",    sellPrice: 175, speed: 1.35, rarity: 0.30, color: "#78716c" },
   bass:     { id: "bass",     name: "Emerald Bass",   sellPrice: 290, speed: 1.65, rarity: 0.17, color: "#22c55e" },
   koi:      { id: "koi",      name: "Golden Koi",     sellPrice: 640, speed: 2.05, rarity: 0.08, color: "#f59e0b" }
@@ -203,26 +286,25 @@ const FISH_SPECIES = {
 
 // Fishing Baits (Better bait = faster bite!)
 const BAITS = {
-  worm:   { id: "worm",   name: "Earthworms (10)",     price: 50,  amount: 10, biteMinSec: 5.5, biteMaxSec: 9.0,  rareBoost: 0.00 },
-  bread:  { id: "bread",  name: "Spiced Dough (10)",   price: 115, amount: 10, biteMinSec: 3.2, biteMaxSec: 5.8,  rareBoost: 0.06 },
-  shrimp: { id: "shrimp", name: "Fresh Shrimp (10)",   price: 230, amount: 10, biteMinSec: 1.8, biteMaxSec: 3.4,  rareBoost: 0.14 },
-  lure:   { id: "lure",   name: "Pro Glow Lure (10)",  price: 420, amount: 10, biteMinSec: 0.9, biteMaxSec: 2.0,  rareBoost: 0.24 }
+  worm:   { id: "worm",   name: "Earthworms (10)",    price: 50,  amount: 10, biteMinSec: 5.5, biteMaxSec: 9.0, rareBoost: 0.00 },
+  bread:  { id: "bread",  name: "Spiced Dough (10)",  price: 115, amount: 10, biteMinSec: 3.2, biteMaxSec: 5.8, rareBoost: 0.06 },
+  shrimp: { id: "shrimp", name: "Fresh Shrimp (10)",  price: 230, amount: 10, biteMinSec: 1.8, biteMaxSec: 3.4, rareBoost: 0.14 },
+  lure:   { id: "lure",   name: "Pro Glow Lure (10)", price: 420, amount: 10, biteMinSec: 0.9, biteMaxSec: 2.0, rareBoost: 0.24 }
 };
 
 // Hand Tools (Hoe, Watering Can, Rake, Fishing Rod)
-// Better tools cover more tiles per action & hold more water!
 const TOOLS = {
   hoe: [
-    { level: 0, name: "Rusty Hoe",      area: 1, price: 0,    desc: "Tills 1 tile at a time." },
-    { level: 1, name: "Iron Hoe",       area: 2, price: 320,  desc: "Tills 2 tiles in a row at once." },
-    { level: 2, name: "Steel Hoe",      area: 4, price: 1150, desc: "Tills a 2×2 patch (4 tiles) per swing." },
-    { level: 3, name: "Titanium Hoe",   area: 9, price: 3800, desc: "Tills a huge 3×3 patch (9 tiles) per swing." }
+    { level: 0, name: "Rusty Hoe",    area: 1, price: 0,    desc: "Tills 1 tile at a time." },
+    { level: 1, name: "Iron Hoe",     area: 2, price: 320,  desc: "Tills 2 tiles in a row at once." },
+    { level: 2, name: "Steel Hoe",    area: 4, price: 1150, desc: "Tills a 2×2 patch (4 tiles) per swing." },
+    { level: 3, name: "Titanium Hoe", area: 9, price: 3800, desc: "Tills a huge 3×3 patch (9 tiles) per swing." }
   ],
   can: [
-    { level: 0, name: "Tin Watering Can",   area: 1, capacity: 8,  price: 0,    desc: "Holds 8 water. Waters 1 tile at a time." },
-    { level: 1, name: "Copper Can",         area: 2, capacity: 18, price: 290,  desc: "Holds 18 water. Waters 2 tiles at once." },
-    { level: 2, name: "Galvanized Can",     area: 4, capacity: 36, price: 1100, desc: "Holds 36 water. Waters 2×2 (4 tiles) at once." },
-    { level: 3, name: "Pressure Sprayer",   area: 9, capacity: 72, price: 3600, desc: "Holds 72 water. Waters 3×3 (9 tiles) at once." }
+    { level: 0, name: "Tin Watering Can", capacity: 8,  area: 1, price: 0,    desc: "Holds 8 water. 1 tile/use • Base seed drop chance." },
+    { level: 1, name: "Copper Can",       capacity: 18, area: 2, price: 290,  desc: "Holds 18 water. 2 tiles/use • Better seed drop chance." },
+    { level: 2, name: "Galvanized Can",   capacity: 36, area: 4, price: 1100, desc: "Holds 36 water. 2×2 tiles/use • High seed drop chance." },
+    { level: 3, name: "Pressure Sprayer", capacity: 72, area: 9, price: 3600, desc: "Holds 72 water. 3×3 tiles/use • Best 0–3 seed drop rate!" }
   ],
   rake: [
     { level: 0, name: "Rickety Rake",  area: 1, price: 0,    desc: "Harvests 1 tile at a time." },
@@ -231,14 +313,14 @@ const TOOLS = {
     { level: 3, name: "Master Scythe", area: 9, price: 3900, desc: "Harvests a 3×3 patch (9 tiles) per sweep." }
   ],
   rod: [
-    { level: 0, name: "None",              circleScale: 1.0, drainMult: 1.0,  price: 0,    desc: "Buy your first fishing rod at the Tool Shop!" },
-    { level: 1, name: "Bamboo Rod",        circleScale: 1.0, drainMult: 1.0,  price: 380,  desc: "Starter bamboo fishing rod." },
-    { level: 2, name: "Fiberglass Rod",    circleScale: 1.2, drainMult: 0.80, price: 1450, desc: "Larger green target circle & slower line drain." },
+    { level: 0, name: "None",              circleScale: 1.0,  drainMult: 1.0,  price: 0,    desc: "Buy your first fishing rod at the Hardware Shop!" },
+    { level: 1, name: "Bamboo Rod",        circleScale: 1.0,  drainMult: 1.0,  price: 380,  desc: "Starter bamboo fishing rod." },
+    { level: 2, name: "Fiberglass Rod",    circleScale: 1.2,  drainMult: 0.80, price: 1450, desc: "Larger green target circle & slower line drain." },
     { level: 3, name: "Carbon Master Rod", circleScale: 1.42, drainMult: 0.62, price: 4200, desc: "Wide forgiving circle & pro drag control." }
   ]
 };
 
-// End-Game Universal Tractor + Front-Mount Attachments + Rear Harvester Bag Upgrades!
+// End-Game Universal Tractor + Front-Mount Attachments + Rear Harvester Bag Upgrades
 const TRACTOR_CATALOG = {
   chassis: {
     id: "tractor", name: "GFN Universal Tractor", price: 32000,
@@ -269,7 +351,7 @@ const TRACTOR_CATALOG = {
   ]
 };
 
-// Wardrobe Character Customization Options (Inside Trailer / House!)
+// Wardrobe Character Customization Options
 const WARDROBE = {
   genders: ["feminine", "masculine"],
   skinTones: ["#fde2c8", "#f3c59f", "#dfa374", "#b87a4b", "#8a5330", "#59341d"],
@@ -290,7 +372,7 @@ const WARDROBE = {
   ]
 };
 
-// Build Sellable Produce Lookup (Crops + Animal Produce + Caught Fish)
+// Build Sellable Produce Lookup
 const ALL_PRODUCE = {};
 for (const c of Object.values(CROPS)) {
   ALL_PRODUCE[c.id] = { id: c.id, name: c.name, sellPrice: c.sellPrice, kind: "crop", color: c.color };
@@ -305,13 +387,12 @@ for (const f of Object.values(FISH_SPECIES)) {
 }
 
 // Fixed Farm Landmark Footprints (tile coordinates)
-// House pad sits on SW side of starter lot; Outdoor Faucet right next to house; Gate & Stand at South center!
 const FARM_LAYOUT = {
-  houseTiles: { x: 11, z: 27, w: 3, h: 3 },       // Trailer/House footprint (3x3 tiles)
-  faucetTile: { x: 14, z: 28 },                   // Outdoor tap right beside the house
-  gateTile:   { x: 15.5, z: 31.5 },               // Wooden gate opening onto the South road
-  standTile:  { x: 18, z: 31.3 },                 // Roadside Farm Stand (Feirinha) facing the road
-  roadZMin:   32,                                 // Road runs East-West south of row 31
+  houseTiles: { x: 11, z: 27, w: 3, h: 3 },
+  faucetTile: { x: 14, z: 28 },
+  gateTile:   { x: 15.5, z: 31.5 },
+  standTile:  { x: 18, z: 31.3 },
+  roadZMin:   32,
   roadZMax:   36.5,
   tractorSpawn: { x: 16, z: 29 }
 };
@@ -338,18 +419,12 @@ function mulberry32(seedInt) {
 
 function tileToWorld(tx, tz) {
   const ts = WFS_CONFIG.tileSize;
-  return {
-    x: (tx + 0.5) * ts,
-    z: (tz + 0.5) * ts
-  };
+  return { x: (tx + 0.5) * ts, z: (tz + 0.5) * ts };
 }
 
 function worldToTile(wx, wz) {
   const ts = WFS_CONFIG.tileSize;
-  return {
-    tx: Math.floor(wx / ts),
-    tz: Math.floor(wz / ts)
-  };
+  return { tx: Math.floor(wx / ts), tz: Math.floor(wz / ts) };
 }
 
 function isTileInRect(tx, tz, r, pad = 0) {
@@ -367,14 +442,11 @@ function isTileReservedForStructure(tx, tz) {
   return null;
 }
 
-// Deterministic Rolling Hills Heightmap (unique per player account seed!)
-// Keeps starter garden, house pad, gate path & structure pads flat; generates excavatable hills across outer acreage!
 function generateBaseTerrain(seedString) {
   const cols = WFS_CONFIG.gridCols;
   const rows = WFS_CONFIG.gridRows;
   const rng = mulberry32(hashSeed("WFS-TERRAIN-" + String(seedString || "default")));
 
-  // Generate 14 organic hill mounds across the 32x32 valley
   const hills = [];
   for (let i = 0; i < 14; i++) {
     hills.push({
@@ -382,57 +454,42 @@ function generateBaseTerrain(seedString) {
       cz: 2 + rng() * (rows - 7),
       rx: 2.2 + rng() * 3.4,
       rz: 2.2 + rng() * 3.4,
-      peak: 11 + rng() * 19 // Up to ~30 world units tall
+      peak: 11 + rng() * 19
     });
   }
-
-  // Always guarantee 1 gentle starter-edge hill near Tier 1/2 so the player sees hills early
   hills.push({ cx: 9.5, cz: 25.5, rx: 2.2, rz: 2.2, peak: 14 });
   hills.push({ cx: 23.5, cz: 25.5, rx: 2.4, rz: 2.4, peak: 16 });
 
   const heights = new Array(cols * rows).fill(0);
-
   for (let tz = 0; tz < rows; tz++) {
     for (let tx = 0; tx < cols; tx++) {
-      // Keep core starter garden (12..17, 23..30), house pad, gate road & animal structure pads flat!
       const inStarterCore = tx >= 11 && tx <= 19 && tz >= 23 && tz <= 31;
       const onStructurePad = Boolean(isTileReservedForStructure(tx, tz));
-      if (inStarterCore || onStructurePad) {
-        heights[tz * cols + tx] = 0;
-        continue;
-      }
+      if (inStarterCore || onStructurePad) { heights[tz * cols + tx] = 0; continue; }
 
       let h = 0;
       for (let i = 0; i < hills.length; i++) {
         const hl = hills[i];
-        const dx = (tx - hl.cx) / hl.rx;
-        const dz = (tz - hl.cz) / hl.rz;
+        const dx = (tx - hl.cx) / hl.rx, dz = (tz - hl.cz) / hl.rz;
         const d2 = dx * dx + dz * dz;
         if (d2 < 1.0) {
           const smooth = Math.cos(Math.sqrt(d2) * Math.PI * 0.5);
           h += hl.peak * smooth * smooth;
         }
       }
-
-      // Smooth fade near starter core so hills rise naturally
       const distCoreX = Math.max(0, 11 - tx, tx - 19);
       const distCoreZ = Math.max(0, 23 - tz);
-      const distCore = Math.hypot(distCoreX, distCoreZ);
-      const blend = Math.min(1, distCore / 2.2);
-
+      const blend = Math.min(1, Math.hypot(distCoreX, distCoreZ) / 2.2);
       heights[tz * cols + tx] = Math.round(h * blend * 10) / 10;
     }
   }
-
   return heights;
 }
 
 function getEffectiveTileHeight(baseHeights, flattenedMap, tx, tz) {
-  const cols = WFS_CONFIG.gridCols;
-  const rows = WFS_CONFIG.gridRows;
+  const cols = WFS_CONFIG.gridCols, rows = WFS_CONFIG.gridRows;
   if (tx < 0 || tx >= cols || tz < 0 || tz >= rows) return 0;
-  const key = `${tx},${tz}`;
-  if (flattenedMap && flattenedMap[key]) return 0;
+  if (flattenedMap && flattenedMap[`${tx},${tz}`]) return 0;
   return baseHeights[tz * cols + tx] || 0;
 }
 
@@ -443,6 +500,8 @@ function isTileInLandTier(tx, tz, landLevel) {
 
 globalThis.WFSWorld = {
   WFS_CONFIG,
+  SEED_DROP_TABLE,
+  TOWN_ZONES,
   LAND_TIERS,
   HOUSE_TIERS,
   STAND_TIERS,
