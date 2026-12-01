@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Frontierless Skies 3D</title>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #050a14; color: #f1f5f9;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  #gameCanvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  /* CENTER CROSSHAIR (GTA / MINECRAFT STYLE) */
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 24px; height: 24px;
+    transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
+    --xh-col: rgba(224, 242, 254, 0.92);
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: var(--xh-col);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.9); border-radius: 1px;
+  }
+  #crosshair::before { top: 11px; left: 2px; width: 20px; height: 2px; }
+  #crosshair::after  { left: 11px; top: 2px; height: 20px; width: 2px; }
+  #crosshairDot {
+    position: absolute; top: 10px; left: 10px; width: 4px; height: 4px;
+    border-radius: 50%; background: #38bdf8; box-shadow: 0 0 5px #000;
+  }
+
+  #lockPrompt {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    background: rgba(8, 16, 28, 0.86); backdrop-filter: blur(8px);
+    border: 1px solid rgba(56, 189, 248, 0.55); color: #bae6fd;
+    padding: 6px 16px; border-radius: 999px; font-size: 0.77rem; font-weight: 700;
+    pointer-events: none; z-index: 18;
+  }
+
+  #stormBanner {
+    position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+    background: rgba(124, 45, 18, 0.9); backdrop-filter: blur(8px);
+    border: 1.5px solid #fb923c; color: #ffedd5;
+    padding: 7px 18px; border-radius: 10px; font-size: 0.8rem; font-weight: 800;
+    pointer-events: none; z-index: 22; letter-spacing: 0.3px;
+  }
+
+  .hud-card {
+    position: fixed; background: rgba(7, 13, 24, 0.78);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 12px; padding: 12px 14px; z-index: 10;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  #hudTopLeft { top: 14px; left: 14px; width: 306px; }
+  .hud-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+  .hud-title { font-weight: 900; font-size: 0.94rem; color: #38bdf8; letter-spacing: 0.5px; }
+  #clockPill {
+    font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1); color: #bae6fd;
+  }
+  #planetBadge {
+    display: inline-block; font-size: 0.7rem; font-weight: 800;
+    padding: 2px 9px; border-radius: 999px; margin: 3px 0 5px;
+    background: rgba(56, 189, 248, 0.18); color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.38);
+  }
+  .hud-sub { font-size: 0.72rem; color: #cbd5e1; margin-bottom: 6px; }
+  .credits-row { display: flex; justify-content: space-between; font-size: 0.77rem; font-weight: 800; margin-bottom: 6px; }
+  #creditsText { color: #facc15; }
+  #seasonText { color: #94a3b8; font-weight: 700; }
+
+  .bar-row { margin: 5px 0; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 0.71rem; font-weight: 700; margin-bottom: 2px; color: #e2e8f0; }
+  .bar-track { height: 7px; background: rgba(255, 255, 255, 0.12); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.12s linear; }
+  #hpFill  { background: linear-gradient(90deg, #16a34a, #4ade80); }
+  #shFill  { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+  #batFill { background: linear-gradient(90deg, #a855f7, #e879f9); }
+
+  #questMini {
+    margin-top: 8px; padding: 7px 9px; border-radius: 8px;
+    background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.25);
+  }
+  #questMiniTitle { font-size: 0.72rem; font-weight: 800; color: #7dd3fc; }
+  #questMiniDesc  { font-size: 0.69rem; color: #cbd5e1; margin-top: 2px; line-height: 1.32; }
+
+  #hudTopRight {
+    top: 14px; right: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
+    position: fixed; z-index: 12;
+  }
+  .top-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  #targetInspector {
+    background: rgba(7, 13, 24, 0.8); backdrop-filter: blur(10px);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 10px; padding: 7px 12px; font-size: 0.75rem; font-weight: 700;
+    color: #f1f5f9; max-width: 300px; text-align: right;
+  }
+
+  #feed {
+    position: fixed; top: 92px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    pointer-events: none; z-index: 25;
+  }
+  .feed-item {
+    background: rgba(7, 13, 24, 0.92); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    padding: 6px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  }
+
+  #actionBar {
+    position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+    max-width: 96vw; z-index: 16;
+  }
+
+  #hotbarWrap {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; align-items: center;
+    background: rgba(7, 13, 24, 0.84); backdrop-filter: blur(10px);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 14px; padding: 6px 9px; z-index: 16;
+  }
+  .tool-slot {
+    min-width: 92px; padding: 6px 9px; border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05); border: 1.5px solid transparent;
+    color: #cbd5e1; text-align: center; cursor: pointer; transition: all 0.1s;
+  }
+  .tool-slot:hover { background: rgba(255, 255, 255, 0.12); }
+  .tool-slot.active { background: #0284c7; color: #fff; border-color: #7dd3fc; }
+  .tool-slot .t-icon { font-size: 1.08rem; display: block; line-height: 1.1; }
+  .tool-slot .t-name { font-size: 0.67rem; font-weight: 800; display: block; margin-top: 2px; }
+  .tool-slot .t-sub  { font-size: 0.60rem; opacity: 0.84; display: block; }
+
+  .btn {
+    padding: 8px 12px; border: 1px solid rgba(0, 0, 0, 0.45); border-radius: 8px;
+    font-weight: 800; font-size: 0.74rem; cursor: pointer;
+    background: rgba(30, 41, 59, 0.92); color: #fff; text-transform: uppercase;
+    transition: filter 0.1s, transform 0.08s;
+  }
+  .btn:hover:not(:disabled) { filter: brightness(1.14); transform: translateY(-1px); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-cyan   { background: #0284c7; color: #fff; }
+  .btn-gold   { background: #eab308; color: #111; }
+  .btn-green  { background: #22c55e; color: #052e16; }
+  .btn-purple { background: #9333ea; color: #fff; }
+  .btn-orange { background: #ea580c; color: #fff; }
+  .btn-red    { background: #dc2626; color: #fff; }
+  .hidden { display: none !important; }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(4, 8, 16, 0.78);
+    backdrop-filter: blur(7px);
+    display: flex; justify-content: center; align-items: center; z-index: 50;
+  }
+  .modal {
+    width: 93%; max-width: 660px; max-height: 86vh; overflow-y: auto;
+    background: #0c1424; border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 14px; padding: 20px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+  }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .modal h2 { margin: 0; color: #38bdf8; font-size: 1.18rem; }
+  .modal h3 { margin: 14px 0 7px; font-size: 0.78rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.6px; }
+  .modal p  { margin: 0 0 11px; font-size: 0.83rem; color: #cbd5e1; line-height: 1.45; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button { flex: 1; }
+  .auth-error {
+    background: rgba(153, 27, 27, 0.45); border: 1px solid #ef4444; color: #fecaca;
+    padding: 8px 10px; border-radius: 8px; font-size: 0.81rem; font-weight: 700; margin-bottom: 10px;
+  }
+  input[type="text"], input[type="password"] {
+    width: 100%; padding: 10px 12px; margin: 5px 0 12px; background: #060b14;
+    border: 1px solid rgba(148, 163, 184, 0.25); color: #fff; border-radius: 8px;
+    font-size: 0.94rem; user-select: text;
+  }
+  input:focus { outline: none; border-color: #38bdf8; }
+  .item-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    background: rgba(255, 255, 255, 0.045); padding: 10px 12px; border-radius: 9px; margin-bottom: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+  }
+  .item-row small { display: block; color: #94a3b8; font-size: 0.74rem; margin-top: 2px; }
+  .elem-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .elem-card {
+    background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px; padding: 10px; position: relative;
+  }
+  .elem-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .elem-sym { font-size: 1.25rem; font-weight: 900; }
+  .elem-num { font-size: 0.68rem; color: #94a3b8; font-weight: 700; }
+  .elem-qty { font-size: 0.96rem; font-weight: 900; color: #fff; margin: 3px 0; }
+  .elem-desc { font-size: 0.67rem; color: #94a3b8; line-height: 1.28; }
+  .lore-box {
+    background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
+  }
+  @media (max-width: 580px) { .elem-grid { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
+<div id="lockPrompt" class="hidden">Click screen to lock mouse • Press ESC to unlock</div>
+<div id="stormBanner" class="hidden">🌩 ATMOSPHERIC STORM ACTIVE — Seek shelter near your ship or press [O] to recharge shield</div>
+
+<div id="hudTopLeft" class="hud-card hidden">
+  <div class="hud-header">
+    <span class="hud-title">✦ FRONTIERLESS SKIES</span>
+    <span id="clockPill">☀ 09:00</span>
+  </div>
+  <div id="planetBadge">🪐 AETHER-IV • VERDANT PARADISE</div>
+  <div class="hud-sub" id="sysSubTag">Galaxy #1 • Aether Cradle (Horizon Cartographers)</div>
+  <div class="credits-row">
+    <span id="creditsText">0 Cr</span>
+    <span id="seasonText">Season #1 • 30d to wipe</span>
+  </div>
+  <div class="bar-row">
+    <div class="bar-label"><span>♥ SUIT INTEGRITY</span><span id="hpText">100/100</span></div>
+    <div class="bar-track"><div id="hpFill" class="bar-fill" style="width:100%"></div></div>
+  </div>
+  <div class="bar-row">
+    <div class="bar-label"><span>🛡 THERMAL SHIELD</span><span id="shText">100/100</span></div>
+    <div class="bar-track"><div id="shFill" class="bar-fill" style="width:100%"></div></div>
+  </div>
+  <div class="bar-row">
+    <div class="bar-label"><span>🔋 MULTI-TOOL BATTERY</span><span id="batText">100%</span></div>
+    <div class="bar-track"><div id="batFill" class="bar-fill" style="width:100%"></div></div>
+  </div>
+  <div id="questMini">
+    <div id="questMiniTitle">ACTIVE OBJECTIVE</div>
+    <div id="questMiniDesc">Loading mission log...</div>
+  </div>
+</div>
+
+<div id="hudTopRight" class="hidden">
+  <div class="top-actions">
+    <button id="camModeBtn" class="btn">[V] 3rd Person</button>
+    <button id="invBtn" class="btn btn-cyan">⚛ Elements [I]</button>
+    <button id="questBtn" class="btn btn-gold">📜 Quests [Q]</button>
+    <button id="rechargeBtn" class="btn btn-purple">🔋 Charge [R]</button>
+    <button id="muteBtn" class="btn">🔊 SFX</button>
+  </div>
+  <div id="targetInspector">Aim crosshair at rocks, flora, crystals or terrain</div>
+</div>
+
+<div id="feed"></div>
+<div id="actionBar" class="hidden"></div>
+
+<div id="hotbarWrap" class="hidden">
+  <div class="tool-slot active" data-mode="mine">
+    <span class="t-icon">⚡</span><span class="t-name">[1] Mining</span><span class="t-sub">Rocks &amp; Flora</span>
+  </div>
+  <div class="tool-slot" data-mode="dig">
+    <span class="t-icon">🕳</span><span class="t-name">[2] Dig</span><span class="t-sub">+Silicate (Si)</span>
+  </div>
+  <div class="tool-slot" data-mode="raise">
+    <span class="t-icon">⛰</span><span class="t-name">[3] Raise</span><span class="t-sub">Uses Si</span>
+  </div>
+  <div class="tool-slot" data-mode="blaster">
+    <span class="t-icon">🔫</span><span class="t-name">[4] Blaster</span><span class="t-sub">Defense</span>
+  </div>
+  <div class="tool-slot" data-mode="build">
+    <span class="t-icon">🧱</span><span class="t-name">[5] Build</span><span class="t-sub">Phase 4</span>
+  </div>
+</div>
+
+<!-- LOGIN / REGISTER OVERLAY -->
+<div id="loginOverlay" class="overlay">
+  <div class="modal" style="max-width:460px;">
+    <h2>✦ Frontierless Skies</h2>
+    <p id="connStatus">Connecting to orbital telemetry server...</p>
+    <div class="tabs">
+      <button id="tabLoginBtn" class="btn btn-cyan">Sign In</button>
+      <button id="tabRegBtn" class="btn">New Explorer</button>
+    </div>
+    <div id="authError" class="auth-error hidden"></div>
+    <label for="nickInput">Astronaut Callsign</label>
+    <input type="text" id="nickInput" maxlength="18" placeholder="e.g. NovaPilot" autocomplete="username" />
+    <label for="passInput">Password</label>
+    <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
+    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Drop to Surface</button>
+    <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
+      Procedural galaxies &amp; periodic-table survival. Mine elements with your Multi-tool, deform planetary terrain, feed procedural fauna, and repair your crashed starship. Monthly universe wipes preserve all paid items.
+    </p>
+  </div>
+</div>
+
+<!-- PERIODIC TABLE INVENTORY MODAL -->
+<div id="invOverlay" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>⚛ Periodic Table Storage &amp; Suit Systems</h2>
+      <button class="btn" data-close-modal="1">✕</button>
+    </div>
+    <div id="invContent"></div>
+  </div>
+</div>
+
+<!-- LORE & QUEST LOG MODAL -->
+<div id="questOverlay" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>📜 Mission Log &amp; Frontier Lore</h2>
+      <button class="btn" data-close-modal="1">✕</button>
+    </div>
+    <div id="questContent"></div>
+  </div>
+</div>
+
+<!-- CRASHED STARSHIP REPAIR & PLANETARY LAUNCH MODAL -->
+<div id="shipOverlay" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>🚀 Starship 'Aether-9' — Systems &amp; Repairs</h2>
+      <button class="btn" data-close-modal="1">✕</button>
+    </div>
+    <div id="shipContent"></div>
+  </div>
+</div>
+
+<script type="module" src="/fskies/clientMain.js"></script>
+</body>
+</html>
