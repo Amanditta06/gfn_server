@@ -38,6 +38,17 @@
     pointer-events: none; z-index: 18;
   }
 
+  /* BUILDING PLACEMENT / MOVE BANNER */
+  #buildBanner {
+    position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+    background: rgba(12, 24, 18, 0.92); backdrop-filter: blur(10px);
+    border: 1.5px solid #4ade80; color: #dcfce7;
+    padding: 8px 18px; border-radius: 10px; font-size: 0.82rem; font-weight: 800;
+    z-index: 22; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    display: flex; align-items: center; gap: 12px;
+  }
+  #buildBanner.invalid { border-color: #ef4444; background: rgba(38, 12, 14, 0.92); color: #fecaca; }
+
   /* CLEAN GLASSMORPHISM HUD */
   .hud-card {
     position: fixed; background: rgba(15, 21, 20, 0.76);
@@ -84,11 +95,11 @@
     background: rgba(15, 21, 20, 0.76); backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 10px; padding: 7px 12px; font-size: 0.75rem; font-weight: 700;
-    color: #f1f5f9; max-width: 260px; text-align: right;
+    color: #f1f5f9; max-width: 280px; text-align: right;
   }
 
   #feed {
-    position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 5px;
     pointer-events: none; z-index: 25;
   }
@@ -113,18 +124,18 @@
     border-radius: 14px; padding: 6px 9px; z-index: 16;
   }
   .tool-slot {
-    min-width: 78px; padding: 6px 8px; border-radius: 9px;
+    min-width: 72px; padding: 6px 7px; border-radius: 9px;
     background: rgba(255, 255, 255, 0.06); border: 1.5px solid transparent;
     color: #cbd5e1; text-align: center; cursor: pointer; transition: all 0.1s;
   }
   .tool-slot:hover { background: rgba(255, 255, 255, 0.13); }
   .tool-slot.active { background: #eab308; color: #111; border-color: #fef08a; }
-  .tool-slot .t-icon { font-size: 1.1rem; display: block; line-height: 1.1; }
-  .tool-slot .t-name { font-size: 0.67rem; font-weight: 800; display: block; margin-top: 2px; }
-  .tool-slot .t-sub { font-size: 0.62rem; opacity: 0.86; display: block; }
+  .tool-slot .t-icon { font-size: 1.08rem; display: block; line-height: 1.1; }
+  .tool-slot .t-name { font-size: 0.66rem; font-weight: 800; display: block; margin-top: 2px; }
+  .tool-slot .t-sub { font-size: 0.61rem; opacity: 0.86; display: block; }
   #seedSelect {
     background: rgba(15, 23, 42, 0.9); color: #fef08a; border: 1px solid rgba(250, 204, 21, 0.45);
-    border-radius: 8px; padding: 6px 8px; font-size: 0.75rem; font-weight: 700; cursor: pointer;
+    border-radius: 8px; padding: 6px 8px; font-size: 0.74rem; font-weight: 700; cursor: pointer;
   }
 
   .btn {
@@ -185,7 +196,6 @@
   .town-card .tc-pop { font-size: 0.7rem; background: rgba(56, 189, 248, 0.2); color: #bae6fd; padding: 2px 7px; border-radius: 999px; }
   .town-card .tc-desc { font-size: 0.75rem; color: #cbd5e1; }
 
-  /* WARDROBE SPLIT LAYOUT WITH LIVE 3D PREVIEW */
   .wardrobe-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
   .wardrobe-preview-box {
     position: sticky; top: 0; background: radial-gradient(circle at 50% 42%, #24363a, #0e1619);
@@ -199,7 +209,6 @@
   }
   .swatch.active { outline-color: #facc15; transform: scale(1.14); }
 
-  /* FISHING MINIGAME CANVAS */
   #fishCanvas {
     display: block; width: 100%; height: 270px; border-radius: 10px;
     border: 1px solid rgba(56, 189, 248, 0.5);
@@ -215,6 +224,9 @@
 
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • Press ESC to unlock</div>
+<div id="buildBanner" class="hidden">
+  <span id="buildBannerText">🏗 Placing Building — Left-Click to place • Right-Click / ESC to cancel</span>
+</div>
 
 <div id="hudTopLeft" class="hud-card hidden">
   <div class="hud-header">
@@ -235,11 +247,12 @@
     <div class="bar-label"><span>🚜 TRACTOR BAG</span><span id="bagText">0/40</span></div>
     <div class="bar-track"><div id="bagFill" class="bar-fill" style="width:0%"></div></div>
   </div>
-  <div class="mini-stats" id="miniStats">Click screen to look • Left-click crosshair to farm • Walk out gate for 3D Town</div>
+  <div class="mini-stats" id="miniStats">Click screen to look • [B] Build/Move • [5] Shovel • Walk out gate for 3D Town</div>
 </div>
 
 <div id="hudTopRight" class="hidden">
   <div class="top-actions">
+    <button id="buildMoveBtn" class="btn btn-green">🏗 Build / Move [B]</button>
     <button id="camModeBtn" class="btn">[V] 3rd Person</button>
     <button id="travelBtn" class="btn btn-gold hidden">🗺 Travel [M]</button>
     <button id="storageBtn" class="btn">🎒 Bag [I]</button>
@@ -266,8 +279,11 @@
   <div class="tool-slot" data-tool="rake" onclick="selectTool('rake')">
     <span class="t-icon">🌾</span><span class="t-name">[4] Rake</span><span class="t-sub" id="subRake">1 tile</span>
   </div>
+  <div class="tool-slot" data-tool="shovel" onclick="selectTool('shovel')">
+    <span class="t-icon">🪓</span><span class="t-name">[5] Shovel</span><span class="t-sub" id="subShovel">None</span>
+  </div>
   <div class="tool-slot" data-tool="rod" onclick="selectTool('rod')">
-    <span class="t-icon">🎣</span><span class="t-name">[5] Fish</span><span class="t-sub" id="subRod">None</span>
+    <span class="t-icon">🎣</span><span class="t-name">[6] Fish</span><span class="t-sub" id="subRod">None</span>
   </div>
 </div>
 
@@ -287,12 +303,34 @@
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
     <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter Your Farm</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      Private 3D farm instance + 5 Global 3D Town Shops (max 10 farmers per room)! Click screen to lock mouse &amp; aim with the crosshair. Walk out your wooden gate to travel into Town.
+      Private 3D farm + 5 Global 3D Town Shops (max 10 farmers/room). Move your home &amp; pens anywhere with [B], dig custom connected fish ponds with a Shovel, and aim with the center crosshair!
     </p>
   </div>
 </div>
 
-<!-- TOWN TRAVEL MAP MODAL (TELEPORTS PLAYER INTO 3D GLOBAL ROOMS) -->
+<!-- BUILD / MOVE STRUCTURES PICKER MODAL -->
+<div id="buildOverlay" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>🏗 Build &amp; Relocate Structures</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <div id="buildContent"></div>
+  </div>
+</div>
+
+<!-- CUSTOM DUG POND CLUSTER MANAGEMENT MODAL -->
+<div id="pondOverlay" class="overlay hidden">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="pondTitle">🐟 Custom Fish Pond</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <div id="pondContent"></div>
+  </div>
+</div>
+
+<!-- TOWN TRAVEL MAP MODAL -->
 <div id="travelOverlay" class="overlay hidden">
   <div class="modal" style="max-width:640px;">
     <div class="modal-head">
@@ -303,7 +341,7 @@
   </div>
 </div>
 
-<!-- NPC SHOP COUNTER MODAL (ONLY OPENS INSIDE THE MATCHING 3D TOWN LOCATION!) -->
+<!-- NPC SHOP COUNTER MODAL (INSIDE MATCHING 3D TOWN ROOM) -->
 <div id="shopOverlay" class="overlay hidden">
   <div class="modal" style="max-width:650px;">
     <div class="modal-head">
@@ -325,7 +363,7 @@
   </div>
 </div>
 
-<!-- ANIMAL PEN / POND MANAGEMENT MODAL -->
+<!-- ANIMAL PEN MANAGEMENT MODAL -->
 <div id="penOverlay" class="overlay hidden">
   <div class="modal">
     <div class="modal-head">
@@ -347,7 +385,7 @@
   </div>
 </div>
 
-<!-- WARDROBE CUSTOMIZATION MODAL WITH LIVE 3D CHARACTER PREVIEW -->
+<!-- WARDROBE CUSTOMIZATION MODAL WITH LIVE 3D PREVIEW -->
 <div id="wardrobeOverlay" class="overlay hidden">
   <div class="modal" style="max-width:740px;">
     <div class="modal-head">
@@ -429,10 +467,12 @@
 
   let farm = null;
   let townCounts = {};
-  let activeTool = "hoe";
+  let activeTool = "hoe";       // hoe | plant | water | rake | shovel | rod
   let selectedSeed = "radish";
   let activePenId = null;
-  let activeTownZone = "";
+  let activePondTile = null;    // { tx, tz } for Pond Modal
+  let placingBuildingId = null; // null | "house" | "coop" | "pigpen" | "barn"
+  let placingOrigin = null;     // { tx, tz, ok, reason }
   let timeOfDay = 0.36;
 
   // Player, Tractor & Multiplayer Peers in 3D Town
@@ -443,12 +483,12 @@
     spd: 0, inH: false, hx: 180, hz: 210, thx: 180, thz: 210, inTr: false
   };
   const trVis = { x: 460, z: 810, a: -Math.PI * 0.5, tx: 460, tz: 810, ta: -Math.PI * 0.5, spd: 0 };
-  const peerPlayers = new Map(); // peerId -> { x, z, a, tx, tz, ta, spd, name, appSig, rig }
+  const peerPlayers = new Map();
 
   // GTA / Minecraft Pointer-Lock Camera State
   const keys = { up: false, down: false, left: false, right: false };
   let camAngle = -Math.PI * 0.5, aimPitch = -0.22;
-  let camMode = "third"; // "third" (GTA over-shoulder) | "first" (Minecraft 1st-person)
+  let camMode = "third";
   let pointerLocked = false, rightDragging = false, lastDragX = 0, lastDragY = 0;
   let hoverTile = null;
   let roadMapPrompted = false;
@@ -458,6 +498,7 @@
   const fishGame = {
     phase: "idle", speciesName: "", fishColor: "#38bdf8", fishSpeed: 1.0,
     circleRadius: 34, drainMult: 1.0,
+    pondTx: null, pondTz: null,
     fx: 245, fy: 135, vx: 0, vy: 0, nextTurnAt: 0,
     mx: 245, my: 135, catchPct: 0, stamina: 100, biteAt: 0
   };
@@ -499,11 +540,15 @@
   let terrainPickGroup = new THREE.Group();
   let cropGroup = new THREE.Group();
   let townGroup = new THREE.Group();
+  let ghostGroup = new THREE.Group();
+  ghostGroup.visible = false;
+
   let animalActors = [];
   let pondFishActors = [];
   let houseInteriorGroup = null;
   let builtTownZoneId = "";
-  scene.add(farmGroup, terrainPickGroup, cropGroup, townGroup);
+  let ghostBuiltFor = "";
+  scene.add(farmGroup, terrainPickGroup, cropGroup, townGroup, ghostGroup);
 
   // Tile hover selection frame (controlled by center crosshair!)
   const tileHoverMesh = new THREE.Mesh(
@@ -545,7 +590,7 @@
     const g = c.getContext("2d");
     g.fillStyle = bg; g.fillRect(4, 4, 248, 56);
     g.strokeStyle = border; g.lineWidth = 5; g.strokeRect(4, 4, 248, 56);
-    g.fillStyle = fg; g.font = "bold 21px sans-serif";
+    g.fillStyle = fg; g.font = "bold 20px sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(text, 128, 34);
     const tex = new THREE.CanvasTexture(c);
@@ -556,7 +601,6 @@
   }
 
   function buildTextures() {
-    // Clean sunlit meadow grass
     TEX.grass = makeTex(64, 1, 1, (g, s) => {
       g.fillStyle = "#488c42"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) {
@@ -571,7 +615,6 @@
       }
     });
 
-    // Clean valley backdrop grass
     TEX.valleyGrass = makeTex(64, 48, 48, (g, s) => {
       g.fillStyle = "#397337"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) {
@@ -581,7 +624,6 @@
       }
     });
 
-    // Natural hill slope grass
     TEX.hillGrass = makeTex(64, 1, 1, (g, s) => {
       g.fillStyle = "#638f44"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) {
@@ -591,7 +633,7 @@
       }
     });
 
-    // DARK TILLED EARTH (Terra arada escura com sulcos nítidos)
+    // Dark tilled earth
     TEX.soilDry = makeTex(64, 1, 1, (g, s) => {
       g.fillStyle = "#4b301e"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 8) {
@@ -605,7 +647,7 @@
       }
     });
 
-    // VERY DARK WET / WATERED EARTH (Terra regada bem escura e úmida)
+    // Darker wet watered earth
     TEX.soilWet = makeTex(64, 1, 1, (g, s) => {
       g.fillStyle = "#22130a"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 8) {
@@ -614,12 +656,22 @@
         for (let x = 0; x < s; x += 4) {
           const r = pxHash(x, y, 13);
           if (r > 0.80) { g.fillStyle = "#100803"; g.fillRect(x, y + 5, 2, 2); }
-          else if (r < 0.12) { g.fillStyle = "#3f586b"; g.fillRect(x + 1, y + 3, 2, 1); } // Brilho suave de umidade
+          else if (r < 0.12) { g.fillStyle = "#3f586b"; g.fillRect(x + 1, y + 3, 2, 1); }
         }
       }
     });
 
-    // Clean country road
+    // Excavated pond hole bed (gravelly clay basin)
+    TEX.holeDirt = makeTex(64, 1, 1, (g, s) => {
+      g.fillStyle = "#4f3e2e"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) {
+        const r = pxHash(x, y, 37);
+        if (r < 0.25) { g.fillStyle = "#3d2f22"; g.fillRect(x, y, 4, 4); }
+        else if (r > 0.80) { g.fillStyle = "#695542"; g.fillRect(x, y, 3, 3); }
+        else if (r > 0.72) { g.fillStyle = "#78716c"; g.fillRect(x + 1, y + 1, 2, 2); }
+      }
+    });
+
     TEX.road = makeTex(64, 18, 2, (g, s) => {
       g.fillStyle = "#3d424a"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 2) for (let x = 0; x < s; x += 2) {
@@ -630,7 +682,6 @@
       g.fillStyle = "#eab308"; g.fillRect(10, 30, 22, 4);
     });
 
-    // Father's Rusty Trailer siding
     TEX.rustyMetal = makeTex(64, 2, 1, (g, s) => {
       g.fillStyle = "#cec5b0"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 4) { g.fillStyle = "#b3a994"; g.fillRect(0, y, s, 1); }
@@ -666,12 +717,12 @@
       }
     });
 
-    TEX.pondWater = makeTex(64, 2, 2, (g, s) => {
-      g.fillStyle = "#1c7eb0"; g.fillRect(0, 0, s, s);
+    TEX.pondWater = makeTex(64, 1, 1, (g, s) => {
+      g.fillStyle = "#1982b8"; g.fillRect(0, 0, s, s);
       for (let y = 0; y < s; y += 6) for (let x = 0; x < s; x += 8) {
         const r = pxHash(x, y, 31);
-        if (r < 0.45) { g.fillStyle = "#2f9ad0"; g.fillRect(x, y, 8, 2); }
-        else if (r > 0.80) { g.fillStyle = "#8ae0ff"; g.fillRect(x + 1, y, 4, 1); }
+        if (r < 0.45) { g.fillStyle = "#2ba0d9"; g.fillRect(x, y, 8, 2); }
+        else if (r > 0.80) { g.fillStyle = "#9be5ff"; g.fillRect(x + 1, y, 4, 1); }
       }
     });
 
@@ -712,15 +763,18 @@
     hillGrass: new THREE.MeshLambertMaterial({ map: TEX.hillGrass }),
     soilDry: new THREE.MeshLambertMaterial({ map: TEX.soilDry }),
     soilWet: new THREE.MeshLambertMaterial({ map: TEX.soilWet }),
+    holeDirt: new THREE.MeshLambertMaterial({ map: TEX.holeDirt }),
     road: new THREE.MeshLambertMaterial({ map: TEX.road }),
     rustyMetal: new THREE.MeshLambertMaterial({ map: TEX.rustyMetal }),
     timber: new THREE.MeshLambertMaterial({ map: TEX.timber }),
     brick: new THREE.MeshLambertMaterial({ map: TEX.brick }),
     shingles: new THREE.MeshLambertMaterial({ map: TEX.shingles }),
-    pondWater: new THREE.MeshLambertMaterial({ map: TEX.pondWater }),
+    pondWater: new THREE.MeshLambertMaterial({ map: TEX.pondWater, transparent: true, opacity: 0.88 }),
     woodFloor: new THREE.MeshLambertMaterial({ map: TEX.woodFloor }),
     tileFloor: new THREE.MeshLambertMaterial({ map: TEX.tileFloor }),
-    solid: new THREE.MeshLambertMaterial({ color: 0xffffff })
+    solid: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    ghostOk: new THREE.MeshLambertMaterial({ color: 0x22c55e, transparent: true, opacity: 0.48, depthWrite: false }),
+    ghostBad: new THREE.MeshLambertMaterial({ color: 0xef4444, transparent: true, opacity: 0.50, depthWrite: false })
   };
 
   function addBox(parent, colOrMat, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
@@ -751,6 +805,51 @@
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     parent.add(mesh);
     return mesh;
+  }
+
+  // ==================== SEMI-TRANSPARENT GREEN/RED GHOST PREVIEW FOR BUILDING PLACEMENT ====================
+  function rebuildGhostVisual(buildingId) {
+    if (!WFS || !farm) return;
+    const sig = `${buildingId}|${farm.houseLevel || 0}`;
+    if (ghostBuiltFor === sig) return;
+    ghostBuiltFor = sig;
+    while (ghostGroup.children.length > 0) ghostGroup.remove(ghostGroup.children[0]);
+
+    const ts = WFS.WFS_CONFIG.tileSize;
+    const sz = WFS.getBuildingSize(buildingId);
+    if (!sz) return;
+    const bw = sz.w * ts, bd = sz.h * ts;
+    const gm = MAT.ghostOk;
+
+    // Ground footprint pad
+    addBox(ghostGroup, gm, 0, 1.8, 0, bw - 1, 1.2, bd - 1);
+
+    if (buildingId === "house") {
+      const hLvl = farm.houseLevel || 0;
+      if (hLvl === 0) {
+        addBox(ghostGroup, gm, 0, 18, 0, 74, 26, 36);
+        addBox(ghostGroup, gm, 0, 33, 0, 77, 3.5, 38);
+      } else {
+        const hh = hLvl === 1 ? 34 : hLvl === 2 ? 44 : 52;
+        addBox(ghostGroup, gm, 0, hh * 0.5 + 3, 0, 76, hh, 66);
+        const roof = new THREE.Mesh(UNIT_CONE, gm);
+        roof.scale.set(66, 24, 58); roof.position.set(0, hh + 15, 0);
+        ghostGroup.add(roof);
+      }
+    } else {
+      const houseH = buildingId === "barn" ? 42 : buildingId === "coop" ? 22 : 18;
+      addBox(ghostGroup, gm, 0, houseH * 0.5 + 2, -bd * 0.22, bw * 0.65, houseH, bd * 0.36);
+      addBox(ghostGroup, gm, 0, 6, bd * 0.46, bw - 6, 3, 2.5);
+      addBox(ghostGroup, gm, -bw * 0.46, 6, 0, 2.5, 3, bd - 6);
+      addBox(ghostGroup, gm, bw * 0.46, 6, 0, 2.5, 3, bd - 6);
+    }
+  }
+
+  function setGhostValid(isOk) {
+    const targetMat = isOk ? MAT.ghostOk : MAT.ghostBad;
+    ghostGroup.traverse((obj) => {
+      if (obj.isMesh) obj.material = targetMat;
+    });
   }
 
   // ==================== 24-MINUTE DAY/NIGHT VISUALS ====================
@@ -785,7 +884,7 @@
     document.getElementById("clockPill").textContent = `${(tod >= 0.24 && tod < 0.75) ? "☀️" : "🌙"} ${hh}:${mm}`;
   }
 
-  // ==================== BUILD 3D FARM VALLEY ====================
+  // ==================== BUILD 3D FARM VALLEY (DYNAMIC BUILDINGS & CUSTOM CONNECTED PONDS) ====================
   function rebuildFarm3D() {
     if (!WFS || !farm || !baseHeights) return;
     scene.remove(farmGroup);
@@ -804,7 +903,7 @@
 
     const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(3400, 3400), MAT.valleyGrass);
     backdrop.rotation.x = -Math.PI * 0.5;
-    backdrop.position.set(worldW * 0.5, -0.8, worldW * 0.5);
+    backdrop.position.set(worldW * 0.5, -1.35, worldW * 0.5);
     farmGroup.add(backdrop);
 
     const roadZ = (WFS.FARM_LAYOUT.roadZMin + 2.2) * ts;
@@ -818,14 +917,24 @@
     townSign.position.set(15.8 * ts, 36, (WFS.FARM_LAYOUT.roadZMax + 0.35) * ts);
     farmGroup.add(townSign);
 
-    const grassTiles = [], hillTiles = [], dryTiles = [], wetTiles = [];
+    // 1. 32x32 Terrain Tiles + Dug Holes (in terrainPickGroup so crosshair hits grass, soil, hills AND holes!)
+    const grassTiles = [], hillTiles = [], dryTiles = [], wetTiles = [], holeBeds = [];
+    const holesMap = farm.holes || {};
+
     for (let tz = 0; tz < rows; tz++) {
       for (let tx = 0; tx < cols; tx++) {
         const key = `${tx},${tz}`;
+        const wx = (tx + 0.5) * ts, wz = (tz + 0.5) * ts;
+
+        if (holesMap[key]) {
+          // Recessed excavated basin bed (top at y = -0.35, visibly sunken below grass top at +1.2!)
+          holeBeds.push({ x: wx, y: -0.75, z: wz, sx: ts, sy: 0.8, sz: ts });
+          continue;
+        }
+
         const h = WFS.getEffectiveTileHeight(baseHeights, farm.flattened, tx, tz);
         const inside = WFS.isTileInLandTier(tx, tz, farm.landLevel);
         const tile = farm.tiles[key];
-        const wx = (tx + 0.5) * ts, wz = (tz + 0.5) * ts;
         const boxH = Math.max(2.4, h + 2.4);
         const item = { x: wx, y: boxH * 0.5 - 1.2, z: wz, sx: ts - 0.12, sy: boxH, sz: ts - 0.12 };
 
@@ -843,8 +952,71 @@
     addInstanced(terrainPickGroup, UNIT_BOX, MAT.hillGrass, hillTiles);
     addInstanced(terrainPickGroup, UNIT_BOX, MAT.soilDry, dryTiles);
     addInstanced(terrainPickGroup, UNIT_BOX, MAT.soilWet, wetTiles);
+    addInstanced(terrainPickGroup, UNIT_BOX, MAT.holeDirt, holeBeds);
 
-    // Fence Perimeter & Wooden Gate
+    // 2. Render Connected Shovel-Dug Fish Ponds (Merged Water Surface + Outer Rim Banks + Roaming 3D Fish!)
+    const pondClusters = WFS.getAllPondClusters(holesMap);
+    const rimBlocks = [], waterTiles = [];
+
+    for (const cl of pondClusters) {
+      const fillRatio = cl.waterReq > 0 ? Math.min(1, cl.water / cl.waterReq) : 0;
+      const waterTopY = -0.20 + fillRatio * 1.05; // Rises smoothly up to +0.85 when full!
+      const tileSet = new Set(cl.tiles.map((t) => t.key));
+
+      let sumX = 0, sumZ = 0;
+      for (const t of cl.tiles) {
+        const wx = (t.tx + 0.5) * ts, wz = (t.tz + 0.5) * ts;
+        sumX += wx; sumZ += wz;
+
+        if (cl.water > 0) {
+          waterTiles.push({ x: wx, y: waterTopY - 0.15, z: wz, sx: ts + 0.05, sy: 0.3, sz: ts + 0.05 });
+        }
+
+        // Only add stone/earth bank rim along edges NOT touching another connected hole!
+        if (!tileSet.has(`${t.tx},${t.tz - 1}`)) rimBlocks.push({ x: wx, y: 0.55, z: wz - ts * 0.5 + 1.2, sx: ts, sy: 1.8, sz: 2.4, c: "#6b5b49" });
+        if (!tileSet.has(`${t.tx},${t.tz + 1}`)) rimBlocks.push({ x: wx, y: 0.55, z: wz + ts * 0.5 - 1.2, sx: ts, sy: 1.8, sz: 2.4, c: "#6b5b49" });
+        if (!tileSet.has(`${t.tx - 1},${t.tz}`)) rimBlocks.push({ x: wx - ts * 0.5 + 1.2, y: 0.55, z: wz, sx: 2.4, sy: 1.8, sz: ts, c: "#6b5b49" });
+        if (!tileSet.has(`${t.tx + 1},${t.tz}`)) rimBlocks.push({ x: wx + ts * 0.5 - 1.2, y: 0.55, z: wz, sx: 2.4, sy: 1.8, sz: ts, c: "#6b5b49" });
+      }
+
+      const cx = sumX / cl.size, cz = sumZ / cl.size;
+      const signText = cl.isFull
+        ? `🐟 POND (${cl.fish}/${cl.fishCap}) [E]`
+        : `💧 DIG/FILL (${cl.water}/${cl.waterReq})`;
+      const pSign = makeSignSprite(signText, "#082f49", cl.isFull ? "#38bdf8" : "#facc15", "#e0f2fe", 76, 15);
+      pSign.position.set(cx, 20, cz);
+      farmGroup.add(pSign);
+
+      // Spawn 3D fish that swim freely across ALL connected water tiles in this cluster!
+      if (cl.isFull && cl.fish > 0) {
+        const visFish = Math.min(18, cl.fish);
+        for (let fi = 0; fi < visFish; fi++) {
+          const startT = cl.tiles[fi % cl.tiles.length];
+          const sx = (startT.tx + 0.3 + Math.random() * 0.4) * ts;
+          const sz = (startT.tz + 0.3 + Math.random() * 0.4) * ts;
+          const fishCol = fi % 5 === 0 ? 0xf59e0b : fi % 3 === 0 ? 0x4ade80 : 0xbae6fd;
+          const fGrp = new THREE.Group();
+          addBox(fGrp, fishCol, 0, 0, 0, 6.2, 2.2, 2.8);
+          addBox(fGrp, fishCol, -4.0, 0, 0, 2.4, 2.0, 1.4);
+          fGrp.position.set(sx, 0.95, sz);
+          farmGroup.add(fGrp);
+
+          pondFishActors.push({
+            mesh: fGrp,
+            tileSet,
+            curTx: startT.tx,
+            curTz: startT.tz,
+            x: sx, z: sz,
+            targetX: sx, targetZ: sz,
+            spd: 14 + (fi % 4) * 4.5
+          });
+        }
+      }
+    }
+    addInstanced(farmGroup, UNIT_BOX, MAT.solid, rimBlocks);
+    addInstanced(farmGroup, UNIT_BOX, MAT.pondWater, waterTiles);
+
+    // 3. Wooden Fence Perimeter & Front Gate
     const fencePosts = [], fenceRails = [];
     const minX = tier.minX * ts, maxX = (tier.maxX + 1) * ts;
     const minZ = tier.minZ * ts, maxZ = (tier.maxZ + 1) * ts;
@@ -893,8 +1065,8 @@
     addInstanced(farmGroup, UNIT_BOX, MAT.solid, trunks);
     addInstanced(farmGroup, UNIT_CONE, MAT.solid, leaves);
 
-    // Home (Rusty Trailer -> Cabin -> Brick -> Villa)
-    const hr = WFS.FARM_LAYOUT.houseTiles;
+    // 4. Dynamic Movable Home (Trailer -> Cabin -> Brick -> Villa) + Attached Outdoor Faucet!
+    const hr = WFS.getHouseRect(farm);
     const hcx = (hr.x + hr.w * 0.5) * ts, hcz = (hr.z + hr.h * 0.5) * ts;
     const hLvl = farm.houseLevel || 0;
 
@@ -908,44 +1080,44 @@
       addBox(farmGroup, "#fde68a", hcx - 16, 20, hcz + 18.4, 16, 10, 1.5);
       addBox(farmGroup, "#78716c", hcx + 10, 2.5, hcz + 22, 16, 4, 8);
     } else if (hLvl === 1) {
-      addBox(farmGroup, "#57534e", hcx, 3, hcz, 82, 6, 74);
-      addBox(farmGroup, MAT.timber, hcx, 22, hcz, 76, 34, 62);
+      addBox(farmGroup, "#57534e", hcx, 3, hcz, 80, 6, 74);
+      addBox(farmGroup, MAT.timber, hcx, 22, hcz, 74, 34, 62);
       const roof = new THREE.Mesh(UNIT_CONE, MAT.shingles);
-      roof.scale.set(66, 24, 56); roof.position.set(hcx, 50, hcz); farmGroup.add(roof);
+      roof.scale.set(64, 24, 56); roof.position.set(hcx, 50, hcz); farmGroup.add(roof);
       addBox(farmGroup, "#451a03", hcx, 16, hcz + 31.5, 14, 22, 2);
-      addBox(farmGroup, "#fef08a", hcx - 22, 22, hcz + 31.5, 14, 12, 2);
-      addBox(farmGroup, "#fef08a", hcx + 22, 22, hcz + 31.5, 14, 12, 2);
+      addBox(farmGroup, "#fef08a", hcx - 21, 22, hcz + 31.5, 13, 12, 2);
+      addBox(farmGroup, "#fef08a", hcx + 21, 22, hcz + 31.5, 13, 12, 2);
     } else if (hLvl === 2) {
-      addBox(farmGroup, "#64748b", hcx, 3, hcz, 86, 6, 78);
-      addBox(farmGroup, MAT.brick, hcx, 27, hcz, 80, 44, 68);
+      addBox(farmGroup, "#64748b", hcx, 3, hcz, 82, 6, 78);
+      addBox(farmGroup, MAT.brick, hcx, 27, hcz, 76, 44, 68);
       const roof = new THREE.Mesh(UNIT_CONE, MAT.shingles);
-      roof.scale.set(70, 26, 62); roof.position.set(hcx, 62, hcz); farmGroup.add(roof);
+      roof.scale.set(66, 26, 60); roof.position.set(hcx, 62, hcz); farmGroup.add(roof);
       addBox(farmGroup, "#451a03", hcx, 16, hcz + 34.5, 15, 24, 2);
-      for (const [wx, wy] of [[-24, 20], [24, 20], [-22, 39], [0, 39], [22, 39]]) addBox(farmGroup, "#fef08a", hcx + wx, wy, hcz + 34.5, 13, 11, 2);
+      for (const [wx, wy] of [[-22, 20], [22, 20], [-21, 39], [0, 39], [21, 39]]) addBox(farmGroup, "#fef08a", hcx + wx, wy, hcz + 34.5, 12, 11, 2);
     } else {
-      addBox(farmGroup, "#cbd5e1", hcx, 3, hcz, 88, 6, 82);
-      addBox(farmGroup, "#f1f5f9", hcx, 30, hcz, 82, 52, 72);
-      addBox(farmGroup, "#b45309", hcx, 56, hcz, 86, 4, 76);
+      addBox(farmGroup, "#cbd5e1", hcx, 3, hcz, 82, 6, 80);
+      addBox(farmGroup, "#f1f5f9", hcx, 30, hcz, 78, 52, 70);
+      addBox(farmGroup, "#b45309", hcx, 56, hcz, 82, 4, 74);
       const roof = new THREE.Mesh(UNIT_CONE, MAT.shingles);
-      roof.scale.set(72, 28, 66); roof.position.set(hcx, 72, hcz); farmGroup.add(roof);
-      addBox(farmGroup, "#78350f", hcx, 17, hcz + 36.5, 18, 26, 2);
-      for (const [wx, wy] of [[-26, 21], [26, 21], [-26, 42], [0, 42], [26, 42]]) addBox(farmGroup, "#bae6fd", hcx + wx, wy, hcz + 36.5, 14, 12, 2);
+      roof.scale.set(68, 28, 62); roof.position.set(hcx, 72, hcz); farmGroup.add(roof);
+      addBox(farmGroup, "#78350f", hcx, 17, hcz + 35.5, 16, 26, 2);
+      for (const [wx, wy] of [[-24, 21], [24, 21], [-24, 42], [0, 42], [24, 42]]) addBox(farmGroup, "#bae6fd", hcx + wx, wy, hcz + 35.5, 13, 12, 2);
     }
     const homeSign = makeSignSprite(`🏡 ${WFS.HOUSE_TIERS[hLvl].name.toUpperCase()} [E]`, "#291d14", "#facc15", "#fef08a", 96, 17);
     homeSign.position.set(hcx, hLvl === 0 ? 48 : 82, hcz);
     farmGroup.add(homeSign);
 
-    // Outdoor Faucet
-    const tapW = WFS.tileToWorld(WFS.FARM_LAYOUT.faucetTile.x, WFS.FARM_LAYOUT.faucetTile.z);
+    // Outdoor Water Faucet attached right beside the House/Trailer (moves automatically with home!)
+    const tapW = WFS.getHouseFaucetPos(farm);
     addBox(farmGroup, "#64748b", tapW.x, 7, tapW.z, 3.5, 14, 3.5);
-    addBox(farmGroup, "#94a3b8", tapW.x + 3, 13, tapW.z, 6, 2.5, 2.5);
-    addBox(farmGroup, "#0284c7", tapW.x + 5, 4, tapW.z, 12, 5, 12);
-    addBox(farmGroup, "#38bdf8", tapW.x + 5, 6.2, tapW.z, 9.5, 1.2, 9.5);
-    const tapSign = makeSignSprite("💧 FAUCET [E]", "#082f49", "#38bdf8", "#e0f2fe", 54, 13);
-    tapSign.position.set(tapW.x + 3, 25, tapW.z);
+    addBox(farmGroup, "#94a3b8", tapW.x, 13, tapW.z + 3, 2.5, 2.5, 6);
+    addBox(farmGroup, "#0284c7", tapW.x, 4, tapW.z + 5, 11, 5, 11);
+    addBox(farmGroup, "#38bdf8", tapW.x, 6.2, tapW.z + 5, 8.5, 1.2, 8.5);
+    const tapSign = makeSignSprite("💧 FAUCET [E]", "#082f49", "#38bdf8", "#e0f2fe", 52, 13);
+    tapSign.position.set(tapW.x, 24, tapW.z + 3);
     farmGroup.add(tapSign);
 
-    // Roadside Farm Stand
+    // 5. Fixed Roadside Farm Stand (cannot be moved)
     const stW = WFS.tileToWorld(WFS.FARM_LAYOUT.standTile.x, WFS.FARM_LAYOUT.standTile.z);
     const sLvl = farm.standLevel || 0;
     addBox(farmGroup, "#854d27", stW.x, 8, stW.z, 54 + sLvl * 8, 12, 22);
@@ -967,64 +1139,43 @@
     standSign.position.set(stW.x, sLvl >= 1 ? 50 : 32, stW.z);
     farmGroup.add(standSign);
 
-    // Animal Pens & Expandable Pond
+    // 6. Dynamic Placed Livestock Structures (Coop, Pig Pen, Barn — rendered ONLY where placed!)
     for (const [sid, stSpec] of Object.entries(WFS.STRUCTURES)) {
       const stState = farm.structures[sid];
-      if (!stState || stState.level <= 0) continue;
-      const r = stSpec.tileRect;
-      const cx = (r.x + r.w * 0.5) * ts, cz = (r.z + r.h * 0.5) * ts;
-      const bw = r.w * ts, bd = r.h * ts;
+      if (!stState || stState.level <= 0 || !stState.placed || !Number.isFinite(stState.x)) continue;
+      const cx = (stState.x + stSpec.w * 0.5) * ts;
+      const cz = (stState.z + stSpec.h * 0.5) * ts;
+      const bw = stSpec.w * ts, bd = stSpec.h * ts;
 
-      if (sid === "pond") {
-        const rad = stSpec.tiers[stState.level - 1].radius || 42;
-        const rim = new THREE.Mesh(new THREE.RingGeometry(rad - 4, rad + 6, 28), new THREE.MeshLambertMaterial({ color: 0x78716c, side: THREE.DoubleSide }));
-        rim.rotation.x = -Math.PI * 0.5; rim.position.set(cx, 1.9, cz);
-        const water = new THREE.Mesh(new THREE.CircleGeometry(rad, 28), MAT.pondWater);
-        water.rotation.x = -Math.PI * 0.5; water.position.set(cx, 1.5, cz);
-        addBox(farmGroup, "#7c4d2b", cx, 3.2, cz + rad - 2, 18, 2.5, 22);
-        farmGroup.add(rim, water);
+      addBox(farmGroup, sid === "pigpen" ? "#5c4028" : "#6b5539", cx, 1.4, cz, bw - 4, 1.4, bd - 4);
+      const houseH = sid === "barn" ? 42 : sid === "coop" ? 22 : 18;
+      addBox(farmGroup, sid === "barn" ? "#b91c1c" : sid === "coop" ? "#b45309" : "#78716c", cx, houseH * 0.5 + 1.5, cz - bd * 0.22, bw * 0.65, houseH, bd * 0.36);
+      addBox(farmGroup, "#7c4d2b", cx, 6, cz + bd * 0.46, bw - 6, 3, 2.5);
+      addBox(farmGroup, "#7c4d2b", cx - bw * 0.46, 6, cz, 2.5, 3, bd - 6);
+      addBox(farmGroup, "#7c4d2b", cx + bw * 0.46, 6, cz, 2.5, 3, bd - 6);
 
-        const visFish = Math.min(12, stState.count || 0);
-        for (let fi = 0; fi < visFish; fi++) {
-          const fm = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: fi % 4 === 0 ? 0xf59e0b : 0xbae6fd }));
-          fm.scale.set(7, 2.5, 3);
-          farmGroup.add(fm);
-          pondFishActors.push({ mesh: fm, cx, cz, r: (rad - 12) * (0.35 + (fi % 3) * 0.25), ang: fi * 1.4, spd: 0.45 + (fi % 4) * 0.14 });
+      const visCount = Math.min(8, stState.count || 0);
+      for (let ai = 0; ai < visCount; ai++) {
+        const grp = new THREE.Group();
+        if (sid === "coop") {
+          addBox(grp, "#f8fafc", 0, 5, 0, 6, 5.5, 4.5);
+          addBox(grp, "#ef4444", 3.5, 8, 0, 2, 2, 1.5);
+          addBox(grp, "#facc15", 4.2, 6.2, 0, 2, 1.4, 1.4);
+        } else if (sid === "pigpen") {
+          addBox(grp, "#f9a8d4", 0, 6.5, 0, 12, 8, 7.5);
+          addBox(grp, "#f472b6", 6.8, 6.5, 0, 3, 4, 4.5);
+        } else {
+          addBox(grp, "#f8fafc", 0, 10, 0, 18, 11, 10);
+          addBox(grp, "#1e293b", -3, 11, 0, 7, 7, 10.4);
+          addBox(grp, "#f8fafc", 11, 13, 0, 6, 6, 6.5);
         }
-        const pSign = makeSignSprite(`🐟 POND (${stState.count} fish) [E]`, "#082f49", "#38bdf8", "#e0f2fe", 86, 16);
-        pSign.position.set(cx, 28, cz);
-        farmGroup.add(pSign);
-      } else {
-        addBox(farmGroup, sid === "pigpen" ? "#5c4028" : "#6b5539", cx, 1.4, cz, bw - 4, 1.4, bd - 4);
-        const houseH = sid === "barn" ? 42 : sid === "coop" ? 22 : 18;
-        addBox(farmGroup, sid === "barn" ? "#b91c1c" : sid === "coop" ? "#b45309" : "#78716c", cx, houseH * 0.5 + 1.5, cz - bd * 0.22, bw * 0.65, houseH, bd * 0.36);
-        addBox(farmGroup, "#7c4d2b", cx, 6, cz + bd * 0.46, bw - 6, 3, 2.5);
-        addBox(farmGroup, "#7c4d2b", cx - bw * 0.46, 6, cz, 2.5, 3, bd - 6);
-        addBox(farmGroup, "#7c4d2b", cx + bw * 0.46, 6, cz, 2.5, 3, bd - 6);
-
-        const visCount = Math.min(8, stState.count || 0);
-        for (let ai = 0; ai < visCount; ai++) {
-          const grp = new THREE.Group();
-          if (sid === "coop") {
-            addBox(grp, "#f8fafc", 0, 5, 0, 6, 5.5, 4.5);
-            addBox(grp, "#ef4444", 3.5, 8, 0, 2, 2, 1.5);
-            addBox(grp, "#facc15", 4.2, 6.2, 0, 2, 1.4, 1.4);
-          } else if (sid === "pigpen") {
-            addBox(grp, "#f9a8d4", 0, 6.5, 0, 12, 8, 7.5);
-            addBox(grp, "#f472b6", 6.8, 6.5, 0, 3, 4, 4.5);
-          } else {
-            addBox(grp, "#f8fafc", 0, 10, 0, 18, 11, 10);
-            addBox(grp, "#1e293b", -3, 11, 0, 7, 7, 10.4);
-            addBox(grp, "#f8fafc", 11, 13, 0, 6, 6, 6.5);
-          }
-          farmGroup.add(grp);
-          animalActors.push({ grp, cx, cz: cz + bd * 0.14, rx: bw * 0.34, rz: bd * 0.24, phase: ai * 1.9, spd: 0.4 + (ai % 3) * 0.18 });
-        }
-        const badge = stState.readyProduce > 0 ? ` (+${stState.readyProduce} ready!)` : "";
-        const sSign = makeSignSprite(`${stSpec.name.toUpperCase()} (${stState.count})${badge} [E]`, "#291d14", "#facc15", "#fef08a", 96, 16);
-        sSign.position.set(cx, houseH + 22, cz);
-        farmGroup.add(sSign);
+        farmGroup.add(grp);
+        animalActors.push({ grp, cx, cz: cz + bd * 0.14, rx: bw * 0.34, rz: bd * 0.24, phase: ai * 1.9, spd: 0.4 + (ai % 3) * 0.18 });
       }
+      const badge = stState.readyProduce > 0 ? ` (+${stState.readyProduce} ready!)` : "";
+      const sSign = makeSignSprite(`${stSpec.name.toUpperCase()} (${stState.count})${badge} [E]`, "#291d14", "#facc15", "#fef08a", 96, 16);
+      sSign.position.set(cx, houseH + 22, cz);
+      farmGroup.add(sSign);
     }
 
     rebuildCrops3D();
@@ -1063,7 +1214,7 @@
     addInstanced(cropGroup, UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0xffffff }), ripeGlow);
   }
 
-  // ==================== BUILD HOUSE / TRAILER INTERIOR (GTA/MINECRAFT READY) ====================
+  // ==================== BUILD HOUSE / TRAILER INTERIOR ====================
   function buildHouseInterior3D() {
     if (houseInteriorGroup) scene.remove(houseInteriorGroup);
     houseInteriorGroup = new THREE.Group();
@@ -1079,7 +1230,6 @@
     addBox(houseInteriorGroup, wallCol, -5, 42, rh * 0.5, 10, 84, rh);
     addBox(houseInteriorGroup, wallCol, rw + 5, 42, rh * 0.5, 10, 84, rh);
     addBox(houseInteriorGroup, wallCol, rw * 0.5, 42, rh + 5, rw + 10, 84, 10);
-    // Warm ceiling
     addBox(houseInteriorGroup, "#3f3227", rw * 0.5, 86, rh * 0.5, rw + 10, 4, rh + 10);
 
     addBox(houseInteriorGroup, "#991b1b", rw * 0.5, 0.8, rh * 0.52, 130, 1.4, 84);
@@ -1134,7 +1284,6 @@
     floor.position.set(z.w * 0.5, 0, z.d * 0.5);
     townGroup.add(floor);
 
-    // Clean bright walls around the 3D shop/hall (animals market is open-air fenced courtyard!)
     const wallH = zoneId === "animals" ? 28 : 92;
     addBox(townGroup, z.wallColor, z.w * 0.5, wallH * 0.5, -5, z.w + 10, wallH, 10);
     addBox(townGroup, z.wallColor, -5, wallH * 0.5, z.d * 0.5, 10, wallH, z.d);
@@ -1144,17 +1293,14 @@
       addBox(townGroup, "#334155", z.w * 0.5, wallH + 2, z.d * 0.5, z.w + 10, 4, z.d + 10);
     }
 
-    // Accent wall banner behind NPC counter
     addBox(townGroup, z.accentColor, z.counterX, 58, 4, 180, 26, 4);
     const titleSign = makeSignSprite(z.name.toUpperCase(), "#111827", z.accentColor, "#fef08a", 120, 22);
     titleSign.position.set(z.counterX, 60, 12);
     townGroup.add(titleSign);
 
-    // Shop Counter & Friendly NPC Shopkeeper
     addBox(townGroup, "#6e472b", z.counterX, 14, z.counterZ, 128, 28, 26);
     addBox(townGroup, "#94643f", z.counterX, 28.5, z.counterZ, 134, 2.5, 30);
 
-    // NPC Shopkeeper standing behind counter
     const nx = z.counterX, nz = z.counterZ - 26;
     addBox(townGroup, "#1e293b", nx, 7, nz, 10, 14, 8);
     addBox(townGroup, z.npcColor, nx, 21, nz, 12, 14, 10);
@@ -1164,7 +1310,6 @@
     npcSign.position.set(nx, 52, nz + 10);
     townGroup.add(npcSign);
 
-    // Themed 3D Props per Town Location!
     if (zoneId === "materials") {
       for (const sx of [75, z.w - 75]) {
         addBox(townGroup, "#a16236", sx, 12, 170, 56, 24, 90);
@@ -1177,7 +1322,6 @@
         addBox(townGroup, "#facc15", sx, 34, 200, 28, 10, 22);
       }
     } else if (zoneId === "tools") {
-      // Display Tractor miniature / showroom bay on the side!
       addBox(townGroup, "#15803d", 86, 16, 195, 42, 22, 26);
       addBox(townGroup, "#facc15", 86, 16, 195, 43, 4, 27);
       addBox(townGroup, "#111827", 72, 10, 180, 14, 14, 6);
@@ -1195,7 +1339,6 @@
       }
     }
 
-    // Exit Mat back to Valley Road / Farm
     addBox(townGroup, "#16a34a", z.doorX, 0.9, z.doorZ, 78, 1.6, 26);
     const exitSign = makeSignSprite("🚪 EXIT TO FARM / MAP [E]", "#14532d", "#4ade80", "#bbf7d0", 96, 18);
     exitSign.position.set(z.doorX, 34, z.doorZ);
@@ -1264,6 +1407,9 @@
     } else if (toolName === "rake") {
       addBox(toolGroup, "#92400e", 5.5, 0, 0, 15, 1.5, 1.5);
       addBox(toolGroup, "#cbd5e1", 12.5, -0.5, 0, 2, 2, 9.5);
+    } else if (toolName === "shovel") {
+      addBox(toolGroup, "#78350f", 5.5, 0, 0, 14, 1.6, 1.6);
+      addBox(toolGroup, "#94a3b8", 13.5, -0.4, 0, 5.8, 1.2, 5.2, 0, 0, -0.2);
     } else if (toolName === "rod") {
       addBox(toolGroup, "#a16207", 9, 3, 0, 22, 1.2, 1.2, 0, 0, 0.25);
     } else if (toolName === "plant") {
@@ -1349,10 +1495,7 @@
           lbl.position.set(0, 44, 0);
           root.add(lbl);
           scene.add(root);
-          entry = {
-            x: p.x, z: p.z, a: p.a, tx: p.x, tz: p.z, ta: p.a, spd: p.spd || 0,
-            name: p.n, appSig, root, body, ...parts
-          };
+          entry = { x: p.x, z: p.z, a: p.a, tx: p.x, tz: p.z, ta: p.a, spd: p.spd || 0, name: p.n, appSig, root, body, ...parts };
           peerPlayers.set(p.id, entry);
         } else {
           entry.tx = p.x; entry.tz = p.z; entry.ta = p.a; entry.spd = p.spd || 0;
@@ -1364,10 +1507,7 @@
       }
     }
     for (const [id, entry] of peerPlayers.entries()) {
-      if (!seen.has(id)) {
-        scene.remove(entry.root);
-        peerPlayers.delete(id);
-      }
+      if (!seen.has(id)) { scene.remove(entry.root); peerPlayers.delete(id); }
     }
   }
 
@@ -1652,7 +1792,7 @@
   }
 
   function closeModals() {
-    for (const id of ["travelOverlay", "shopOverlay", "standOverlay", "penOverlay", "bagOverlay", "wardrobeOverlay", "tractorOverlay"]) {
+    for (const id of ["buildOverlay", "pondOverlay", "travelOverlay", "shopOverlay", "standOverlay", "penOverlay", "bagOverlay", "wardrobeOverlay", "tractorOverlay"]) {
       document.getElementById(id).classList.add("hidden");
     }
     updateLockUI();
@@ -1666,7 +1806,7 @@
   }
 
   function isModalOpen() {
-    for (const id of ["loginOverlay", "travelOverlay", "shopOverlay", "standOverlay", "penOverlay", "bagOverlay", "wardrobeOverlay", "tractorOverlay", "fishOverlay"]) {
+    for (const id of ["loginOverlay", "buildOverlay", "pondOverlay", "travelOverlay", "shopOverlay", "standOverlay", "penOverlay", "bagOverlay", "wardrobeOverlay", "tractorOverlay", "fishOverlay"]) {
       if (!document.getElementById(id).classList.contains("hidden")) return true;
     }
     return false;
@@ -1705,8 +1845,9 @@
     if (msg.townCounts) townCounts = msg.townCounts;
 
     const structSig = JSON.stringify({
-      l: farm.landLevel, h: farm.houseLevel, s: farm.standLevel,
-      st: Object.entries(farm.structures).map(([k, v]) => [k, v.level, v.count, v.readyProduce > 0]),
+      l: farm.landLevel, h: farm.houseLevel, hp: farm.housePos, s: farm.standLevel,
+      st: Object.entries(farm.structures || {}).map(([k, v]) => [k, v.level, v.placed ? 1 : 0, v.x, v.z, v.count, v.readyProduce > 0]),
+      hl: Object.entries(farm.holes || {}).sort().map(([k, v]) => `${k}:${v.w}:${v.f}`),
       fl: Object.keys(farm.flattened || {}).length,
       sc: farm.stand.cashbox > 0,
       ss: Object.keys(farm.stand.stock || {}).sort(),
@@ -1728,6 +1869,8 @@
     refreshSeedDropdown();
     if (typeof updateHud === "function") updateHud();
 
+    if (!document.getElementById("buildOverlay").classList.contains("hidden")) renderBuildModal();
+    if (!document.getElementById("pondOverlay").classList.contains("hidden") && activePondTile) renderPondModal();
     if (!document.getElementById("travelOverlay").classList.contains("hidden")) renderTravelModal();
     if (!document.getElementById("shopOverlay").classList.contains("hidden") && pl.loc === "town") renderShopModal(pl.zone);
     if (!document.getElementById("standOverlay").classList.contains("hidden")) renderStandModal();
@@ -1790,6 +1933,7 @@
 
         const jumped = prevLoc !== pl.loc || prevZone !== pl.zone;
         if (jumped) {
+          if (pl.loc !== "farm") cancelPlacingBuilding();
           pl.x = pl.tx = msg.x; pl.y = pl.ty = msg.y || 0; pl.z = pl.tz = msg.z; pl.a = pl.ta = msg.a;
           pl.hx = pl.thx = msg.hx; pl.hz = pl.thz = msg.hz;
           if (pl.loc === "town" && pl.zone) buildTownZone3D(pl.zone);
@@ -1842,7 +1986,133 @@
     document.getElementById("subSeed").textContent = `${(farm && farm.seeds && farm.seeds[selectedSeed]) || 0} left`;
   };
 
-  // ==================== TRAVEL MAP MODAL (TELEPORT TO 3D GLOBAL TOWN ROOMS!) ====================
+  // ==================== BUILD / RELOCATE STRUCTURES MODE (GREEN / RED GHOST!) ====================
+  function startPlacingBuilding(buildingId) {
+    if (!WFS || !farm || pl.loc !== "farm" || pl.inTr) return;
+    closeModals();
+    placingBuildingId = buildingId;
+    placingOrigin = null;
+    rebuildGhostVisual(buildingId);
+    ghostGroup.visible = true;
+    const bName = buildingId === "house" ? WFS.HOUSE_TIERS[farm.houseLevel].name : WFS.STRUCTURES[buildingId].name;
+    const banner = document.getElementById("buildBanner");
+    banner.classList.remove("hidden", "invalid");
+    document.getElementById("buildBannerText").textContent = `🏗 Placing ${bName} — Aim green preview & Left-Click • Right-Click / ESC to cancel`;
+    requestPointerLock();
+  }
+
+  function cancelPlacingBuilding() {
+    placingBuildingId = null;
+    placingOrigin = null;
+    ghostGroup.visible = false;
+    document.getElementById("buildBanner").classList.add("hidden");
+  }
+
+  function openBuildModal() {
+    if (!WFS || !farm || pl.loc !== "farm" || pl.inTr) {
+      addFeed("Stand on your farm (on foot) to place or move structures!", "#f5b319");
+      return;
+    }
+    openModalPrep();
+    renderBuildModal();
+    document.getElementById("buildOverlay").classList.remove("hidden");
+    updateLockUI();
+  }
+
+  function renderBuildModal() {
+    if (!WFS || !farm) return;
+    const box = document.getElementById("buildContent");
+    box.innerHTML = "";
+
+    const p = document.createElement("p");
+    p.innerHTML = `Place or freely relocate your Home and Livestock Pens anywhere inside your owned land! Green preview = valid (empty tilled soil reverts to grass automatically); Red = blocked by crops, hills, holes, or buildings.<br/><small style="color:#94a3b8;">Note: The Roadside Farm Stand by the front gate is fixed. Dig/fill custom Fish Ponds using the <b>Shovel [5]</b>.</small>`;
+    box.appendChild(p);
+
+    // 1. Movable Home (Trailer / Cabin / Brick / Villa)
+    const hr = WFS.getHouseRect(farm);
+    const hName = WFS.HOUSE_TIERS[farm.houseLevel || 0].name;
+    const hRow = document.createElement("div"); hRow.className = "item-row";
+    hRow.innerHTML = `<div><strong>🏡 ${escapeHtml(hName)} (3×3)</strong><small>Current tile: (${hr.x}, ${hr.z}) • Outdoor faucet moves with your home!</small></div><button class="btn btn-green">Move Home</button>`;
+    hRow.querySelector("button").onclick = () => startPlacingBuilding("house");
+    box.appendChild(hRow);
+
+    // 2. Livestock Structures (Coop, Pig Pen, Barn)
+    const hPens = document.createElement("h3"); hPens.textContent = "🐾 Livestock Structures"; box.appendChild(hPens);
+    for (const [sid, stSpec] of Object.entries(WFS.STRUCTURES)) {
+      const st = farm.structures[sid];
+      const owned = st && st.level > 0;
+      const row = document.createElement("div"); row.className = "item-row";
+      if (!owned) {
+        row.innerHTML = `<div><strong style="color:#94a3b8;">🔒 ${stSpec.name} (${stSpec.w}×${stSpec.h})</strong><small>Buy the license &amp; structure at Valley City Hall in 3D Town first.</small></div><button class="btn" disabled>Not Built</button>`;
+      } else {
+        const tierName = stSpec.tiers[st.level - 1]?.name || stSpec.name;
+        const posTxt = st.placed ? `Placed at (${st.x}, ${st.z}) • ${st.count} animal(s)` : `<span style="color:#facc15;">Ready to place on your farm!</span>`;
+        row.innerHTML = `<div><strong>🏗 ${escapeHtml(tierName)} (${stSpec.w}×${stSpec.h})</strong><small>${posTxt}</small></div><button class="btn ${st.placed ? "btn-gold" : "btn-green"}">${st.placed ? "Move" : "Place Now"}</button>`;
+        row.querySelector("button").onclick = () => startPlacingBuilding(sid);
+      }
+      box.appendChild(row);
+    }
+  }
+
+  // ==================== CUSTOM CONNECTED POND MODAL ====================
+  function openPondModal(tx, tz) {
+    if (!WFS || !farm || !farm.holes || !farm.holes[`${tx},${tz}`]) return;
+    activePondTile = { tx, tz };
+    openModalPrep();
+    renderPondModal();
+    document.getElementById("pondOverlay").classList.remove("hidden");
+    updateLockUI();
+  }
+
+  function renderPondModal() {
+    if (!WFS || !farm || !activePondTile) return;
+    const cl = WFS.getPondCluster(farm.holes, activePondTile.tx, activePondTile.tz);
+    if (!cl) { closeModals(); return; }
+
+    document.getElementById("pondTitle").textContent = `🐟 Custom Pond (${cl.size} connected tile${cl.size > 1 ? "s" : ""})`;
+    const box = document.getElementById("pondContent");
+    box.innerHTML = "";
+
+    const pStat = document.createElement("p");
+    const waterTxt = cl.isFull ? `<span style="color:#38bdf8;">Full (${cl.water}/${cl.waterReq})</span>` : `<span style="color:#facc15;">Needs Water (${cl.water}/${cl.waterReq}) — Use Watering Can [3]</span>`;
+    const fedTxt = cl.fedSec > 0 ? `<span style="color:#4ade80;">Well Fed (${Math.ceil(cl.fedSec / 60)}m left)</span>` : `<span style="color:#fca5a5;">Hungry</span>`;
+    pStat.innerHTML = `Water: ${waterTxt} • Fish: <b>${cl.fish}/${cl.fishCap}</b> • Status: ${fedTxt}<br/><small style="color:#94a3b8;">Fish roam freely across all connected water tiles. Filling a hole with the Shovel [5] safely returns its fish to your Bag!</small>`;
+    box.appendChild(pStat);
+
+    // 1. Stock Live Fish from Inventory into this specific pond cluster!
+    const liveHave = farm.liveFish || 0;
+    const space = Math.max(0, cl.fishCap - cl.fish);
+    const stockRow = document.createElement("div"); stockRow.className = "item-row";
+    stockRow.innerHTML = `<div><strong>🐟 Release Live Fish (In Bag: <span style="color:#38bdf8;">${liveHave}</span>)</strong><small>${!cl.isFull ? "Fill entire connected pond with water first" : space <= 0 ? "Pond at max capacity — dig & fill adjacent tiles to expand!" : `Room for ${space} more fish in this pond`}</small></div>
+      <div style="display:flex; gap:5px;">
+        <button class="btn btn-cyan r1" ${!cl.isFull || liveHave <= 0 || space <= 0 ? "disabled" : ""}>+1</button>
+        <button class="btn btn-green rAll" ${!cl.isFull || liveHave <= 0 || space <= 0 ? "disabled" : ""}>All (${Math.min(liveHave, space)})</button>
+      </div>`;
+    stockRow.querySelector(".r1").onclick = () => send({ type: "stock_pond", tx: activePondTile.tx, tz: activePondTile.tz, qty: 1 });
+    stockRow.querySelector(".rAll").onclick = () => send({ type: "stock_pond", tx: activePondTile.tx, tz: activePondTile.tz, qty: Math.min(liveHave, space) });
+    box.appendChild(stockRow);
+
+    // 2. Feed Pond Fish
+    const feedQty = (farm.feeds && farm.feeds.fish_feed) || 0;
+    const feedRow = document.createElement("div"); feedRow.className = "item-row";
+    feedRow.innerHTML = `<div><strong>🌾 Feed Pond Pellets (Owned: ${feedQty})</strong><small>Keep ≥2 fish fed so they breed automatically (+15 min fed)</small></div>
+      <button class="btn btn-gold" ${!cl.isFull || cl.fish <= 0 || feedQty <= 0 ? "disabled" : ""}>Feed Pond</button>`;
+    feedRow.querySelector("button").onclick = () => send({ type: "feed_pond", tx: activePondTile.tx, tz: activePondTile.tz });
+    box.appendChild(feedRow);
+
+    // 3. Cast Fishing Rod in this Pond
+    const fishRow = document.createElement("div"); fishRow.className = "item-row";
+    fishRow.innerHTML = `<div><strong>🎣 Go Fishing Here</strong><small>${farm.tools.rod <= 0 ? "Buy a Fishing Rod at the Hardware Shop in Town first" : `Fish available: ${cl.fish}`}</small></div>
+      <button class="btn btn-cyan" ${!cl.isFull || cl.fish <= 0 || farm.tools.rod <= 0 ? "disabled" : ""}>Cast Line</button>`;
+    fishRow.querySelector("button").onclick = () => {
+      const t = activePondTile;
+      closeModals();
+      if (typeof openFishModal === "function") openFishModal(t.tx, t.tz);
+    };
+    box.appendChild(fishRow);
+  }
+
+  // ==================== TRAVEL MAP MODAL ====================
   function openTravelModal() {
     openModalPrep();
     send({ type: "get_town_counts" });
@@ -1853,12 +2123,10 @@
 
   function renderTravelModal() {
     if (!WFS || !farm) return;
-    const box = document.getElementById("travelContent");
-    box.innerHTML = "";
-
+    const box = document.getElementById("travelContent"); box.innerHTML = "";
     const intro = document.createElement("p");
     intro.innerHTML = pl.loc === "town"
-      ? `Currently visiting <b>${WFS.TOWN_ZONES[pl.zone]?.name}</b> (Room #${pl.inst} • ${pl.instPop}/10 farmers). Travel to another 3D Town location or return to your farm:`
+      ? `Currently visiting <b>${WFS.TOWN_ZONES[pl.zone]?.name}</b> (Room #${pl.inst} • ${pl.instPop}/10 farmers). Travel elsewhere or return home:`
       : `Choose a 3D Town destination to visit in person (max <b>10 farmers</b> per room; extra rooms auto-create when full):`;
     box.appendChild(intro);
 
@@ -1871,28 +2139,20 @@
       box.appendChild(retBtn);
     }
 
-    const grid = document.createElement("div");
-    grid.className = "town-grid";
+    const grid = document.createElement("div"); grid.className = "town-grid";
     const icons = { cityhall: "🏛", materials: "🪵", supplies: "🌱", animals: "🐄", tools: "🛠" };
-
     for (const z of Object.values(WFS.TOWN_ZONES)) {
       const info = townCounts[z.id] || { players: 0, instances: 1 };
-      const card = document.createElement("div");
-      card.className = "town-card";
+      const card = document.createElement("div"); card.className = "town-card";
       if (z.id === "tools") card.style.gridColumn = "1 / -1";
-      card.innerHTML = `
-        <div class="tc-title">
-          <span>${icons[z.id] || "🏪"} ${escapeHtml(z.name)}</span>
-          <span class="tc-pop">👥 ${info.players} online (${info.instances} room${info.instances > 1 ? "s" : ""})</span>
-        </div>
-        <div class="tc-desc">${escapeHtml(z.subtitle)}</div>`;
+      card.innerHTML = `<div class="tc-title"><span>${icons[z.id] || "🏪"} ${escapeHtml(z.name)}</span><span class="tc-pop">👥 ${info.players} online (${info.instances} room${info.instances > 1 ? "s" : ""})</span></div><div class="tc-desc">${escapeHtml(z.subtitle)}</div>`;
       card.onclick = () => { send({ type: "travel_town", zoneId: z.id }); closeModals(); };
       grid.appendChild(card);
     }
     box.appendChild(grid);
   }
 
-  // ==================== 3D TOWN NPC SHOP MODAL (ONLY ACCESSIBLE INSIDE THAT 3D ROOM!) ====================
+  // ==================== 3D TOWN NPC SHOP MODAL ====================
   function openShopModal(zoneId) {
     if (pl.loc !== "town" || pl.zone !== zoneId) return;
     openModalPrep();
@@ -1905,8 +2165,7 @@
     if (!WFS || !farm || !WFS.TOWN_ZONES[zoneId]) return;
     const zSpec = WFS.TOWN_ZONES[zoneId];
     document.getElementById("shopTitle").textContent = `💬 ${zSpec.npcName} — ${zSpec.name}`;
-    const box = document.getElementById("shopContent");
-    box.innerHTML = "";
+    const box = document.getElementById("shopContent"); box.innerHTML = "";
 
     const pCash = document.createElement("p");
     pCash.innerHTML = `Your Cash: <b style="color:#4ade80;">$${farm.cash}</b>`;
@@ -1956,12 +2215,27 @@
     }
 
     if (zoneId === "animals") {
+      const hasFullPond = WFS.getAllPondClusters(farm.holes).some((c) => c.isFull);
       for (const a of Object.values(WFS.ANIMALS)) {
-        const stSpec = WFS.STRUCTURES[a.structure], stState = farm.structures[a.structure];
-        const cap = stState.level > 0 ? stSpec.tiers[stState.level - 1].capacity : 0;
-        const locked = !farm.licenses[stSpec.license] || stState.level <= 0;
         const row = document.createElement("div"); row.className = "item-row";
-        row.innerHTML = `<div><strong>🐾 ${a.name}</strong><small>${locked ? `Requires ${stSpec.name} built at City Hall` : `${stSpec.name}: ${stState.count}/${cap} • ${a.produceName ? "Produces " + a.produceName + " ($" + a.produceValue + ")" : "Fishable in your pond!"}`}</small></div>
+        if (a.id === "fish") {
+          const hasLic = Boolean(farm.licenses.pond);
+          const locked = !hasLic || !hasFullPond;
+          const desc = !hasLic
+            ? "Requires Aquaculture Permit at City Hall first"
+            : !hasFullPond
+              ? "Dig a pond with the Shovel [5] and fill it with water first!"
+              : `Goes into your Bag (Carried: ${farm.liveFish || 0}) — release into any filled pond on your farm!`;
+          row.innerHTML = `<div><strong>🐟 ${a.name}</strong><small>${desc}</small></div>
+            <button class="btn btn-cyan" ${locked ? "disabled" : ""}>${locked ? "Locked" : "$" + a.price}</button>`;
+          row.querySelector("button").onclick = () => send({ type: "buy_animal", animalId: "fish" });
+          box.appendChild(row);
+          continue;
+        }
+        const stSpec = WFS.STRUCTURES[a.structure], stState = farm.structures[a.structure];
+        const cap = stState && stState.level > 0 ? stSpec.tiers[stState.level - 1].capacity : 0;
+        const locked = !farm.licenses[stSpec.license] || !stState || stState.level <= 0;
+        row.innerHTML = `<div><strong>🐾 ${a.name}</strong><small>${locked ? `Requires ${stSpec.name} built at City Hall` : `${stSpec.name}: ${stState.count}/${cap}${!stState.placed ? " (Place with [B] on farm!)" : ""} • Produces ${a.produceName} ($${a.produceValue})`}</small></div>
           <button class="btn btn-green" ${locked || stState.count >= cap ? "disabled" : ""}>${locked ? "Locked" : stState.count >= cap ? "Full" : "$" + a.price}</button>`;
         row.querySelector("button").onclick = () => send({ type: "buy_animal", animalId: a.id });
         box.appendChild(row);
@@ -1970,8 +2244,8 @@
     }
 
     if (zoneId === "tools") {
-      const h1 = document.createElement("h3"); h1.textContent = "⛏ Hand Tools & Fishing Rod"; box.appendChild(h1);
-      for (const [kind, label] of [["hoe", "Hoe"], ["can", "Watering Can"], ["rake", "Rake"], ["rod", "Fishing Rod"]]) {
+      const h1 = document.createElement("h3"); h1.textContent = "⛏ Hand Tools, Shovel & Fishing Rod"; box.appendChild(h1);
+      for (const [kind, label] of [["hoe", "Hoe"], ["can", "Watering Can"], ["rake", "Rake"], ["shovel", "Shovel (Ponds)"], ["rod", "Fishing Rod"]]) {
         const curLvl = farm.tools[kind] || 0, curSpec = WFS.TOOLS[kind][curLvl], nextSpec = WFS.TOOLS[kind][curLvl + 1];
         const row = document.createElement("div"); row.className = "item-row";
         row.innerHTML = `<div><strong>${label}: <span style="color:#fde047;">${curSpec.name}</span></strong><small>${nextSpec ? `Next: ${nextSpec.name} — ${nextSpec.desc}` : "Maximum tier!"}</small></div>
@@ -2025,7 +2299,7 @@
       const nextS = WFS.STAND_TIERS[farm.standLevel + 1];
       addUpRow("🛒 Roadside Stand", WFS.STAND_TIERS[farm.standLevel].name, nextS, !nextS || farm.landLevel >= nextS.reqLand, () => send({ type: "upgrade_stand" }));
 
-      const h2 = document.createElement("h3"); h2.textContent = "📜 Animal & Pond Licenses"; box.appendChild(h2);
+      const h2 = document.createElement("h3"); h2.textContent = "📜 Animal & Aquaculture Licenses"; box.appendChild(h2);
       for (const lic of Object.values(WFS.LICENSES)) {
         const owned = Boolean(farm.licenses[lic.id]), landOk = farm.landLevel >= lic.reqLand;
         const row = document.createElement("div"); row.className = "item-row";
@@ -2035,7 +2309,7 @@
         box.appendChild(row);
       }
 
-      const h3 = document.createElement("h3"); h3.textContent = "🏗 Build & Expand Pens / Pond"; box.appendChild(h3);
+      const h3 = document.createElement("h3"); h3.textContent = "🏗 Buy & Upgrade Placeable Livestock Pens"; box.appendChild(h3);
       for (const st of Object.values(WFS.STRUCTURES)) {
         const cur = farm.structures[st.id], hasLic = Boolean(farm.licenses[st.license]), nextT = st.tiers[cur.level];
         const row = document.createElement("div"); row.className = "item-row";
@@ -2044,7 +2318,7 @@
         } else {
           const landOk = farm.landLevel >= nextT.reqLand;
           const warn = !hasLic ? `<span style="color:#f87171;">Need License</span> • ` : !landOk ? `<span style="color:#f87171;">Need Land Tier ${nextT.reqLand}</span> • ` : "";
-          row.innerHTML = `<div><strong>${st.name} → <span style="color:#fde047;">${nextT.name}</span> (Cap: ${nextT.capacity})</strong><small>${warn}${formatMatReq(nextT.materials)}</small></div>
+          row.innerHTML = `<div><strong>${st.name} → <span style="color:#fde047;">${nextT.name}</span> (Cap: ${nextT.capacity})</strong><small>${warn}${formatMatReq(nextT.materials)} • Place anywhere on farm with [B]</small></div>
             <button class="btn btn-cyan" ${!hasLic || !landOk ? "disabled" : ""}>$${nextT.price}</button>`;
           if (hasLic && landOk) row.querySelector("button").onclick = () => send({ type: "upgrade_structure", structureId: st.id });
         }
@@ -2053,22 +2327,19 @@
     }
   }
 
-  // ==================== ROADSIDE FARM STAND MODAL (COLLECT CASH FIXED!) ====================
+  // ==================== ROADSIDE FARM STAND MODAL ====================
   function openStandModal() { openModalPrep(); renderStandModal(); document.getElementById("standOverlay").classList.remove("hidden"); updateLockUI(); }
   function renderStandModal() {
     if (!WFS || !farm) return;
     const tier = WFS.STAND_TIERS[farm.standLevel || 0];
     document.getElementById("standTitle").textContent = `🛒 ${tier.name} (+${Math.round((tier.priceMult - 1) * 100)}% Price)`;
-    const box = document.getElementById("standContent");
-    box.innerHTML = "";
+    const box = document.getElementById("standContent"); box.innerHTML = "";
 
     const pInfo = document.createElement("p");
     pInfo.textContent = `Stock harvested crops, eggs, truffles, milk & fish here. Passing NPCs buy automatically every ~${tier.npcIntervalSec}s!`;
     box.appendChild(pInfo);
 
-    const cashRow = document.createElement("div");
-    cashRow.className = "item-row";
-    cashRow.style.borderColor = "#4ade80";
+    const cashRow = document.createElement("div"); cashRow.className = "item-row"; cashRow.style.borderColor = "#4ade80";
     cashRow.innerHTML = `<div><strong style="color:#4ade80;">💰 Cashbox: $${farm.stand.cashbox || 0}</strong><small>Money earned from NPC customers</small></div><button class="btn btn-green" ${(farm.stand.cashbox || 0) <= 0 ? "disabled" : ""}>Collect Cash</button>`;
     cashRow.querySelector("button").onclick = () => send({ type: "stand_collect" });
     box.appendChild(cashRow);
@@ -2113,7 +2384,7 @@
   function renderPenModal(sid) {
     if (!WFS || !farm) return;
     const stSpec = WFS.STRUCTURES[sid], stState = farm.structures[sid];
-    if (!stSpec || !stState || stState.level <= 0) return;
+    if (!stSpec || !stState || stState.level <= 0 || !stState.placed) return;
     const tier = stSpec.tiers[stState.level - 1], animal = WFS.ANIMALS[stSpec.animalType];
     const feedSpec = WFS.FEEDS[animal.feedType], feedQty = farm.feeds[animal.feedType] || 0;
 
@@ -2129,25 +2400,28 @@
     feedRow.querySelector("button").onclick = () => send({ type: "feed_structure", structureId: sid });
     box.appendChild(feedRow);
 
-    if (sid === "pond") {
-      const fRow = document.createElement("div"); fRow.className = "item-row";
-      fRow.innerHTML = `<div><strong>🎣 Cast Fishing Rod</strong><small>Pond fish stock: ${stState.count}/${tier.capacity}</small></div>
-        <button class="btn btn-cyan" ${stState.count <= 0 || farm.tools.rod <= 0 ? "disabled" : ""}>${farm.tools.rod <= 0 ? "Buy Rod in Town" : "Go Fishing"}</button>`;
-      fRow.querySelector("button").onclick = () => { closeModals(); if (typeof openFishModal === "function") openFishModal(); };
-      box.appendChild(fRow);
-    } else {
-      const cRow = document.createElement("div"); cRow.className = "item-row";
-      cRow.innerHTML = `<div><strong>🧺 Ready ${animal.produceName}: <span style="color:#fde047;">${stState.readyProduce || 0}</span></strong><small>Sells for $${animal.produceValue} each at your Stand</small></div>
-        <button class="btn btn-gold" ${(stState.readyProduce || 0) <= 0 ? "disabled" : ""}>Collect</button>`;
-      cRow.querySelector("button").onclick = () => send({ type: "collect_structure", structureId: sid });
-      box.appendChild(cRow);
-    }
+    const cRow = document.createElement("div"); cRow.className = "item-row";
+    cRow.innerHTML = `<div><strong>🧺 Ready ${animal.produceName}: <span style="color:#fde047;">${stState.readyProduce || 0}</span></strong><small>Sells for $${animal.produceValue} each at your Stand</small></div>
+      <button class="btn btn-gold" ${(stState.readyProduce || 0) <= 0 ? "disabled" : ""}>Collect</button>`;
+    cRow.querySelector("button").onclick = () => send({ type: "collect_structure", structureId: sid });
+    box.appendChild(cRow);
+
+    const moveRow = document.createElement("div"); moveRow.className = "item-row";
+    moveRow.innerHTML = `<div><strong>🏗 Relocate ${stSpec.name}</strong><small>Move this pen anywhere inside your owned land</small></div><button class="btn btn-cyan">Move Pen</button>`;
+    moveRow.querySelector("button").onclick = () => startPlacingBuilding(sid);
+    box.appendChild(moveRow);
   }
 
   function openBagModal() { openModalPrep(); renderBagModal(); document.getElementById("bagOverlay").classList.remove("hidden"); updateLockUI(); }
   function renderBagModal() {
     if (!WFS || !farm) return;
     const box = document.getElementById("bagContent"); box.innerHTML = "";
+
+    const hFish = document.createElement("h3"); hFish.textContent = "🐟 Live Pond Fish (Inventory)"; box.appendChild(hFish);
+    const pFish = document.createElement("p");
+    pFish.innerHTML = `Live Fish Fry carried: <b style="color:#38bdf8;">${farm.liveFish || 0}</b> — Walk up to any filled custom pond and press <b>[E]</b> to release them!`;
+    box.appendChild(pFish);
+
     const mStr = Object.values(WFS.MATERIALS).map((m) => `${m.icon} ${m.name}: <b>${farm.materials[m.id] || 0}</b>`).join(" &nbsp;•&nbsp; ");
     const h1 = document.createElement("h3"); h1.textContent = "🪵 Construction Materials"; box.appendChild(h1);
     const p1 = document.createElement("p"); p1.innerHTML = mStr; box.appendChild(p1);
@@ -2242,6 +2516,7 @@
     for (const att of Object.values(tc.attachments)) addAtt(att.id, att.name, att.desc, Boolean(tr.attachments[att.id]));
   }
 
+  document.getElementById("buildMoveBtn").onclick = openBuildModal;
   document.getElementById("travelBtn").onclick = openTravelModal;
   document.getElementById("storageBtn").onclick = openBagModal;
   document.getElementById("tractorMenuBtn").onclick = openTractorModal;
@@ -2249,6 +2524,7 @@
 
  // ==================== TOOL SELECTION, HUD & CONTEXT ACTIONS ====================
   function selectTool(tool) {
+    if (placingBuildingId) cancelPlacingBuilding();
     activeTool = tool;
     document.querySelectorAll(".tool-slot").forEach((el) => {
       el.classList.toggle("active", el.dataset.tool === tool);
@@ -2270,6 +2546,7 @@
     const canSpec = WFS.TOOLS.can[farm.tools.can || 0];
     const hoeSpec = WFS.TOOLS.hoe[farm.tools.hoe || 0];
     const rakeSpec = WFS.TOOLS.rake[farm.tools.rake || 0];
+    const shovelSpec = WFS.TOOLS.shovel[farm.tools.shovel || 0];
     const rodSpec = WFS.TOOLS.rod[farm.tools.rod || 0];
 
     const badge = document.getElementById("locBadge");
@@ -2295,10 +2572,12 @@
     document.getElementById("subHoe").textContent = `${hoeSpec.area} tile${hoeSpec.area > 1 ? "s" : ""}`;
     document.getElementById("subCan").textContent = `${farm.water || 0}/${canSpec.capacity} (${canSpec.area}t)`;
     document.getElementById("subRake").textContent = `${rakeSpec.area} tile${rakeSpec.area > 1 ? "s" : ""}`;
-    document.getElementById("subRod").textContent = farm.tools.rod > 0 ? rodSpec.name.split(" ")[0] : "None";
+    document.getElementById("subShovel").textContent = (farm.tools.shovel || 0) > 0 ? "Dig/Fill" : "None";
+    document.getElementById("subRod").textContent = (farm.tools.rod || 0) > 0 ? rodSpec.name.split(" ")[0] : "None";
     document.getElementById("subSeed").textContent = `${(farm.seeds && farm.seeds[selectedSeed]) || 0} left`;
 
     const trOwned = Boolean(farm.tractor && farm.tractor.owned);
+    document.getElementById("buildMoveBtn").classList.toggle("hidden", pl.loc !== "farm" || pl.inTr);
     document.getElementById("tractorMenuBtn").classList.toggle("hidden", !trOwned || pl.loc !== "farm");
     document.getElementById("hotbarWrap").classList.toggle("hidden", pl.loc !== "farm");
 
@@ -2319,11 +2598,23 @@
         ? "Tractor: [WASD] Drive • [T] Implement ON/OFF • [U] Unload • [F] Exit"
         : pl.inH
           ? "Inside Home: Walk to Sink [E] or Wardrobe [E] • Door [E] to exit"
-          : "Mouse: Look & Aim • Left-click: Farm • Walk out gate for 3D Town";
+          : `Mouse: Aim • [B] Build/Move • [5] Shovel${(farm.liveFish || 0) > 0 ? ` • 🐟 Bag: ${farm.liveFish}` : ""}`;
   }
 
   let primaryContextAction = null;
   let lastActionSig = "";
+
+  function findNearestHoleTile(maxDist = 115) {
+    if (!WFS || !farm || !farm.holes) return null;
+    let best = null, bestD = maxDist;
+    for (const key of Object.keys(farm.holes)) {
+      const [hx, hz] = key.split(",").map(Number);
+      const w = WFS.tileToWorld(hx, hz);
+      const d = Math.hypot(pl.x - w.x, pl.z - w.z);
+      if (d <= bestD) { bestD = d; best = { tx: hx, tz: hz }; }
+    }
+    return best;
+  }
 
   function updateContextActions() {
     if (!WFS || !farm || !joined) return;
@@ -2336,7 +2627,9 @@
     const onRoad = pl.loc === "farm" && !pl.inTr && pl.z >= roadTriggerZ;
     travelBtn.classList.toggle("hidden", pl.loc !== "town" && !onRoad);
 
-    if (pl.loc === "town" && WFS.TOWN_ZONES[pl.zone]) {
+    if (placingBuildingId) {
+      actions.push({ id: "cancel_build", label: "[ESC] ✕ Cancel Placement", cls: "btn-red", fn: cancelPlacingBuilding });
+    } else if (pl.loc === "town" && WFS.TOWN_ZONES[pl.zone]) {
       const zSpec = WFS.TOWN_ZONES[pl.zone];
       if (Math.hypot(pl.tx - zSpec.counterX, pl.tz - (zSpec.counterZ + 22)) <= 105) {
         actions.push({ id: "npc_shop", label: `[E] 💬 Talk to ${zSpec.npcName}`, cls: "btn-gold", fn: () => openShopModal(pl.zone) });
@@ -2374,37 +2667,74 @@
         roadMapPrompted = false;
       }
 
-      const hr = WFS.FARM_LAYOUT.houseTiles;
-      const hcx = (hr.x + hr.w * 0.5) * ts, hcz = (hr.z + hr.h) * ts;
-      if (Math.hypot(pl.x - hcx, pl.z - hcz) <= 76) {
+      // Dynamic Front Door of Trailer/House
+      const doorPos = WFS.getHouseDoorPos(farm);
+      if (Math.hypot(pl.x - doorPos.x, pl.z - doorPos.z) <= 78) {
         actions.push({ id: "enter_h", label: "[E] 🏡 Enter Home", cls: "btn-green", fn: () => send({ type: "toggle_house" }) });
       }
 
-      const tapW = WFS.tileToWorld(WFS.FARM_LAYOUT.faucetTile.x, WFS.FARM_LAYOUT.faucetTile.z);
-      if (Math.hypot(pl.x - tapW.x, pl.z - tapW.z) <= 74) {
+      // Dynamic Outdoor Faucet attached to House/Trailer
+      const tapW = WFS.getHouseFaucetPos(farm);
+      if (Math.hypot(pl.x - tapW.x, pl.z - tapW.z) <= 76) {
         actions.push({ id: "tap", label: "[E] 💧 Refill Watering Can", cls: "btn-cyan", fn: () => send({ type: "refill_water" }) });
       }
 
+      // Fixed Roadside Farm Stand
       const stW = WFS.tileToWorld(WFS.FARM_LAYOUT.standTile.x, WFS.FARM_LAYOUT.standTile.z);
       if (Math.hypot(pl.x - stW.x, pl.z - stW.z) <= 86) {
         const cashTag = farm.stand.cashbox > 0 ? ` (+$${farm.stand.cashbox})` : "";
         actions.push({ id: "stand", label: `[E] 🛒 Farm Stand${cashTag}`, cls: "btn-gold", fn: openStandModal });
       }
 
+      // Dynamic Placed Livestock Structures (Coop, Pig Pen, Barn)
       for (const [sid, stSpec] of Object.entries(WFS.STRUCTURES)) {
         const stState = farm.structures[sid];
-        if (!stState || stState.level <= 0) continue;
-        const r = stSpec.tileRect;
-        const cx = (r.x + r.w * 0.5) * ts, cz = (r.z + r.h * 0.5) * ts;
+        if (!stState || stState.level <= 0 || !stState.placed || !Number.isFinite(stState.x)) continue;
+        const cx = (stState.x + stSpec.w * 0.5) * ts, cz = (stState.z + stSpec.h * 0.5) * ts;
         if (Math.hypot(pl.x - cx, pl.z - cz) <= 112) {
-          if (sid === "pond") {
-            actions.push({ id: "pond_fish", label: `[E] 🎣 Fish Pond (${stState.count} fish)`, cls: "btn-cyan", fn: openFishModal });
-            actions.push({ id: "pond_manage", label: "🐟 Feed / Pond Info", cls: "btn-green", fn: () => openPenModal("pond") });
+          const rdy = stState.readyProduce > 0 ? ` (+${stState.readyProduce})` : "";
+          actions.push({ id: "pen_" + sid, label: `[E] 🐾 ${stSpec.name}${rdy}`, cls: "btn-gold", fn: () => openPenModal(sid) });
+        }
+      }
+
+      // Nearby Custom Dug Pond Cluster
+      const nearHole = findNearestHoleTile(110);
+      if (nearHole) {
+        const cl = WFS.getPondCluster(farm.holes, nearHole.tx, nearHole.tz);
+        if (cl) {
+          if (cl.isFull) {
+            actions.push({
+              id: "pond_open",
+              label: `[E] 🐟 Pond (${cl.fish}/${cl.fishCap})`,
+              cls: "btn-cyan",
+              fn: () => openPondModal(nearHole.tx, nearHole.tz)
+            });
+            if (cl.fish > 0 && (farm.tools.rod || 0) > 0) {
+              actions.push({
+                id: "pond_fish",
+                label: "🎣 Fish Here",
+                cls: "btn-green",
+                fn: () => openFishModal(nearHole.tx, nearHole.tz)
+              });
+            }
           } else {
-            const rdy = stState.readyProduce > 0 ? ` (+${stState.readyProduce})` : "";
-            actions.push({ id: "pen_" + sid, label: `[E] 🐾 ${stSpec.name}${rdy}`, cls: "btn-gold", fn: () => openPenModal(sid) });
+            actions.push({
+              id: "pond_fill",
+              label: `[E] 💧 Pond (${cl.water}/${cl.waterReq} Water)`,
+              cls: "btn",
+              fn: () => openPondModal(nearHole.tx, nearHole.tz)
+            });
           }
         }
+      }
+
+      // Remind player if they bought a livestock structure that hasn't been placed yet
+      const unplaced = Object.keys(WFS.STRUCTURES).find((sid) => {
+        const st = farm.structures[sid];
+        return st && st.level > 0 && !st.placed;
+      });
+      if (unplaced) {
+        actions.push({ id: "place_pending", label: `[B] 🏗 Place ${WFS.STRUCTURES[unplaced].name}`, cls: "btn-green", fn: () => startPlacingBuilding(unplaced) });
       }
 
       if (farm.tractor && farm.tractor.owned && Math.hypot(pl.x - trVis.x, pl.z - trVis.z) <= 78) {
@@ -2428,22 +2758,33 @@
     }
   }
 
-  // ==================== POND FISHING MINIGAME (HOLLOW GREEN CIRCLE) ====================
-  function openFishModal() {
+  // ==================== POND FISHING MINIGAME (ANY FILLED CONNECTED POND!) ====================
+  function openFishModal(tx = null, tz = null) {
     if (!WFS || !farm || pl.loc !== "farm") return;
-    const pond = farm.structures.pond;
-    if (!pond || pond.level <= 0) { addFeed("Build a Fishing Pond first at City Hall!", "#f87171"); return; }
-    if (farm.tools.rod <= 0) { addFeed("Buy a Fishing Rod at the Hardware Shop in Town first!", "#f87171"); return; }
-    if (pond.count <= 0) { addFeed("Your pond has no fish! Buy Fish Fry at the Animal Market.", "#f5b319"); return; }
+    if ((farm.tools.rod || 0) <= 0) { addFeed("Buy a Fishing Rod at the Hardware Shop in Town first!", "#f87171"); return; }
+
+    let target = (Number.isFinite(tx) && Number.isFinite(tz)) ? { tx, tz } : null;
+    if (!target && hoverTile && farm.holes && farm.holes[`${hoverTile.tx},${hoverTile.tz}`]) {
+      target = { tx: hoverTile.tx, tz: hoverTile.tz };
+    }
+    if (!target) target = findNearestHoleTile(135);
+    if (!target) { addFeed("Walk up to one of your filled ponds to fish!", "#38bdf8"); return; }
+
+    const cl = WFS.getPondCluster(farm.holes, target.tx, target.tz);
+    if (!cl) { addFeed("No pond found there!", "#38bdf8"); return; }
+    if (!cl.isFull) { addFeed(`💧 Fill this pond with water first (${cl.water}/${cl.waterReq})!`, "#38bdf8"); return; }
+    if (cl.fish <= 0) { addFeed("🐟 This pond has no fish! Press [E] near it to release fish from your Bag.", "#f5b319"); return; }
 
     openModalPrep();
     fishGame.phase = "idle";
+    fishGame.pondTx = target.tx;
+    fishGame.pondTz = target.tz;
     fishGame.catchPct = 0; fishGame.stamina = 100;
     document.getElementById("fishCatchTxt").textContent = "0%";
     document.getElementById("fishCatchFill").style.width = "0%";
     document.getElementById("fishStamTxt").textContent = "100%";
     document.getElementById("fishStamFill").style.width = "100%";
-    document.getElementById("fishPrompt").innerHTML = `Choose bait and cast your line. When the fish bites, keep the <b>hollow green circle</b> over the fish with your mouse! (Pond fish: <b>${pond.count}</b>)`;
+    document.getElementById("fishPrompt").innerHTML = `Choose bait and cast your line. Keep the <b>hollow green circle</b> over the fish with your mouse! (Pond fish: <b>${cl.fish}/${cl.fishCap}</b>)`;
 
     const sel = document.getElementById("baitSelect");
     sel.innerHTML = `<option value="none">No Bait (Slowest Bite)</option>`;
@@ -2465,7 +2806,7 @@
     document.getElementById("fishBaitRow").classList.add("hidden");
     document.getElementById("fishPrompt").textContent = "🌊 Bobber cast! Wait for a fish to bite...";
     SFX.play("splash");
-    send({ type: "fish_start", baitId });
+    send({ type: "fish_start", baitId, tx: fishGame.pondTx, tz: fishGame.pondTz });
   };
 
   function startFishingPlan(msg) {
@@ -2596,46 +2937,112 @@
     }
   }
 
-  // ==================== CENTER CROSSHAIR RAYCAST & GTA/MINECRAFT INPUTS ====================
+  // ==================== CENTER CROSSHAIR RAYCAST & GREEN/RED GHOST PLACEMENT ====================
   const raycaster = new THREE.Raycaster();
   const CENTER_NDC = new THREE.Vector2(0, 0);
+  const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const planeHitTmp = new THREE.Vector3();
 
   function updateHoveredTile() {
     if (!WFS || !farm || !baseHeights || pl.loc !== "farm" || pl.inTr || isModalOpen()) {
       tileHoverMesh.visible = false;
+      ghostGroup.visible = false;
       hoverTile = null;
       return;
     }
+
     raycaster.setFromCamera(CENTER_NDC, camera);
     const hits = raycaster.intersectObjects(terrainPickGroup.children, false);
-    if (!hits.length) {
+    let pt = hits.length > 0 ? hits[0].point : null;
+
+    if (!pt && placingBuildingId) {
+      if (raycaster.ray.intersectPlane(GROUND_PLANE, planeHitTmp)) pt = planeHitTmp;
+    }
+
+    if (!pt) {
       tileHoverMesh.visible = false;
+      ghostGroup.visible = false;
       hoverTile = null;
+      placingOrigin = null;
       return;
     }
-    const pt = hits[0].point;
+
     const { tx, tz } = WFS.worldToTile(pt.x, pt.z);
     if (tx < 0 || tx >= WFS.WFS_CONFIG.gridCols || tz < 0 || tz >= WFS.WFS_CONFIG.gridRows) {
-      tileHoverMesh.visible = false; hoverTile = null; return;
+      tileHoverMesh.visible = false;
+      ghostGroup.visible = false;
+      hoverTile = null;
+      placingOrigin = null;
+      return;
     }
 
     hoverTile = { tx, tz };
     const ts = WFS.WFS_CONFIG.tileSize;
+    const insp = document.getElementById("tileInspector");
+
+    // 1. BUILDING PLACEMENT / MOVE GHOST MODE (SEMI-TRANSPARENT GREEN / RED!)
+    if (placingBuildingId) {
+      tileHoverMesh.visible = false;
+      const sz = WFS.getBuildingSize(placingBuildingId);
+      const ox = tx - Math.floor(sz.w * 0.5);
+      const oz = tz - Math.floor(sz.h * 0.5);
+      const check = WFS.canPlaceBuilding(farm, baseHeights, placingBuildingId, ox, oz);
+
+      placingOrigin = { tx: ox, tz: oz, ok: check.ok, reason: check.reason };
+      rebuildGhostVisual(placingBuildingId);
+      setGhostValid(check.ok);
+      ghostGroup.position.set((ox + sz.w * 0.5) * ts, 0, (oz + sz.h * 0.5) * ts);
+      ghostGroup.visible = true;
+
+      const bName = placingBuildingId === "house" ? WFS.HOUSE_TIERS[farm.houseLevel].name : WFS.STRUCTURES[placingBuildingId].name;
+      const banner = document.getElementById("buildBanner");
+      banner.classList.remove("hidden");
+      banner.classList.toggle("invalid", !check.ok);
+      document.getElementById("buildBannerText").textContent = check.ok
+        ? `✅ Place ${bName} at (${ox}, ${oz}) — Left-Click to confirm • Right-Click / ESC to cancel`
+        : `❌ ${check.reason} • Right-Click / ESC to cancel`;
+      insp.textContent = check.ok
+        ? `✅ Valid spot for ${bName} (${sz.w}×${sz.h})`
+        : `❌ Blocked: ${check.reason}`;
+      xhEl.style.setProperty("--xh-col", check.ok ? "#4ade80" : "#ef4444");
+      return;
+    }
+
+    // 2. NORMAL FARMING / SHOVEL TILE INSPECTION
+    ghostGroup.visible = false;
+    const key = `${tx},${tz}`;
+    const hole = farm.holes && farm.holes[key];
+
+    if (hole) {
+      const cl = WFS.getPondCluster(farm.holes, tx, tz);
+      tileHoverMesh.position.set((tx + 0.5) * ts, 1.15, (tz + 0.5) * ts);
+      tileHoverMesh.visible = true;
+      if (cl && cl.isFull) {
+        insp.textContent = `🐟 Pond (${cl.size}t) • Fish ${cl.fish}/${cl.fishCap} • [E] Manage • Shovel [5] fills`;
+        tileHoverMesh.material.color.setHex(0x38bdf8);
+        xhEl.style.setProperty("--xh-col", "#38bdf8");
+      } else if (cl) {
+        insp.textContent = `🕳 Pond Hole (${cl.size}t) • Water ${cl.water}/${cl.waterReq} — Fill w/ Can [3] or Shovel [5]`;
+        tileHoverMesh.material.color.setHex(0xfacc15);
+        xhEl.style.setProperty("--xh-col", "#facc15");
+      }
+      return;
+    }
+
     const h = WFS.getEffectiveTileHeight(baseHeights, farm.flattened, tx, tz);
     tileHoverMesh.position.set((tx + 0.5) * ts, h + 1.55, (tz + 0.5) * ts);
     tileHoverMesh.visible = true;
 
-    const insp = document.getElementById("tileInspector");
     const inside = WFS.isTileInLandTier(tx, tz, farm.landLevel);
-    const reserved = WFS.isTileReservedForStructure(tx, tz);
-    const tile = farm.tiles[`${tx},${tz}`];
+    const blocked = WFS.isTileBlockedByBuilding(tx, tz, farm);
+    const tile = farm.tiles[key];
 
     if (!inside) {
-      insp.textContent = `🔒 Locked Land (${tx},${tz}) — Visit City Hall in 3D Town`;
+      insp.textContent = `🔒 Locked Land (${tx},${tz}) — Expand at City Hall`;
       tileHoverMesh.material.color.setHex(0xef4444);
       xhEl.style.setProperty("--xh-col", "rgba(255,255,255,0.85)");
-    } else if (reserved) {
-      insp.textContent = `🏗 ${reserved.toUpperCase()}`;
+    } else if (blocked) {
+      insp.textContent = `🏗 ${blocked.toUpperCase()}${blocked !== "stand" && blocked !== "gate_path" ? " (Moveable via [B])" : " (Fixed)"}`;
       tileHoverMesh.material.color.setHex(0x94a3b8);
       xhEl.style.setProperty("--xh-col", "rgba(255,255,255,0.85)");
     } else if (h > WFS.WFS_CONFIG.hillThreshold) {
@@ -2651,11 +3058,11 @@
       tileHoverMesh.material.color.setHex(pct >= 100 ? 0xfacc15 : 0x4ade80);
       xhEl.style.setProperty("--xh-col", "#4ade80");
     } else if (tile && tile.t) {
-      insp.textContent = `🟫 Tilled (${tile.w ? "💧 Wet" : "Dry"}) — Click with Seeds [2]`;
+      insp.textContent = `🟫 Tilled (${tile.w ? "💧 Wet" : "Dry"}) — Plant [2] or Dig [5]`;
       tileHoverMesh.material.color.setHex(0x4ade80);
       xhEl.style.setProperty("--xh-col", "#4ade80");
     } else {
-      insp.textContent = `🌿 Grass (${tx},${tz}) — Click with Hoe [1] to till`;
+      insp.textContent = `🌿 Grass (${tx},${tz}) — Till [1] or Dig Pond [5]`;
       tileHoverMesh.material.color.setHex(0xfacc15);
       xhEl.style.setProperty("--xh-col", "#facc15");
     }
@@ -2687,15 +3094,29 @@
     if (!joined || isModalOpen()) return;
     SFX.unlock();
     if (e.button === 2) {
+      if (placingBuildingId) { cancelPlacingBuilding(); return; }
       rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY;
       return;
     }
     if (e.button === 0) {
       if (!pointerLocked) { requestPointerLock(); return; }
       if (pl.loc === "farm" && !pl.inTr) {
-        if (activeTool === "rod") { openFishModal(); return; }
+        if (placingBuildingId) {
+          if (placingOrigin && placingOrigin.ok) {
+            send({ type: "place_building", buildingId: placingBuildingId, tx: placingOrigin.tx, tz: placingOrigin.tz });
+            cancelPlacingBuilding();
+          } else if (placingOrigin) {
+            addFeed(`❌ ${placingOrigin.reason}`, "#f87171");
+          }
+          return;
+        }
+        if (activeTool === "rod") {
+          const ht = (hoverTile && farm.holes && farm.holes[`${hoverTile.tx},${hoverTile.tz}`]) ? hoverTile : null;
+          openFishModal(ht ? ht.tx : null, ht ? ht.tz : null);
+          return;
+        }
         if (!hoverTile) return;
-        const actionMap = { hoe: "till", plant: "plant", water: "water", rake: "harvest" };
+        const actionMap = { hoe: "till", plant: "plant", water: "water", rake: "harvest", shovel: "shovel" };
         const act = actionMap[activeTool];
         if (act) send({ type: "farm_action", action: act, tx: hoverTile.tx, tz: hoverTile.tz, seedId: selectedSeed, angle: camAngle });
       }
@@ -2714,6 +3135,7 @@
     if (!joined) return;
 
     if (k === "escape") {
+      if (placingBuildingId) { cancelPlacingBuilding(); return; }
       if (!document.getElementById("fishOverlay").classList.contains("hidden")) cancelFishing();
       else closeModals();
       return;
@@ -2725,7 +3147,13 @@
     else if (k === "2" && !isModalOpen()) selectTool("plant");
     else if (k === "3" && !isModalOpen()) selectTool("water");
     else if (k === "4" && !isModalOpen()) selectTool("rake");
-    else if (k === "5" && !isModalOpen()) selectTool("rod");
+    else if (k === "5" && !isModalOpen()) selectTool("shovel");
+    else if (k === "6" && !isModalOpen()) selectTool("rod");
+    else if (k === "b") {
+      if (placingBuildingId) cancelPlacingBuilding();
+      else if (!document.getElementById("buildOverlay").classList.contains("hidden")) closeModals();
+      else if (!isModalOpen()) openBuildModal();
+    }
     else if (k === "m") {
       if (!document.getElementById("travelOverlay").classList.contains("hidden")) closeModals();
       else if (!isModalOpen()) {
@@ -2743,6 +3171,7 @@
       if (primaryContextAction) primaryContextAction();
     }
     else if (k === "f" && !isModalOpen() && pl.loc === "farm") {
+      if (placingBuildingId) cancelPlacingBuilding();
       send({ type: "toggle_tractor" });
     }
     else if (k === "t" && !isModalOpen() && pl.inTr) {
@@ -2856,7 +3285,7 @@
       tractorRig.root.visible = false;
     }
 
-    // Animate 3D Livestock & Pond Fish (Farm only)
+    // Animate 3D Livestock in Placed Pens
     for (let i = 0; i < animalActors.length; i++) {
       const a = animalActors[i], t = nowMs * 0.001 * a.spd + a.phase;
       const nx = a.cx + Math.cos(t) * a.rx, nz = a.cz + Math.sin(t * 0.7) * a.rz;
@@ -2864,12 +3293,37 @@
       a.grp.rotation.y = -Math.atan2(Math.cos(t * 0.7) * 0.7 * a.rz, -Math.sin(t) * a.rx);
       a.grp.position.set(nx, 1.5, nz);
     }
+
+    // Animate 3D Pond Fish roaming smoothly across ALL connected water tiles!
+    const ts = WFS ? WFS.WFS_CONFIG.tileSize : 28;
     for (let i = 0; i < pondFishActors.length; i++) {
       const pf = pondFishActors[i];
-      pf.ang += pf.spd * dt;
       pf.mesh.visible = onFarm;
-      pf.mesh.position.set(pf.cx + Math.cos(pf.ang) * pf.r, 1.9, pf.cz + Math.sin(pf.ang) * pf.r);
-      pf.mesh.rotation.y = -(pf.ang + Math.PI * 0.5);
+      if (!onFarm) continue;
+
+      const dx = pf.targetX - pf.x, dz = pf.targetZ - pf.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 2.2) {
+        const opts = [[pf.curTx, pf.curTz]];
+        for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = pf.curTx + ox, nz = pf.curTz + oz;
+          if (pf.tileSet.has(`${nx},${nz}`)) opts.push([nx, nz]);
+        }
+        // Prefer moving to a neighboring connected tile when available
+        const pick = opts.length > 1 && Math.random() < 0.78
+          ? opts[1 + Math.floor(Math.random() * (opts.length - 1))]
+          : opts[0];
+        pf.curTx = pick[0];
+        pf.curTz = pick[1];
+        pf.targetX = (pf.curTx + 0.24 + Math.random() * 0.52) * ts;
+        pf.targetZ = (pf.curTz + 0.24 + Math.random() * 0.52) * ts;
+      } else {
+        const step = Math.min(d, pf.spd * dt);
+        pf.x += (dx / d) * step;
+        pf.z += (dz / d) * step;
+        pf.mesh.rotation.y = -Math.atan2(dz, dx);
+        pf.mesh.position.set(pf.x, 0.95 + Math.sin(nowMs * 0.006 + i) * 0.12, pf.z);
+      }
     }
 
     // Animate NPC Shopper at Roadside Farm Stand
@@ -2891,7 +3345,7 @@
       }
     }
 
-    // GTA / Minecraft Camera Positioning across Farm, Home & 3D Town!
+    // GTA / Minecraft Camera Positioning across Farm, Home & 3D Town
     if (joined) {
       let fx, fy, fz;
       if (inHome) {
@@ -2911,18 +3365,16 @@
       const dirX = Math.cos(camAngle) * cosP, dirY = sinP, dirZ = Math.sin(camAngle) * cosP;
 
       if (camMode === "first" && !pl.inTr) {
-        // Minecraft 1st-person eye view
         const eyeY = fy + 9;
         camera.position.set(fx + dirX * 4, eyeY, fz + dirZ * 4);
         camera.lookAt(fx + dirX * 300, eyeY + dirY * 300, fz + dirZ * 300);
       } else {
-        // GTA 3rd-person over-shoulder camera with center crosshair aim
         const rx = -Math.sin(camAngle), rz = Math.cos(camAngle);
         const shoulder = (pl.inTr || inHome || onTown) ? 0 : 12;
         const px = fx + rx * shoulder;
         const py = fy + 6;
         const pz = fz + rz * shoulder;
-        const dist = pl.inTr ? 165 : (inHome || onTown) ? 88 : 108;
+        const dist = pl.inTr ? 165 : (inHome || onTown) ? 88 : (placingBuildingId ? 148 : 108);
 
         const cPosX = px - dirX * dist;
         const cPosY = Math.max(6, py - dirY * dist);
