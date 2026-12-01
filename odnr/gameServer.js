@@ -504,9 +504,12 @@ export function attachODNR(app, server, db = null) {
   }
 
   function findClearSpawnInWorld(w, walkerRadius) {
-    for (let tries = 0; tries < 50; tries++) {
+    let bestFallback = { x: 25, z: 35 };
+    let bestFallbackBotDist = -1;
+
+    for (let tries = 0; tries < 70; tries++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 75 + Math.random() * 145;
+      const dist = 70 + Math.random() * 140;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
       let blocked = false;
@@ -517,9 +520,23 @@ export function attachODNR(app, server, db = null) {
       if (!blocked) {
         for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 16) { blocked = true; break; } }
       }
-      if (!blocked) return { x, z };
+      if (blocked) continue;
+
+      // Guarantee no living Fortress Bot is anywhere near the player's spawn!
+      let minBotDist = Infinity;
+      for (const bot of w.bots.values()) {
+        if (!bot.alive) continue;
+        const bd = Math.hypot(x - bot.x, z - bot.z);
+        if (bd < minBotDist) minBotDist = bd;
+      }
+
+      if (minBotDist > bestFallbackBotDist) {
+        bestFallbackBotDist = minBotDist;
+        bestFallback = { x, z };
+      }
+      if (minBotDist >= 260) return { x, z };
     }
-    return { x: 25, z: 35 };
+    return bestFallback;
   }
 
   function releasePlayerStation(wObj, pState) {
