@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Tall Narrow Under-Chassis (Zero Leg Clip!) • Wood/Metal House & Base Parts
-// Procedural Villages & Loot Crates • Armored Fortress Bots (4 IK Legs)
+// Wide Barless Windshields • Hangar Clip/Float Warnings • 70° Cannon Clamp
+// Per-Module Damage Visuals • Tall Under-Chassis + 2-Bone IK Spider Legs
 // =========================================================================
 
 import * as THREE from "three";
@@ -13,6 +13,8 @@ import {
   RARITIES,
   getModulePos,
   getModuleRotRad,
+  getPartLocalBox,
+  clampCannonRelativeYaw,
   getDesertHeight
 } from "./catalog.js";
 
@@ -29,7 +31,7 @@ const MAT_BRASS  = new THREE.MeshStandardMaterial({ color: "#d49b38", roughness:
 const MAT_COPPER = new THREE.MeshStandardMaterial({ color: "#b85d38", roughness: 0.42, metalness: 0.75 });
 const MAT_WOOD   = new THREE.MeshStandardMaterial({ color: "#784c2c", roughness: 0.86, metalness: 0.05 });
 const MAT_WOOD_D = new THREE.MeshStandardMaterial({ color: "#4e311c", roughness: 0.90, metalness: 0.05 });
-const MAT_GLASS  = new THREE.MeshStandardMaterial({ color: "#93c5fd", roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.38 });
+const MAT_GLASS  = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.28 });
 const MAT_GLOW   = new THREE.MeshStandardMaterial({ color: "#ff7a18", emissive: "#ff5500", emissiveIntensity: 1.4, roughness: 0.4 });
 const MAT_ADOBE  = new THREE.MeshStandardMaterial({ color: "#b58656", roughness: 0.95, metalness: 0.02 });
 const MAT_ROOF_B = new THREE.MeshStandardMaterial({ color: "#5c3924", roughness: 0.88, metalness: 0.12 });
@@ -74,6 +76,7 @@ function buildDetailedModuleMesh(mod, spec) {
   const rMat = new THREE.MeshStandardMaterial({ color: rCol, emissive: rCol, emissiveIntensity: 0.35, roughness: 0.4, metalness: 0.4 });
   const ts = ODNR_CONFIG.deckTileSize;
   const wh = ODNR_CONFIG.wallHeight;
+  const rt = ODNR_CONFIG.roofThickness;
   const isMetal = spec.material === "metal";
   const mainMat = isMetal ? MAT_STEEL : MAT_WOOD;
   const trimMat = isMetal ? MAT_BRASS : MAT_WOOD_D;
@@ -91,39 +94,33 @@ function buildDetailedModuleMesh(mod, spec) {
     }
   } else if (spec.category === "wall" || spec.category === "door") {
     const wt = 0.28;
-    // Left & right structural corner posts
-    addPart(mg, UNIT_BOX, trimMat, -ts * 0.46, wh * 0.5, 0, 0.28, wh, wt + 0.08);
-    addPart(mg, UNIT_BOX, trimMat,  ts * 0.46, wh * 0.5, 0, 0.28, wh, wt + 0.08);
-    addPart(mg, UNIT_BOX, trimMat, 0, wh - 0.14, 0, ts, 0.26, wt + 0.08); // Top lintel beam
+    addPart(mg, UNIT_BOX, trimMat, -ts * 0.47, wh * 0.5, 0, 0.22, wh, wt + 0.06);
+    addPart(mg, UNIT_BOX, trimMat,  ts * 0.47, wh * 0.5, 0, 0.22, wh, wt + 0.06);
+    addPart(mg, UNIT_BOX, trimMat, 0, wh - 0.12, 0, ts, 0.24, wt + 0.06);
 
     if (spec.wallType === "solid") {
-      addPart(mg, UNIT_BOX, mainMat, 0, wh * 0.5, 0, ts - 0.2, wh - 0.18, wt);
+      addPart(mg, UNIT_BOX, mainMat, 0, wh * 0.5, 0, ts - 0.18, wh - 0.18, wt);
       addPart(mg, UNIT_BOX, trimMat, 0, wh * 0.5, 0, ts - 0.16, 0.18, wt + 0.06);
-      if (isMetal) {
-        for (let rx = -1.2; rx <= 1.21; rx += 0.6) {
-          addPart(mg, UNIT_CYL, MAT_BRASS, rx, wh * 0.25, -wt * 0.55, 0.06, 0.06, 0.06, Math.PI * 0.5, 0, 0);
-          addPart(mg, UNIT_CYL, MAT_BRASS, rx, wh * 0.75, -wt * 0.55, 0.06, 0.06, 0.06, Math.PI * 0.5, 0, 0);
-        }
-      }
+    } else if (spec.wallType === "windshield") {
+      // Wide Panoramic Barless Windshield (Clear unobstructed glass for cockpit visibility!)
+      addPart(mg, UNIT_BOX, mainMat, 0, 0.48, 0, ts - 0.16, 0.96, wt);
+      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, 0, ts - 0.14, 0.10, wt + 0.12); // Clean brass dashboard sill
+      addPart(mg, UNIT_BOX, MAT_GLASS, 0, 2.02, 0, ts - 0.36, 1.98, 0.05);     // Full wide clear glass — zero bars!
     } else if (spec.wallType === "window") {
-      // Lower wainscot & upper header + brass window frame with semi-transparent glass
       addPart(mg, UNIT_BOX, mainMat, 0, 0.55, 0, ts - 0.2, 1.10, wt);
       addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.45, 0, ts - 0.2, 0.65, wt);
       addPart(mg, UNIT_BOX, mainMat, -1.18, 1.85, 0, 0.76, 1.5, wt);
       addPart(mg, UNIT_BOX, mainMat,  1.18, 1.85, 0, 0.76, 1.5, wt);
       addPart(mg, UNIT_BOX, MAT_GLASS, 0, 1.85, 0, 1.62, 1.48, 0.06);
-      // Window mullions & sill
       addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.12, 0, 1.78, 0.12, wt + 0.14);
       addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.85, 0, 0.08, 1.48, 0.12);
       addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.85, 0, 1.62, 0.08, 0.12);
     } else if (spec.wallType === "door") {
-      // Walkable open doorway archway with slightly ajar steampunk door leaf!
       addPart(mg, UNIT_BOX, mainMat, -1.16, wh * 0.5, 0, 0.88, wh - 0.18, wt);
       addPart(mg, UNIT_BOX, mainMat,  1.16, wh * 0.5, 0, 0.88, wh - 0.18, wt);
       addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.40, 0, 1.46, 0.64, wt);
       addPart(mg, UNIT_BOX, MAT_BRASS, -0.70, 1.28, 0, 0.10, 2.52, wt + 0.1);
       addPart(mg, UNIT_BOX, MAT_BRASS,  0.70, 1.28, 0, 0.10, 2.52, wt + 0.1);
-      // Half-open door hinged at left jamb
       const doorLeaf = new THREE.Group();
       doorLeaf.position.set(-0.65, 1.26, 0.12);
       doorLeaf.rotation.y = -0.95;
@@ -132,34 +129,31 @@ function buildDetailedModuleMesh(mod, spec) {
       mg.add(doorLeaf);
     }
   } else if (spec.category === "roof") {
-    // Sits cleanly atop wallHeight (y = wh)
+    // Sits cleanly on [wh .. wh + rt] so it touches walls without clipping!
+    const ry = wh + rt * 0.5;
     if (spec.roofType === "hatch") {
-      // 4 perimeter roof beams leaving an open central ladder hatch!
       const rim = 0.88;
-      addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.16, -(ts - rim) * 0.5, ts, 0.32, rim);
-      addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.16,  (ts - rim) * 0.5, ts, 0.32, rim);
-      addPart(mg, UNIT_BOX, mainMat, -(ts - rim) * 0.5, wh - 0.16, 0, rim, 0.32, ts - rim * 2);
-      addPart(mg, UNIT_BOX, mainMat,  (ts - rim) * 0.5, wh - 0.16, 0, rim, 0.32, ts - rim * 2);
-      // Brass hatch coaming around the opening
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + 0.06, -0.82, 1.72, 0.14, 0.12);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + 0.06,  0.82, 1.72, 0.14, 0.12);
-      addPart(mg, UNIT_BOX, MAT_BRASS, -0.82, wh + 0.06, 0, 0.12, 0.14, 1.72);
-      addPart(mg, UNIT_BOX, MAT_BRASS,  0.82, wh + 0.06, 0, 0.12, 0.14, 1.72);
+      addPart(mg, UNIT_BOX, mainMat, 0, ry, -(ts - rim) * 0.5, ts, rt, rim);
+      addPart(mg, UNIT_BOX, mainMat, 0, ry,  (ts - rim) * 0.5, ts, rt, rim);
+      addPart(mg, UNIT_BOX, mainMat, -(ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
+      addPart(mg, UNIT_BOX, mainMat,  (ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
+      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + rt + 0.05, -0.82, 1.72, 0.12, 0.12);
+      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + rt + 0.05,  0.82, 1.72, 0.12, 0.12);
+      addPart(mg, UNIT_BOX, MAT_BRASS, -0.82, wh + rt + 0.05, 0, 0.12, 0.12, 1.72);
+      addPart(mg, UNIT_BOX, MAT_BRASS,  0.82, wh + rt + 0.05, 0, 0.12, 0.12, 1.72);
     } else {
-      addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.16, 0, ts, 0.32, ts);
-      addPart(mg, UNIT_BOX, trimMat, 0, wh + 0.02, 0, ts - 0.12, 0.06, 0.16);
-      addPart(mg, UNIT_BOX, trimMat, 0, wh + 0.02, 0, 0.16, 0.06, ts - 0.12);
+      addPart(mg, UNIT_BOX, mainMat, 0, ry, 0, ts, rt, ts);
+      addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, ts - 0.12, 0.05, 0.16);
+      addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, 0.16, 0.05, ts - 0.12);
     }
   } else if (spec.category === "ladder") {
     if (spec.ladderType === "interior") {
-      // Interior Ladder reaching from deck (0) up through roof hatch (wh + 0.4)
-      addPart(mg, UNIT_CYL, MAT_IRON, -0.45, wh * 0.52, 0, 0.08, wh + 0.45, 0.08);
-      addPart(mg, UNIT_CYL, MAT_IRON,  0.45, wh * 0.52, 0, 0.08, wh + 0.45, 0.08);
-      for (let ry = 0.35; ry <= wh + 0.1; ry += 0.55) {
+      addPart(mg, UNIT_CYL, MAT_IRON, -0.45, (wh + rt) * 0.52, 0, 0.08, wh + rt + 0.45, 0.08);
+      addPart(mg, UNIT_CYL, MAT_IRON,  0.45, (wh + rt) * 0.52, 0, 0.08, wh + rt + 0.45, 0.08);
+      for (let ry = 0.35; ry <= wh + rt + 0.15; ry += 0.55) {
         addPart(mg, UNIT_CYL, MAT_BRASS, 0, ry, 0, 0.06, 0.92, 0.06, 0, 0, Math.PI * 0.5);
       }
     } else {
-      // Tall Boarding Ladder reaching all the way from deck down to desert sand!
       const len = ODNR_CONFIG.deckHeight - 0.3;
       addPart(mg, UNIT_CYL, MAT_IRON, -0.52, -len * 0.48, 0, 0.09, len + 1.0, 0.09);
       addPart(mg, UNIT_CYL, MAT_IRON,  0.52, -len * 0.48, 0, 0.09, len + 1.0, 0.09);
@@ -170,74 +164,82 @@ function buildDetailedModuleMesh(mod, spec) {
       }
     }
   } else if (spec.category === "engine") {
-    addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.28, 0, 2.5, 0.55, 2.7);
-    addPart(mg, UNIT_CYL, MAT_IRON, 0, 1.35, 0.1, 0.96, 2.35, 0.96, Math.PI * 0.5, 0, 0);
-    for (const bz of [-0.75, 0, 0.75]) {
-      addPart(mg, UNIT_CYL, MAT_BRASS, 0, 1.35, 0.1 + bz, 1.01, 0.14, 1.01, Math.PI * 0.5, 0, 0);
-    }
-    addPart(mg, UNIT_BOX, MAT_GLOW, 0, 1.15, -1.10, 0.95, 0.62, 0.12);
-    addPart(mg, UNIT_CYL, MAT_COPPER, -1.05, 1.35, 0.1, 0.18, 2.1, 0.18, Math.PI * 0.5, 0, 0);
-    addPart(mg, UNIT_CYL, MAT_COPPER,  1.05, 1.35, 0.1, 0.18, 2.1, 0.18, Math.PI * 0.5, 0, 0);
-    addPart(mg, UNIT_CYL, MAT_DARK, 0, 2.9, 0.35, 0.42, 2.5, 0.42);
-    addPart(mg, UNIT_CYL, MAT_BRASS, 0, 4.1, 0.35, 0.58, 0.25, 0.58);
-    addPart(mg, UNIT_CYL, rMat, 0, 3.65, 0.35, 0.48, 0.28, 0.48);
+    addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.28, 0, 2.35, 0.55, 2.55);
+    addPart(mg, UNIT_CYL, MAT_IRON, 0, 1.35, 0.1, 0.94, 2.30, 0.94, Math.PI * 0.5, 0, 0);
+    for (const bz of [-0.75, 0, 0.75]) addPart(mg, UNIT_CYL, MAT_BRASS, 0, 1.35, 0.1 + bz, 0.99, 0.14, 0.99, Math.PI * 0.5, 0, 0);
+    addPart(mg, UNIT_BOX, MAT_GLOW, 0, 1.15, -1.08, 0.92, 0.60, 0.12);
+    addPart(mg, UNIT_CYL, MAT_COPPER, -1.02, 1.35, 0.1, 0.18, 2.05, 0.18, Math.PI * 0.5, 0, 0);
+    addPart(mg, UNIT_CYL, MAT_COPPER,  1.02, 1.35, 0.1, 0.18, 2.05, 0.18, Math.PI * 0.5, 0, 0);
+    addPart(mg, UNIT_CYL, MAT_DARK, 0, 2.85, 0.35, 0.42, 2.4, 0.42);
+    addPart(mg, UNIT_CYL, MAT_BRASS, 0, 4.0, 0.35, 0.58, 0.25, 0.58);
+    addPart(mg, UNIT_CYL, rMat, 0, 3.55, 0.35, 0.48, 0.28, 0.48);
   } else if (spec.category === "generator") {
-    addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.25, 0, 2.2, 0.5, 2.2);
-    addPart(mg, UNIT_CYL, MAT_COPPER, -0.58, 1.15, 0, 0.44, 1.4, 0.44);
-    addPart(mg, UNIT_CYL, MAT_COPPER,  0.58, 1.15, 0, 0.44, 1.4, 0.44);
+    addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.25, 0, 2.05, 0.5, 2.05);
+    addPart(mg, UNIT_CYL, MAT_COPPER, -0.54, 1.15, 0, 0.42, 1.4, 0.42);
+    addPart(mg, UNIT_CYL, MAT_COPPER,  0.54, 1.15, 0, 0.42, 1.4, 0.42);
     for (const ry of [0.8, 1.15, 1.5]) {
-      addPart(mg, UNIT_TOR, rMat, -0.58, ry, 0, 0.48, 0.48, 0.48, Math.PI * 0.5, 0, 0);
-      addPart(mg, UNIT_TOR, rMat,  0.58, ry, 0, 0.48, 0.48, 0.48, Math.PI * 0.5, 0, 0);
+      addPart(mg, UNIT_TOR, rMat, -0.54, ry, 0, 0.46, 0.46, 0.46, Math.PI * 0.5, 0, 0);
+      addPart(mg, UNIT_TOR, rMat,  0.54, ry, 0, 0.46, 0.46, 0.46, Math.PI * 0.5, 0, 0);
     }
-    addPart(mg, UNIT_SPH, rMat, -0.58, 2.05, 0, 0.34, 0.34, 0.34);
-    addPart(mg, UNIT_SPH, rMat,  0.58, 2.05, 0, 0.34, 0.34, 0.34);
+    addPart(mg, UNIT_SPH, rMat, -0.54, 2.05, 0, 0.32, 0.32, 0.32);
+    addPart(mg, UNIT_SPH, rMat,  0.54, 2.05, 0, 0.32, 0.32, 0.32);
     const flywheel = new THREE.Group();
-    flywheel.position.set(0, 1.15, -0.92);
-    addPart(flywheel, UNIT_TOR, MAT_BRASS, 0, 0, 0, 0.62, 0.62, 0.62);
-    addPart(flywheel, UNIT_BOX, MAT_IRON, 0, 0, 0, 1.2, 0.12, 0.12);
-    addPart(flywheel, UNIT_BOX, MAT_IRON, 0, 0, 0, 0.12, 1.2, 0.12);
+    flywheel.position.set(0, 1.15, -0.88);
+    addPart(flywheel, UNIT_TOR, MAT_BRASS, 0, 0, 0, 0.58, 0.58, 0.58);
+    addPart(flywheel, UNIT_BOX, MAT_IRON, 0, 0, 0, 1.15, 0.12, 0.12);
+    addPart(flywheel, UNIT_BOX, MAT_IRON, 0, 0, 0, 0.12, 1.15, 0.12);
     mg.add(flywheel);
     mg.userData.flywheel = flywheel;
   } else if (spec.category === "cannon") {
-    addPart(mg, UNIT_CYL, MAT_IRON, 0, 0.18, 0, 1.25, 0.36, 1.25);
-    addPart(mg, UNIT_TOR, MAT_BRASS, 0, 0.36, 0, 1.15, 1.15, 1.15, Math.PI * 0.5, 0, 0);
+    addPart(mg, UNIT_CYL, MAT_IRON, 0, 0.18, 0, 1.12, 0.36, 1.12);
+    addPart(mg, UNIT_TOR, MAT_BRASS, 0, 0.36, 0, 1.04, 1.04, 1.04, Math.PI * 0.5, 0, 0);
     const turretYaw = new THREE.Group(); turretYaw.position.set(0, 0.36, 0);
-    addPart(turretYaw, UNIT_BOX, MAT_WOOD, -0.58, 0.55, 0.15, 0.24, 0.95, 1.6);
-    addPart(turretYaw, UNIT_BOX, MAT_WOOD,  0.58, 0.55, 0.15, 0.24, 0.95, 1.6);
+    addPart(turretYaw, UNIT_BOX, MAT_WOOD, -0.54, 0.55, 0.15, 0.22, 0.95, 1.5);
+    addPart(turretYaw, UNIT_BOX, MAT_WOOD,  0.54, 0.55, 0.15, 0.22, 0.95, 1.5);
     const barrelPitch = new THREE.Group(); barrelPitch.position.set(0, 0.95, 0);
-    addPart(barrelPitch, UNIT_CYL, MAT_DARK, 0, 0, 0.2, 0.44, 1.2, 0.44, Math.PI * 0.5, 0, 0);
-    addPart(barrelPitch, UNIT_CYL, MAT_IRON, 0, 0, -1.05, 0.34, 1.7, 0.34, Math.PI * 0.5, 0, 0);
-    addPart(barrelPitch, UNIT_CYL, MAT_BRASS, 0, 0, -1.92, 0.40, 0.22, 0.40, Math.PI * 0.5, 0, 0);
-    addPart(barrelPitch, UNIT_CYL, rMat, 0, 0, -0.35, 0.42, 0.24, 0.42, Math.PI * 0.5, 0, 0);
+    addPart(barrelPitch, UNIT_CYL, MAT_DARK, 0, 0, 0.2, 0.42, 1.2, 0.42, Math.PI * 0.5, 0, 0);
+    addPart(barrelPitch, UNIT_CYL, MAT_IRON, 0, 0, -1.05, 0.32, 1.7, 0.32, Math.PI * 0.5, 0, 0);
+    addPart(barrelPitch, UNIT_CYL, MAT_BRASS, 0, 0, -1.92, 0.38, 0.22, 0.38, Math.PI * 0.5, 0, 0);
+    addPart(barrelPitch, UNIT_CYL, rMat, 0, 0, -0.35, 0.40, 0.24, 0.40, Math.PI * 0.5, 0, 0);
     turretYaw.add(barrelPitch);
     mg.add(turretYaw);
     mg.userData.turretYaw = turretYaw;
     mg.userData.barrelPitch = barrelPitch;
   } else if (spec.category === "helm") {
-    addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.14, 0, 1.45, 0.28, 1.25);
-    addPart(mg, UNIT_CYL, MAT_WOOD, 0, 0.85, -0.15, 0.30, 1.3, 0.30);
-    addPart(mg, UNIT_CYL, MAT_BRASS, 0, 1.56, -0.15, 0.38, 0.22, 0.38);
-    addPart(mg, UNIT_SPH, "#38bdf8", 0, 1.72, -0.15, 0.24, 0.18, 0.24);
+    addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.14, 0, 1.40, 0.28, 1.20);
+    addPart(mg, UNIT_CYL, MAT_WOOD, 0, 0.85, -0.15, 0.28, 1.3, 0.28);
+    addPart(mg, UNIT_CYL, MAT_BRASS, 0, 1.56, -0.15, 0.36, 0.22, 0.36);
+    addPart(mg, UNIT_SPH, "#38bdf8", 0, 1.72, -0.15, 0.22, 0.18, 0.22);
     const wheelGroup = new THREE.Group(); wheelGroup.position.set(0, 1.38, 0.26);
-    addPart(wheelGroup, UNIT_TOR, MAT_WOOD, 0, 0, 0, 0.72, 0.72, 0.72);
-    addPart(wheelGroup, UNIT_CYL, MAT_BRASS, 0, 0, 0, 0.20, 0.22, 0.20, Math.PI * 0.5, 0, 0);
-    for (let k = 0; k < 4; k++) addPart(wheelGroup, UNIT_CYL, MAT_BRASS, 0, 0, 0, 0.055, 1.85, 0.055, 0, 0, (k / 4) * Math.PI);
+    addPart(wheelGroup, UNIT_TOR, MAT_WOOD, 0, 0, 0, 0.70, 0.70, 0.70);
+    addPart(wheelGroup, UNIT_CYL, MAT_BRASS, 0, 0, 0, 0.18, 0.22, 0.18, Math.PI * 0.5, 0, 0);
+    for (let k = 0; k < 4; k++) addPart(wheelGroup, UNIT_CYL, MAT_BRASS, 0, 0, 0, 0.055, 1.80, 0.055, 0, 0, (k / 4) * Math.PI);
     mg.add(wheelGroup);
     mg.userData.wheelGroup = wheelGroup;
 
-    addPart(mg, UNIT_CYL, MAT_DARK, 0.72, 0.75, 0, 0.14, 1.3, 0.14);
-    const leverGroup = new THREE.Group(); leverGroup.position.set(0.72, 1.45, 0);
+    addPart(mg, UNIT_CYL, MAT_DARK, 0.68, 0.75, 0, 0.14, 1.3, 0.14);
+    const leverGroup = new THREE.Group(); leverGroup.position.set(0.68, 1.45, 0);
     addPart(leverGroup, UNIT_CYL, MAT_BRASS, 0, 0.28, 0, 0.05, 0.55, 0.05);
     addPart(leverGroup, UNIT_SPH, "#ef4444", 0, 0.58, 0, 0.12, 0.12, 0.12);
     mg.add(leverGroup);
     mg.userData.leverGroup = leverGroup;
   } else {
-    // Iron Loot Chest
-    addPart(mg, UNIT_BOX, MAT_WOOD, 0, 0.58, 0, 1.9, 1.12, 1.3);
-    addPart(mg, UNIT_CYL, MAT_WOOD_D, 0, 1.15, 0, 0.65, 1.9, 0.65, 0, 0, Math.PI * 0.5);
-    addPart(mg, UNIT_BOX, MAT_BRASS, -0.68, 0.72, 0, 0.14, 1.25, 1.38);
-    addPart(mg, UNIT_BOX, MAT_BRASS,  0.68, 0.72, 0, 0.14, 1.25, 1.38);
+    addPart(mg, UNIT_BOX, MAT_WOOD, 0, 0.58, 0, 1.85, 1.12, 1.25);
+    addPart(mg, UNIT_CYL, MAT_WOOD_D, 0, 1.15, 0, 0.62, 1.85, 0.62, 0, 0, Math.PI * 0.5);
+    addPart(mg, UNIT_BOX, MAT_BRASS, -0.66, 0.72, 0, 0.14, 1.25, 1.34);
+    addPart(mg, UNIT_BOX, MAT_BRASS,  0.66, 0.72, 0, 0.14, 1.25, 1.34);
   }
+
+  // Damage/Broken indicator orb (hidden at 100% HP, glows orange/red when damaged or 0 HP!)
+  const dmgBeacon = new THREE.Mesh(
+    UNIT_SPH,
+    new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.72 })
+  );
+  dmgBeacon.position.set(0, spec.category === "panel" ? 0.35 : 2.1, 0);
+  dmgBeacon.scale.setScalar(0.32);
+  dmgBeacon.visible = false;
+  mg.add(dmgBeacon);
+  mg.userData.dmgBeacon = dmgBeacon;
 
   mg.userData.modUid = mod.uid;
   mg.userData.partId = mod.partId;
@@ -245,7 +247,7 @@ function buildDetailedModuleMesh(mod, spec) {
   mg.userData.ladderType = spec.ladderType || null;
   mg.userData.name = spec.name;
   mg.traverse((o) => {
-    if (o.isMesh) {
+    if (o.isMesh && o !== dmgBeacon) {
       o.userData.modUid = mod.uid;
       o.userData.partId = mod.partId;
       o.userData.category = spec.category;
@@ -258,24 +260,20 @@ function buildDetailedModuleMesh(mod, spec) {
 
 // ==================== TALL NARROW UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
 function buildTallUnderChassis(parent) {
-  const deckH = ODNR_CONFIG.deckHeight;  // 9.8
-  const hipY  = ODNR_CONFIG.chassisHipY; // 5.5
-  const h = deckH - hipY + 0.6;          // ~4.9 tall narrow belly underneath the deck!
+  const deckH = ODNR_CONFIG.deckHeight;
+  const hipY  = ODNR_CONFIG.chassisHipY;
+  const h = deckH - hipY + 0.6;
   const midY = hipY + (h * 0.5) - 0.8;
 
-  // Narrow armored central keel & engine belly
   addPart(parent, UNIT_BOX, MAT_DARK, 0, midY, 0, 4.4, h, 6.8);
-  addPart(parent, UNIT_BOX, MAT_IRON, 0, deckH - 0.9, 0, 6.2, 0.95, 8.6); // Upper support collar
-  // Diagonal brass support struts fanning up to support the deck
+  addPart(parent, UNIT_BOX, MAT_IRON, 0, deckH - 0.9, 0, 6.2, 0.95, 8.6);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       addPart(parent, UNIT_CYL, MAT_BRASS, sx * 2.5, deckH - 2.3, sz * 3.1, 0.24, 3.2, 0.24, sz * 0.35, 0, -sx * 0.45);
-      // Armored hip socket drum at y = hipY (5.5 — well below deck 9.8!)
       addPart(parent, UNIT_CYL, MAT_BRASS, sx * 2.55, hipY, sz * 3.1, 0.75, 1.15, 0.75, 0, 0, Math.PI * 0.5);
       addPart(parent, UNIT_SPH, MAT_COPPER, sx * 2.95, hipY, sz * 3.1, 0.68, 0.68, 0.68);
     }
   }
-  // Underside pressurized steam tank
   addPart(parent, UNIT_CYL, MAT_COPPER, 0, hipY - 0.6, 0, 1.15, 5.2, 1.15, Math.PI * 0.5, 0, 0);
 }
 
@@ -319,7 +317,6 @@ function orientSegment(group, pA, pB) {
   group.scale.set(1, len, 1);
 }
 
-// Reusable 4-Leg IK Rig Factory (used for Player Walker AND Armored Fortress Bots!)
 function createSpiderIKSet(parentScene) {
   const hipY = ODNR_CONFIG.chassisHipY;
   const legDefs = [
@@ -398,14 +395,10 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
         const gy = getDesertHeight(leg.curFoot.x, leg.curFoot.z, worldSeed);
         const by = leg.stepStart.y + (leg.stepEnd.y - leg.stepStart.y) * sm;
         leg.curFoot.y = Math.max(gy + 0.04, by + Math.sin(t * Math.PI) * 2.1);
-        if (leg.stepT >= 1) {
-          leg.curFoot.y = gy;
-          if (onStepCb) onStepCb();
-        }
+        if (leg.stepT >= 1) { leg.curFoot.y = gy; if (onStepCb) onStepCb(); }
       }
     }
 
-    // 2-Bone IK keeping knees well BELOW deckHeight (zero clipping into platform!)
     vDiff.subVectors(leg.curFoot, vHipW);
     const horizLen = Math.max(0.01, Math.hypot(vDiff.x, vDiff.z));
     const dy = vDiff.y;
@@ -415,9 +408,7 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
     const theta = alpha + Math.acos(cosBeta);
 
     vHoriz.set(vDiff.x / horizLen, 0, vDiff.z / horizLen);
-    vKneeW.copy(vHipW)
-      .addScaledVector(vHoriz, ikSet.L1 * Math.cos(theta))
-      .addScaledVector(UP_Y, ikSet.L1 * Math.sin(theta));
+    vKneeW.copy(vHipW).addScaledVector(vHoriz, ikSet.L1 * Math.cos(theta)).addScaledVector(UP_Y, ikSet.L1 * Math.sin(theta));
 
     orientSegment(leg.vis.upperGroup, vHipW, vKneeW);
     leg.vis.kneeJoint.position.copy(vKneeW);
@@ -426,35 +417,28 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
   }
 }
 
-// ==================== ARMORED FORTRESS BOT WALKER VISUAL ====================
 function buildFortressBotVisual(bot) {
   const root = new THREE.Group();
   buildTallUnderChassis(root);
-
   const deckH = ODNR_CONFIG.deckHeight;
   const rCol = bot.smokeColor || "#a855f7";
   const rMat = new THREE.MeshStandardMaterial({ color: rCol, emissive: rCol, emissiveIntensity: 0.55 });
 
-  // Enclosed Armored Metal Fortress Hull atop the platform!
   addPart(root, UNIT_BOX, MAT_STEEL, 0, deckH - 0.3, 0, 12.2, 0.8, 15.0);
   addPart(root, UNIT_BOX, MAT_IRON,  0, deckH + 2.0, 0, 10.6, 4.0, 12.8);
-  addPart(root, UNIT_BOX, MAT_DARK,  0, deckH + 4.3, 0, 9.2, 0.7, 11.2); // Armored roof
-  // Slit gunports & brass trim
+  addPart(root, UNIT_BOX, MAT_DARK,  0, deckH + 4.3, 0, 9.2, 0.7, 11.2);
   addPart(root, UNIT_BOX, MAT_BRASS, 0, deckH + 3.8, 0, 11.0, 0.24, 13.2);
-  addPart(root, UNIT_BOX, rMat, 0, deckH + 2.2, -6.45, 5.2, 0.55, 0.18); // Glowing visor slit
-  // Twin roof turrets
+  addPart(root, UNIT_BOX, rMat, 0, deckH + 2.2, -6.45, 5.2, 0.55, 0.18);
   addPart(root, UNIT_CYL, MAT_DARK, -2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
   addPart(root, UNIT_CYL, MAT_IRON, -2.6, deckH + 5.2, -4.4, 0.35, 3.2, 0.35, Math.PI * 0.5, 0, 0);
   addPart(root, UNIT_CYL, MAT_DARK,  2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
   addPart(root, UNIT_CYL, MAT_IRON,  2.6, deckH + 5.2, -4.4, 0.35, 3.2, 0.35, Math.PI * 0.5, 0, 0);
-  // Smokestack emitting Purple or Golden smoke!
   addPart(root, UNIT_CYL, MAT_DARK, 0, deckH + 6.4, 3.5, 0.65, 3.8, 0.65);
   addPart(root, UNIT_CYL, rMat, 0, deckH + 7.8, 3.5, 0.78, 0.4, 0.78);
 
   const tag = makeNameTag(`☠ ${bot.name} (${bot.hp}/${bot.maxHp})`, rCol, 9.5, 1.8);
   tag.position.set(0, deckH + 10.2, 0);
   root.add(tag);
-
   root.traverse((o) => { if (o.isMesh) o.userData.botId = bot.id; });
   return { root, tag };
 }
@@ -463,13 +447,11 @@ function buildOutlawRig(name) {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-
   const legL = new THREE.Group(); legL.position.set(-0.28, 0.9, 0);
   addPart(legL, UNIT_BOX, MAT_DARK, 0, -0.45, 0, 0.26, 0.9, 0.26);
   const legR = new THREE.Group(); legR.position.set(0.28, 0.9, 0);
   addPart(legR, UNIT_BOX, MAT_DARK, 0, -0.45, 0, 0.26, 0.9, 0.26);
   body.add(legL, legR);
-
   addPart(body, UNIT_BOX, "#d6c7b2", 0, 1.38, 0, 0.68, 0.88, 0.42);
   addPart(body, UNIT_BOX, "#78350f", -0.26, 1.25, 0, 0.24, 1.1, 0.46);
   addPart(body, UNIT_BOX, "#78350f",  0.26, 1.25, 0, 0.24, 1.1, 0.46);
@@ -478,7 +460,6 @@ function buildOutlawRig(name) {
   addPart(head, UNIT_CYL, "#1c1917", 0, 0.30, 0, 0.65, 0.08, 0.65);
   addPart(head, UNIT_CYL, "#292524", 0, 0.48, 0, 0.36, 0.30, 0.36);
   body.add(head);
-
   const tag = makeNameTag(name || "Outlaw", "#facc15");
   tag.position.set(0, 2.85, 0);
   root.add(tag);
@@ -501,7 +482,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   sun.position.set(220, 340, 180);
   scene.add(sun);
 
-  // Blender-style Hangar Controls
   const orbitControls = new OrbitControls(camera, canvas);
   orbitControls.enableDamping = true;
   orbitControls.dampingFactor = 0.08;
@@ -516,7 +496,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   scene.add(transformControls);
   transformControls.addEventListener("dragging-changed", (ev) => { orbitControls.enabled = !ev.value; });
 
-  // Studio Hangar Floor & Bow Arrow
+  // Studio Hangar Environment
   const studioGroup = new THREE.Group();
   const studioFloor = new THREE.Mesh(
     new THREE.CylinderGeometry(38, 40, 1.0, 48),
@@ -539,7 +519,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   studioGroup.add(bowArrow);
   scene.add(studioGroup);
 
-  // Dynamic Procedural Desert World Groups
   const desertGroup = new THREE.Group();
   const cratesGroup = new THREE.Group();
   const botsGroup = new THREE.Group();
@@ -561,14 +540,15 @@ export function createWorld3D(canvas, callbacks = {}) {
   stormPoints.visible = false;
   scene.add(stormPoints);
 
-  // Player Walker + Tall Under-Chassis + 4 IK Legs
+  // Player Walker + Tall Under-Chassis + Hangar Validation Warning Cages
   const walkerRoot = new THREE.Group();
   const coreChassis = new THREE.Group();
   const deckGroup = new THREE.Group();
+  const warnGroup = new THREE.Group();
   const smokeGroup = new THREE.Group();
   const deckPlayersGroup = new THREE.Group();
   buildTallUnderChassis(coreChassis);
-  walkerRoot.add(coreChassis, deckGroup, smokeGroup, deckPlayersGroup);
+  walkerRoot.add(coreChassis, deckGroup, warnGroup, smokeGroup, deckPlayersGroup);
   scene.add(walkerRoot);
 
   const playerIK = createSpiderIKSet(scene);
@@ -586,8 +566,8 @@ export function createWorld3D(canvas, callbacks = {}) {
   let activeWorldSeed = "DEFAULT";
   const moduleGroups = new Map();
   const crateMeshes = new Map();
-  const botEntries = new Map(); // id -> { root, tag, ik, x, y, z, yaw, vFwd, hp, maxHp, smokeColor, alive }
-  const playerRigs = new Map(); // id -> { rig, onWalkerId, lx, ly, lz, wx, wy, wz, yaw, spd }
+  const botEntries = new Map();
+  const playerRigs = new Map();
   const projectiles = [];
   const bursts = [];
 
@@ -597,7 +577,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   let currentMode = "hangar";
   let gizmoMode = "translate";
 
-  // Sync TransformControls gizmo drags cleanly into blueprint
   transformControls.addEventListener("objectChange", () => {
     if (!selectedUid) return;
     const entry = moduleGroups.get(selectedUid);
@@ -631,7 +610,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     const cat = entry?.spec?.category;
     const step = (cat === "panel" || cat === "roof") ? ODNR_CONFIG.deckTileSize : ODNR_CONFIG.deckTileSize * 0.5;
     transformControls.setTranslationSnap(step);
-    transformControls.setRotationSnap(Math.PI / 4); // 45° clean snaps for walls/doors/panels
+    transformControls.setRotationSnap(Math.PI / 4);
   }
 
   function setSnapEnabled(v) { snapEnabled = Boolean(v); applyTransformSnapRules(); }
@@ -673,10 +652,46 @@ export function createWorld3D(canvas, callbacks = {}) {
     orbitControls.update();
   }
 
+  // Highlight any overlapping (Red) or floating (Orange) parts live in the Hangar!
+  function setInvalidModules(overlappingUids = [], floatingUids = []) {
+    while (warnGroup.children.length > 0) warnGroup.remove(warnGroup.children[0]);
+    if (currentMode !== "hangar") return;
+    const overSet = new Set(overlappingUids);
+    const floatSet = new Set(floatingUids);
+
+    for (const [uid, entry] of moduleGroups.entries()) {
+      const isOver = overSet.has(uid);
+      const isFloat = floatSet.has(uid);
+      if (!isOver && !isFloat) continue;
+      const box = getPartLocalBox(entry.mod);
+      if (!box) continue;
+      const w = Math.max(0.4, box.maxX - box.minX + 0.16);
+      const h = Math.max(0.4, box.maxY - box.minY + 0.16);
+      const d = Math.max(0.4, box.maxZ - box.minZ + 0.16);
+      const cage = new THREE.Mesh(
+        UNIT_BOX,
+        new THREE.MeshBasicMaterial({
+          color: isOver ? 0xef4444 : 0xf97316,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.92
+        })
+      );
+      cage.scale.set(w, h, d);
+      cage.position.set(
+        (box.minX + box.maxX) * 0.5,
+        deckH + (box.minY + box.maxY) * 0.5,
+        (box.minZ + box.maxZ) * 0.5
+      );
+      warnGroup.add(cage);
+    }
+  }
+
   function setSceneMode(mode) {
     currentMode = mode;
     const isH = mode === "hangar";
     studioGroup.visible = isH;
+    warnGroup.visible = isH;
     desertGroup.visible = !isH;
     cratesGroup.visible = !isH;
     botsGroup.visible = !isH;
@@ -700,21 +715,23 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
-  // ==================== BUILD PROCEDURAL DESERT WORLD (VILLAGES, HOUSES, CRATES) ====================
+  // ==================== PROCEDURAL WORLD & CRATES ====================
   function addLootCrateVisual(c) {
     const cg = new THREE.Group();
     cg.position.set(c.x, c.y, c.z);
-    const col = c.tier === "bot_wreck" ? "#c084fc" : c.tier === "village_high" ? "#facc15" : c.tier === "village" ? "#38bdf8" : "#4ade80";
-    const glowMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.75 });
-    const sc = c.tier === "bot_wreck" ? 1.55 : 1.0;
+    const col = c.tier === "player_wreck" ? "#ef4444"
+      : c.tier === "bot_wreck" ? "#c084fc"
+      : c.tier === "village_high" ? "#facc15"
+      : c.tier === "village" ? "#38bdf8" : "#4ade80";
+    const glowMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.78 });
+    const sc = (c.tier === "bot_wreck" || c.tier === "player_wreck") ? 1.55 : 1.0;
 
     addPart(cg, UNIT_BOX, MAT_WOOD, 0, 0.55 * sc, 0, 1.5 * sc, 1.1 * sc, 1.2 * sc);
     addPart(cg, UNIT_BOX, MAT_BRASS, 0, 1.12 * sc, 0, 1.58 * sc, 0.14 * sc, 1.28 * sc);
     addPart(cg, UNIT_BOX, glowMat, 0, 0.65 * sc, 0, 1.62 * sc, 0.24 * sc, 0.24 * sc);
-    // Subtle vertical beacon beam so crates are easy to spot in villages & dunes
-    const beam = new THREE.Mesh(UNIT_CYL, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22 }));
-    beam.position.y = c.tier === "bot_wreck" ? 12 : 4.5;
-    beam.scale.set(0.22 * sc, c.tier === "bot_wreck" ? 24 : 9, 0.22 * sc);
+    const beam = new THREE.Mesh(UNIT_CYL, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.24 }));
+    beam.position.y = sc > 1 ? 14 : 4.5;
+    beam.scale.set(0.24 * sc, sc > 1 ? 28 : 9, 0.24 * sc);
     cg.add(beam);
 
     cg.traverse((o) => { if (o.isMesh) { o.userData.crateId = c.id; o.userData.crateTier = c.tier; } });
@@ -736,7 +753,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const b of botEntries.values()) scene.remove(b.ik.group);
     botEntries.clear();
 
-    // 1. Procedural Sand Dune Mesh from worldSeed
     const size = ODNR_CONFIG.worldHalfSize * 2;
     const tGeo = new THREE.PlaneGeometry(size, size, 128, 128);
     tGeo.rotateX(-Math.PI * 0.5);
@@ -755,7 +771,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     tGeo.computeVertexNormals();
     desertGroup.add(new THREE.Mesh(tGeo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })));
 
-    // 2. 3 Extraction Points (Tall Green Airship Beacons!)
     for (const ex of (worldData.extractions || [])) {
       const ring = new THREE.Mesh(
         new THREE.RingGeometry(ex.radius - 1.8, ex.radius, 48),
@@ -764,19 +779,16 @@ export function createWorld3D(canvas, callbacks = {}) {
       ring.rotation.x = -Math.PI * 0.5;
       ring.position.set(ex.x, ex.y + 0.35, ex.z);
       desertGroup.add(ring);
-
       addPart(desertGroup, UNIT_CYL, MAT_BRASS, ex.x, ex.y + 5, ex.z, 2.6, 10, 2.6);
       const beam = new THREE.Mesh(UNIT_CYL, new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.24 }));
       beam.position.set(ex.x, ex.y + 85, ex.z);
       beam.scale.set(2.4, 170, 2.4);
       desertGroup.add(beam);
-
       const lbl = makeNameTag(`🟢 ${ex.name.toUpperCase()}`, "#4ade80", 14, 2.4);
       lbl.position.set(ex.x, ex.y + 18, ex.z);
       desertGroup.add(lbl);
     }
 
-    // 3. Desert Villages, Houses, Workshops & Watchtowers!
     for (const v of (worldData.villages || [])) {
       const vy = getDesertHeight(v.x, v.z, activeWorldSeed);
       const lbl = makeNameTag(`🏘 ${v.name.toUpperCase()} (HIGH LOOT)`, "#facc15", 13, 2.2);
@@ -788,7 +800,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       const bg = new THREE.Group();
       bg.position.set(b.x, b.y, b.z);
       bg.rotation.y = b.rotY;
-
       if (b.kind === "tower") {
         addPart(bg, UNIT_BOX, MAT_IRON, 0, b.h * 0.5, 0, b.w * 0.72, b.h, b.d * 0.72);
         addPart(bg, UNIT_BOX, MAT_WOOD, 0, b.h + 0.5, 0, b.w * 0.96, 1.2, b.d * 0.96);
@@ -796,20 +807,18 @@ export function createWorld3D(canvas, callbacks = {}) {
       } else if (b.kind === "workshop") {
         addPart(bg, UNIT_BOX, MAT_ADOBE, 0, b.h * 0.5, 0, b.w, b.h, b.d);
         addPart(bg, UNIT_BOX, MAT_IRON, 0, b.h + 0.5, 0, b.w + 0.8, 1.1, b.d + 0.8);
-        addPart(bg, UNIT_CYL, MAT_DARK, b.w * 0.3, b.h + 3.5, 0, 0.9, 6.0, 0.9); // Factory chimney
-        addPart(bg, UNIT_BOX, MAT_DARK, 0, 2.0, b.d * 0.51, 2.8, 3.8, 0.25);     // Garage gate
+        addPart(bg, UNIT_CYL, MAT_DARK, b.w * 0.3, b.h + 3.5, 0, 0.9, 6.0, 0.9);
+        addPart(bg, UNIT_BOX, MAT_DARK, 0, 2.0, b.d * 0.51, 2.8, 3.8, 0.25);
       } else {
-        // Desert Steampunk House
         addPart(bg, UNIT_BOX, MAT_ADOBE, 0, b.h * 0.5, 0, b.w, b.h, b.d);
         addPart(bg, UNIT_BOX, MAT_ROOF_B, 0, b.h + 0.4, 0, b.w + 0.7, 0.9, b.d + 0.7);
-        addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, 1.6, b.d * 0.51, 1.8, 3.1, 0.2);    // Door
-        addPart(bg, UNIT_BOX, MAT_GLASS, -2.5, 3.2, b.d * 0.51, 1.6, 1.4, 0.16); // Window
+        addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, 1.6, b.d * 0.51, 1.8, 3.1, 0.2);
+        addPart(bg, UNIT_BOX, MAT_GLASS, -2.5, 3.2, b.d * 0.51, 1.6, 1.4, 0.16);
         addPart(bg, UNIT_BOX, MAT_GLASS,  2.5, 3.2, b.d * 0.51, 1.6, 1.4, 0.16);
       }
       desertGroup.add(bg);
     }
 
-    // 4. Solid Rocks & Scrap Towers
     const rockMat = new THREE.MeshStandardMaterial({ color: "#7d4b2d", roughness: 0.92, metalness: 0.05, flatShading: true });
     for (const obs of (worldData.obstacles || [])) {
       const og = new THREE.Group();
@@ -824,11 +833,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       desertGroup.add(og);
     }
 
-    // 5. Initial Loot Crates
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
   }
 
-  // ==================== REBUILD PLAYER WALKER ====================
   function rebuildWalker(blueprint, keepSelectedUid = null) {
     transformControls.detach();
     while (deckGroup.children.length > 0) deckGroup.remove(deckGroup.children[0]);
@@ -846,7 +853,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       moduleGroups.set(mod.uid, { group: mg, mod, spec });
 
       if (spec.category === "engine") {
-        engineStacks.push(new THREE.Vector3(p.lx, deckH + p.ly + 4.2, p.lz + 0.35));
+        engineStacks.push(new THREE.Vector3(p.lx, deckH + p.ly + 4.1, p.lz + 0.35));
       }
     }
     if (engineStacks.length === 0) engineStacks.push(new THREE.Vector3(0, deckH + 4.0, 2));
@@ -854,18 +861,18 @@ export function createWorld3D(canvas, callbacks = {}) {
     else selectedUid = null;
   }
 
-  // ==================== SYNC BOTS, PLAYERS & RAYCASTS ====================
+  function getModuleBaseRot(uid) {
+    const entry = moduleGroups.get(uid);
+    return entry ? entry.group.rotation.y : 0;
+  }
+
   function syncBots(botsList) {
     const seen = new Set();
     for (const b of (botsList || [])) {
       seen.add(b.id);
       let entry = botEntries.get(b.id);
       if (!b.alive) {
-        if (entry) {
-          botsGroup.remove(entry.root);
-          scene.remove(entry.ik.group);
-          botEntries.delete(b.id);
-        }
+        if (entry) { botsGroup.remove(entry.root); scene.remove(entry.ik.group); botEntries.delete(b.id); }
         continue;
       }
       if (!entry) {
@@ -886,11 +893,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
     for (const [id, entry] of botEntries.entries()) {
-      if (!seen.has(id)) {
-        botsGroup.remove(entry.root);
-        scene.remove(entry.ik.group);
-        botEntries.delete(id);
-      }
+      if (!seen.has(id)) { botsGroup.remove(entry.root); scene.remove(entry.ik.group); botEntries.delete(id); }
     }
   }
 
@@ -924,11 +927,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
     for (const [id, entry] of playerRigs.entries()) {
-      if (!seen.has(id)) {
-        deckPlayersGroup.remove(entry.rig.root);
-        groundPlayersGroup.remove(entry.rig.root);
-        playerRigs.delete(id);
-      }
+      if (!seen.has(id)) { deckPlayersGroup.remove(entry.rig.root); groundPlayersGroup.remove(entry.rig.root); playerRigs.delete(id); }
     }
   }
 
@@ -951,7 +950,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     return null;
   }
 
-  function raycastExpeditionCrosshair(isOnGround) {
+  function raycastExpeditionCrosshair(isOnGround, allowPanels = false) {
     raycaster.setFromCamera(CENTER_NDC, camera);
     raycaster.far = 340;
     const hits = raycaster.intersectObjects([cratesGroup, deckGroup, botsGroup], true);
@@ -961,15 +960,14 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (ud.crateId && h.distance <= 11.0) {
         return { kind: "crate", crateId: ud.crateId, tier: ud.crateTier, distance: h.distance };
       }
-      if (ud.modUid && ud.category !== "panel") {
-        const maxD = (ud.category === "ladder" && isOnGround) ? 11.5 : 7.0;
+      if (ud.modUid) {
+        if (ud.category === "panel" && !allowPanels) continue;
+        const maxD = (ud.category === "ladder" && isOnGround) ? 11.5 : 7.4;
         if (h.distance <= maxD) {
-          return { kind: "module", uid: ud.modUid, category: ud.category, ladderType: ud.ladderType, name: ud.name, distance: h.distance };
+          return { kind: "module", uid: ud.modUid, partId: ud.partId, category: ud.category, ladderType: ud.ladderType, name: ud.name, distance: h.distance };
         }
       }
-      if (ud.botId) {
-        return { kind: "bot", botId: ud.botId, distance: h.distance };
-      }
+      if (ud.botId) return { kind: "bot", botId: ud.botId, distance: h.distance };
     }
     return null;
   }
@@ -978,19 +976,24 @@ export function createWorld3D(canvas, callbacks = {}) {
     const startW = new THREE.Vector3(msg.wx, msg.wy, msg.wz);
     const cp = Math.cos(msg.aimPitch || 0), sp = Math.sin(msg.aimPitch || 0);
     const dir = new THREE.Vector3(-Math.sin(msg.aimYaw) * cp, sp, -Math.cos(msg.aimYaw) * cp).normalize();
+    const spd = msg.speed || 150;
     const ball = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: msg.isBot ? 0xc084fc : 0xffaa22 }));
     ball.scale.setScalar(0.5);
-    ball.position.copy(startW).addScaledVector(dir, 2.4);
+    ball.position.copy(startW).addScaledVector(dir, 1.8);
     fxGroup.add(ball);
-    projectiles.push({ mesh: ball, vel: dir.multiplyScalar(150), born: performance.now() });
-    spawnBurst(ball.position, msg.isBot ? 0xc084fc : 0xffd166, 2.5);
+    projectiles.push({ mesh: ball, vel: dir.multiplyScalar(spd), born: performance.now() });
+    spawnBurst(ball.position, msg.isBot ? 0xc084fc : 0xffd166, 2.4);
   }
 
-  function spawnBurst(pos, colHex, maxScale = 4.5) {
+  function spawnBurst(pos, colHex = 0xf97316, maxScale = 5.0) {
     const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.85 }));
     m.position.copy(pos);
     fxGroup.add(m);
     bursts.push({ mesh: m, born: performance.now(), maxScale });
+  }
+
+  function spawnExplosion(x, y, z, scale = 5.5) {
+    spawnBurst(new THREE.Vector3(x, y, z), 0xf97316, scale);
   }
 
   function stepFX(nowMs, dt) {
@@ -1000,14 +1003,13 @@ export function createWorld3D(canvas, callbacks = {}) {
       p.mesh.position.addScaledVector(p.vel, dt);
       const gy = getDesertHeight(p.mesh.position.x, p.mesh.position.z, activeWorldSeed);
       if (p.mesh.position.y <= gy + 0.3 || (nowMs - p.born) > 4200) {
-        spawnBurst(p.mesh.position, 0xf97316, 6.0);
         fxGroup.remove(p.mesh);
         projectiles.splice(i, 1);
       }
     }
     for (let i = bursts.length - 1; i >= 0; i--) {
       const b = bursts[i];
-      const age = (nowMs - b.born) / 380;
+      const age = (nowMs - b.born) / 400;
       if (age >= 1) { fxGroup.remove(b.mesh); bursts.splice(i, 1); }
       else { b.mesh.scale.setScalar(0.6 + age * b.maxScale); b.mesh.material.opacity = (1 - age) * 0.85; }
     }
@@ -1019,9 +1021,9 @@ export function createWorld3D(canvas, callbacks = {}) {
   function renderHangar(nowMs, dt, smokeColorHex) {
     orbitControls.update();
     solveIKSet(playerIK, walkerRoot, dt, 0, 0, activeWorldSeed, true);
-
     for (const entry of moduleGroups.values()) {
       if (entry.group.userData.flywheel) entry.group.userData.flywheel.rotation.z += dt * 3.5;
+      if (entry.group.userData.dmgBeacon) entry.group.userData.dmgBeacon.visible = false;
     }
     if (smokeColorHex) smokeMat.color.set(smokeColorHex);
     const st = engineStacks[0];
@@ -1049,30 +1051,21 @@ export function createWorld3D(canvas, callbacks = {}) {
     const wvz = (-Math.cos(w.yaw)) * (w.vFwd || 0) + (-Math.sin(w.yaw)) * (w.vStrafe || 0);
     solveIKSet(playerIK, walkerRoot, dt, wvx, wvz, activeWorldSeed, false, callbacks.onLegStep);
 
-    // Step Fortress Bot Walkers + their 4 IK Legs!
     for (const bot of botEntries.values()) {
-      bot.x += (bot.tx - bot.x) * s;
-      bot.y += (bot.ty - bot.y) * s;
-      bot.z += (bot.tz - bot.z) * s;
+      bot.x += (bot.tx - bot.x) * s; bot.y += (bot.ty - bot.y) * s; bot.z += (bot.tz - bot.z) * s;
       bot.yaw = lerpA(bot.yaw, bot.tyaw, s);
       bot.root.position.set(bot.x, bot.y, bot.z);
       bot.root.rotation.set(0, bot.yaw, 0);
-      const bvx = (-Math.sin(bot.yaw)) * (bot.vFwd || 0);
-      const bvz = (-Math.cos(bot.yaw)) * (bot.vFwd || 0);
-      solveIKSet(bot.ik, bot.root, dt, bvx, bvz, activeWorldSeed, false);
+      solveIKSet(bot.ik, bot.root, dt, (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0), activeWorldSeed, false);
     }
 
-    // Step Players (On Walker Deck/Roof OR On Desert Floor)
     let myEntry = null;
     for (const [id, entry] of playerRigs.entries()) {
       entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
       entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
       entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
-      if (entry.onWalkerId) {
-        entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
-      } else {
-        entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
-      }
+      if (entry.onWalkerId) entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
+      else entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
       entry.rig.body.rotation.y = entry.yaw;
       const sw = entry.spd > 1 ? Math.sin(nowMs * 0.015) * 0.65 : 0;
       entry.rig.legL.rotation.x = sw; entry.rig.legR.rotation.x = -sw;
@@ -1080,19 +1073,36 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (id === localPlayerId) myEntry = entry;
     }
 
-    // Animate Steampunk Deck Machinery
+    // Animate Steampunk Machinery + Per-Module Damage Indicators + ±70° Cannon Clamp!
+    const hps = frame.moduleHps || {};
     for (const entry of moduleGroups.values()) {
       const ud = entry.group.userData;
-      if (ud.flywheel) ud.flywheel.rotation.z += dt * 5.0;
+      const maxHp = entry.spec.hp || 100;
+      const curHp = hps[entry.mod.uid] ?? maxHp;
+      const broken = curHp <= 0;
+
+      if (ud.dmgBeacon) {
+        if (curHp < maxHp) {
+          ud.dmgBeacon.visible = true;
+          ud.dmgBeacon.material.color.setHex(broken ? 0xef4444 : 0xf97316);
+          const pulse = 0.25 + Math.abs(Math.sin(nowMs * (broken ? 0.012 : 0.005))) * 0.25;
+          ud.dmgBeacon.scale.setScalar(broken ? pulse + 0.16 : pulse);
+        } else {
+          ud.dmgBeacon.visible = false;
+        }
+      }
+
+      if (ud.flywheel && !broken) ud.flywheel.rotation.z += dt * 5.0;
       if (ud.wheelGroup) ud.wheelGroup.rotation.z = -(w.helmTurn || 0) * 2.2;
       if (ud.leverGroup) ud.leverGroup.rotation.x = -(w.throttle || 0) * 0.35;
       if (ud.turretYaw && myEntry && myEntry.stationUid === entry.mod.uid) {
-        ud.turretYaw.rotation.y = localYaw - entry.group.rotation.y;
-        ud.barrelPitch.rotation.x = Math.max(-0.35, Math.min(0.65, aimPitch));
+        ud.turretYaw.rotation.y = clampCannonRelativeYaw(localYaw - entry.group.rotation.y);
+        ud.barrelPitch.rotation.x = Math.max(-0.35, Math.min(0.68, aimPitch));
       }
     }
 
-    if (frame.smokeColor) smokeMat.color.set(frame.smokeColor);
+    const engineAlive = (frame.aliveEngineCount ?? 1) > 0;
+    if (frame.smokeColor) smokeMat.color.set(engineAlive ? frame.smokeColor : "#27272a");
     for (let i = 0; i < smokePuffs.length; i++) {
       const sp = smokePuffs[i];
       const st = engineStacks[i % engineStacks.length];
@@ -1103,7 +1113,6 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     stepFX(nowMs, dt);
 
-    // Seamless Camera on Walker Deck/Roof OR on Desert Ground
     walkerRoot.updateMatrixWorld(true);
     let eyeWorld, worldYaw;
     if (!myEntry || myEntry.onWalkerId) {
@@ -1153,12 +1162,15 @@ export function createWorld3D(canvas, callbacks = {}) {
     selectModule,
     setGizmoMode,
     setSnapEnabled,
+    setInvalidModules,
     focusHangarOn,
     pickHangarModule,
+    getModuleBaseRot,
     raycastExpeditionCrosshair,
     syncBots,
     syncPlayers,
     spawnCannonShot,
+    spawnExplosion,
     renderHangar,
     renderExpedition,
     resize,
