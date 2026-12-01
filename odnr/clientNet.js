@@ -82,6 +82,7 @@ export const SFX = (() => {
     if (muted) return;
     const c = ensure(); if (!c) return;
     if (k === "craft") { tone(c, "triangle", 220, 440, 0.09, 0.16); noise(c, 0.07, 1600, 0.12); }
+    else if (k === "repair") { tone(c, "triangle", 340, 560, 0.08, 0.16); noise(c, 0.06, 2100, 0.14); }
     else if (k === "helm") { tone(c, "sine", 290, 440, 0.08, 0.14); noise(c, 0.09, 850, 0.10); }
     else if (k === "ladder") { tone(c, "triangle", 190, 290, 0.07, 0.14); tone(c, "triangle", 250, 350, 0.07, 0.14, 0.08); }
     else if (k === "loot") { tone(c, "sine", 520, 780, 0.09, 0.15); tone(c, "sine", 780, 1080, 0.14, 0.16, 0.07); }
