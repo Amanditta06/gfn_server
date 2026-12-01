@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Street Conquesters 3D — 3 Islands</title>
 <style>
-- { box-sizing: border-box; user-select: none; }
+  * { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: #050a14; color: #fff;
@@ -57,7 +57,7 @@
     outline: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px;
     padding: 10px 14px; z-index: 5;
   }
-  #hudTopLeft { top: 12px; left: 12px; width: 292px; }
+  #hudTopLeft { top: 12px; left: 12px; width: 294px; }
   .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center; }
   #clockTag { font-size: 0.78rem; color: #e2e8f0; background: rgba(30, 41, 59, 0.9); padding: 2px 7px; border-radius: 4px; border: 1px solid #000; }
   .hud-sub { font-size: 0.73rem; color: #94a3b8; margin-bottom: 6px; }
@@ -81,6 +81,7 @@
 
   .cash-line { font-size: 1.08rem; font-weight: 800; color: #4ade80; margin-top: 7px; display: flex; justify-content: space-between; align-items: center; }
   .stats-mini { font-size: 0.72rem; color: #94a3b8; margin-top: 3px; }
+  .loot-tag { font-size: 0.74rem; color: #facc15; font-weight: 800; margin-top: 3px; }
   .regen-tag { font-size: 0.74rem; color: #34d399; font-weight: 700; margin-top: 3px; }
   .heli-rent-tag { font-size: 0.74rem; color: #38bdf8; font-weight: 800; margin-top: 3px; }
   .wpn-line { font-size: 0.84rem; color: #fde047; font-weight: 700; margin-top: 4px; }
@@ -95,7 +96,7 @@
   }
   #minimap { display: block; width: 190px; height: 190px; border-radius: 3px; cursor: pointer; }
   #districtTag { text-align: center; font-size: 0.74rem; font-weight: 700; color: #f5b319; margin-top: 4px; max-width: 190px; }
-  .mm-legend { display: flex; justify-content: center; gap: 5px; font-size: 0.61rem; color: #94a3b8; margin-top: 4px; flex-wrap: wrap; max-width: 190px; }
+  .mm-legend { display: flex; justify-content: center; gap: 5px; font-size: 0.60rem; color: #94a3b8; margin-top: 4px; flex-wrap: wrap; max-width: 190px; }
 
   #captureHud {
     position: fixed; top: 96px; left: 50%; transform: translateX(-50%); width: 248px;
@@ -116,7 +117,7 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
   #holdBarWrap {
-    position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: 320px;
+    position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: 330px;
     background: rgba(10, 12, 14, 0.94); border: 2px solid #000; outline: 1px solid #ef4444;
     border-radius: 6px; padding: 8px 12px; text-align: center; z-index: 25;
   }
@@ -268,10 +269,11 @@
     </div>
   </div>
   <div class="cash-line">
-    <span id="cashText">$450</span>
+    <span id="cashText">$750</span>
     <span id="onlineText" style="font-size:0.74rem; color:#94a3b8;">1 on</span>
   </div>
   <div class="stats-mini" id="roleStatsText">👮 Police: 0/0 • 🔫 Bandits: 0</div>
+  <div class="loot-tag hidden" id="lootTag"></div>
   <div class="heli-rent-tag hidden" id="heliRentTag"></div>
   <div class="regen-tag hidden" id="regenTag"></div>
   <div class="wpn-line" id="wpnText">Unarmed (Citizen)</div>
@@ -279,16 +281,16 @@
 </div>
 
 <div id="minimapWrap" class="hidden">
-  <canvas id="minimap" width="190" height="190" title="Click or press [M] to toggle Zoom / Full 3-Island Map"></canvas>
+  <canvas id="minimap" width="190" height="190" title="Click or press [M] to toggle Radar / Full 3-Island Map"></canvas>
   <div id="districtTag">—</div>
   <div class="mm-legend">
     <span style="color:#60a5fa;">■ HQ</span>
     <span style="color:#facc15;">■ Bank</span>
+    <span style="color:#a855f7;">■ Rob</span>
+    <span style="color:#4ade80;">☠$ Fence</span>
     <span style="color:#38bdf8;">■ Heli</span>
     <span style="color:#f5b319;">■ Guns</span>
-    <span style="color:#10b981;">■ Meds</span>
     <span style="color:#ef4444;">■ Fuel</span>
-    <span style="color:#f97316;">■ Mech</span>
     <span style="color:#94a3b8;">[M] Map</span>
   </div>
 </div>
@@ -301,7 +303,7 @@
 <div id="feed"></div>
 
 <div id="holdBarWrap" class="hidden">
-  <div id="holdBarLabel">Holding [F]...</div>
+  <div id="holdBarLabel">Holding...</div>
   <div class="bar-track"><div id="holdBarFill"></div></div>
 </div>
 
@@ -312,15 +314,17 @@
   <button id="mapModeBtn" class="btn">[M] Radar</button>
   <button id="muteBtn" class="btn">🔊 SFX</button>
   <button id="invBtn" class="btn">[SHIFT] Inventory</button>
+  <button id="smugglerBtn" class="btn btn-gold hidden">[E] ☠$ Smuggler (Sell Loot)</button>
+  <button id="robStoreBtn" class="btn btn-purple hidden">Hold [E] Rob Store</button>
   <button id="vaultBtn" class="btn btn-red hidden">Hold [E] Crack Vault</button>
-  <button id="rentHeliBtn" class="btn btn-cyan hidden">[E] Rent Heli ($500/m)</button>
+  <button id="rentHeliBtn" class="btn btn-cyan hidden">[E] Rent Heli ($900/m)</button>
   <button id="returnHeliBtn" class="btn btn-green hidden">[E] Return Heli</button>
   <button id="refuelBtn" class="btn btn-red hidden">[E] Refuel</button>
-  <button id="buyJerryBtn" class="btn btn-gold hidden">[B] Buy 5L Jerrycan ($45)</button>
+  <button id="buyJerryBtn" class="btn btn-gold hidden">[B] Buy 5L Jerrycan ($120)</button>
   <button id="useJerryBtn" class="btn btn-emerald hidden">[J] Pour 5L Jerrycan</button>
   <button id="repairBtn" class="btn btn-orange hidden">[E] Repair</button>
   <button id="paintBtn" class="btn btn-pink hidden">[P] Paint Vehicle</button>
-  <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest (+$250)</button>
+  <button id="arrestBtn" class="btn btn-blue hidden">[E] Arrest (+$350)</button>
   <button id="reviveBtn" class="btn btn-emerald hidden">[E] Revive</button>
   <button id="healOtherBtn" class="btn btn-emerald hidden">[H] Bandage</button>
   <button id="finishBtn" class="btn btn-red hidden">[X] Finish</button>
@@ -337,7 +341,7 @@
   <button id="reloadBtn" class="btn hidden">[R] Reload</button>
   <span id="citizenHint" class="hint-chip hidden">Hold [F] 5s → Bandit | Police HQ + [F] → Officer | Bridges: N=Bank, S=Airport/Track</span>
   <span id="driveHint" class="hint-chip hidden">Car: [W/S] Gas/Reverse • Mouse Steers • [Space] Handbrake • [F] Exit</span>
-  <span id="heliHint" class="hint-chip hidden">Heli: [WASD] Fly • [Space] Up • [C/Ctrl] Down • [E] on Helipad = Return • [F] Exit</span>
+  <span id="heliHint" class="hint-chip hidden">Heli: [WASD] Fly • [Space] Up • [C] Down • [E] on Helipad = Return • [F] Exit</span>
 </div>
 
 <div id="loginOverlay" class="overlay">
@@ -355,8 +359,21 @@
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
     <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the 3 Islands</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>North Island:</b> City Bank (4 high-security vaults) • <b>Center:</b> Tokyo Downtown &amp; Police HQ • <b>South Island:</b> Airport &amp; Oval Speedway • <b>Heli:</b> WASD + Space/C • <b>M:</b> toggle radar/full map • <b>ESC:</b> unlock mouse
+      <b>Rob Jewelry, Electronics &amp; Bank Vaults</b> → Fence stolen goods at <b>Smugglers (☠$)</b> • <b>Dying or Arrest = Lose Carried Inventory</b> (store items in your houses — max 2!) • <b>Heli:</b> WASD + Space (Up) + C (Down)
     </p>
+  </div>
+</div>
+
+<!-- SMUGGLER BLACK MARKET MODAL -->
+<div id="smugglerOverlay" class="overlay hidden">
+  <div class="modal">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 id="smugglerTitle">☠💰 Black Market Smuggler</h2>
+      <button class="btn" onclick="closeModals()">✕</button>
+    </div>
+    <p>Fence stolen valuables from Jewelry stores, Electronics stores, and Bank Vaults for clean cash. No questions asked.</p>
+    <div id="smugglerItems"></div>
+    <button id="sellAllLootBtn" class="btn btn-green" style="width:100%; margin-top:8px;">💰 Sell All Stolen Goods</button>
   </div>
 </div>
 
@@ -382,7 +399,7 @@
         <strong id="paintCarLabel">Vehicle</strong>
         <small id="paintHexLabel" style="display:block; color:#94a3b8; font-family:monospace;">#ff0000</small>
       </div>
-      <button id="confirmPaintBtn" class="btn btn-pink">Paint ($100)</button>
+      <button id="confirmPaintBtn" class="btn btn-pink">Paint ($250)</button>
     </div>
   </div>
 </div>
@@ -403,7 +420,7 @@
       <h2>📦 House Storage Chest</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Items stored here stay safe even if you log out outside your house. Daily rent is auto-charged every 24h.</p>
+    <p>Items stored here stay safe even if you die, get arrested, or log out outside your house. Shared across your rented houses.</p>
     <div id="stashContent" class="stash-grid"></div>
   </div>
 </div>
@@ -425,7 +442,7 @@
       <h2>🏪 Ammu-Street</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Buy firearms and ballistic armor vests.</p>
+    <p>Buy firearms and ballistic armor vests. Warning: carried weapons &amp; armor are lost on death or arrest!</p>
     <div id="shopItems"></div>
   </div>
 </div>
@@ -475,6 +492,7 @@
   const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
   const CAR_ORDER = ["sedan", "hatch", "muscle", "suv", "super"];
   const MED_ORDER = ["bandage", "painkiller", "serum", "medkit"];
+  const LOOT_ORDER = ["electronics", "jewelry", "gold", "bonds", "diamonds"];
 
   const isSameBackendHost =
     location.hostname === "localhost" ||
@@ -495,21 +513,22 @@
   let myId = null, joined = false, savedNick = "", savedPass = "";
   let world = null;
   let houseRoom = { w: 440, h: 300, doorX: 220, doorY: 266, stashX: 356, stashY: 74 };
-  let jerrycanCfg = { price: 45, liters: 5, fuelPct: 40, maxCarry: 2 };
-  let freeCarRecoveryFee = 100, freeCarPaintFee = 100, maxGangMembers = 4;
-  let heliRentPerMin = 500, vaultCrackSeconds = 45;
+  let jerrycanCfg = { price: 120, liters: 5, fuelPct: 40, maxCarry: 2 };
+  let freeCarRecoveryFee = 250, freeCarPaintFee = 250, maxGangMembers = 4, maxHouses = 2;
+  let heliRentPerMin = 900, vaultCrackSeconds = 45, storeRobSeconds = 20;
 
-  let weaponsCatalog = {}, armorsCatalog = {}, medsCatalog = {}, carsCatalog = {};
+  let weaponsCatalog = {}, armorsCatalog = {}, medsCatalog = {}, carsCatalog = {}, lootCatalog = {};
   let gangsList = [], allianceInvites = [];
   let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
 
-  let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0 };
-  let myCarCooldownUntil = {}, myCarFuel = {}, myCarColors = {}, myNextRentAt = 0;
+  let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0, loot: { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 } };
+  let myCarCooldownUntil = {}, myCarFuel = {}, myCarColors = {}, myRentedHouses = [];
 
   let playersState = [], carsState = [], helisState = [], planesState = [];
   let terrStatesMap = new Map();
-  let vaultsMap = new Map(); // vaultId -> { id, p, cd, rw, by }
-  let timeOfDay = 0.0;       // 0..1 (24-minute cycle synced from server)
+  let vaultsMap = new Map();
+  let storesMap = new Map();
+  let timeOfDay = 0.0;
   let bankAlertTimer = null;
 
   const interpPlayers = new Map();
@@ -524,13 +543,14 @@
   let fpsCount = 0, fpsDisplay = 0, lastFpsMs = performance.now();
 
   const keys = { up: false, down: false, left: false, right: false, brake: false, descend: false };
-  let holdingF = false, holdingVaultE = false, mouseDown = false, pointerLocked = false;
+  let holdingF = false, holdingVaultE = false, holdingStoreE = false, mouseDown = false, pointerLocked = false;
   let rightDragging = false, lastDragX = 0, lastDragY = 0;
 
   let camX = 1900, camY = 0, camZ = 1900, camAngle = -Math.PI * 0.5, aimPitch = -0.14;
   let cameraInitialized = false, camMode = "third", mapMode = "radar", stepAccum = 0;
-  let lastSlotsSig = "", lastShopSig = "", lastDealerSig = "", lastInvSig = "", lastPharmSig = "", lastStashSig = "";
+  let lastSlotsSig = "", lastShopSig = "", lastDealerSig = "", lastInvSig = "", lastPharmSig = "", lastStashSig = "", lastSmugglerSig = "";
   let lastParkingRefreshSec = 0;
+  let activeMyHousesSig = "";
 
   let paintH = 0, paintS = 90, paintL = 50, paintDragging = false;
 
@@ -564,9 +584,9 @@
   let houseGroup = null;
   const terrOverlayMeshes = new Map();
   const vaultMeshes = new Map();
+  const storeMeshes = new Map();
   const houseSpecs = new Map();
-  let myHouseHighlight = null;
-  let activeMyHouseId = null;
+  let myHouseHighlights = [];
   let lampGlowMat = null;
 
   const playerMeshes = new Map();
@@ -599,7 +619,7 @@
     const g = c.getContext("2d");
     g.fillStyle = bg; g.fillRect(4, 4, 248, 56);
     g.strokeStyle = border; g.lineWidth = 6; g.strokeRect(4, 4, 248, 56);
-    g.fillStyle = fg; g.font = "bold 24px sans-serif";
+    g.fillStyle = fg; g.font = "bold 23px sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(text, 128, 34);
     const tex = new THREE.CanvasTexture(c);
@@ -795,16 +815,17 @@
     scene.add(cityGroup);
     terrOverlayMeshes.clear();
     vaultMeshes.clear();
+    storeMeshes.clear();
     houseSpecs.clear();
-    activeMyHouseId = null;
+    myHouseHighlights = [];
+    activeMyHousesSig = "";
     if (!world) return;
 
-    const size = world.size, hw = world.highway, perim = world.perimeter;
-    const isl = world.islands;
+    const size = world.size, hw = world.highway, perim = world.perimeter, isl = world.islands;
     const aptBoxes = [], commBoxes = [], indBoxes = [], houseBoxes = [];
     const gableRoofs = [], hipRoofs = [], solidBoxes = [], unlitBoxes = [];
 
-    // 1. Vast Ocean Water Plane spanning all 3 islands
+    // 1. Vast Ocean Water Plane + 3 Island Decks & Concrete Seawall Skirts
     const waterY = perim ? perim.waterLevel : -28;
     const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(11000, 14000), MAT.water);
     waterMesh.rotation.x = -Math.PI * 0.5;
@@ -825,15 +846,13 @@
       );
     };
 
-    // Main, North & South island base surfaces
     addIslandDeckAndSkirt(isl.main, MAT.asphalt);
     addIslandDeckAndSkirt(isl.north, MAT.asphalt);
     addIslandDeckAndSkirt(isl.south, MAT.grassFlat);
 
-    // 2. Seawalls (all 3 islands with bridge & highway openings)
+    // 2. Seawalls & Main Island Outer Sidewalk
     if (perim) {
       const sw = perim.sidewalkWidth;
-      // Main Island outer sidewalks
       solidBoxes.push(
         { x: size * 0.5, y: 1.0, z: sw * 0.5, sx: size, sy: 2.0, sz: sw, c: "#3a4352" },
         { x: size * 0.5, y: 1.0, z: size - sw * 0.5, sx: size, sy: 2.0, sz: sw, c: "#3a4352" }
@@ -858,10 +877,9 @@
       }
     }
 
-    // 3. North & South Connector Bridges over water (illuminated Tokyo suspension style!)
+    // 3. North & South Connector Bridges
     for (const br of (world.bridges || [])) {
-      const len = br.yMax - br.yMin;
-      const cy = br.yMin + len * 0.5;
+      const len = br.yMax - br.yMin, cy = br.yMin + len * 0.5;
       solidBoxes.push(
         { x: br.x, y: 0.4, z: cy, sx: br.width, sy: 1.8, sz: len + 68, c: "#161b24" },
         { x: br.x, y: -3, z: cy, sx: br.width + br.sidewalk * 2, sy: 6, sz: len, c: "#334155" },
@@ -870,7 +888,6 @@
         { x: br.corridorMin - 3, y: 9, z: cy, sx: 6, sy: 16, sz: len, c: "#64748b" },
         { x: br.corridorMax + 3, y: 9, z: cy, sx: 6, sy: 16, sz: len, c: "#64748b" }
       );
-      // Glowing cyan bridge neon accent strips + support piers + arch pylons
       unlitBoxes.push(
         { x: br.corridorMin - 3, y: 17.5, z: cy, sx: 2, sy: 2, sz: len - 16, c: "#38bdf8" },
         { x: br.corridorMax + 3, y: 17.5, z: cy, sx: 2, sy: 2, sz: len - 16, c: "#38bdf8" }
@@ -885,9 +902,7 @@
         );
         unlitBoxes.push({ x: br.x, y: 85, z: py, sx: br.width + br.sidewalk * 2 + 10, sy: 2.5, sz: 4, c: "#38bdf8" });
       }
-      for (let ly = br.yMin + 16; ly < br.yMax - 16; ly += 48) {
-        unlitBoxes.push({ x: br.x, y: 2.2, z: ly, sx: 3, sy: 0.2, sz: 24, c: "#facc15" });
-      }
+      for (let ly = br.yMin + 16; ly < br.yMax - 16; ly += 48) unlitBoxes.push({ x: br.x, y: 2.2, z: ly, sx: 3, sy: 0.2, sz: 24, c: "#facc15" });
       const bSign = makeSignSprite(br.id === "north_bridge" ? "↑ BANK ISLAND" : "↓ AIRPORT & SPEEDWAY", "#0f172a", "#38bdf8", "#bae6fd", 112, 22);
       bSign.position.set(br.x, 98, cy);
       cityGroup.add(bSign);
@@ -927,12 +942,10 @@
         sign.position.set(gx, 52, hw.y);
         cityGroup.add(sign);
       }
-      for (let lx = -ext + 24; lx < size + ext - 24; lx += 52) {
-        unlitBoxes.push({ x: lx, y: 2.4, z: hw.y, sx: 26, sy: 0.2, sz: 3, c: "#facc15" });
-      }
+      for (let lx = -ext + 24; lx < size + ext - 24; lx += 52) unlitBoxes.push({ x: lx, y: 2.4, z: hw.y, sx: 26, sy: 0.2, sz: 3, c: "#facc15" });
     }
 
-    // 5. Voronoi Districts (Main Island) + North & South District Territory Overlays
+    // 5. Voronoi Districts + Gang Ownership Overlays
     const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.42 });
     const curbLineMat = new THREE.LineBasicMaterial({ color: 0x475569 });
 
@@ -981,17 +994,14 @@
     if (world.bank) {
       const bk = world.bank;
       const bFloor = new THREE.Mesh(new THREE.PlaneGeometry(bk.w, bk.h), MAT.bankFloor);
-      bFloor.rotation.x = -Math.PI * 0.5;
-      bFloor.position.set(bk.x + bk.w * 0.5, 2.5, bk.y + bk.h * 0.5);
+      bFloor.rotation.x = -Math.PI * 0.5; bFloor.position.set(bk.x + bk.w * 0.5, 2.5, bk.y + bk.h * 0.5);
       cityGroup.add(bFloor);
 
-      // Bank rooftop sign + gold trim cornice
       unlitBoxes.push({ x: bk.x + bk.w * 0.5, y: 76, z: bk.y + bk.h * 0.5, sx: bk.w + 4, sy: 3, sz: bk.h + 4, c: "#facc15" });
       const bankSign = makeSignSprite("🏦 CENTRAL BANK (4 VAULTS)", "#451a03", "#facc15", "#fef08a", 128, 24);
       bankSign.position.set(bk.x + bk.w * 0.5, 96, bk.y + bk.h * 0.5);
       cityGroup.add(bankSign);
 
-      // 4 Physical 3D Vault Safes inside the Bank
       for (const v of bk.vaults) {
         const vGrp = new THREE.Group();
         vGrp.position.set(v.x, 2.5, v.y);
@@ -1001,7 +1011,7 @@
         doorWheel.scale.set(12, 12, 3); doorWheel.position.set(0, 17, 11.5);
         const statusLed = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x22c55e }));
         statusLed.scale.set(22, 4, 4); statusLed.position.set(0, 34, 8);
-        const vSign = makeSignSprite(v.name.toUpperCase(), "#1e293b", "#facc15", "#fef08a", 58, 14);
+        const vSign = makeSignSprite(v.name.toUpperCase(), "#1e293b", "#facc15", "#fef08a", 66, 14);
         vSign.position.set(0, 48, 0);
         vGrp.add(safeBox, doorWheel, statusLed, vSign);
         cityGroup.add(vGrp);
@@ -1009,31 +1019,23 @@
       }
     }
 
-    // 7. South Island — Airport (Runway, Taxiways, Apron, Signs) & Oval Speedway!
+    // 7. South Island — Airport & Oval Speedway
     if (world.airport) {
-      const ap = world.airport;
-      const rw = ap.runway, apr = ap.apron;
-      // Entrance boulevard from South Bridge + Cross connector road
+      const ap = world.airport, rw = ap.runway, apr = ap.apron;
       solidBoxes.push(
         { x: 1900, y: 0.9, z: 4770, sx: 140, sy: 1.8, sz: 980, c: "#161b24" },
         { x: 1370, y: 0.9, z: 4640, sx: 1500, sy: 1.8, sz: 140, c: "#161b24" },
-        // Runway & Apron paved concrete/asphalt
         { x: rw.x + rw.w * 0.5, y: 1.2, z: rw.y + rw.h * 0.5, sx: rw.w, sy: 2.2, sz: rw.h, c: "#161b24" },
         { x: apr.x + apr.w * 0.5, y: 1.1, z: apr.y + apr.h * 0.5, sx: apr.w, sy: 2.0, sz: apr.h, c: "#252c38" }
       );
-      for (const tw of ap.taxiways) {
-        solidBoxes.push({ x: tw.x + tw.w * 0.5, y: 1.15, z: tw.y + tw.h * 0.5, sx: tw.w, sy: 2.1, sz: tw.h, c: "#1d2430" });
-      }
-      // Runway white threshold stripes, centerline dashes & glowing edge lights!
+      for (const tw of ap.taxiways) solidBoxes.push({ x: tw.x + tw.w * 0.5, y: 1.15, z: tw.y + tw.h * 0.5, sx: tw.w, sy: 2.1, sz: tw.h, c: "#1d2430" });
       for (let i = -3; i <= 3; i++) {
         unlitBoxes.push(
           { x: rw.x + 36, y: 2.5, z: rw.y + rw.h * 0.5 + i * 24, sx: 46, sy: 0.3, sz: 10, c: "#f8fafc" },
           { x: rw.x + rw.w - 36, y: 2.5, z: rw.y + rw.h * 0.5 + i * 24, sx: 46, sy: 0.3, sz: 10, c: "#f8fafc" }
         );
       }
-      for (let rx = rw.x + 110; rx < rw.x + rw.w - 110; rx += 76) {
-        unlitBoxes.push({ x: rx, y: 2.5, z: rw.y + rw.h * 0.5, sx: 42, sy: 0.3, sz: 6, c: "#f8fafc" });
-      }
+      for (let rx = rw.x + 110; rx < rw.x + rw.w - 110; rx += 76) unlitBoxes.push({ x: rx, y: 2.5, z: rw.y + rw.h * 0.5, sx: 42, sy: 0.3, sz: 6, c: "#f8fafc" });
       for (let rx = rw.x + 20; rx <= rw.x + rw.w - 20; rx += 95) {
         unlitBoxes.push(
           { x: rx, y: 3.6, z: rw.y + 4, sx: 5, sy: 4, sz: 5, c: "#38bdf8" },
@@ -1047,43 +1049,52 @@
 
     if (world.raceTrack) {
       const rt = world.raceTrack;
-      // Outer red/white rumble strip ring + dark racing asphalt stadium with grass infield hole!
       const outerCurb = buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius + rt.halfWidth + 10);
-      const innerCurbHole = buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius - rt.halfWidth - 10);
-      outerCurb.holes.push(innerCurbHole);
+      outerCurb.holes.push(buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius - rt.halfWidth - 10));
       const curbMesh = new THREE.Mesh(new THREE.ShapeGeometry(outerCurb, 32), new THREE.MeshLambertMaterial({ color: 0xdc2626, side: THREE.DoubleSide }));
       curbMesh.rotation.x = Math.PI * 0.5; curbMesh.position.y = 1.6;
       cityGroup.add(curbMesh);
 
       const trackOuter = buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius + rt.halfWidth);
-      const trackHole = buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius - rt.halfWidth);
-      trackOuter.holes.push(trackHole);
+      trackOuter.holes.push(buildStadiumShape(rt.cx, rt.cy, rt.halfStraight, rt.radius - rt.halfWidth));
       const trackMesh = new THREE.Mesh(new THREE.ShapeGeometry(trackOuter, 32), new THREE.MeshLambertMaterial({ color: 0x161b24, side: THREE.DoubleSide }));
       trackMesh.rotation.x = Math.PI * 0.5; trackMesh.position.y = 2.0;
       cityGroup.add(trackMesh);
 
-      // Start/Finish checkered strip on North straightaway
-      for (let i = 0; i < 8; i++) {
-        unlitBoxes.push({ x: rt.cx, y: 2.4, z: rt.cy - rt.radius - rt.halfWidth + 8 + i * 16, sx: 14, sy: 0.3, sz: 14, c: i % 2 === 0 ? "#ffffff" : "#111827" });
-      }
+      for (let i = 0; i < 8; i++) unlitBoxes.push({ x: rt.cx, y: 2.4, z: rt.cy - rt.radius - rt.halfWidth + 8 + i * 16, sx: 14, sy: 0.3, sz: 14, c: i % 2 === 0 ? "#ffffff" : "#111827" });
       const trkSign = makeSignSprite("🏁 BAYSHORE SPEEDWAY", "#450a0a", "#ef4444", "#fecaca", 120, 22);
       trkSign.position.set(rt.cx, 78, rt.cy - rt.radius - 135);
       cityGroup.add(trkSign);
     }
 
-    // 8. Helipads (4 across the 3 islands!)
+    // 8. Helipads & Black-Market Smugglers (3D NPC + Crate + ☠$ Sign!)
     for (const hp of (world.helipads || [])) {
       const pad = new THREE.Mesh(new THREE.CircleGeometry(hp.r, 24), MAT.helipad);
-      pad.rotation.x = -Math.PI * 0.5;
-      pad.position.set(hp.x, 2.55, hp.y);
+      pad.rotation.x = -Math.PI * 0.5; pad.position.set(hp.x, 2.55, hp.y);
       cityGroup.add(pad);
       for (let a = 0; a < 8; a++) {
         const ang = (a / 8) * Math.PI * 2;
         unlitBoxes.push({ x: hp.x + Math.cos(ang) * (hp.r + 3), y: 4, z: hp.y + Math.sin(ang) * (hp.r + 3), sx: 4, sy: 4, sz: 4, c: "#38bdf8" });
       }
-      const hSign = makeSignSprite("🚁 HELIPAD [E] $500/m", "#082f49", "#38bdf8", "#bae6fd", 92, 18);
+      const hSign = makeSignSprite(`🚁 HELIPAD [E] $${heliRentPerMin}/m`, "#082f49", "#38bdf8", "#bae6fd", 94, 18);
       hSign.position.set(hp.x, 28, hp.y);
       cityGroup.add(hSign);
+    }
+
+    for (const sm of (world.smugglers || [])) {
+      // Shady black-market fence stall (crate + hooded figure + glowing green strip)
+      solidBoxes.push(
+        { x: sm.x, y: 2.1, z: sm.y, sx: 46, sy: 0.8, sz: 46, c: "#18181b" },
+        { x: sm.x - 10, y: 10, z: sm.y - 8, sx: 18, sy: 16, sz: 16, c: "#3f2e21" },
+        { x: sm.x + 12, y: 7, z: sm.y + 8, sx: 14, sy: 10, sz: 12, c: "#27272a" },
+        // Hooded Smuggler NPC
+        { x: sm.x + 6, y: 13, z: sm.y - 8, sx: 10, sy: 22, sz: 12, c: "#111827" },
+        { x: sm.x + 6, y: 29, z: sm.y - 8, sx: 9, sy: 9, sz: 9, c: "#0f172a" }
+      );
+      unlitBoxes.push({ x: sm.x - 10, y: 19, z: sm.y - 8, sx: 12, sy: 2, sz: 12, c: "#4ade80" });
+      const smSign = makeSignSprite("☠$ SMUGGLER [E]", "#052e16", "#4ade80", "#bbf7d0", 84, 19);
+      smSign.position.set(sm.x, 48, sm.y);
+      cityGroup.add(smSign);
     }
 
     // 9. Police HQ, Parking Lots, Gas Stations & Mechanics
@@ -1131,7 +1142,7 @@
       cityGroup.add(mcSign);
     }
 
-    // 10. All Buildings across the 3 Islands (Instanced!)
+    // 10. All Buildings across the 3 Islands (including Jewelry & Electronics stores!)
     for (const b of world.buildings) {
       const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 58;
       if (b.kind === "police_wall") { solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e3a8a" }); continue; }
@@ -1150,10 +1161,7 @@
         unlitBoxes.push({ x: cx, y: h + 2, z: cz, sx: b.w + 4, sy: 3, sz: b.h + 4, c: "#38bdf8" });
         continue;
       }
-      if (b.kind === "hangar") {
-        indBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#64748b" });
-        continue;
-      }
+      if (b.kind === "hangar") { indBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#64748b" }); continue; }
       if (b.kind === "grandstand") {
         solidBoxes.push(
           { x: cx, y: 12, z: cz, sx: b.w, sy: 24, sz: b.h, c: "#334155" },
@@ -1169,7 +1177,13 @@
       else if (b.kind === "industry") indBoxes.push(item);
       else if (b.kind === "house") houseBoxes.push(item);
       else {
-        item.c = b.kind === "shop" ? "#b45309" : b.kind === "dealership" ? "#0e7490" : b.kind === "pharmacy" ? "#047857" : b.kind === "gas_station" ? "#b91c1c" : b.kind === "mechanic" ? "#c2410c" : "#334155";
+        item.c = b.kind === "shop" ? "#b45309"
+          : b.kind === "dealership" ? "#0e7490"
+          : b.kind === "pharmacy" ? "#047857"
+          : b.kind === "gas_station" ? "#b91c1c"
+          : b.kind === "mechanic" ? "#c2410c"
+          : b.kind === "jewelry" ? "#0369a1"
+          : b.kind === "electronics" ? "#6d28d9" : "#334155";
         solidBoxes.push(item);
       }
 
@@ -1212,6 +1226,18 @@
         if (b.kind === "shop") { const s = makeSignSprite("$ GUN SHOP [E]", "#78350f", "#f5b319", "#fef08a", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
         else if (b.kind === "dealership") { const s = makeSignSprite("🚗 DEALER [E]", "#164e63", "#22d3ee", "#cffafe", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
         else if (b.kind === "pharmacy") { const s = makeSignSprite("➕ PHARMACY [E]", "#064e3b", "#34d399", "#d1fae5", 78, 19); s.position.set(cx, topY + 18, cz); cityGroup.add(s); }
+        else if (b.kind === "jewelry" || b.kind === "electronics") {
+          const isJew = b.kind === "jewelry";
+          const s = makeSignSprite(isJew ? "💎 JEWELRY [HOLD E]" : "📱 TECH STORE [HOLD E]", isJew ? "#0c4a6e" : "#3b0764", isJew ? "#38bdf8" : "#c084fc", "#f8fafc", 96, 19);
+          s.position.set(cx, topY + 20, cz);
+          cityGroup.add(s);
+          if (b.robStoreId !== undefined) {
+            const led = new THREE.Mesh(UNIT_BOX, new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+            led.scale.set(22, 4, 4); led.position.set(cx, topY + 5, cz);
+            cityGroup.add(led);
+            storeMeshes.set(b.robStoreId, { led });
+          }
+        }
       }
     }
 
@@ -1224,15 +1250,19 @@
     addInstancedBatch(UNIT_BOX, INST_MAT.solid, solidBoxes);
     addInstancedBatch(UNIT_BOX, INST_MAT.unlit, unlitBoxes);
 
-    myHouseHighlight = new THREE.Group();
-    myHouseHighlight.visible = false;
-    const mhWall = new THREE.Mesh(UNIT_BOX, MAT.wallMyHouse);
-    const mhGable = new THREE.Mesh(UNIT_GABLE_ROOF, MAT.roofMyHouse);
-    const mhHip = new THREE.Mesh(UNIT_HIP_ROOF, MAT.roofMyHouse);
-    const mhSign = makeSignSprite("🏠 MY HOUSE [E]", "#14532d", "#4ade80", "#bbf7d0", 74, 18);
-    myHouseHighlight.add(mhWall, mhGable, mhHip, mhSign);
-    myHouseHighlight.userData = { mhWall, mhGable, mhHip, mhSign };
-    cityGroup.add(myHouseHighlight);
+    // Reusable green highlight overlays for up to 2 rented houses!
+    for (let i = 0; i < 2; i++) {
+      const grp = new THREE.Group();
+      grp.visible = false;
+      const mhWall = new THREE.Mesh(UNIT_BOX, MAT.wallMyHouse);
+      const mhGable = new THREE.Mesh(UNIT_GABLE_ROOF, MAT.roofMyHouse);
+      const mhHip = new THREE.Mesh(UNIT_HIP_ROOF, MAT.roofMyHouse);
+      const mhSign = makeSignSprite(`🏠 MY HOUSE #${i + 1} [E]`, "#14532d", "#4ade80", "#bbf7d0", 80, 18);
+      grp.add(mhWall, mhGable, mhHip, mhSign);
+      grp.userData = { mhWall, mhGable, mhHip, mhSign };
+      cityGroup.add(grp);
+      myHouseHighlights.push(grp);
+    }
 
     const lamps = world.streetlights || [];
     if (lamps.length > 0) {
@@ -1285,6 +1315,7 @@
     houseGroup.add(rug, bed, bl, pil, tbl, chest, lock, cSign, mat, eSign);
     scene.add(houseGroup);
   }
+  // ==================== [FIM DA PARTE 1 / 3] ====================
 
   // ==================== 24-MINUTE DAY/NIGHT SKY & LIGHTING CONTROLLER ====================
   const SKY_NIGHT = new THREE.Color(0x050914);
@@ -1294,8 +1325,7 @@
   const skyTmp = new THREE.Color();
 
   function updateDayNightVisuals(tod) {
-    // 0.00 = 00:00, 0.25 = 06:00 sunrise, 0.50 = 12:00 noon, 0.75 = 18:00 sunset
-    const sunElev = -Math.cos(tod * Math.PI * 2); // -1 midnight, 0 sunrise/sunset, +1 noon
+    const sunElev = -Math.cos(tod * Math.PI * 2);
     const daylight = Math.max(0, Math.min(1, (sunElev + 0.18) / 0.62));
     const nightAmt = 1 - daylight;
 
@@ -1318,7 +1348,6 @@
     const sunAng = (tod - 0.25) * Math.PI * 2;
     sunLight.position.set(Math.cos(sunAng) * 650, Math.max(180, Math.abs(Math.sin(sunAng)) * 750), 320);
 
-    // Windows & streetlight ground pools shine bright at night and dim during sunny noon
     INST_MAT.apt.emissiveIntensity = 0.10 + nightAmt * 0.68;
     INST_MAT.comm.emissiveIntensity = 0.14 + nightAmt * 0.72;
     INST_MAT.house.emissiveIntensity = 0.06 + nightAmt * 0.62;
@@ -1327,8 +1356,7 @@
     const totalMin = Math.floor(tod * 1440);
     const hh = String(Math.floor(totalMin / 60) % 24).padStart(2, "0");
     const mm = String(totalMin % 60).padStart(2, "0");
-    const icon = (tod >= 0.24 && tod < 0.75) ? "☀️" : "🌙";
-    document.getElementById("clockTag").textContent = `${icon} ${hh}:${mm}`;
+    document.getElementById("clockTag").textContent = `${(tod >= 0.24 && tod < 0.75) ? "☀️" : "🌙"} ${hh}:${mm}`;
   }
 
   // ==================== 3D PLAYERS, 6 CARS, HELICOPTERS & AIRPLANES ====================
@@ -1558,27 +1586,22 @@
       parent.add(m); return m;
     };
 
-    // Fuselage + Nose Cockpit + Engine Cowling
     addB(paintMain, 2, 15, 0, 36, 14, 18);
     addB(CAR_SHARED.glass, 19, 14.5, 0, 11, 11, 15);
     addB(CAR_SHARED.darkTrim, 0, 23.5, 0, 18, 4.5, 10);
-    // Landing skids
     addB(CAR_SHARED.darkTrim, 2, 2.2, -10.5, 34, 2.2, 2.2);
     addB(CAR_SHARED.darkTrim, 2, 2.2, 10.5, 34, 2.2, 2.2);
     addB(CAR_SHARED.darkTrim, 10, 6.5, -8.5, 2.2, 8, 2.2);
     addB(CAR_SHARED.darkTrim, 10, 6.5, 8.5, 2.2, 8, 2.2);
     addB(CAR_SHARED.darkTrim, -6, 6.5, -8.5, 2.2, 8, 2.2);
     addB(CAR_SHARED.darkTrim, -6, 6.5, 8.5, 2.2, 8, 2.2);
-    // Tail boom & vertical stabilizer
     addB(paintMain, -32, 17, 0, 38, 5.5, 5.5);
     addB(paintMain, -50, 21, 0, 6, 16, 2.2);
     addB(CAR_SHARED.darkTrim, -45, 17, 0, 5, 1.8, 16);
-    // Navigation lights (left red, right green, front searchlight)
     addB(CAR_SHARED.taillight, 4, 15, -9.8, 2.5, 2.5, 2);
     addB(CAR_SHARED.greenLight, 4, 15, 9.8, 2.5, 2.5, 2);
     addB(CAR_SHARED.headlight, 24.5, 10.5, 0, 2, 3, 4);
 
-    // Main Rotor
     const mainRotor = new THREE.Group();
     mainRotor.position.set(2, 28, 0);
     addB(CAR_SHARED.chrome, 0, -1.5, 0, 3, 4.5, 3, mainRotor);
@@ -1586,7 +1609,6 @@
     addB(CAR_SHARED.darkTrim, 0, 0.6, 0, 4.2, 1.2, 86, mainRotor);
     root.add(mainRotor);
 
-    // Tail Rotor
     const tailRotor = new THREE.Group();
     tailRotor.position.set(-50, 21, 3.2);
     addB(CAR_SHARED.darkTrim, 0, 0, 0, 18, 2.2, 1.0, tailRotor);
@@ -1604,7 +1626,6 @@
       m.position.set(x, y, z); m.scale.set(sx, sy, sz);
       root.add(m); return m;
     };
-    // Low-flying jet airliner visible from the streets
     addB(CAR_SHARED.white, 0, 0, 0, 126, 16, 18);
     addB(CAR_SHARED.glass, 58, 3, 0, 14, 7, 13);
     addB(new THREE.MeshLambertMaterial({ color: 0x1d4ed8 }), -56, 14, 0, 18, 26, 4);
@@ -1628,17 +1649,17 @@
     activeTracers.push({ line, geo, mat, born: nowMs });
   }
 
-  // ==================== WEB AUDIO SFX (UNIQUE SOUND PER CAR + HELI ROTOR) ====================
+  // ==================== WEB AUDIO SFX (UNIQUE CAR ENGINES + PURE BLADE CHOP HELI) ====================
   const SFX = (() => {
     const MASTER_VOLUME = 2.4;
     let actx = null, masterGain = null, muted = false;
 
-    // Car engine multi-voice synth (main + sub/blower/turbo)
+    // Car engine multi-voice synth
     let engMain = null, engSub = null, engWhine = null, engFilt = null, engGain = null, engSubGain = null, engWhineGain = null;
     let currentCarModel = "";
 
-    // Helicopter rotor chop synth
-    let heliNoise = null, heliLfo = null, heliLfoGain = null, heliGain = null, heliTurbine = null, heliTurbineGain = null;
+    // Pure helicopter blade chop ("tuc-tuc-tuc") — NO turbine buzz/hum!
+    let heliNoise = null, heliLfo = null, heliLfoGain = null, heliGain = null, heliLp = null;
 
     function ensureCtx() {
       if (muted) return null;
@@ -1701,14 +1722,13 @@
       else if (kind === "finish") { tone(c, "sawtooth", 140, 42, 0.22, 0.26*v); }
     }
 
-    // Distinct acoustic profiles for each of the 6 car models!
     const CAR_SOUND_PROFILES = {
-      muscle:         { mainType: "sawtooth", subType: "square",   baseF: 34, topF: 94,  subMult: 0.5, subVol: 0.55, filtBase: 165, filtTop: 460, whineBase: 420, whineTop: 1280, whineVol: 0.036, vol: 0.135 }, // Deep V8 + Supercharger blower whine!
-      super:          { mainType: "sawtooth", subType: "sawtooth", baseF: 86, topF: 255, subMult: 1.5, subVol: 0.35, filtBase: 360, filtTop: 1200, whineBase: 640, whineTop: 1750, whineVol: 0.032, vol: 0.120 }, // High-revving V10 exotic scream!
-      hatch:          { mainType: "sawtooth", subType: "triangle", baseF: 62, topF: 172, subMult: 2.0, subVol: 0.25, filtBase: 260, filtTop: 820, whineBase: 540, whineTop: 1420, whineVol: 0.022, vol: 0.105 }, // Zippy turbo 4-cyl!
-      suv:            { mainType: "triangle", subType: "sawtooth", baseF: 36, topF: 84,  subMult: 0.5, subVol: 0.65, filtBase: 125, filtTop: 290, whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.125 }, // Heavy low diesel rumble!
-      police_cruiser: { mainType: "sawtooth", subType: "triangle", baseF: 48, topF: 132, subMult: 0.5, subVol: 0.45, filtBase: 210, filtTop: 620, whineBase: 480, whineTop: 950,  whineVol: 0.012, vol: 0.120 }, // Interceptor V8!
-      sedan:          { mainType: "triangle", subType: "sine",     baseF: 52, topF: 118, subMult: 1.0, subVol: 0.30, filtBase: 180, filtTop: 420, whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.090 }  // Quiet everyday 4-cyl
+      muscle:         { mainType: "sawtooth", subType: "square",   baseF: 34, topF: 94,  subMult: 0.5, subVol: 0.55, filtBase: 165, filtTop: 460,  whineBase: 420, whineTop: 1280, whineVol: 0.036, vol: 0.135 },
+      super:          { mainType: "sawtooth", subType: "sawtooth", baseF: 86, topF: 255, subMult: 1.5, subVol: 0.35, filtBase: 360, filtTop: 1200, whineBase: 640, whineTop: 1750, whineVol: 0.032, vol: 0.120 },
+      hatch:          { mainType: "sawtooth", subType: "triangle", baseF: 62, topF: 172, subMult: 2.0, subVol: 0.25, filtBase: 260, filtTop: 820,  whineBase: 540, whineTop: 1420, whineVol: 0.022, vol: 0.105 },
+      suv:            { mainType: "triangle", subType: "sawtooth", baseF: 36, topF: 84,  subMult: 0.5, subVol: 0.65, filtBase: 125, filtTop: 290,  whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.125 },
+      police_cruiser: { mainType: "sawtooth", subType: "triangle", baseF: 48, topF: 132, subMult: 0.5, subVol: 0.45, filtBase: 210, filtTop: 620,  whineBase: 480, whineTop: 950,  whineVol: 0.012, vol: 0.120 },
+      sedan:          { mainType: "triangle", subType: "sine",     baseF: 52, topF: 118, subMult: 1.0, subVol: 0.30, filtBase: 180, filtTop: 420,  whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.090 }
     };
 
     function updateEngine(active, speed, modelId = "sedan") {
@@ -1719,9 +1739,7 @@
       }
       const c = ensureCtx(); if (!c) return;
       if (!engMain) {
-        engMain = c.createOscillator();
-        engSub = c.createOscillator();
-        engWhine = c.createOscillator();
+        engMain = c.createOscillator(); engSub = c.createOscillator(); engWhine = c.createOscillator();
         engFilt = c.createBiquadFilter(); engFilt.type = "lowpass";
         engGain = c.createGain(); engGain.gain.value = 0.0001;
         engSubGain = c.createGain(); engSubGain.gain.value = 0.4;
@@ -1738,14 +1756,12 @@
       const prof = CAR_SOUND_PROFILES[modelId] || CAR_SOUND_PROFILES.sedan;
       if (currentCarModel !== modelId) {
         currentCarModel = modelId;
-        engMain.type = prof.mainType;
-        engSub.type = prof.subType;
+        engMain.type = prof.mainType; engSub.type = prof.subType;
         engSubGain.gain.setTargetAtTime(prof.subVol, c.currentTime, 0.05);
       }
 
       const norm = Math.min(1, Math.abs(speed || 0) / 430);
-      const gearMod = (norm * 3.2) % 1; // Subtle gear shift pitch sweep
-      const rpm = Math.min(1, norm * 0.72 + gearMod * 0.28);
+      const rpm = Math.min(1, norm * 0.72 + ((norm * 3.2) % 1) * 0.28);
       const freq = prof.baseF + rpm * (prof.topF - prof.baseF);
 
       engMain.frequency.setTargetAtTime(freq, c.currentTime, 0.06);
@@ -1761,10 +1777,10 @@
       }
     }
 
+    // Pure blade chop ("tuc-tuc-tuc") — boosted volume & ZERO turbine hum!
     function updateHeliAudio(active, speed, altitude) {
       if (muted || !active) {
         if (heliGain && actx) heliGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.1);
-        if (heliTurbineGain && actx) heliTurbineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.1);
         return;
       }
       const c = ensureCtx(); if (!c) return;
@@ -1773,25 +1789,39 @@
         const buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         heliNoise = c.createBufferSource(); heliNoise.buffer = buf; heliNoise.loop = true;
-        const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 180;
-        const chop = c.createGain(); chop.gain.value = 0.55;
-        heliLfo = c.createOscillator(); heliLfo.type = "sine"; heliLfo.frequency.value = 9.5;
-        heliLfoGain = c.createGain(); heliLfoGain.gain.value = 0.45;
-        heliGain = c.createGain(); heliGain.gain.value = 0.0001;
 
-        heliLfo.connect(heliLfoGain); heliLfoGain.connect(chop.gain);
-        heliNoise.connect(lp); lp.connect(chop); chop.connect(heliGain); heliGain.connect(masterGain);
-        heliNoise.start(); heliLfo.start();
+        heliLp = c.createBiquadFilter();
+        heliLp.type = "lowpass";
+        heliLp.frequency.value = 175;
+        heliLp.Q.value = 1.6;
 
-        heliTurbine = c.createOscillator(); heliTurbine.type = "sine"; heliTurbine.frequency.value = 540;
-        heliTurbineGain = c.createGain(); heliTurbineGain.gain.value = 0.0001;
-        heliTurbine.connect(heliTurbineGain); heliTurbineGain.connect(masterGain); heliTurbine.start();
+        const chop = c.createGain();
+        chop.gain.value = 0.52;
+
+        heliLfo = c.createOscillator();
+        heliLfo.type = "sawtooth";
+        heliLfo.frequency.value = 9.0;
+
+        heliLfoGain = c.createGain();
+        heliLfoGain.gain.value = 0.52;
+
+        heliGain = c.createGain();
+        heliGain.gain.value = 0.0001;
+
+        heliLfo.connect(heliLfoGain);
+        heliLfoGain.connect(chop.gain);
+        heliNoise.connect(heliLp);
+        heliLp.connect(chop);
+        chop.connect(heliGain);
+        heliGain.connect(masterGain);
+
+        heliNoise.start();
+        heliLfo.start();
       }
       const load = Math.min(1, (Math.abs(speed || 0) / 380) * 0.65 + (altitude > 8 ? 0.35 : 0));
-      heliLfo.frequency.setTargetAtTime(8.5 + load * 4.5, c.currentTime, 0.08);
-      heliGain.gain.setTargetAtTime(0.11 + load * 0.09, c.currentTime, 0.09);
-      heliTurbine.frequency.setTargetAtTime(480 + load * 260, c.currentTime, 0.09);
-      heliTurbineGain.gain.setTargetAtTime(0.014 + load * 0.016, c.currentTime, 0.09);
+      heliLfo.frequency.setTargetAtTime(8.2 + load * 4.4, c.currentTime, 0.08);
+      heliLp.frequency.setTargetAtTime(145 + load * 95, c.currentTime, 0.08);
+      heliGain.gain.setTargetAtTime(0.22 + load * 0.16, c.currentTime, 0.08);
     }
 
     function toggleMute() {
@@ -1800,7 +1830,6 @@
         if (engGain) engGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
         if (engWhineGain) engWhineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
         if (heliGain) heliGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
-        if (heliTurbineGain) heliTurbineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
       }
       return muted;
     }
@@ -1923,8 +1952,18 @@
   function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpAngle(a, b, t) { return wrapAngle(a + wrapAngle(b - a) * t); }
   function canHealOrRevive(h, t) { return h === "bandit" ? t === "bandit" : h === "citizen" ? t === "citizen" : h === "police" ? (t === "police" || t === "citizen") : false; }
-  function getCarRecoveryFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarRecoveryFee : Math.max(50, Math.ceil(s.price * 0.5)); }
-  function getCarPaintFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarPaintFee : Math.max(50, Math.ceil(s.price * 0.5)); }
+  function getCarRecoveryFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarRecoveryFee : Math.max(100, Math.ceil(s.price * 0.5)); }
+  function getCarPaintFee(mId) { const s = carsCatalog[mId]; return (!s || s.price <= 0) ? freeCarPaintFee : Math.max(100, Math.ceil(s.price * 0.5)); }
+
+  function getLootSummary(lootObj) {
+    let count = 0, value = 0;
+    if (!lootObj) return { count: 0, value: 0 };
+    for (const k of LOOT_ORDER) {
+      const q = lootObj[k] || 0;
+      if (q > 0 && lootCatalog[k]) { count += q; value += q * lootCatalog[k].value; }
+    }
+    return { count, value };
+  }
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -1936,6 +1975,7 @@
     keys.up = keys.down = keys.left = keys.right = keys.brake = keys.descend = mouseDown = rightDragging = false;
     if (holdingF) { holdingF = false; send({ type: "bandit_hold", active: false }); }
     if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
+    if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
   }
   window.addEventListener("blur", resetInputState);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -1954,7 +1994,7 @@
   }
 
   function closeModals() {
-    for (const id of ["paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["smugglerOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       document.getElementById(id).classList.add("hidden");
     }
     updateLockUI();
@@ -1962,7 +2002,7 @@
   window.closeModals = closeModals;
 
   function isModalOpen() {
-    for (const id of ["loginOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["loginOverlay","smugglerOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       if (!document.getElementById(id).classList.contains("hidden")) return true;
     }
     return false;
@@ -2028,6 +2068,12 @@
     for (const v of list) vaultsMap.set(v.id, v);
   }
 
+  function applyStoresUpdate(list) {
+    if (!Array.isArray(list)) return;
+    storesMap.clear();
+    for (const st of list) storesMap.set(st.id, st);
+  }
+
   function ingestStateSnapshot(msg) {
     const nowMs = performance.now();
     const step = Math.max(22, Math.min(110, nowMs - lastStateMs));
@@ -2047,7 +2093,9 @@
       if (privMe && p.id === privMe.id) Object.assign(p, privMe);
       if (!Array.isArray(p.own)) p.own = [];
       if (!Array.isArray(p.cars)) p.cars = ["sedan"];
+      if (!Array.isArray(p.houses)) p.houses = p.house ? [p.house] : [];
       if (!p.meds) p.meds = { bandage: 0, painkiller: 0, serum: 0, medkit: 0 };
+      if (!p.loot) p.loot = { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 };
       if (p.jc === undefined) p.jc = 0;
 
       seenP.add(p.id);
@@ -2125,6 +2173,7 @@
 
     if (msg.territories) applyTerritoriesUpdate(msg.territories);
     if (msg.vaults) applyVaultsUpdate(msg.vaults);
+    if (msg.stores) applyStoresUpdate(msg.stores);
     if (msg.tracers) for (const tr of msg.tracers) spawn3DTracer(tr, nowMs);
 
     const me = getMe();
@@ -2161,18 +2210,22 @@
         if (typeof msg.tod === "number") timeOfDay = msg.tod;
         weaponsCatalog = msg.weapons || {}; armorsCatalog = msg.armors || {};
         medsCatalog = msg.meds || {}; carsCatalog = msg.cars || {};
+        lootCatalog = msg.lootCatalog || {};
         if (msg.jerrycan) jerrycanCfg = msg.jerrycan;
         if (msg.houseRoom) houseRoom = msg.houseRoom;
         if (typeof msg.freeCarRecoveryFee === "number") freeCarRecoveryFee = msg.freeCarRecoveryFee;
         if (typeof msg.freeCarPaintFee === "number") freeCarPaintFee = msg.freeCarPaintFee;
         if (typeof msg.maxGangMembers === "number") maxGangMembers = msg.maxGangMembers;
+        if (typeof msg.maxHouses === "number") maxHouses = msg.maxHouses;
         if (typeof msg.heliRentPerMin === "number") heliRentPerMin = msg.heliRentPerMin;
         if (typeof msg.vaultCrackSeconds === "number") vaultCrackSeconds = msg.vaultCrackSeconds;
+        if (typeof msg.storeRobSeconds === "number") storeRobSeconds = msg.storeRobSeconds;
         gangsList = msg.gangs || []; allianceInvites = msg.invites || []; roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
         build3DCity();
         if (msg.territories) applyTerritoriesUpdate(msg.territories);
         if (msg.vaults) applyVaultsUpdate(msg.vaults);
+        if (msg.stores) applyStoresUpdate(msg.stores);
         updateDayNightVisuals(timeOfDay);
         cameraInitialized = false;
         document.getElementById("seasonLabel").textContent = `Season ${msg.season} • 3 Islands • ${world.territories.length} districts`;
@@ -2193,7 +2246,7 @@
         if (msg.stash) myStash = msg.stash;
         if (msg.carFuel) myCarFuel = msg.carFuel;
         if (msg.carColors) myCarColors = msg.carColors;
-        if (msg.nextRentAt !== undefined) myNextRentAt = msg.nextRentAt;
+        if (Array.isArray(msg.rentedHouses)) myRentedHouses = msg.rentedHouses;
         if (msg.carCooldowns) {
           const now = Date.now(); myCarCooldownUntil = {};
           for (const [mId, sec] of Object.entries(msg.carCooldowns)) if (sec > 0) myCarCooldownUntil[mId] = now + sec * 1000;
@@ -2201,11 +2254,12 @@
         if (!document.getElementById("stashOverlay").classList.contains("hidden")) renderStashModal();
         if (!document.getElementById("parkingOverlay").classList.contains("hidden")) renderParkingModal();
         if (!document.getElementById("invOverlay").classList.contains("hidden")) renderInventoryModal();
+        if (!document.getElementById("smugglerOverlay").classList.contains("hidden")) renderSmugglerModal();
       }
       else if (msg.type === "sfx_me") SFX.play(msg.k, 0.9, msg.e || "");
       else if (msg.type === "wipe") {
         world = window.SCWorld.generateWorld(msg.seed); build3DCity();
-        terrStatesMap.clear(); vaultsMap.clear();
+        terrStatesMap.clear(); vaultsMap.clear(); storesMap.clear();
         interpPlayers.clear(); interpCars.clear(); interpHelis.clear(); interpPlanes.clear();
         for (const m of playerMeshes.values()) scene.remove(m.root);
         for (const m of carMeshes.values()) scene.remove(m.root);
@@ -2234,7 +2288,9 @@
 
   loadWorldGenScript(connectWS);
   setInterval(() => { if (joined) send({ type: "ping", t: performance.now() }); }, 4000);
+  // ==================== [FIM DA PARTE 2 / 3] ====================
 
+  // ==================== PROXIMITY & ENTITY LOOKUPS ====================
   function getMe() { const e = interpPlayers.get(myId); return e ? e.data : null; }
   function findMyNearbyCar(me) {
     if (!me) return null;
@@ -2258,6 +2314,7 @@
     const r = {
       inPolice:false, nearShop:false, nearDealer:false, nearPharmacy:false,
       nearGas:null, nearMechanic:null, nearParking:null, nearHelipad:null,
+      nearSmuggler:null, nearRobStore:null,
       nearCar:null, nearHeli:null, nearHouse:null, nearVault:null, canReturnHeli:false,
       nearDoor:false, nearChest:false, downedArrest:null, downedRevive:null, downedFinish:null, injuredAlly:null
     };
@@ -2286,6 +2343,14 @@
     for (const h of world.houses) { const d = Math.hypot(me.x - h.cx, me.y - h.cy); if (d <= bestH) { bestH = d; r.nearHouse = h; } }
 
     if (!me.carId) {
+      for (const sm of (world.smugglers || [])) {
+        if (Math.hypot(me.x - sm.x, me.y - sm.y) <= 95) { r.nearSmuggler = sm; break; }
+      }
+      let bestSt = 115;
+      for (const st of (world.robStores || [])) {
+        const d = Math.hypot(me.x - st.x, me.y - st.y);
+        if (d <= bestSt) { bestSt = d; r.nearRobStore = st; }
+      }
       if (world.bank) {
         let bestV = 66;
         for (const v of world.bank.vaults) {
@@ -2316,10 +2381,57 @@
   // ==================== MODALS ====================
   function openModalPrep() { resetInputState(); releasePointerLock(); }
 
+  function renderSmugglerModal() {
+    const me = getMe(); if (!me) return;
+    const prox = getProximity(me);
+    document.getElementById("smugglerTitle").textContent = prox.nearSmuggler ? `☠💰 ${prox.nearSmuggler.name}` : "☠💰 Black Market Smuggler";
+    const box = document.getElementById("smugglerItems"); box.innerHTML = "";
+    let totalVal = 0, totalQty = 0;
+
+    LOOT_ORDER.forEach((lId) => {
+      const def = lootCatalog[lId], qty = (me.loot && me.loot[lId]) || 0;
+      if (!def || qty <= 0) return;
+      totalQty += qty; totalVal += qty * def.value;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong>💎 ${escapeHtml(def.name)} <span style="color:#facc15;">x${qty}</span></strong><small>$${def.value} each • Total: $${qty * def.value}</small></div><button class="btn btn-gold">Sell ($${qty * def.value})</button>`;
+      row.querySelector("button").onclick = () => send({ type: "sell_loot", itemId: lId });
+      box.appendChild(row);
+    });
+
+    if (totalQty === 0) {
+      box.innerHTML = "<p style='text-align:center; color:#94a3b8;'>No stolen valuables in your bag. Rob Jewelry stores, Tech stores, or Bank Vaults (A, B, D) first!</p>";
+    }
+    const sellAllBtn = document.getElementById("sellAllLootBtn");
+    sellAllBtn.disabled = totalQty === 0;
+    sellAllBtn.textContent = totalQty > 0 ? `💰 Sell All Stolen Goods (+$${totalVal})` : "💰 Nothing to Sell";
+  }
+
+  function openSmugglerModal() {
+    openModalPrep(); lastSmugglerSig = ""; renderSmugglerModal();
+    document.getElementById("smugglerOverlay").classList.remove("hidden");
+    updateLockUI();
+  }
+
   function renderInventoryModal() {
     const me = getMe(); if (!me) return;
     const box = document.getElementById("invContent"); box.innerHTML = "";
 
+    // 1. Stolen Loot (fence to Smuggler ☠$)
+    const lootSum = getLootSummary(me.loot);
+    if (lootSum.count > 0) {
+      const hLoot = document.createElement("h3");
+      hLoot.textContent = `💎 Stolen Loot ($${lootSum.value} — Sell to ☠$ Smuggler)`;
+      box.appendChild(hLoot);
+      LOOT_ORDER.forEach((lId) => {
+        const def = lootCatalog[lId], qty = (me.loot && me.loot[lId]) || 0;
+        if (!def || qty <= 0) return;
+        const row = document.createElement("div"); row.className = "item-row";
+        row.innerHTML = `<div><strong style="color:#fde047;">💎 ${escapeHtml(def.name)} x${qty}</strong><small>Fence value: $${qty * def.value} (lost on death/arrest — store in house!)</small></div>`;
+        box.appendChild(row);
+      });
+    }
+
+    // 2. Emergency Fuel
     const hFuel = document.createElement("h3"); hFuel.textContent = "⛽ Emergency Fuel (5L Jerrycan)"; box.appendChild(hFuel);
     const jcCount = me.jc || 0, nearCar = findAnyNearbyRefuelCar(me);
     const jcRow = document.createElement("div"); jcRow.className = "item-row";
@@ -2327,6 +2439,7 @@
     jcRow.querySelector("button").onclick = () => send({ type: "use_jerrycan" });
     box.appendChild(jcRow);
 
+    // 3. Medical Supplies
     const hMed = document.createElement("h3"); hMed.textContent = "💊 Medical Supplies"; box.appendChild(hMed);
     let anyMed = false;
     MED_ORDER.forEach((mId) => {
@@ -2339,6 +2452,7 @@
     });
     if (!anyMed) { const p = document.createElement("p"); p.textContent = "No medical supplies carried. Visit a City Pharmacy (+)."; box.appendChild(p); }
 
+    // 4. Firearms
     const hWpn = document.createElement("h3");
     hWpn.textContent = me.role === "citizen" ? "🔫 Firearms (Locked in Citizen Mode)" : "🔫 Firearms";
     box.appendChild(hWpn);
@@ -2353,28 +2467,39 @@
     });
     if (!anyWpn) { const p = document.createElement("p"); p.textContent = "No firearms carried (check your House Storage or Gun Shop)."; box.appendChild(p); }
 
-    const hCar = document.createElement("h3"); hCar.textContent = "🚗 Garage & House Lease"; box.appendChild(hCar);
+    // 5. Garage & Rented Houses (Up to 2 + Abandon button to relocate!)
+    const hCar = document.createElement("h3"); hCar.textContent = "🚗 Garage"; box.appendChild(hCar);
     const pCar = document.createElement("p");
     pCar.textContent = (me.cars || ["sedan"]).map((cid) => `${carsCatalog[cid] ? carsCatalog[cid].name : cid} (${myCarFuel[cid] !== undefined ? myCarFuel[cid] : 100}% fuel)`).join(" • ");
     box.appendChild(pCar);
 
-    if (me.house && world) {
-      const myH = world.houses.find((h) => h.id === me.house);
-      if (myH) {
-        const hrs = myNextRentAt > Date.now() ? Math.ceil((myNextRentAt - Date.now()) / 3600000) : 0;
-        const pRent = document.createElement("p"); pRent.style.color = "#86efac";
-        pRent.textContent = `🏠 Rented House: ${myH.districtName} ($${myH.dailyRent || myH.rentPrice}/day • Next charge in ~${hrs}h)`;
-        box.appendChild(pRent);
-      }
+    const hHouse = document.createElement("h3");
+    const ownedHIds = Array.isArray(me.houses) ? me.houses : [];
+    hHouse.textContent = `🏠 Rented Houses (${ownedHIds.length}/${maxHouses})`;
+    box.appendChild(hHouse);
+
+    if (ownedHIds.length === 0) {
+      const pH = document.createElement("p"); pH.textContent = "No houses rented yet. Rent up to 2 houses in residential districts to store loot & log out safely."; box.appendChild(pH);
+    } else if (world) {
+      ownedHIds.forEach((hId, idx) => {
+        const hObj = world.houses.find((h) => h.id === hId);
+        const metaH = myRentedHouses.find((rh) => rh.id === hId);
+        const hrs = metaH && metaH.nextRentAt > Date.now() ? Math.ceil((metaH.nextRentAt - Date.now()) / 3600000) : 24;
+        const row = document.createElement("div"); row.className = "item-row";
+        row.innerHTML = `<div><strong style="color:#86efac;">🏠 House #${idx + 1} — ${escapeHtml(hObj ? hObj.districtName : hId)}</strong><small>$${hObj ? (hObj.dailyRent || hObj.rentPrice) : 220}/day • Next rent in ~${hrs}h</small></div><button class="btn btn-red">Abandon</button>`;
+        row.querySelector("button").onclick = () => send({ type: "abandon_house", houseId: hId });
+        box.appendChild(row);
+      });
     }
 
-    const safeHere = Boolean(me.inH && me.house && me.inH === me.house);
+    // 6. Logout Section
+    const safeHere = Boolean(me.inH && ownedHIds.includes(me.inH));
     const logoutBox = document.createElement("div"); logoutBox.className = "logout-box";
     logoutBox.innerHTML = `
       <div class="logout-warn" style="color:${safeHere ? "#4ade80" : "#fca5a5"};">
         ${safeHere
           ? "🏠 SAFE ZONE: You are inside your rented house. Logging out keeps all carried items."
-          : "⚠ WARNING: You are outside your house! Logging out here LOSES all carried weapons, armor, meds & jerrycans. Go inside your house or drive out via the West/East Exit Highway to keep everything!"}
+          : "⚠ WARNING: Logging out outside your house (or dying/getting arrested) LOSES all carried weapons, armor, meds, jerrycans & stolen loot! Enter a house or use the West/East Exit Highway."}
       </div>
       <button id="logoutCityBtn" class="btn ${safeHere ? "btn-green" : "btn-red"}" style="width:100%;">
         🚪 ${safeHere ? "Log Out Safely" : "Log Out (Lose Carried Inventory)"}
@@ -2389,11 +2514,19 @@
     const grid = document.getElementById("stashContent"); grid.innerHTML = "";
     const colInv = document.createElement("div"); colInv.innerHTML = "<h3>🎒 Your Inventory</h3>";
     let ic = 0;
+
     WEAPON_ORDER.forEach((wId) => {
       if (!me.own.includes(wId) || !weaponsCatalog[wId]) return; ic++;
       const row = document.createElement("div"); row.className = "item-row";
       row.innerHTML = `<div><strong>${escapeHtml(weaponsCatalog[wId].name)}</strong><small>Weapon</small></div><button class="btn btn-gold">Store →</button>`;
       row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "weapon", itemId: wId });
+      colInv.appendChild(row);
+    });
+    LOOT_ORDER.forEach((lId) => {
+      const qty = (me.loot && me.loot[lId]) || 0; if (qty <= 0 || !lootCatalog[lId]) return; ic++;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong style="color:#fde047;">💎 ${escapeHtml(lootCatalog[lId].name)} x${qty}</strong><small>$${lootCatalog[lId].value} each</small></div><button class="btn btn-gold">Store 1 →</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "loot", itemId: lId });
       colInv.appendChild(row);
     });
     MED_ORDER.forEach((mId) => {
@@ -2419,6 +2552,13 @@
       const row = document.createElement("div"); row.className = "item-row";
       row.innerHTML = `<div><strong>${escapeHtml(weaponsCatalog[wId].name)}</strong><small>Stored Weapon</small></div><button class="btn btn-green">← Take</button>`;
       row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "weapon", itemId: wId });
+      colBox.appendChild(row);
+    });
+    LOOT_ORDER.forEach((lId) => {
+      const qty = (myStash.loot && myStash.loot[lId]) || 0; if (qty <= 0 || !lootCatalog[lId]) return; bc++;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong style="color:#fde047;">💎 ${escapeHtml(lootCatalog[lId].name)} x${qty}</strong><small>Stored Loot</small></div><button class="btn btn-green">← Take 1</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "loot", itemId: lId });
       colBox.appendChild(row);
     });
     MED_ORDER.forEach((mId) => {
@@ -2553,6 +2693,8 @@
   }
 
   document.getElementById("invBtn").onclick = openInventoryModal;
+  document.getElementById("smugglerBtn").onclick = openSmugglerModal;
+  document.getElementById("sellAllLootBtn").onclick = () => send({ type: "sell_loot", itemId: "all" });
   document.getElementById("rentHeliBtn").onclick = () => send({ type: "rent_heli" });
   document.getElementById("returnHeliBtn").onclick = () => send({ type: "return_heli" });
   document.getElementById("refuelBtn").onclick = () => send({ type: "refuel_car" });
@@ -2574,7 +2716,7 @@
   document.getElementById("shopBtn").onclick = openShopModal;
   document.getElementById("houseBtn").onclick = () => {
     const me = getMe(), prox = getProximity(me);
-    if (prox.nearHouse && me && me.house === prox.nearHouse.id) send({ type: "enter_house" });
+    if (prox.nearHouse && me && (me.houses || []).includes(prox.nearHouse.id)) send({ type: "enter_house" });
     else send({ type: "rent_house" });
   };
   document.getElementById("gangBtn").onclick = () => { openModalPrep(); renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); updateLockUI(); };
@@ -2585,10 +2727,13 @@
     document.getElementById("newGangInput").value = ""; closeModals();
   };
 
-  // Vault button also supports mouse hold for convenience
-  const vaultBtnEl = document.getElementById("vaultBtn");
-  vaultBtnEl.addEventListener("pointerdown", () => { holdingVaultE = true; send({ type: "vault_hold", active: true }); });
-  window.addEventListener("pointerup", () => { if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); } });
+  // Pointer-hold support for Bank Vault & Robbable Store buttons
+  document.getElementById("vaultBtn").addEventListener("pointerdown", () => { holdingVaultE = true; send({ type: "vault_hold", active: true }); });
+  document.getElementById("robStoreBtn").addEventListener("pointerdown", () => { holdingStoreE = true; send({ type: "store_hold", active: true }); });
+  window.addEventListener("pointerup", () => {
+    if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
+    if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
+  });
 
   // ==================== GTA FREE-PITCH 3D AIM & INPUTS ====================
   const camDirTmp = new THREE.Vector3();
@@ -2684,7 +2829,8 @@
     if (k === "a" || k === "arrowleft") keys.left = true;
     if (k === "d" || k === "arrowright") keys.right = true;
     if (k === " ") keys.brake = true;
-    if (k === "c" || k === "control") keys.descend = true;
+    // Helicopter descent bound strictly to [C] (CTRL removed!)
+    if (k === "c") keys.descend = true;
     if (!joined) return;
 
     if (k === "v" && !e.repeat && !isModalOpen()) toggleCamMode();
@@ -2723,24 +2869,17 @@
 
       if (me.inH) { if (prox.nearChest) openStashModal(); else if (prox.nearDoor) send({ type: "exit_house" }); return; }
 
-      // Return rented helicopter on any helipad (works while piloting OR standing next to it!)
       if (prox.canReturnHeli && prox.nearHelipad) { send({ type: "return_heli" }); return; }
       if (me.heliId) return;
 
-      // Gas Station & Mechanic work directly from inside car
       if (prox.nearGas && myCar) { send({ type: "refuel_car" }); return; }
       if (prox.nearGas && !myCar) { send({ type: "buy_jerrycan" }); return; }
       if (prox.nearMechanic && myCar) { send({ type: "repair_car" }); return; }
       if (me.carId) return;
 
-      // Hold [E] to crack Bank Vault (must keep holding — releasing resets to 0%!)
-      if (prox.nearVault) {
-        holdingVaultE = true;
-        send({ type: "vault_hold", active: true });
-        return;
-      }
-
-      // Rent Helicopter at any Helipad
+      if (prox.nearSmuggler) { openSmugglerModal(); return; }
+      if (prox.nearVault) { holdingVaultE = true; send({ type: "vault_hold", active: true }); return; }
+      if (prox.nearRobStore) { holdingStoreE = true; send({ type: "store_hold", active: true }); return; }
       if (prox.nearHelipad && !findMyRentedHeli(me)) { send({ type: "rent_heli" }); return; }
 
       if (prox.downedArrest) send({ type: "arrest_player" });
@@ -2749,7 +2888,10 @@
       else if (prox.nearPharmacy) openPharmacyModal();
       else if (prox.nearDealer) openDealerModal();
       else if (prox.nearShop) openShopModal();
-      else if (prox.nearHouse) { if (me.house === prox.nearHouse.id) send({ type: "enter_house" }); else send({ type: "rent_house" }); }
+      else if (prox.nearHouse) {
+        if ((me.houses || []).includes(prox.nearHouse.id)) send({ type: "enter_house" });
+        else send({ type: "rent_house" });
+      }
       else if (prox.injuredAlly) send({ type: "revive_player" });
     }
 
@@ -2769,9 +2911,12 @@
     if (k === "a" || k === "arrowleft") keys.left = false;
     if (k === "d" || k === "arrowright") keys.right = false;
     if (k === " ") keys.brake = false;
-    if (k === "c" || k === "control") keys.descend = false;
+    if (k === "c") keys.descend = false;
     if (k === "f" && holdingF) { holdingF = false; send({ type: "bandit_hold", active: false }); }
-    if (k === "e" && holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
+    if (k === "e") {
+      if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
+      if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
+    }
   });
 
   window.addEventListener("mousemove", (e) => {
@@ -2809,27 +2954,36 @@
     const me = getMe();
     if (!me || !world || me.cash === undefined) return;
 
-    if (me.house !== activeMyHouseId && myHouseHighlight) {
-      activeMyHouseId = me.house || null;
-      const b = activeMyHouseId ? houseSpecs.get(activeMyHouseId) : null;
-      if (b) {
-        const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 44, roofH = 15;
-        const { mhWall, mhGable, mhHip, mhSign } = myHouseHighlight.userData;
-        mhWall.scale.set(b.w + 1.2, h + 0.4, b.h + 1.2);
-        mhWall.position.set(cx, h * 0.5 + 1.6, cz);
-        mhHip.visible = b.roofStyle === "hip"; mhGable.visible = b.roofStyle !== "hip";
-        if (b.roofStyle === "hip") {
-          mhHip.scale.set((b.w + 7) / Math.SQRT2, roofH + 0.5, (b.h + 7) / Math.SQRT2);
-          mhHip.position.set(cx, h + 1.8 + roofH * 0.5, cz);
+    // Highlight up to 2 rented houses in bright 3D green
+    const ownedHIds = Array.isArray(me.houses) ? me.houses : [];
+    const housesSig = ownedHIds.join(",");
+    if (housesSig !== activeMyHousesSig && myHouseHighlights.length > 0) {
+      activeMyHousesSig = housesSig;
+      for (let i = 0; i < myHouseHighlights.length; i++) {
+        const grp = myHouseHighlights[i];
+        const hId = ownedHIds[i];
+        const b = hId ? houseSpecs.get(hId) : null;
+        if (b) {
+          const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 44, roofH = 15;
+          const { mhWall, mhGable, mhHip, mhSign } = grp.userData;
+          mhWall.scale.set(b.w + 1.2, h + 0.4, b.h + 1.2);
+          mhWall.position.set(cx, h * 0.5 + 1.6, cz);
+          mhHip.visible = b.roofStyle === "hip"; mhGable.visible = b.roofStyle !== "hip";
+          if (b.roofStyle === "hip") {
+            mhHip.scale.set((b.w + 7) / Math.SQRT2, roofH + 0.5, (b.h + 7) / Math.SQRT2);
+            mhHip.position.set(cx, h + 1.8 + roofH * 0.5, cz);
+          } else {
+            const wide = b.w >= b.h;
+            mhGable.scale.set((wide ? b.h : b.w) + 7, roofH + 0.5, (wide ? b.w : b.h) + 7);
+            mhGable.rotation.y = wide ? Math.PI * 0.5 : 0;
+            mhGable.position.set(cx, h + 1.8, cz);
+          }
+          mhSign.position.set(cx, h + 30, cz);
+          grp.visible = true;
         } else {
-          const wide = b.w >= b.h;
-          mhGable.scale.set((wide ? b.h : b.w) + 7, roofH + 0.5, (wide ? b.w : b.h) + 7);
-          mhGable.rotation.y = wide ? Math.PI * 0.5 : 0;
-          mhGable.position.set(cx, h + 1.8, cz);
+          grp.visible = false;
         }
-        mhSign.position.set(cx, h + 30, cz);
-        myHouseHighlight.visible = true;
-      } else myHouseHighlight.visible = false;
+      }
     }
 
     const badge = document.getElementById("roleBadge");
@@ -2849,7 +3003,14 @@
     cashEl.style.color = me.cash < 0 ? "#ef4444" : "#4ade80";
 
     document.getElementById("onlineText").textContent = `${playersState.length} on • ${pingMs}ms • ${fpsDisplay} FPS`;
-    document.getElementById("roleStatsText").textContent = `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits} • ⛽ Cans: ${me.jc || 0}/${jerrycanCfg.maxCarry}`;
+    document.getElementById("roleStatsText").textContent = `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits} • 🏠 ${ownedHIds.length}/${maxHouses} • ⛽ ${me.jc || 0}/${jerrycanCfg.maxCarry}`;
+
+    const lootSum = getLootSummary(me.loot);
+    const lootTag = document.getElementById("lootTag");
+    if (lootSum.count > 0) {
+      lootTag.textContent = `💎 Stolen Loot: ${lootSum.count} item(s) ($${lootSum.value}) — Sell at ☠$`;
+      lootTag.classList.remove("hidden");
+    } else lootTag.classList.add("hidden");
 
     const heliRentTag = document.getElementById("heliRentTag");
     if (me.hr > 0) {
@@ -2857,8 +3018,7 @@
       heliRentTag.classList.remove("hidden");
     } else heliRentTag.classList.add("hidden");
 
-    const myCar = findMyNearbyCar(me);
-    const anyRefuelCar = findAnyNearbyRefuelCar(me);
+    const myCar = findMyNearbyCar(me), anyRefuelCar = findAnyNearbyRefuelCar(me);
     const drivingCar = me.carId ? carsState.find((c) => c.id === me.carId) : null;
     const pilotingHeli = me.heliId ? helisState.find((h) => h.id === me.heliId) : null;
     const vehHud = document.getElementById("vehicleHud");
@@ -2896,30 +3056,34 @@
     if (me.dead > 0) {
       banner.style.background = me.arr ? "rgba(30, 58, 138, 0.92)" : "rgba(127, 29, 29, 0.92)";
       banner.style.outlineColor = me.arr ? "#60a5fa" : "#f87171";
-      banner.innerHTML = me.arr ? `🚔 ARRESTED — RELEASE IN ${me.dead}s<small>Serving jail sentence at Police HQ</small>` : `☠ ELIMINATED — RESPAWN IN ${me.dead}s`;
+      banner.innerHTML = me.arr ? `🚔 ARRESTED — RELEASE IN ${me.dead}s<small>Carried inventory &amp; stolen loot confiscated</small>` : `☠ ELIMINATED — RESPAWN IN ${me.dead}s<small>Carried inventory &amp; stolen loot lost</small>`;
       banner.classList.remove("hidden");
     } else if (me.dn > 0) {
       banner.style.background = "rgba(127, 29, 29, 0.92)"; banner.style.outlineColor = "#fb923c";
-      banner.innerHTML = `🩸 DOWNED — BLEEDING OUT IN ${me.dn}s<small>Waiting for revival, arrest, or finish</small>`;
+      banner.innerHTML = `🩸 DOWNED — BLEEDING OUT IN ${me.dn}s<small>Waiting for revival (dying or arrest loses all carried items)</small>`;
       banner.classList.remove("hidden");
     } else banner.classList.add("hidden");
 
-    // Hold bar (Bank Vault cracking OR Bandit conversion)
-    let activeCrackVault = null;
-    for (const v of vaultsMap.values()) {
-      if (v.by === me.name && v.p > 0) { activeCrackVault = v; break; }
-    }
+    // Hold progress bar (Bank Vault / Robbable Store / Bandit Hold)
+    let activeVault = null, activeStore = null;
+    for (const v of vaultsMap.values()) if (v.by === me.name && v.p > 0) { activeVault = v; break; }
+    for (const st of storesMap.values()) if (st.by === me.name && st.p > 0) { activeStore = st; break; }
+
     const holdWrap = document.getElementById("holdBarWrap");
-    if (activeCrackVault) {
-      holdWrap.classList.remove("hidden");
-      holdWrap.style.outlineColor = "#facc15";
+    if (activeVault) {
+      holdWrap.classList.remove("hidden"); holdWrap.style.outlineColor = "#facc15";
       document.getElementById("holdBarFill").style.background = "#facc15";
-      document.getElementById("holdBarFill").style.width = `${activeCrackVault.p}%`;
-      const remS = Math.max(0, vaultCrackSeconds * (1 - activeCrackVault.p / 100)).toFixed(1);
-      document.getElementById("holdBarLabel").textContent = `🏦 Cracking Vault (+$${activeCrackVault.rw}) — ${activeCrackVault.p}% (${remS}s) • DON'T RELEASE [E]!`;
+      document.getElementById("holdBarFill").style.width = `${activeVault.p}%`;
+      const remS = Math.max(0, vaultCrackSeconds * (1 - activeVault.p / 100)).toFixed(1);
+      document.getElementById("holdBarLabel").textContent = `🏦 Cracking Vault — ${activeVault.p}% (${remS}s) • KEEP HOLDING [E]!`;
+    } else if (activeStore) {
+      holdWrap.classList.remove("hidden"); holdWrap.style.outlineColor = "#c084fc";
+      document.getElementById("holdBarFill").style.background = "#c084fc";
+      document.getElementById("holdBarFill").style.width = `${activeStore.p}%`;
+      const remS = Math.max(0, storeRobSeconds * (1 - activeStore.p / 100)).toFixed(1);
+      document.getElementById("holdBarLabel").textContent = `💎 Robbing Store — ${activeStore.p}% (${remS}s) • KEEP HOLDING [E]!`;
     } else if (me.bh > 0 && me.role === "citizen") {
-      holdWrap.classList.remove("hidden");
-      holdWrap.style.outlineColor = "#ef4444";
+      holdWrap.classList.remove("hidden"); holdWrap.style.outlineColor = "#ef4444";
       document.getElementById("holdBarFill").style.background = "#ef4444";
       document.getElementById("holdBarFill").style.width = `${me.bh}%`;
       document.getElementById("holdBarLabel").textContent = `Holding [F] to become a BANDIT... ${Math.max(0, 5 * (1 - me.bh / 100)).toFixed(1)}s`;
@@ -2933,7 +3097,7 @@
       document.getElementById("wpnText").textContent = `🚗 ${carsCatalog[drivingCar.m] ? carsCatalog[drivingCar.m].name : "Vehicle"} • ${Math.abs(drivingCar.spd || 0)} km/h${grassTag}`;
     }
     else if (me.role === "citizen") document.getElementById("wpnText").textContent = "🚫 Unarmed (Citizen — [SHIFT] Inventory)";
-    else if (!w) document.getElementById("wpnText").textContent = "No Weapon Carried";
+    else if (!w) document.getElementById("wpnText").textContent = "No Weapon Carried (Buy at Gun Shop)";
     else document.getElementById("wpnText").textContent = me.dead > 0 ? (me.arr ? `🚔 In Jail (${me.dead}s)` : `☠ Respawn in ${me.dead}s`) : me.dn > 0 ? `🩸 Downed (${me.dn}s)` : me.rel ? `${w.name} — RELOADING...` : `${w.name} — ${me.ammo}/${w.magSize}`;
 
     const slotsSig = `${me.role}|${me.wpn}|${me.own.join(",")}`;
@@ -2955,26 +3119,45 @@
     const prox = getProximity(me), alive = me.dead === 0 && me.dn === 0;
     const hasRentedHeli = Boolean(findMyRentedHeli(me));
 
+    // Smuggler button
+    const smBtn = document.getElementById("smugglerBtn");
+    if (alive && !me.inH && prox.nearSmuggler && !me.carId && !me.heliId) {
+      smBtn.classList.remove("hidden");
+      smBtn.textContent = lootSum.count > 0 ? `[E] ☠$ Fence Loot (+$${lootSum.value})` : "[E] ☠$ Smuggler";
+    } else smBtn.classList.add("hidden");
+
+    // Robbable Store button
+    const robBtn = document.getElementById("robStoreBtn");
+    if (alive && !me.inH && prox.nearRobStore && !me.carId && !me.heliId) {
+      const ss = storesMap.get(prox.nearRobStore.id);
+      robBtn.classList.remove("hidden");
+      if (ss && ss.cd > 0) {
+        robBtn.disabled = true;
+        robBtn.textContent = `🔒 Store Looted (${ss.cd}s)`;
+      } else if (me.role !== "bandit") {
+        robBtn.disabled = true;
+        robBtn.textContent = `💎 ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (Bandits Only)`;
+      } else {
+        robBtn.disabled = false;
+        robBtn.textContent = `Hold [E] Rob ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (${storeRobSeconds}s)`;
+      }
+    } else robBtn.classList.add("hidden");
+
     // Bank Vault button
     const vBtn = document.getElementById("vaultBtn");
     if (alive && !me.inH && prox.nearVault && !me.carId && !me.heliId) {
       const vs = vaultsMap.get(prox.nearVault.id);
       vBtn.classList.remove("hidden");
-      if (vs && vs.cd > 0) {
-        vBtn.disabled = true;
-        vBtn.textContent = `🔒 ${prox.nearVault.name} Empty (${vs.cd}s)`;
-      } else if (me.role !== "bandit") {
-        vBtn.disabled = true;
-        vBtn.textContent = `🏦 ${prox.nearVault.name} (Bandits Only)`;
-      } else {
+      if (vs && vs.cd > 0) { vBtn.disabled = true; vBtn.textContent = `🔒 ${prox.nearVault.name} Empty (${vs.cd}s)`; }
+      else if (me.role !== "bandit") { vBtn.disabled = true; vBtn.textContent = `🏦 ${prox.nearVault.name} (Bandits Only)`; }
+      else {
         vBtn.disabled = false;
-        vBtn.textContent = `Hold [E] Crack ${prox.nearVault.name} (+$${vs ? vs.rw : 2500})`;
+        const tag = vs && vs.lt !== "cash" ? "Loot" : `+$${vs ? vs.rw : 3200}`;
+        vBtn.textContent = `Hold [E] Crack ${prox.nearVault.name} (${tag})`;
       }
     } else vBtn.classList.add("hidden");
 
-    // Helipad Rent / Return buttons
-    const retHBtn = document.getElementById("returnHeliBtn");
-    retHBtn.classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.canReturnHeli || !prox.nearHelipad);
+    document.getElementById("returnHeliBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.canReturnHeli || !prox.nearHelipad);
 
     const rentHBtn = document.getElementById("rentHeliBtn");
     if (alive && !me.inH && prox.nearHelipad && !hasRentedHeli && !me.carId && !me.heliId) {
@@ -2984,7 +3167,7 @@
 
     const refuelBtn = document.getElementById("refuelBtn");
     if (alive && !me.inH && !me.heliId && prox.nearGas && myCar) {
-      const miss = 100 - (myCar.fuel || 0), cost = miss < 2 ? 0 : Math.max(10, Math.ceil(miss * 0.85));
+      const miss = 100 - (myCar.fuel || 0), cost = miss < 2 ? 0 : Math.max(20, Math.ceil(miss * 1.8));
       refuelBtn.classList.remove("hidden"); refuelBtn.disabled = cost === 0;
       refuelBtn.textContent = cost === 0 ? "⛽ Tank Full" : `[E] Refuel ($${cost})`;
     } else refuelBtn.classList.add("hidden");
@@ -2993,9 +3176,7 @@
     if (alive && !me.inH && !me.heliId && prox.nearGas) {
       buyJerryBtn.classList.remove("hidden");
       buyJerryBtn.disabled = (me.jc || 0) >= jerrycanCfg.maxCarry;
-      buyJerryBtn.textContent = (me.jc || 0) >= jerrycanCfg.maxCarry
-        ? `⛽ Jerrycans Full (${me.jc}/${jerrycanCfg.maxCarry})`
-        : `[B] Buy 5L Jerrycan ($${jerrycanCfg.price})`;
+      buyJerryBtn.textContent = (me.jc || 0) >= jerrycanCfg.maxCarry ? `⛽ Jerrycans Full (${me.jc}/${jerrycanCfg.maxCarry})` : `[B] Buy 5L Jerrycan ($${jerrycanCfg.price})`;
     } else buyJerryBtn.classList.add("hidden");
 
     const useJerryBtn = document.getElementById("useJerryBtn");
@@ -3006,7 +3187,7 @@
 
     const repairBtn = document.getElementById("repairBtn");
     if (alive && !me.inH && !me.heliId && prox.nearMechanic && myCar) {
-      const miss = (myCar.mhp || 0) - (myCar.hp || 0), cost = miss <= 0 ? 0 : Math.max(15, Math.ceil(miss * 0.8));
+      const miss = (myCar.mhp || 0) - (myCar.hp || 0), cost = miss <= 0 ? 0 : Math.max(30, Math.ceil(miss * 1.7));
       repairBtn.classList.remove("hidden"); repairBtn.disabled = cost === 0;
       repairBtn.textContent = cost === 0 ? "🔧 Vehicle Mint" : `[E] Repair ($${cost})`;
     } else repairBtn.classList.add("hidden");
@@ -3044,10 +3225,16 @@
     document.getElementById("shopBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.nearShop || Boolean(me.carId) || Boolean(me.heliId));
 
     const houseBtn = document.getElementById("houseBtn");
-    const showH = alive && !me.inH && prox.nearHouse && !me.carId && !me.heliId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.nearGas && !prox.nearMechanic && !prox.downedArrest && !prox.downedRevive;
+    const showH = alive && !me.inH && prox.nearHouse && !me.carId && !me.heliId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.nearGas && !prox.nearMechanic && !prox.nearSmuggler && !prox.nearRobStore && !prox.downedArrest && !prox.downedRevive;
     if (showH) {
-      houseBtn.classList.remove("hidden"); houseBtn.disabled = false;
-      houseBtn.textContent = me.house === prox.nearHouse.id ? "[E] Enter My House" : `[E] Rent House ($${prox.nearHouse.dailyRent || prox.nearHouse.rentPrice}/day)`;
+      const isMineH = ownedHIds.includes(prox.nearHouse.id);
+      houseBtn.classList.remove("hidden");
+      houseBtn.disabled = !isMineH && ownedHIds.length >= maxHouses;
+      houseBtn.textContent = isMineH
+        ? "[E] Enter My House"
+        : ownedHIds.length >= maxHouses
+          ? `🏠 Houses Full (${ownedHIds.length}/${maxHouses} — Abandon in SHIFT)`
+          : `[E] Rent House ($${prox.nearHouse.dailyRent || prox.nearHouse.rentPrice}/day)`;
     } else houseBtn.classList.add("hidden");
 
     document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit");
@@ -3056,6 +3243,11 @@
     document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !alive);
     document.getElementById("heliHint").classList.toggle("hidden", !me.heliId || !alive);
 
+    // Refresh open modals cleanly
+    if (!document.getElementById("smugglerOverlay").classList.contains("hidden")) {
+      const s = `${me.cash}|${JSON.stringify(me.loot)}`;
+      if (s !== lastSmugglerSig) { lastSmugglerSig = s; renderSmugglerModal(); }
+    }
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
       const s = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${(myStash.weapons || []).join(",")}`;
       if (s !== lastShopSig) { lastShopSig = s; renderShopModal(); }
@@ -3064,14 +3256,14 @@
       const s = `${me.cash}|${(me.cars || []).join(",")}`; if (s !== lastDealerSig) { lastDealerSig = s; renderDealerModal(); }
     }
     if (!document.getElementById("invOverlay").classList.contains("hidden")) {
-      const s = `${me.hp}|${me.dn}|${me.inH}|${me.house}|${me.role}|${me.wpn}|${me.jc}|${anyRefuelCar ? anyRefuelCar.fuel : -1}|${JSON.stringify(me.meds)}|${me.own.join(",")}`;
+      const s = `${me.hp}|${me.dn}|${me.inH}|${ownedHIds.join(",")}|${me.role}|${me.wpn}|${me.jc}|${anyRefuelCar ? anyRefuelCar.fuel : -1}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${me.own.join(",")}`;
       if (s !== lastInvSig) { lastInvSig = s; renderInventoryModal(); }
     }
     if (!document.getElementById("pharmacyOverlay").classList.contains("hidden")) {
       const s = `${me.cash}|${JSON.stringify(me.meds)}`; if (s !== lastPharmSig) { lastPharmSig = s; renderPharmacyModal(); }
     }
     if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
-      const s = `${me.own.join(",")}|${me.jc}|${JSON.stringify(me.meds)}|${JSON.stringify(myStash)}`;
+      const s = `${me.own.join(",")}|${me.jc}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${JSON.stringify(myStash)}`;
       if (s !== lastStashSig) { lastStashSig = s; renderStashModal(); }
     }
     if (!document.getElementById("parkingOverlay").classList.contains("hidden")) {
@@ -3133,7 +3325,6 @@
   }
 
   function sync3DEntities(nowMs, dt) {
-    // Bank Vault status LEDs
     for (const [vid, vm] of vaultMeshes.entries()) {
       const vs = vaultsMap.get(vid);
       if (!vs) continue;
@@ -3142,7 +3333,14 @@
       else vm.led.material.color.setHex(0x22c55e);
     }
 
-    // Cars
+    for (const [sid, sm] of storeMeshes.entries()) {
+      const ss = storesMap.get(sid);
+      if (!ss) continue;
+      if (ss.cd > 0) sm.led.material.color.setHex(0x475569);
+      else if (ss.p > 0) sm.led.material.color.setHex((Math.floor(nowMs / 180) % 2 === 0) ? 0xef4444 : 0xc084fc);
+      else sm.led.material.color.setHex(0x22c55e);
+    }
+
     for (const [cid, ce] of interpCars.entries()) {
       const c = ce.data;
       let cm = carMeshes.get(cid);
@@ -3162,7 +3360,6 @@
       }
     }
 
-    // Helicopters (spinning blades!)
     for (const [hid, he] of interpHelis.entries()) {
       const h = he.data;
       let hm = heliMeshes.get(hid);
@@ -3174,7 +3371,6 @@
       hm.tailRotor.rotation.z += spinRate * 1.4 * dt;
     }
 
-    // Ambient Low-Flying Sky Airplanes
     for (const [plId, ple] of interpPlanes.entries()) {
       let plm = planeMeshes.get(plId);
       if (!plm) { plm = create3DPlane(); planeMeshes.set(plId, plm); }
@@ -3183,7 +3379,6 @@
       plm.strobe.visible = (Math.floor(nowMs / 300) % 2 === 0);
     }
 
-    // Players
     for (const [pid, pe] of interpPlayers.entries()) {
       const p = pe.data;
       let pm = playerMeshes.get(pid);
@@ -3259,7 +3454,6 @@
     const W = mmCanvas.width, H = mmCanvas.height;
     mmCtx.fillStyle = "#061529"; mmCtx.fillRect(0, 0, W, H);
 
-    // Coordinate mapper: "radar" zooms around player (~3000px view); "full" shows all 3 islands!
     let toX, toY, scale;
     if (mapMode === "radar" && me) {
       const span = 2900;
@@ -3267,8 +3461,7 @@
       toX = (wx) => W * 0.5 + (wx - camX) * scale;
       toY = (wy) => H * 0.5 + (wy - camZ) * scale;
     } else {
-      const b = world.bounds;
-      const bw = b.maxX - b.minX, bh = b.maxY - b.minY;
+      const b = world.bounds, bw = b.maxX - b.minX, bh = b.maxY - b.minY;
       scale = Math.min((W - 8) / bw, (H - 8) / bh);
       const ox = (W - bw * scale) * 0.5 - b.minX * scale;
       const oy = (H - bh * scale) * 0.5 - b.minY * scale;
@@ -3276,7 +3469,6 @@
       toY = (wy) => oy + wy * scale;
     }
 
-    // 3 Islands base rectangles
     const isl = world.islands;
     mmCtx.fillStyle = "#161c26";
     mmCtx.fillRect(toX(isl.main.xMin), toY(isl.main.yMin), isl.main.w * scale, isl.main.h * scale);
@@ -3284,13 +3476,9 @@
     mmCtx.fillStyle = "#192d1e";
     mmCtx.fillRect(toX(isl.south.xMin), toY(isl.south.yMin), isl.south.w * scale, isl.south.h * scale);
 
-    // North & South Bridges
     mmCtx.fillStyle = "#334155";
-    for (const br of (world.bridges || [])) {
-      mmCtx.fillRect(toX(br.xMin), toY(br.yMin), br.width * scale, (br.yMax - br.yMin) * scale);
-    }
+    for (const br of (world.bridges || [])) mmCtx.fillRect(toX(br.xMin), toY(br.yMin), br.width * scale, (br.yMax - br.yMin) * scale);
 
-    // Districts
     for (const t of world.territories) {
       const ts = terrStatesMap.get(t.id);
       mmCtx.beginPath(); mmCtx.moveTo(toX(t.poly[0].x), toY(t.poly[0].y));
@@ -3300,7 +3488,6 @@
       mmCtx.fill(); mmCtx.strokeStyle = "#0f172a"; mmCtx.lineWidth = 0.8; mmCtx.stroke();
     }
 
-    // Cross-city Highway + Airport Runway + Speedway Oval
     if (world.highway) {
       const hw = world.highway;
       mmCtx.fillStyle = "#1e293b";
@@ -3319,7 +3506,6 @@
       mmCtx.stroke();
     }
 
-    // POIs
     mmCtx.fillStyle = "#cbd5e1"; for (const pk of world.parkings) mmCtx.fillRect(toX(pk.cx)-1.5, toY(pk.cy)-1.5, 3, 3);
     mmCtx.fillStyle = "#f5b319"; for (const s of world.shops) mmCtx.fillRect(toX(s.x)-2, toY(s.y)-2, 4, 4);
     mmCtx.fillStyle = "#10b981"; for (const ph of world.pharmacies) mmCtx.fillRect(toX(ph.x)-2, toY(ph.y)-2, 4, 4);
@@ -3327,25 +3513,41 @@
     mmCtx.fillStyle = "#ef4444"; for (const gs of (world.gasStations || [])) mmCtx.fillRect(toX(gs.x)-2, toY(gs.y)-2, 4, 4);
     mmCtx.fillStyle = "#f97316"; for (const mc of (world.mechanics || [])) mmCtx.fillRect(toX(mc.x)-2, toY(mc.y)-2, 4, 4);
 
+    // Robbable Stores (Jewelry = sky blue diamond, Tech = purple)
+    for (const st of (world.robStores || [])) {
+      mmCtx.fillStyle = st.kind === "jewelry" ? "#38bdf8" : "#a855f7";
+      mmCtx.fillRect(toX(st.x) - 2.5, toY(st.y) - 2.5, 5, 5);
+    }
+
     // Helipads (cyan circles)
     mmCtx.fillStyle = "#38bdf8";
     for (const hp of (world.helipads || [])) { mmCtx.beginPath(); mmCtx.arc(toX(hp.x), toY(hp.y), 3, 0, Math.PI * 2); mmCtx.fill(); }
 
-    // City Bank (gold square)
-    if (world.bank) {
-      const bk = world.bank;
-      mmCtx.fillStyle = "#facc15";
-      mmCtx.fillRect(toX(bk.x + bk.w * 0.5) - 4, toY(bk.y + bk.h * 0.5) - 4, 8, 8);
+    // City Bank (gold) & Police HQ (blue)
+    if (world.bank) { const bk = world.bank; mmCtx.fillStyle = "#facc15"; mmCtx.fillRect(toX(bk.x + bk.w * 0.5) - 4, toY(bk.y + bk.h * 0.5) - 4, 8, 8); }
+    if (world.policeStation) { const ps = world.policeStation; mmCtx.fillStyle = "#3b82f6"; mmCtx.fillRect(toX(ps.x + ps.w * 0.5) - 3.5, toY(ps.y + ps.h * 0.5) - 3.5, 7, 7); }
+
+    // Player's Rented Houses (up to 2 green squares)
+    if (me && Array.isArray(me.houses)) {
+      mmCtx.fillStyle = "#4ade80";
+      for (const hId of me.houses) {
+        const h = world.houses.find((x) => x.id === hId);
+        if (h) mmCtx.fillRect(toX(h.cx) - 3, toY(h.cy) - 3, 6, 6);
+      }
     }
-    // Police HQ (blue square)
-    if (world.policeStation) {
-      const ps = world.policeStation;
-      mmCtx.fillStyle = "#3b82f6";
-      mmCtx.fillRect(toX(ps.x + ps.w * 0.5) - 3.5, toY(ps.y + ps.h * 0.5) - 3.5, 7, 7);
-    }
-    if (me && me.house) {
-      const h = world.houses.find((x) => x.id === me.house);
-      if (h) { mmCtx.fillStyle = "#4ade80"; mmCtx.fillRect(toX(h.cx)-3, toY(h.cy)-3, 6, 6); }
+
+    // Smugglers — Skull + Cash Symbol (☠$) on minimap!
+    mmCtx.font = "bold 9px sans-serif";
+    mmCtx.textAlign = "center";
+    mmCtx.textBaseline = "middle";
+    for (const sm of (world.smugglers || [])) {
+      const sx = toX(sm.x), sy = toY(sm.y);
+      if (sx < -8 || sx > W + 8 || sy < -8 || sy > H + 8) continue;
+      mmCtx.fillStyle = "rgba(5, 46, 22, 0.92)";
+      mmCtx.beginPath(); mmCtx.arc(sx, sy, 6.5, 0, Math.PI * 2); mmCtx.fill();
+      mmCtx.strokeStyle = "#4ade80"; mmCtx.lineWidth = 1; mmCtx.stroke();
+      mmCtx.fillStyle = "#fef08a";
+      mmCtx.fillText("☠$", sx, sy + 0.5);
     }
 
     // Players
@@ -3371,17 +3573,12 @@
     if (nowMs - lastFpsMs >= 1000) { fpsDisplay = fpsCount; fpsCount = 0; lastFpsMs = nowMs; }
     if (!world) return;
 
-    // Smooth 24-minute day/night sky progression
     timeOfDay = (timeOfDay + dt / 1440) % 1;
-    if (nowMs - lastSkyUpdateMs > 180) {
-      lastSkyUpdateMs = nowMs;
-      updateDayNightVisuals(timeOfDay);
-    }
+    if (nowMs - lastSkyUpdateMs > 180) { lastSkyUpdateMs = nowMs; updateDayNightVisuals(timeOfDay); }
 
     stepInterpolation(nowMs, dt);
     const meEntry = interpPlayers.get(myId), me = meEntry ? meEntry.data : null;
 
-    // Unique Car Engine Sound / Helicopter Rotor Audio / Footsteps
     if (me && me.dead === 0 && me.dn === 0) {
       if (me.heliId && !me.inH) {
         const myHeli = helisState.find((h) => h.id === me.heliId);
@@ -3429,8 +3626,7 @@
         camX += (focusX - camX) * l; camY += (focusY - camY) * l; camZ += (focusZ - camZ) * l;
       }
 
-      const driving = Boolean(myCarEntry);
-      const flying = Boolean(myHeliEntry);
+      const driving = Boolean(myCarEntry), flying = Boolean(myHeliEntry);
       if (driving && (myCarEntry.data.fuel || 0) > 0) {
         playerHeadlight.intensity = 2.1; playerHeadlight.distance = 260;
         playerHeadlight.position.set(myCarEntry.visX + Math.cos(myCarEntry.visA) * 76, 18, myCarEntry.visY + Math.sin(myCarEntry.visA) * 76);
