@@ -21,6 +21,14 @@
   }
   #gameCanvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; z-index: 5; }
 
+  /* SANDSTORM SCREEN VIGNETTE */
+  #stormVignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 9;
+    background: radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 35%, rgba(154, 52, 18, 0.72) 100%);
+    animation: stormPulse 1.4s ease-in-out infinite alternate;
+  }
+  @keyframes stormPulse { from { opacity: 0.75; } to { opacity: 1.0; } }
+
   #crosshair {
     position: fixed; top: 50%; left: 50%; width: 24px; height: 24px;
     transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
@@ -39,7 +47,7 @@
 
   #interactPrompt {
     position: fixed; top: calc(50% + 26px); left: 50%; transform: translateX(-50%);
-    background: rgba(20, 14, 9, 0.9); backdrop-filter: blur(8px);
+    background: rgba(20, 14, 9, 0.92); backdrop-filter: blur(8px);
     border: 1.5px solid #facc15; color: #fef08a;
     padding: 6px 15px; border-radius: 999px; font-size: 0.78rem; font-weight: 800;
     pointer-events: none; z-index: 21; white-space: nowrap;
@@ -54,22 +62,55 @@
     pointer-events: none; z-index: 18;
   }
 
+  /* WORLD ROTATION / SANDSTORM & EXTRACTION COUNTDOWN BANNERS */
+  #worldBanner {
+    position: fixed; top: 48px; left: 50%; transform: translateX(-50%);
+    background: rgba(24, 17, 11, 0.88); backdrop-filter: blur(8px);
+    border: 1.5px solid rgba(234, 179, 8, 0.5); color: #fef3c7;
+    padding: 6px 16px; border-radius: 10px; font-size: 0.78rem; font-weight: 800;
+    pointer-events: none; z-index: 22; text-align: center;
+  }
+  #worldBanner.closing { background: rgba(124, 45, 18, 0.92); border-color: #fb923c; color: #ffedd5; }
+  #worldBanner.storm   { background: rgba(153, 27, 27, 0.94); border-color: #ef4444; color: #fee2e2; }
+
+  #exitTimerBanner {
+    position: fixed; top: 90px; left: 50%; transform: translateX(-50%);
+    width: min(390px, 90vw);
+    background: rgba(15, 23, 18, 0.92); backdrop-filter: blur(8px);
+    border: 2px solid #22c55e; border-radius: 12px; padding: 9px 14px;
+    text-align: center; pointer-events: none; z-index: 23;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  }
+  #exitTimerBanner.retreat { background: rgba(42, 22, 10, 0.94); border-color: #f97316; }
+  #exitTimerTitle { font-size: 0.82rem; font-weight: 900; color: #4ade80; }
+  #exitTimerBanner.retreat #exitTimerTitle { color: #fb923c; }
+  #exitTimerSub { font-size: 0.71rem; color: #e2e8f0; margin-top: 2px; }
+  .timer-track { height: 6px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  #exitTimerFill { height: 100%; background: #22c55e; width: 0%; transition: width 0.25s linear; }
+
   .hud-card {
-    position: fixed; background: rgba(24, 17, 11, 0.82);
+    position: fixed; background: rgba(24, 17, 11, 0.84);
     backdrop-filter: blur(10px);
     border: 1px solid rgba(217, 169, 92, 0.3);
-    border-radius: 12px; padding: 12px 14px; z-index: 10;
+    border-radius: 12px; padding: 11px 13px; z-index: 10;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
   }
-  #hudTopLeft { top: 14px; left: 14px; width: 300px; }
+  #hudTopLeft { top: 14px; left: 14px; width: 304px; }
   .hud-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-  .hud-title { font-weight: 900; font-size: 0.92rem; color: #facc15; letter-spacing: 0.4px; }
+  .hud-title { font-weight: 900; font-size: 0.9rem; color: #facc15; letter-spacing: 0.4px; }
   #smokeBadge {
-    font-size: 0.68rem; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    font-size: 0.67rem; font-weight: 800; padding: 2px 8px; border-radius: 999px;
     background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16);
   }
-  .hud-sub { font-size: 0.73rem; color: #d6c7b2; margin-bottom: 6px; }
-  .stat-line { display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 700; margin: 3px 0; color: #e7ddd0; }
+  .hud-sub { font-size: 0.72rem; color: #d6c7b2; margin-bottom: 5px; }
+  .stat-line { display: flex; justify-content: space-between; font-size: 0.73rem; font-weight: 700; margin: 3px 0; color: #e7ddd0; }
+  .hp-track { height: 7px; background: rgba(255,255,255,0.12); border-radius: 999px; overflow: hidden; margin: 2px 0 6px; }
+  #hpFill { height: 100%; background: linear-gradient(90deg, #16a34a, #4ade80); width: 100%; transition: width 0.12s; }
+  #lootBagBox {
+    margin-top: 6px; padding: 6px 8px; border-radius: 8px;
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(234, 179, 8, 0.25);
+    font-size: 0.7rem; line-height: 1.38; color: #fde68a;
+  }
 
   #hudTopRight {
     top: 14px; right: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
@@ -79,23 +120,22 @@
   #deckInspector {
     background: rgba(24, 17, 11, 0.84); backdrop-filter: blur(10px);
     border: 1px solid rgba(217, 169, 92, 0.28);
-    border-radius: 10px; padding: 7px 12px; font-size: 0.74rem; font-weight: 700;
-    color: #fef3c7; max-width: 310px; text-align: right;
+    border-radius: 10px; padding: 7px 12px; font-size: 0.73rem; font-weight: 700;
+    color: #fef3c7; max-width: 320px; text-align: right;
   }
 
   #feed {
-    position: fixed; top: 54px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 158px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 5px;
     pointer-events: none; z-index: 25;
   }
   .feed-item {
     background: rgba(20, 14, 9, 0.92); backdrop-filter: blur(8px);
     border: 1px solid rgba(234, 179, 8, 0.35);
-    padding: 6px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    padding: 6px 14px; border-radius: 999px; font-size: 0.79rem; font-weight: 700;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); text-align: center;
   }
 
-  /* DIRECT IN-WORLD HELM TELEMETRY BAR (NO MODAL!) */
   #helmGaugeHud {
     position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%);
     width: min(520px, 92vw);
@@ -131,28 +171,38 @@
   }
   .btn:hover:not(:disabled) { filter: brightness(1.15); transform: translateY(-1px); }
   .btn:disabled { opacity: 0.42; cursor: not-allowed; }
-  .btn-gold  { background: #eab308; color: #1c130b; }
-  .btn-green { background: #22c55e; color: #052e16; }
-  .btn-blue  { background: #2563eb; color: #fff; }
-  .btn-red   { background: #dc2626; color: #fff; }
+  .btn-gold   { background: #eab308; color: #1c130b; }
+  .btn-green  { background: #22c55e; color: #052e16; }
+  .btn-blue   { background: #2563eb; color: #fff; }
+  .btn-orange { background: #ea580c; color: #fff; }
+  .btn-red    { background: #dc2626; color: #fff; }
   .hidden { display: none !important; }
 
-  /* LOGIN LAYER */
   .screen-layer {
     position: fixed; inset: 0; overflow-y: auto;
     background: radial-gradient(circle at 50% 15%, #382515, #140d08 75%);
     display: flex; justify-content: center; align-items: center;
     padding: 20px; z-index: 40;
   }
+  .overlay {
+    position: fixed; inset: 0; background: rgba(8, 6, 4, 0.78);
+    backdrop-filter: blur(6px);
+    display: flex; justify-content: center; align-items: center; z-index: 50;
+  }
   .panel {
     width: 100%; max-width: 440px;
     background: rgba(24, 17, 11, 0.94); border: 1px solid rgba(234, 179, 8, 0.35);
     border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
   }
+  .modal {
+    width: 93%; max-width: 470px;
+    background: #1b130c; border: 1.5px solid #ef4444;
+    border-radius: 14px; padding: 20px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+  }
   h2 { margin: 0; color: #facc15; font-size: 1.12rem; }
   h3 { margin: 10px 0 5px; font-size: 0.72rem; color: #cbb696; text-transform: uppercase; letter-spacing: 0.6px; }
-  p { margin: 0 0 8px; font-size: 0.8rem; color: #d6c7b2; line-height: 1.38; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  p { margin: 0 0 8px; font-size: 0.8rem; color: #d6c7b2; line-height: 1.4; }
+  .tabs { display: flex; gap: 5px; margin-bottom: 8px; }
   .tabs button { flex: 1; }
   .auth-error {
     background: rgba(153, 27, 27, 0.5); border: 1px solid #ef4444; color: #fecaca;
@@ -180,7 +230,7 @@
     position: fixed; top: 68px; left: 10px; width: 274px; max-height: calc(100vh - 134px); overflow-y: auto;
   }
   #hangarRightCol {
-    position: fixed; top: 68px; right: 10px; width: 312px; max-height: calc(100vh - 134px); overflow-y: auto;
+    position: fixed; top: 68px; right: 10px; width: 320px; max-height: calc(100vh - 134px); overflow-y: auto;
   }
   #hangarGizmoBar {
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
@@ -193,7 +243,7 @@
   .part-chip {
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
     background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; font-size: 0.74rem;
+    border-radius: 8px; padding: 7px 9px; margin-bottom: 6px; font-size: 0.73rem;
   }
   .part-chip:hover { border-color: rgba(250, 204, 21, 0.45); }
   #selectedPartTag {
@@ -206,10 +256,18 @@
 <body>
 
 <canvas id="gameCanvas" class="hidden"></canvas>
+<div id="stormVignette" class="hidden"></div>
 
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
 <div id="interactPrompt" class="hidden">[F] Interact</div>
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • Press ESC to unlock</div>
+<div id="worldBanner" class="hidden">🏜 DESERT W1 • Next World in 10:00</div>
+
+<div id="exitTimerBanner" class="hidden">
+  <div id="exitTimerTitle">🟢 EXTRACTING WITH LOOT — 02:00</div>
+  <div id="exitTimerSub">Keep Walker completely stopped! Moving cancels extraction.</div>
+  <div class="timer-track"><div id="exitTimerFill"></div></div>
+</div>
 
 <!-- EXPEDITION HUD -->
 <div id="hudTopLeft" class="hud-card hidden">
@@ -217,24 +275,26 @@
     <span class="hud-title">⚙ OUTLAW DESERT</span>
     <span id="smokeBadge">● SMOKE</span>
   </div>
-  <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • Thr 0%</div>
-  <div class="stat-line"><span>🧭 Helm Lock:</span><span id="hudHelmLockTag">Thr 0 • Turn 0 • Str 0</span></div>
-  <div class="stat-line"><span>⚡ Power Grid:</span><span id="hudPowerTag">ONLINE</span></div>
+  <div class="stat-line"><span>♥ Outlaw HP:</span><span id="hpText">100/100</span></div>
+  <div class="hp-track"><div id="hpFill"></div></div>
+  <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • On Deck</div>
+  <div class="stat-line"><span>🧭 Helm Lock:</span><span id="hudHelmLockTag">Thr 0% • Turn 0° • Str 0%</span></div>
   <div class="stat-line"><span>📍 Position:</span><span id="hudPosTag">(0, 0)</span></div>
-  <div class="stat-line" id="hudExtractTag" style="color:#4ade80;"></div>
+  <div id="lootBagBox">🎒 Expedition Loot Bag: Empty (Extract at green beacon to keep!)</div>
 </div>
 
 <div id="hudTopRight" class="hidden">
   <div class="top-actions">
+    <button id="extractBtn" class="btn btn-green hidden">🟢 Extract (2:00)</button>
     <button id="hangarReturnBtn" class="btn btn-red">🏁 Return Hangar</button>
     <button id="muteBtn" class="btn">🔊 SFX</button>
   </div>
-  <div id="deckInspector">Walk up &amp; look at the Helm or Cannon, then press [F] to take control</div>
+  <div id="deckInspector">Look at Helm, Cannon, Ladder or Loot Crate &amp; press [F]</div>
 </div>
 
 <div id="feed"></div>
 
-<!-- DIRECT IN-WORLD HELM GAUGE (VISIBLE WHILE HOLDING HELM — ZERO POPUP WINDOW!) -->
+<!-- DIRECT IN-WORLD HELM GAUGE -->
 <div id="helmGaugeHud" class="hidden">
   <div class="gauge-grid">
     <div class="gauge-box">
@@ -257,6 +317,24 @@
   <div class="w-slot active" data-w="sniper">[1] 🎯 Sniper</div>
   <div class="w-slot" data-w="pistol">[2] 🔫 Pistol</div>
   <div class="w-slot" data-w="wrench">[3] 🔧 Wrench</div>
+</div>
+
+<!-- EMERGENCY RETREAT CONFIRMATION MODAL (OUTSIDE EXTRACTION ZONE) -->
+<div id="retreatOverlay" class="overlay hidden">
+  <div class="modal">
+    <h2 style="color:#f87171;">⚠ WARNING: OUTSIDE EXTRACTION POINT!</h2>
+    <p style="margin-top:10px;">
+      You are <b>NOT</b> inside a green Extraction Point. Returning to the Hangar from here will
+      <b style="color:#fca5a5;">PERMANENTLY DESTROY ALL LOOT</b> collected in this expedition!
+    </p>
+    <p>
+      After confirming, your Walker must stay <b>completely stopped for 1:00 minute</b>. Moving the Walker will cancel the return.
+    </p>
+    <div style="display:flex; gap:10px; margin-top:14px;">
+      <button id="cancelRetreatBtn" class="btn btn-green" style="flex:1; padding:10px;">Stay &amp; Find Extraction</button>
+      <button id="confirmRetreatBtn" class="btn btn-red" style="flex:1; padding:10px;">Lose Loot &amp; Wait 1:00</button>
+    </div>
+  </div>
 </div>
 
 <!-- LOGIN SCREEN -->
@@ -301,7 +379,7 @@
     </div>
 
     <h3>⚖ Engineering Balance</h3>
-    <div class="stat-line"><span>Weight</span><span id="engWeightTxt">0 / 420 kg</span></div>
+    <div class="stat-line"><span>Weight</span><span id="engWeightTxt">0 / 520 kg</span></div>
     <div class="eng-bar"><div id="engWeightBar" class="eng-fill" style="width:0%; background:#22c55e;"></div></div>
 
     <div class="stat-line"><span>Energy Grid</span><span id="engPowerTxt">0 / 45 W</span></div>
@@ -324,11 +402,12 @@
     <select id="legsSelect" style="width:100%; background:#100b07; color:#fef08a; border:1px solid #eab308; border-radius:7px; padding:6px 8px; font-weight:700; margin-bottom:8px;"></select>
 
     <div class="tabs">
-      <button id="tabAddBtn" class="btn btn-gold">+ Add Parts / Panels</button>
+      <button id="tabBuildBtn" class="btn btn-gold">🏠 Base</button>
+      <button id="tabTechBtn" class="btn">⚙ Gear</button>
       <button id="tabCraftBtn" class="btn">🔨 Craft</button>
     </div>
     <p id="catalogHint" style="font-size:0.71rem; color:#cbb696; margin-bottom:6px;">
-      Click <b>+ Add</b> to spawn a panel or part onto your Walker, then drag its 3D gizmos!
+      Add Wood/Metal panels, walls, windows, doors, roofs &amp; ladders — drag with 3D gizmos!
     </p>
     <div id="hangarCatalogBox"></div>
   </div>
@@ -338,10 +417,11 @@
     <button id="modeMoveBtn" class="btn btn-gold">[G] Move</button>
     <button id="modeRotBtn" class="btn">[R] Rotate</button>
     <button id="snapToggleBtn" class="btn btn-green">[S] Snap: ON</button>
-    <button id="focusPartBtn" class="btn btn-blue">[F] Focus Part</button>
+    <button id="swapMatBtn" class="btn btn-orange hidden">⇄ Wood/Metal</button>
+    <button id="focusPartBtn" class="btn btn-blue">[F] Focus</button>
     <button id="focusWalkerBtn" class="btn">Overview</button>
-    <button id="dupPartBtn" class="btn">[Shift+D] Duplicate</button>
-    <button id="delPartBtn" class="btn btn-red">[Del] Delete</button>
+    <button id="dupPartBtn" class="btn">[Shift+D] Dup</button>
+    <button id="delPartBtn" class="btn btn-red">[Del] Del</button>
   </div>
 </div>
 
