@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Solo/Squad Lobby (Up to 4) • Expandable Deck & Modular Walker Builder
-// Autonomous Helm • Walkable Deck in Local Coordinates • Monthly Wipe (Paid-Safe)
+// Panel-by-Panel Walkable Deck • Solid Rock Collision • Right-Handed Math
+// Direct Helm [F] (Persistent W/S/A/D/Q/E) • Direct Cannon [F]
 // =========================================================================
 
 import path from "path";
@@ -10,12 +10,14 @@ import { fileURLToPath } from "url";
 import { WebSocketServer } from "ws";
 import {
   ODNR_CONFIG,
-  DECK_TIERS,
   PARTS,
   SCRAP_ORDER,
-  getDeckDimensions,
+  DESERT_OBSTACLES,
   createStarterBlueprint,
   computeWalkerStats,
+  getModulePos,
+  getWalkerFootprint,
+  isPointOnDeckPanels,
   getDesertHeight
 } from "./catalog.js";
 
@@ -62,7 +64,7 @@ function emptyScraps() {
 
 function starterUnlockedParts() {
   const bp = createStarterBlueprint();
-  const set = new Set([bp.legsId]);
+  const set = new Set([bp.legsId, "panel_wood"]);
   for (const m of bp.modules) set.add(m.partId);
   return Array.from(set);
 }
@@ -70,7 +72,7 @@ function starterUnlockedParts() {
 function createFreshProfile() {
   return {
     credits: 250,
-    scraps: { metal: 40, wood: 28, plastic: 14, brass: 16, cores: 4 },
+    scraps: { metal: 50, wood: 40, plastic: 16, brass: 18, cores: 4 },
     unlockedParts: starterUnlockedParts(),
     blueprint: createStarterBlueprint(),
     stats: { expeditions: 0, extracted: 0 }
@@ -82,13 +84,9 @@ function reapplyPaidLedger(acc) {
   const p = acc.profile;
   for (const item of acc.paidLedger) {
     if (!item || !item.paid) continue;
-    if (item.kind === "credits") {
-      p.credits += Math.max(0, Number(item.amount) || 0);
-    } else if (item.kind === "scrap" && p.scraps[item.key] !== undefined) {
-      p.scraps[item.key] += Math.max(0, Number(item.qty) || 0);
-    } else if (item.kind === "part" && PARTS[item.partId]) {
-      if (!p.unlockedParts.includes(item.partId)) p.unlockedParts.push(item.partId);
-    }
+    if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
+    else if (item.kind === "scrap" && p.scraps[item.key] !== undefined) p.scraps[item.key] += Math.max(0, Number(item.qty) || 0);
+    else if (item.kind === "part" && PARTS[item.partId] && !p.unlockedParts.includes(item.partId)) p.unlockedParts.push(item.partId);
   }
 }
 
@@ -114,16 +112,6 @@ function formatMissingScraps(scraps, cost) {
   return miss.join(", ");
 }
 
-function clampDeckCoords(lx, lz, deckLevel = 0) {
-  const dim = getDeckDimensions(deckLevel);
-  const halfW = (dim.cols * ODNR_CONFIG.deckTileSize) * 0.5 - 0.85;
-  const halfD = (dim.rows * ODNR_CONFIG.deckTileSize) * 0.5 - 0.85;
-  return {
-    lx: Math.max(-halfW, Math.min(halfW, lx)),
-    lz: Math.max(-halfD, Math.min(halfD, lz))
-  };
-}
-
 function sanitizeBlueprint(incoming, currentBp, unlockedParts) {
   if (!incoming || typeof incoming !== "object") return currentBp;
   const legsId = (PARTS[incoming.legsId] && PARTS[incoming.legsId].slot === "legs")
@@ -131,46 +119,56 @@ function sanitizeBlueprint(incoming, currentBp, unlockedParts) {
     : "legs_common";
   if (!unlockedParts.includes(legsId)) return currentBp;
 
-  const deckLevel = Math.max(0, Math.min(DECK_TIERS.length - 1, parseInt(incoming.deckLevel, 10) || currentBp.deckLevel || 0));
-  const dim = getDeckDimensions(deckLevel);
-  const halfW = (dim.cols * ODNR_CONFIG.deckTileSize) * 0.5 - 0.35;
-  const halfD = (dim.rows * ODNR_CONFIG.deckTileSize) * 0.5 - 0.35;
-
+  const maxR = ODNR_CONFIG.maxBuildRadius;
   const cleanMods = [];
   const rawMods = Array.isArray(incoming.modules) ? incoming.modules : [];
-  for (let i = 0; i < rawMods.length && i < 42; i++) {
+  for (let i = 0; i < rawMods.length && i < 120; i++) {
     const m = rawMods[i];
     const spec = PARTS[m?.partId];
     if (!spec || spec.slot !== "deck" || !unlockedParts.includes(m.partId)) continue;
 
-    const gx = Math.max(0, Math.min(dim.cols - 1, parseInt(m.gx, 10) || 0));
-    const gz = Math.max(0, Math.min(dim.rows - 1, parseInt(m.gz, 10) || 0));
+    const p = getModulePos(m);
+    const lx = Math.max(-maxR, Math.min(maxR, Math.round(p.lx * 100) / 100));
+    const ly = spec.category === "panel" ? 0 : Math.max(0, Math.min(8, Math.round(p.ly * 100) / 100));
+    const lz = Math.max(-maxR, Math.min(maxR, Math.round(p.lz * 100) / 100));
     const rotRad = typeof m.rotRad === "number" && Number.isFinite(m.rotRad)
-      ? Math.round(m.rotRad * 1000) / 1000
-      : ((parseInt(m.rot, 10) || 0) % 4) * (Math.PI * 0.5);
+      ? Math.round(wrapAngle(m.rotRad) * 1000) / 1000
+      : 0;
 
-    const modObj = {
+    cleanMods.push({
       uid: sanitizeText(m.uid || `mod_${i}`, 28) || `mod_${i}`,
       partId: m.partId,
-      gx,
-      gz,
+      lx,
+      ly,
+      lz,
       rotRad
-    };
-
-    // Free placement coordinates (when snap was OFF)
-    if (typeof m.lx === "number" && Number.isFinite(m.lx) && typeof m.lz === "number" && Number.isFinite(m.lz)) {
-      modObj.lx = Math.max(-halfW, Math.min(halfW, Math.round(m.lx * 100) / 100));
-      modObj.lz = Math.max(-halfD, Math.min(halfD, Math.round(m.lz * 100) / 100));
-    }
-    cleanMods.push(modObj);
+    });
   }
 
   return {
     name: sanitizeText(incoming.name || currentBp.name || "Desert Walker", 24) || "Desert Walker",
-    deckLevel,
     legsId,
     modules: cleanMods
   };
+}
+
+// Find a safe desert spawn point that does not overlap any solid rock/ruin
+function findClearSpawnPoint(walkerRadius) {
+  for (let tries = 0; tries < 40; tries++) {
+    const ang = Math.random() * Math.PI * 2;
+    const dist = 95 + Math.random() * 140;
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+    let blocked = false;
+    for (const obs of DESERT_OBSTACLES) {
+      if (Math.hypot(x - obs.x, z - obs.z) < walkerRadius + obs.radius + 10) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) return { x, z };
+  }
+  return { x: 0, z: 32 };
 }
 
 export function attachODNR(app, server, db = null) {
@@ -219,10 +217,8 @@ export function attachODNR(app, server, db = null) {
     saveInFlight = true;
     try {
       const payload = {
-        version: 2,
-        seasonId,
-        seasonSeed,
-        seasonStartedAt,
+        version: 3,
+        seasonId, seasonSeed, seasonStartedAt,
         accounts: Array.from(accounts.values())
       };
       await db.query(
@@ -255,9 +251,13 @@ export function attachODNR(app, server, db = null) {
         const pr = Object.assign(base, a.profile || {});
         pr.scraps = Object.assign(emptyScraps(), a.profile?.scraps || {});
         pr.unlockedParts = Array.isArray(a.profile?.unlockedParts) && a.profile.unlockedParts.length > 0
-          ? a.profile.unlockedParts
+          ? Array.from(new Set([...a.profile.unlockedParts, "panel_wood"]))
           : starterUnlockedParts();
-        pr.blueprint = a.profile?.blueprint?.legsId ? a.profile.blueprint : createStarterBlueprint();
+
+        // Migrate older blueprints without modular panels cleanly
+        const loadedBp = a.profile?.blueprint;
+        const hasPanels = Array.isArray(loadedBp?.modules) && loadedBp.modules.some((m) => PARTS[m.partId]?.category === "panel");
+        pr.blueprint = (loadedBp?.legsId && hasPanels) ? loadedBp : createStarterBlueprint();
         pr.stats = Object.assign(base.stats, a.profile?.stats || {});
 
         accounts.set(a.nameLower, {
@@ -372,6 +372,14 @@ export function attachODNR(app, server, db = null) {
     });
   }
 
+  function broadcastExp(exp, obj) {
+    const raw = JSON.stringify(obj);
+    for (const sid of exp.players.keys()) {
+      const ms = sessions.get(sid);
+      if (ms && ms.ws && ms.ws.readyState === 1) ms.ws.send(raw);
+    }
+  }
+
   function startExpeditionForParty(leaderSession, incomingBp = null) {
     const party = getOrCreatePartyForSession(leaderSession);
     if (party.leaderId !== leaderSession.id) {
@@ -396,9 +404,9 @@ export function attachODNR(app, server, db = null) {
     }
 
     const expId = `exp_${nextExpSeq++}_${crypto.randomBytes(2).toString("hex")}`;
-    const startX = (Math.random() - 0.5) * 220;
-    const startZ = (Math.random() - 0.5) * 220;
-    const startY = getDesertHeight(startX, startZ);
+    const footprint = getWalkerFootprint(bp);
+    const spawnPt = findClearSpawnPoint(footprint.collisionRadius);
+    const startY = getDesertHeight(spawnPt.x, spawnPt.z);
 
     const moduleHps = {};
     for (const m of (bp.modules || [])) {
@@ -410,11 +418,20 @@ export function attachODNR(app, server, db = null) {
       id: expId,
       leaderId: leaderSession.id,
       blueprint: JSON.parse(JSON.stringify(bp)),
+      footprint,
       moduleHps,
+      stationUsers: new Map(), // modUid -> sessionId
       walker: {
-        x: startX, y: startY, z: startZ,
-        yaw: -Math.PI * 0.5,
-        throttle: 0, helmAngle: 0, speed: 0, legPhase: 0
+        x: spawnPt.x,
+        y: startY,
+        z: spawnPt.z,
+        yaw: 0,              // Faces -Z (North) initially
+        throttle: 0,         // Persistent: -1.0 (Reverse) .. +3.0 (Full Ahead)
+        helmTurn: 0,         // Persistent: -1.0 (Left) .. +1.0 (Right)
+        helmStrafe: 0,       // Persistent: -1.0 (Strafe Left Q) .. +1.0 (Strafe Right E)
+        vFwd: 0,
+        vStrafe: 0,
+        lastBumpAt: 0
       },
       players: new Map()
     };
@@ -431,8 +448,11 @@ export function attachODNR(app, server, db = null) {
 
       exp.players.set(ms.id, {
         id: ms.id, name: ms.acc.name,
-        lx: (slotIdx - 1.5) * 2.0, ly: 0, lz: 2.2,
-        yaw: 0, spd: 0, hp: 100, weapon: "sniper", onDeck: true
+        lx: (slotIdx - 0.5) * 1.6, ly: 0, lz: 0.6,
+        yaw: 0, spd: 0, hp: 100, weapon: "sniper",
+        stationUid: null,
+        stationType: null,
+        lastFireAt: 0
       });
       slotIdx++;
     }
@@ -451,10 +471,19 @@ export function attachODNR(app, server, db = null) {
       });
       sendJson(ms.ws, {
         type: "toast",
-        text: `🏜 Deployed "${exp.blueprint.name}"! Set speed & steering at the Helm [E], then walk the deck.`,
+        text: `🏜 Deployed "${exp.blueprint.name}"! Look at the Helm & press [F] to take controls (W/S throttle, A/D turn, Q/E strafe — stays locked when you step off!).`,
         color: "#facc15"
       });
     }
+  }
+
+  function releasePlayerStation(exp, pState) {
+    if (!pState.stationUid) return;
+    if (exp.stationUsers.get(pState.stationUid) === pState.id) {
+      exp.stationUsers.delete(pState.stationUid);
+    }
+    pState.stationUid = null;
+    pState.stationType = null;
   }
 
   function serverTick() {
@@ -463,66 +492,156 @@ export function attachODNR(app, server, db = null) {
       return;
     }
 
+    const now = Date.now();
     const dt = 1 / TICK_RATE;
-    const halfWorld = ODNR_CONFIG.worldHalfSize - 25;
+    const halfWorld = ODNR_CONFIG.worldHalfSize - 32;
 
     for (const [expId, exp] of expeditions.entries()) {
       if (exp.players.size === 0) { expeditions.delete(expId); continue; }
 
       const w = exp.walker;
       const st = computeWalkerStats(exp.blueprint, exp.moduleHps);
+      const panels = exp.footprint.panels;
 
-      const targetSpeed = (st.maxSpeed > 0 && w.throttle !== 0) ? (w.throttle / 3) * st.maxSpeed : 0;
-      const accel = 14 * dt;
-      if (Math.abs(targetSpeed - w.speed) <= accel) w.speed = targetSpeed;
-      else w.speed += Math.sign(targetSpeed - w.speed) * accel;
-
-      if (Math.abs(w.speed) > 0.35 && st.maxSpeed > 0) {
-        const dirSign = w.speed >= 0 ? 1 : -1;
-        w.yaw = wrapAngle(w.yaw + w.helmAngle * st.turnRate * dirSign * dt);
-        w.x += Math.sin(w.yaw) * w.speed * dt;
-        w.z += Math.cos(w.yaw) * w.speed * dt;
-        const rDist = Math.hypot(w.x, w.z);
-        if (rDist > halfWorld) { w.x = (w.x / rDist) * halfWorld; w.z = (w.z / rDist) * halfWorld; }
-        w.legPhase += Math.abs(w.speed) * 0.24 * dt;
-      }
-
-      w.y = getDesertHeight(w.x, w.z);
-
-      const crewList = [];
+      // 1. Update crew members & check if anyone is currently gripping the Helm!
       for (const [sid, pState] of exp.players.entries()) {
         const ms = sessions.get(sid);
         if (!ms) continue;
         const inp = ms.input || {};
+
+        // If glued to the Helm, W/S/A/D/Q/E adjust persistent ship controls directly!
+        if (pState.stationType === "helm") {
+          pState.spd = 0;
+          const thrDelta = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
+          const turnDelta = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+          const strafeDelta = (inp.strafeRight ? 1 : 0) - (inp.strafeLeft ? 1 : 0);
+
+          if (thrDelta !== 0) {
+            w.throttle = Math.max(-1.0, Math.min(3.0, w.throttle + thrDelta * 1.45 * dt));
+            if (Math.abs(w.throttle) < 0.04) w.throttle = 0;
+          }
+          if (turnDelta !== 0) {
+            w.helmTurn = Math.max(-1.0, Math.min(1.0, w.helmTurn + turnDelta * 1.25 * dt));
+            if (Math.abs(w.helmTurn) < 0.03) w.helmTurn = 0;
+          }
+          if (strafeDelta !== 0) {
+            w.helmStrafe = Math.max(-1.0, Math.min(1.0, w.helmStrafe + strafeDelta * 1.25 * dt));
+            if (Math.abs(w.helmStrafe) < 0.03) w.helmStrafe = 0;
+          }
+          if (inp.allStop) {
+            w.throttle = 0; w.helmTurn = 0; w.helmStrafe = 0;
+          }
+          pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
+          continue;
+        }
+
+        // If operating a Cannon, player stays glued behind the cannon!
+        if (pState.stationType === "cannon") {
+          pState.spd = 0;
+          pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
+          continue;
+        }
+
+        // FREE WALKING ON THE EXPANDABLE PANEL DECK (Right-Handed Local Space!)
+        // Local Forward (-Z) = (-sin(localYaw), -cos(localYaw))
+        // Local Right   (+X) = ( cos(localYaw), -sin(localYaw))
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const strafe = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
+        const lyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
 
         pState.spd = 0;
         if (fwd !== 0 || strafe !== 0) {
           const len = Math.hypot(fwd, strafe);
           const nf = fwd / len, ns = strafe / len;
-          const relAngle = inp.localYaw || 0;
-          const dx = Math.sin(relAngle) * nf + Math.cos(relAngle) * ns;
-          const dz = Math.cos(relAngle) * nf - Math.sin(relAngle) * ns;
-          pState.lx += dx * spd * dt;
-          pState.lz += dz * spd * dt;
-          pState.yaw = Math.atan2(dx, dz);
+          const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
+          const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
+
+          const tryX = pState.lx + dlx;
+          const tryZ = pState.lz + dlz;
+          if (isPointOnDeckPanels(tryX, tryZ, panels)) {
+            pState.lx = tryX;
+            pState.lz = tryZ;
+          } else if (isPointOnDeckPanels(tryX, pState.lz, panels)) {
+            pState.lx = tryX;
+          } else if (isPointOnDeckPanels(pState.lx, tryZ, panels)) {
+            pState.lz = tryZ;
+          }
           pState.spd = spd;
-        } else if (typeof inp.localYaw === "number") {
-          pState.yaw = inp.localYaw;
         }
-
-        const clamped = clampDeckCoords(pState.lx, pState.lz, exp.blueprint.deckLevel || 0);
-        pState.lx = clamped.lx;
-        pState.lz = clamped.lz;
+        pState.yaw = lyaw;
         pState.weapon = inp.weapon || pState.weapon;
+      }
 
+      // 2. Persistent Autonomous Walker Movement (Right-Handed: Local -Z is Forward, +X is Right)
+      const targetFwd = st.maxSpeed > 0 ? (w.throttle / 3.0) * st.maxSpeed : 0;
+      const targetStrafe = st.maxSpeed > 0 ? w.helmStrafe * st.maxSpeed * 0.62 : 0;
+
+      const accel = 16 * dt;
+      w.vFwd += Math.max(-accel, Math.min(accel, targetFwd - w.vFwd));
+      w.vStrafe += Math.max(-accel, Math.min(accel, targetStrafe - w.vStrafe));
+
+      // Turning: helmTurn > 0 (D / Right) decreases yaw; helmTurn < 0 (A / Left) increases yaw
+      if (st.maxSpeed > 0 && Math.abs(w.helmTurn) > 0.01) {
+        w.yaw = wrapAngle(w.yaw - w.helmTurn * st.turnRate * dt);
+      }
+
+      // World velocity from Walker heading (Forward = -sin(yaw), -cos(yaw); Right = cos(yaw), -sin(yaw))
+      let vx = (-Math.sin(w.yaw)) * w.vFwd + (Math.cos(w.yaw)) * w.vStrafe;
+      let vz = (-Math.cos(w.yaw)) * w.vFwd + (-Math.sin(w.yaw)) * w.vStrafe;
+
+      w.x += vx * dt;
+      w.z += vz * dt;
+
+      // 3. SOLID COLLISION WITH DESERT ROCKS & SCRAP TOWERS (ZERO CLIPPING!)
+      const wRad = exp.footprint.collisionRadius;
+      let collided = false;
+      for (let i = 0; i < DESERT_OBSTACLES.length; i++) {
+        const obs = DESERT_OBSTACLES[i];
+        const dx = w.x - obs.x;
+        const dz = w.z - obs.z;
+        const minDist = wRad + obs.radius;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq) || 0.001;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          w.x = obs.x + nx * minDist;
+          w.z = obs.z + nz * minDist;
+
+          // Dampen velocity pushing into the rock so the Walker slides smoothly instead of penetrating
+          const vn = vx * nx + vz * nz;
+          if (vn < 0) {
+            w.vFwd *= 0.65;
+            w.vStrafe *= 0.65;
+          }
+          collided = true;
+        }
+      }
+      if (collided && (now - w.lastBumpAt) > 650 && Math.hypot(w.vFwd, w.vStrafe) > 2.5) {
+        w.lastBumpAt = now;
+        broadcastExp(exp, { type: "sfx", k: "bump" });
+      }
+
+      // Keep inside desert perimeter
+      const rDist = Math.hypot(w.x, w.z);
+      if (rDist > halfWorld) { w.x = (w.x / rDist) * halfWorld; w.z = (w.z / rDist) * halfWorld; }
+
+      w.y = getDesertHeight(w.x, w.z);
+
+      // 4. Broadcast live expedition frame to crew
+      const crewList = [];
+      for (const pState of exp.players.values()) {
         crewList.push({
           id: pState.id, name: pState.name,
-          lx: Math.round(pState.lx * 100) / 100, lz: Math.round(pState.lz * 100) / 100,
-          yaw: Math.round(pState.yaw * 1000) / 1000, spd: Math.round(pState.spd),
-          hp: pState.hp, weapon: pState.weapon
+          lx: Math.round(pState.lx * 100) / 100,
+          lz: Math.round(pState.lz * 100) / 100,
+          yaw: Math.round(pState.yaw * 1000) / 1000,
+          spd: Math.round(pState.spd),
+          hp: pState.hp,
+          weapon: pState.weapon,
+          stationUid: pState.stationUid,
+          stationType: pState.stationType
         });
       }
 
@@ -530,19 +649,24 @@ export function attachODNR(app, server, db = null) {
       const frameMsg = {
         type: "exp_frame",
         walker: {
-          x: Math.round(w.x * 100) / 100, y: Math.round(w.y * 100) / 100, z: Math.round(w.z * 100) / 100,
-          yaw: Math.round(w.yaw * 1000) / 1000, throttle: w.throttle,
-          helmAngle: Math.round(w.helmAngle * 100) / 100, speed: Math.round(w.speed * 10) / 10,
-          legPhase: Math.round(w.legPhase * 1000) / 1000
+          x: Math.round(w.x * 100) / 100,
+          y: Math.round(w.y * 100) / 100,
+          z: Math.round(w.z * 100) / 100,
+          yaw: Math.round(w.yaw * 1000) / 1000,
+          throttle: Math.round(w.throttle * 100) / 100,
+          helmTurn: Math.round(w.helmTurn * 100) / 100,
+          helmStrafe: Math.round(w.helmStrafe * 100) / 100,
+          vFwd: Math.round(w.vFwd * 10) / 10,
+          vStrafe: Math.round(w.vStrafe * 10) / 10
         },
-        smokeColor: st.smokeColor, maxSpeed: st.maxSpeed, canDeploy: st.canDeploy, issues: st.issues,
-        nearExtraction, crew: crewList
+        smokeColor: st.smokeColor,
+        maxSpeed: st.maxSpeed,
+        canDeploy: st.canDeploy,
+        nearExtraction,
+        crew: crewList
       };
 
-      for (const sid of exp.players.keys()) {
-        const ms = sessions.get(sid);
-        if (ms) sendJson(ms.ws, frameMsg);
-      }
+      broadcastExp(exp, frameMsg);
     }
   }
 
@@ -561,7 +685,7 @@ export function attachODNR(app, server, db = null) {
     const sid = String(nextSessionId++);
     const session = {
       id: sid, ws, acc, partyCode: null, expId: null,
-      input: { up: false, down: false, left: false, right: false, sprint: false, localYaw: 0, weapon: "sniper" }
+      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, allStop: false, localYaw: 0, weapon: "sniper" }
     };
 
     ws._odnrId = sid;
@@ -571,11 +695,6 @@ export function attachODNR(app, server, db = null) {
     sendJson(ws, { type: "auth_ok", name: acc.name });
     sendProfileSync(session);
     sendPartySync(session);
-
-    if (acc.wasWiped) {
-      acc.wasWiped = false;
-      sendJson(ws, { type: "toast", text: "🏜 Monthly desert reset completed — all paid items preserved!", color: "#facc15" });
-    }
   }
 
   wss.on("connection", (ws) => {
@@ -646,22 +765,6 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      if (msg.type === "expand_deck") {
-        const curLvl = p.blueprint.deckLevel || 0;
-        const nextTier = DECK_TIERS[curLvl + 1];
-        if (!nextTier) { sendJson(ws, { type: "toast", text: "Platform is already at maximum size!", color: "#94a3b8" }); return; }
-        if (!hasScrapCost(p.scraps, nextTier.cost)) {
-          sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.scraps, nextTier.cost)}`, color: "#f87171" }); return;
-        }
-        spendScrapCost(p.scraps, nextTier.cost);
-        p.blueprint.deckLevel = curLvl + 1;
-        markDirty();
-        sendJson(ws, { type: "sfx", k: "craft" });
-        sendJson(ws, { type: "toast", text: `📐 Expanded Walker platform to ${nextTier.name}!`, color: "#4ade80" });
-        sendProfileSync(s); sendPartySync(s);
-        return;
-      }
-
       if (msg.type === "save_blueprint") {
         p.blueprint = sanitizeBlueprint(msg.blueprint, p.blueprint, p.unlockedParts);
         markDirty();
@@ -677,32 +780,114 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
+      // --- EXPEDITION REALTIME INPUT ---
       if (msg.type === "exp_input") {
         s.input = {
-          up: Boolean(msg.up), down: Boolean(msg.down), left: Boolean(msg.left), right: Boolean(msg.right),
+          up: Boolean(msg.up),
+          down: Boolean(msg.down),
+          left: Boolean(msg.left),
+          right: Boolean(msg.right),
+          strafeLeft: Boolean(msg.strafeLeft),
+          strafeRight: Boolean(msg.strafeRight),
           sprint: Boolean(msg.sprint),
+          allStop: Boolean(msg.allStop),
           localYaw: typeof msg.localYaw === "number" && Number.isFinite(msg.localYaw) ? msg.localYaw : 0,
           weapon: String(msg.weapon || "sniper")
         };
         return;
       }
 
-      if (msg.type === "set_helm") {
+      // DIRECT STATION INTERACTION ([F] ONLY WHEN CLOSE & LOOKING AT HELM OR CANNON!)
+      if (msg.type === "toggle_station") {
         const exp = s.expId ? expeditions.get(s.expId) : null;
         if (!exp) return;
-        exp.walker.throttle = Math.max(-1, Math.min(3, parseInt(msg.throttle, 10) || 0));
-        exp.walker.helmAngle = Math.round(Math.max(-1, Math.min(1, Number(msg.helmAngle) || 0)) * 20) / 20;
+        const pState = exp.players.get(s.id);
+        if (!pState) return;
+
+        // Already mounted on a station? Step off cleanly (Helm settings stay persistent!)
+        if (pState.stationUid) {
+          const prevType = pState.stationType;
+          releasePlayerStation(exp, pState);
+          sendJson(ws, { type: "sfx", k: "helm" });
+          if (prevType === "helm") {
+            sendJson(ws, { type: "toast", text: "🧭 Stepped off Helm — throttle, steering & strafe stay locked!", color: "#facc15" });
+          }
+          return;
+        }
+
+        const modUid = String(msg.modUid || "");
+        const mod = (exp.blueprint.modules || []).find((m) => m.uid === modUid);
+        if (!mod) return;
+        const spec = PARTS[mod.partId];
+        if (!spec || (spec.category !== "helm" && spec.category !== "cannon")) return;
+
+        // Server-side proximity verification (must be standing close to that station!)
+        const mp = getModulePos(mod);
+        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.8) {
+          sendJson(ws, { type: "toast", text: "Walk closer to take control of that station!", color: "#f59e0b" });
+          return;
+        }
+
+        const occupiedBy = exp.stationUsers.get(modUid);
+        if (occupiedBy && occupiedBy !== s.id) {
+          sendJson(ws, { type: "toast", text: "Another crew member is already using that station!", color: "#f59e0b" });
+          return;
+        }
+
+        // Snap character neatly behind the Helm or Cannon
+        exp.stationUsers.set(modUid, s.id);
+        pState.stationUid = modUid;
+        pState.stationType = spec.category;
+        const rot = mod.rotRad || 0;
+        // Stand slightly behind the module (+Z in module local)
+        pState.lx = mp.lx + Math.sin(rot) * 1.15;
+        pState.lz = mp.lz + Math.cos(rot) * 1.15;
+        pState.yaw = rot;
+
         sendJson(ws, { type: "sfx", k: "helm" });
+        sendJson(ws, {
+          type: "toast",
+          text: spec.category === "helm"
+            ? "🧭 Controlling Helm — W/S: Power • A/D: Turn • Q/E: Strafe • X: Stop • [F]: Release"
+            : `💥 Manning ${spec.name} — Aim & Left-Click to fire • [F]: Release`,
+          color: "#4ade80"
+        });
+        return;
+      }
+
+      // FIRE MANNED DECK CANNON
+      if (msg.type === "fire_cannon") {
+        const exp = s.expId ? expeditions.get(s.expId) : null;
+        if (!exp) return;
+        const pState = exp.players.get(s.id);
+        if (!pState || pState.stationType !== "cannon") return;
+        const mod = (exp.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
+        if (!mod) return;
+        const spec = PARTS[mod.partId];
+        if (!spec) return;
+
+        const now = Date.now();
+        if (now - pState.lastFireAt < (spec.reloadSec || 2.5) * 1000) return;
+        pState.lastFireAt = now;
+
+        const mp = getModulePos(mod);
+        broadcastExp(exp, {
+          type: "cannon_fired",
+          modUid: mod.uid,
+          lx: mp.lx,
+          ly: mp.ly + 1.4,
+          lz: mp.lz,
+          aimYaw: Number(msg.aimYaw) || 0,
+          aimPitch: Number(msg.aimPitch) || 0
+        });
         return;
       }
 
       if (msg.type === "return_hangar") {
         const exp = s.expId ? expeditions.get(s.expId) : null;
         if (exp) {
-          if (exp.walker.speed > 4 && Math.hypot(exp.walker.x, exp.walker.z) > ODNR_CONFIG.extractionRadius) {
-            sendJson(ws, { type: "toast", text: "⚠ Stop the Walker at the Helm [0] before returning to Hangar mid-dune!", color: "#f59e0b" });
-            return;
-          }
+          const pState = exp.players.get(s.id);
+          if (pState) releasePlayerStation(exp, pState);
           exp.players.delete(s.id);
           if (exp.players.size === 0) expeditions.delete(exp.id);
         }
@@ -717,7 +902,12 @@ export function attachODNR(app, server, db = null) {
       if (s) {
         if (s.expId) {
           const exp = expeditions.get(s.expId);
-          if (exp) { exp.players.delete(s.id); if (exp.players.size === 0) expeditions.delete(exp.id); }
+          if (exp) {
+            const pState = exp.players.get(s.id);
+            if (pState) releasePlayerStation(exp, pState);
+            exp.players.delete(s.id);
+            if (exp.players.size === 0) expeditions.delete(exp.id);
+          }
         }
         leaveParty(s); sessions.delete(ws._odnrId); markDirty();
         if (sessions.size === 0) saveAllToDb();
@@ -728,7 +918,8 @@ export function attachODNR(app, server, db = null) {
   setInterval(async () => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
-      ws.isAlive = false; ws.ping();
+      ws.isAlive = false;
+      ws.ping();
     }
     if ((Date.now() - seasonStartedAt) >= SEASON_MS) performMonthlyWipe(Date.now());
     if (saveDirty) await saveAllToDb();
