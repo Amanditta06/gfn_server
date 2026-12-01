@@ -7,18 +7,19 @@ const WFS_CONFIG = {
   gridCols: 32,                 // Max farm width in tiles (X: 0..31)
   gridRows: 32,                 // Max farm depth in tiles (Z: 0..31, South = 31)
   tileSize: 28,                 // World units per tile (total 896 x 896)
-  hillThreshold: 3.5,           // Tiles taller than 3.5 cannot be tilled/planted until leveled by Tractor Excavator
+  hillThreshold: 3.5,           // Tiles taller than 3.5 cannot be tilled/built/dug until leveled
   inactivityWipeDays: 30,       // Accounts inactive > 30 days wipe non-paid items
-  maxTownInstancePlayers: 10    // Max 10 players per 3D Town Zone instance before spawning a copy
+  maxTownInstancePlayers: 10,   // Max 10 players per 3D Town Zone instance
+  waterPerHole: 4,              // Water units needed per 1x1 dug pond tile to be full
+  fishPerHole: 3                // Fish capacity added by each connected full pond tile
 };
 
 // Seed drop chances on harvest (0 to 3 seeds), boosted by Watering Can tier!
-// Values are [chance1Seed, chance2Seeds, chance3Seeds]; remainder = 0 seeds.
 const SEED_DROP_TABLE = [
-  { canLevel: 0, p1: 0.16, p2: 0.04, p3: 0.01 }, // Tin Can: 21% total chance
-  { canLevel: 1, p1: 0.22, p2: 0.08, p3: 0.03 }, // Copper Can: 33% total chance
-  { canLevel: 2, p1: 0.27, p2: 0.13, p3: 0.06 }, // Galvanized Can: 46% total chance
-  { canLevel: 3, p1: 0.30, p2: 0.18, p3: 0.11 }  // Pressure Sprayer: 59% total chance
+  { canLevel: 0, p1: 0.16, p2: 0.04, p3: 0.01 },
+  { canLevel: 1, p1: 0.22, p2: 0.08, p3: 0.03 },
+  { canLevel: 2, p1: 0.27, p2: 0.13, p3: 0.06 },
+  { canLevel: 3, p1: 0.30, p2: 0.18, p3: 0.11 }
 ];
 
 // 5 Global Multiplayer 3D Town Locations (each supports dynamic 10-player instances)
@@ -68,7 +69,7 @@ const TOWN_ZONES = {
   animals: {
     id: "animals",
     name: "Valley Animal & Fish Market",
-    subtitle: "Chickens, Pigs, Dairy Cows & Pond Fish Fry",
+    subtitle: "Chickens, Pigs, Dairy Cows & Live Pond Fish",
     w: 480, d: 360,
     spawnX: 240, spawnZ: 300,
     doorX: 240, doorZ: 338,
@@ -82,7 +83,7 @@ const TOWN_ZONES = {
   tools: {
     id: "tools",
     name: "Hardware & Tractor Dealership",
-    subtitle: "Upgraded Tools, Rods & End-Game Universal Tractor",
+    subtitle: "Upgraded Tools, Shovels, Rods & End-Game Universal Tractor",
     w: 500, d: 380,
     spawnX: 250, spawnZ: 320,
     doorX: 250, doorZ: 358,
@@ -95,8 +96,7 @@ const TOWN_ZONES = {
   }
 };
 
-// Land Expansion Tiers (defines active playable tile bounds [minX..maxX, minZ..maxZ])
-// Gate & Road sit just South of row 31!
+// Land Expansion Tiers
 const LAND_TIERS = [
   {
     level: 0, name: "Inherited Starter Lot (10×10)",
@@ -125,7 +125,7 @@ const LAND_TIERS = [
   }
 ];
 
-// Home Upgrades (requires Land Tier prerequisites + Materials!)
+// Home Upgrades (3x3 footprint — freely movable anywhere inside your owned land!)
 const HOUSE_TIERS = [
   {
     level: 0, name: "Father's Rusty Trailer", reqLand: 0,
@@ -149,7 +149,7 @@ const HOUSE_TIERS = [
   }
 ];
 
-// Roadside Farm Stand Upgrades (Feirinha em frente ao terreno)
+// Roadside Farm Stand Upgrades (FIXED by the front gate — cannot be moved)
 const STAND_TIERS = [
   {
     level: 0, name: "Wooden Crate Table", reqLand: 0,
@@ -187,19 +187,19 @@ const MATERIALS = {
   steel:    { id: "steel",    name: "Steel Beams",     price: 185, icon: "⚙" }
 };
 
-// City Hall Licenses (Prefeitura — required for animals & pond, NOT for crops!)
+// City Hall Licenses (Required for animals & aquaculture fish stocking, NOT for crops!)
 const LICENSES = {
   coop:   { id: "coop",   name: "Poultry License (Chickens)", price: 450,  reqLand: 0, desc: "Legal permit to build a Chicken Coop and raise hens." },
-  pond:   { id: "pond",   name: "Aquaculture Permit (Pond)",  price: 750,  reqLand: 1, desc: "Permit to excavate and stock a private fishing pond." },
+  pond:   { id: "pond",   name: "Aquaculture Permit (Fish)",  price: 650,  reqLand: 0, desc: "Permit to buy live fish fry and stock your custom shovel-dug ponds." },
   pigpen: { id: "pigpen", name: "Swine Permit (Pigs)",        price: 1600, reqLand: 1, desc: "Permit to construct a Pig Pen and raise hogs." },
   barn:   { id: "barn",   name: "Dairy & Cattle License",     price: 3800, reqLand: 2, desc: "Permit to build a Cattle Barn and raise dairy cows." }
 };
 
-// Farm Structures (Animal Pens & Expandable Fish Pond — require License + Land Tier + Materials)
+// Freely Placeable & Movable Livestock Structures (Ponds are custom-dug with the Shovel!)
 const STRUCTURES = {
   coop: {
     id: "coop", name: "Chicken Coop", license: "coop", animalType: "chicken",
-    tileRect: { x: 18, z: 24, w: 3, h: 3 },
+    w: 3, h: 3, defaultPos: { x: 18, z: 24 },
     tiers: [
       { level: 1, name: "Small Coop",  reqLand: 0, capacity: 8,  price: 350,  materials: { wood: 10, nails: 8 } },
       { level: 2, name: "Large Coop",  reqLand: 1, capacity: 18, price: 1600, materials: { wood: 24, nails: 18, stone: 8 } },
@@ -208,7 +208,7 @@ const STRUCTURES = {
   },
   pigpen: {
     id: "pigpen", name: "Pig Pen", license: "pigpen", animalType: "pig",
-    tileRect: { x: 8, z: 20, w: 4, h: 4 },
+    w: 4, h: 4, defaultPos: { x: 8, z: 20 },
     tiers: [
       { level: 1, name: "Muddy Pen",      reqLand: 1, capacity: 6,  price: 1100, materials: { wood: 18, nails: 12, stone: 10 } },
       { level: 2, name: "Fenced Sty",     reqLand: 2, capacity: 14, price: 3600, materials: { wood: 36, nails: 24, stone: 20, concrete: 10 } },
@@ -217,20 +217,11 @@ const STRUCTURES = {
   },
   barn: {
     id: "barn", name: "Cattle Barn", license: "barn", animalType: "cow",
-    tileRect: { x: 22, z: 13, w: 5, h: 5 },
+    w: 5, h: 5, defaultPos: { x: 22, z: 13 },
     tiers: [
       { level: 1, name: "Red Timber Barn", reqLand: 2, capacity: 6,  price: 3200,  materials: { wood: 40, nails: 30, stone: 22, concrete: 12 } },
       { level: 2, name: "Dairy Barn",      reqLand: 3, capacity: 14, price: 8800,  materials: { wood: 70, nails: 50, concrete: 28, steel: 14 } },
       { level: 3, name: "Ranch Mega-Barn", reqLand: 4, capacity: 24, price: 19500, materials: { wood: 110, concrete: 55, steel: 32, glass: 16 } }
-    ]
-  },
-  pond: {
-    id: "pond", name: "Fishing Pond", license: "pond", animalType: "fish",
-    tileRect: { x: 20, z: 19, w: 4, h: 4 },
-    tiers: [
-      { level: 1, name: "Small Farm Pond",    reqLand: 1, capacity: 14, radius: 42, price: 650,  materials: { stone: 12, wood: 8 } },
-      { level: 2, name: "Stocked Creek Pond", reqLand: 2, capacity: 32, radius: 58, price: 2900, materials: { stone: 28, concrete: 14, wood: 16 } },
-      { level: 3, name: "Crystal Lake",       reqLand: 3, capacity: 65, radius: 76, price: 8400, materials: { stone: 55, concrete: 34, wood: 26, steel: 10 } }
     ]
   }
 };
@@ -249,7 +240,7 @@ const CROPS = {
   watermelon: { id: "watermelon", name: "Watermelon", seedPrice: 360, sellPrice: 1150, growSec: 5400, yieldQty: 1, color: "#15803d", leaf: "#22c55e", height: 19 }
 };
 
-// Livestock & Fish Species (require feeding to produce goods & breed!)
+// Livestock & Live Pond Fish (Fish Fry go to your inventory when bought!)
 const ANIMALS = {
   chicken: {
     id: "chicken", name: "Farm Hen", structure: "coop", price: 180, feedType: "poultry_feed",
@@ -264,7 +255,7 @@ const ANIMALS = {
     produceId: "milk", produceName: "Fresh Milk Jug", produceValue: 390, produceSec: 720, breedSec: 2100, color: "#e2e8f0"
   },
   fish: {
-    id: "fish", name: "Pond Fish Fry (x3)", structure: "pond", price: 240, qtyPerBuy: 3, feedType: "fish_feed",
+    id: "fish", name: "Live Pond Fish Fry (x3)", structure: "pond", price: 240, qtyPerBuy: 3, feedType: "fish_feed",
     breedSec: 420, color: "#38bdf8"
   }
 };
@@ -292,7 +283,7 @@ const BAITS = {
   lure:   { id: "lure",   name: "Pro Glow Lure (10)", price: 420, amount: 10, biteMinSec: 0.9, biteMaxSec: 2.0, rareBoost: 0.24 }
 };
 
-// Hand Tools (Hoe, Watering Can, Rake, Fishing Rod)
+// Hand Tools (Hoe, Watering Can, Rake, Shovel, Fishing Rod)
 const TOOLS = {
   hoe: [
     { level: 0, name: "Rusty Hoe",    area: 1, price: 0,    desc: "Tills 1 tile at a time." },
@@ -311,6 +302,10 @@ const TOOLS = {
     { level: 1, name: "Wooden Rake",   area: 2, price: 300,  desc: "Harvests 2 tiles per sweep." },
     { level: 2, name: "Steel Rake",    area: 4, price: 1200, desc: "Harvests a 2×2 patch (4 tiles) per sweep." },
     { level: 3, name: "Master Scythe", area: 9, price: 3900, desc: "Harvests a 3×3 patch (9 tiles) per sweep." }
+  ],
+  shovel: [
+    { level: 0, name: "None",          price: 0,   desc: "Buy a Shovel at the Hardware Shop to dig custom fish ponds!" },
+    { level: 1, name: "Garden Shovel", price: 180, desc: "Digs or fills 1×1 pond holes anywhere on flat farm ground." }
   ],
   rod: [
     { level: 0, name: "None",              circleScale: 1.0,  drainMult: 1.0,  price: 0,    desc: "Buy your first fishing rod at the Hardware Shop!" },
@@ -386,15 +381,14 @@ for (const f of Object.values(FISH_SPECIES)) {
   ALL_PRODUCE[f.id] = { id: f.id, name: f.name, sellPrice: f.sellPrice, kind: "fish", color: f.color };
 }
 
-// Fixed Farm Landmark Footprints (tile coordinates)
+// Fixed Farm Landmarks (ONLY Gate Path & Roadside Stand are fixed; House & Pens move freely!)
 const FARM_LAYOUT = {
-  houseTiles: { x: 11, z: 27, w: 3, h: 3 },
-  faucetTile: { x: 14, z: 28 },
-  gateTile:   { x: 15.5, z: 31.5 },
-  standTile:  { x: 18, z: 31.3 },
-  roadZMin:   32,
-  roadZMax:   36.5,
-  tractorSpawn: { x: 16, z: 29 }
+  defaultHousePos: { x: 11, z: 27, w: 3, h: 3 },
+  gateTile:        { x: 15.5, z: 31.5 },
+  standTile:       { x: 18, z: 31.3 },
+  roadZMin:        32,
+  roadZMax:        36.5,
+  tractorSpawn:    { x: 16, z: 29 }
 };
 
 function hashSeed(str) {
@@ -431,17 +425,178 @@ function isTileInRect(tx, tz, r, pad = 0) {
   return tx >= r.x - pad && tx < r.x + r.w + pad && tz >= r.z - pad && tz < r.z + r.h + pad;
 }
 
-function isTileReservedForStructure(tx, tz) {
-  if (isTileInRect(tx, tz, FARM_LAYOUT.houseTiles, 0)) return "house";
-  if (tx === FARM_LAYOUT.faucetTile.x && tz === FARM_LAYOUT.faucetTile.z) return "faucet";
+function getHouseRect(farm) {
+  const hp = (farm && farm.housePos) ? farm.housePos : FARM_LAYOUT.defaultHousePos;
+  return { x: hp.x, z: hp.z, w: 3, h: 3 };
+}
+
+// Outdoor water faucet attached right to the front-right exterior wall of the house/trailer!
+function getHouseFaucetPos(farm) {
+  const hr = getHouseRect(farm);
+  const ts = WFS_CONFIG.tileSize;
+  return {
+    x: (hr.x + hr.w - 0.25) * ts,
+    z: (hr.z + hr.h + 0.12) * ts
+  };
+}
+
+function getHouseDoorPos(farm) {
+  const hr = getHouseRect(farm);
+  const ts = WFS_CONFIG.tileSize;
+  return {
+    x: (hr.x + hr.w * 0.5) * ts,
+    z: (hr.z + hr.h) * ts
+  };
+}
+
+function getBuildingSize(buildingId) {
+  if (buildingId === "house") return { w: 3, h: 3 };
+  const st = STRUCTURES[buildingId];
+  return st ? { w: st.w, h: st.h } : null;
+}
+
+// Only the front Gate path & Roadside Stand (Feirinha) are permanent fixed landmarks
+function isTileFixedLandmark(tx, tz) {
   if (tx >= 15 && tx <= 16 && tz >= 30) return "gate_path";
   if (tx >= 17 && tx <= 19 && tz === 31) return "stand";
-  for (const st of Object.values(STRUCTURES)) {
-    if (isTileInRect(tx, tz, st.tileRect, 0)) return st.id;
+  return null;
+}
+
+// Dynamic rects of all currently placed buildings (House + placed Coop/Pigpen/Barn)
+function getPlacedBuildingRects(farm, excludeId = null) {
+  const rects = [];
+  if (!farm) return rects;
+  if (excludeId !== "house") {
+    const hr = getHouseRect(farm);
+    rects.push({ id: "house", x: hr.x, z: hr.z, w: hr.w, h: hr.h });
+  }
+  for (const [sid, stSpec] of Object.entries(STRUCTURES)) {
+    if (excludeId === sid) continue;
+    const st = farm.structures && farm.structures[sid];
+    if (st && st.level > 0 && st.placed && Number.isFinite(st.x) && Number.isFinite(st.z)) {
+      rects.push({ id: sid, x: st.x, z: st.z, w: stSpec.w, h: stSpec.h });
+    }
+  }
+  return rects;
+}
+
+// Checks if a single tile is blocked by a fixed landmark OR any placed building
+function isTileBlockedByBuilding(tx, tz, farm, excludeId = null) {
+  const fixed = isTileFixedLandmark(tx, tz);
+  if (fixed) return fixed;
+  const rects = getPlacedBuildingRects(farm, excludeId);
+  for (let i = 0; i < rects.length; i++) {
+    if (isTileInRect(tx, tz, rects[i], 0)) return rects[i].id;
   }
   return null;
 }
 
+// Shared authoritative placement validator (runs identically on Server & Client green/red ghost!)
+function canPlaceBuilding(farm, baseHeights, buildingId, tx, tz) {
+  const sz = getBuildingSize(buildingId);
+  if (!sz || !farm || !baseHeights) return { ok: false, reason: "Invalid building." };
+  if (!Number.isInteger(tx) || !Number.isInteger(tz)) return { ok: false, reason: "Invalid coordinates." };
+
+  const others = getPlacedBuildingRects(farm, buildingId);
+
+  for (let dz = 0; dz < sz.h; dz++) {
+    for (let dx = 0; dx < sz.w; dx++) {
+      const cx = tx + dx, cz = tz + dz;
+      const key = `${cx},${cz}`;
+
+      if (!isTileInLandTier(cx, cz, farm.landLevel)) {
+        return { ok: false, reason: "Must be completely inside your owned land!" };
+      }
+      if (getEffectiveTileHeight(baseHeights, farm.flattened, cx, cz) > WFS_CONFIG.hillThreshold) {
+        return { ok: false, reason: "Ground is too steep! Flatten hills with the Tractor Dozer first." };
+      }
+      if (isTileFixedLandmark(cx, cz)) {
+        return { ok: false, reason: "Cannot block the front Gate path or Roadside Stand!" };
+      }
+      for (let i = 0; i < others.length; i++) {
+        if (isTileInRect(cx, cz, others[i], 0)) {
+          return { ok: false, reason: "Cannot overlap another building!" };
+        }
+      }
+      if (farm.holes && farm.holes[key]) {
+        return { ok: false, reason: "Cannot place on top of a dug pond/hole! Fill it with the Shovel first." };
+      }
+      const tile = farm.tiles && farm.tiles[key];
+      if (tile && (tile.crop || tile.c)) {
+        return { ok: false, reason: "Cannot place on top of planted crops!" };
+      }
+    }
+  }
+  return { ok: true, reason: "" };
+}
+
+// 4-way Connected Pond Cluster BFS (works on both server & client holes maps!)
+function getPondCluster(holesMap, startTx, startTz) {
+  const startKey = `${startTx},${startTz}`;
+  if (!holesMap || !holesMap[startKey]) return null;
+
+  const visited = new Set([startKey]);
+  const queue = [[startTx, startTz]];
+  const tiles = [];
+  let totalWater = 0, totalFish = 0, maxFedUntil = 0, maxFedSec = 0;
+
+  while (queue.length > 0) {
+    const [cx, cz] = queue.shift();
+    const key = `${cx},${cz}`;
+    const h = holesMap[key];
+    if (!h) continue;
+
+    tiles.push({ tx: cx, tz: cz, key, data: h });
+    totalWater += (h.water !== undefined ? h.water : (h.w || 0));
+    totalFish  += (h.fish  !== undefined ? h.fish  : (h.f || 0));
+    if (h.fedUntil && h.fedUntil > maxFedUntil) maxFedUntil = h.fedUntil;
+    if (h.fedSec && h.fedSec > maxFedSec) maxFedSec = h.fedSec;
+
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, nz = cz + dz, nk = `${nx},${nz}`;
+      if (!visited.has(nk) && holesMap[nk]) {
+        visited.add(nk);
+        queue.push([nx, nz]);
+      }
+    }
+  }
+
+  tiles.sort((a, b) => (a.tz - b.tz) || (a.tx - b.tx));
+  const size = tiles.length;
+  const waterReq = size * WFS_CONFIG.waterPerHole;
+  const fishCap = size * WFS_CONFIG.fishPerHole;
+
+  return {
+    id: tiles[0].key,
+    tiles,
+    size,
+    water: totalWater,
+    waterReq,
+    isFull: totalWater >= waterReq,
+    fish: totalFish,
+    fishCap,
+    fedUntil: maxFedUntil,
+    fedSec: maxFedSec
+  };
+}
+
+function getAllPondClusters(holesMap) {
+  if (!holesMap) return [];
+  const seen = new Set();
+  const clusters = [];
+  for (const key of Object.keys(holesMap)) {
+    if (seen.has(key)) continue;
+    const [tx, tz] = key.split(",").map(Number);
+    const cl = getPondCluster(holesMap, tx, tz);
+    if (cl) {
+      for (const t of cl.tiles) seen.add(t.key);
+      clusters.push(cl);
+    }
+  }
+  return clusters;
+}
+
+// Deterministic Rolling Hills Heightmap (keeps starter 10x10 core & gate/stand flat)
 function generateBaseTerrain(seedString) {
   const cols = WFS_CONFIG.gridCols;
   const rows = WFS_CONFIG.gridRows;
@@ -463,9 +618,8 @@ function generateBaseTerrain(seedString) {
   const heights = new Array(cols * rows).fill(0);
   for (let tz = 0; tz < rows; tz++) {
     for (let tx = 0; tx < cols; tx++) {
-      const inStarterCore = tx >= 11 && tx <= 19 && tz >= 23 && tz <= 31;
-      const onStructurePad = Boolean(isTileReservedForStructure(tx, tz));
-      if (inStarterCore || onStructurePad) { heights[tz * cols + tx] = 0; continue; }
+      const inStarterCore = tx >= 11 && tx <= 20 && tz >= 22 && tz <= 31;
+      if (inStarterCore || isTileFixedLandmark(tx, tz)) { heights[tz * cols + tx] = 0; continue; }
 
       let h = 0;
       for (let i = 0; i < hills.length; i++) {
@@ -477,8 +631,8 @@ function generateBaseTerrain(seedString) {
           h += hl.peak * smooth * smooth;
         }
       }
-      const distCoreX = Math.max(0, 11 - tx, tx - 19);
-      const distCoreZ = Math.max(0, 23 - tz);
+      const distCoreX = Math.max(0, 11 - tx, tx - 20);
+      const distCoreZ = Math.max(0, 22 - tz);
       const blend = Math.min(1, Math.hypot(distCoreX, distCoreZ) / 2.2);
       heights[tz * cols + tx] = Math.round(h * blend * 10) / 10;
     }
@@ -521,7 +675,16 @@ globalThis.WFSWorld = {
   tileToWorld,
   worldToTile,
   isTileInRect,
-  isTileReservedForStructure,
+  getHouseRect,
+  getHouseFaucetPos,
+  getHouseDoorPos,
+  getBuildingSize,
+  isTileFixedLandmark,
+  getPlacedBuildingRects,
+  isTileBlockedByBuilding,
+  canPlaceBuilding,
+  getPondCluster,
+  getAllPondClusters,
   generateBaseTerrain,
   getEffectiveTileHeight,
   isTileInLandTier
