@@ -1,6 +1,6 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Giant 4-Legged Spider Walker • Rarity-Colored Engine Smoke • Walkable Deck
+// Giant 4-Legged Spider Walker • Rarity Smoke • Desert Landmarks • Hangar 3D
 // =========================================================================
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js";
@@ -8,13 +8,16 @@ import {
   ODNR_CONFIG,
   PARTS,
   RARITIES,
-  deckSlotToLocal,
+  getDeckDimensions,
+  getModuleLocalPos,
+  getModuleRotRad,
   getDesertHeight
 } from "./catalog.js";
 
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
 const UNIT_SPH = new THREE.SphereGeometry(1, 10, 8);
+const UNIT_ROCK = new THREE.DodecahedronGeometry(1, 0);
 
 function addPart(parent, geo, colOrMat, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
   const mat = typeof colOrMat === "string" || typeof colOrMat === "number"
@@ -90,26 +93,26 @@ export function createWorld3D(canvas) {
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xdcb47a);
-  scene.fog = new THREE.FogExp2(0xdcb47a, 0.0022);
+  scene.background = new THREE.Color(0xc99c63);
+  scene.fog = new THREE.FogExp2(0xc99c63, 0.0014);
 
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.4, 1400);
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.4, 1800);
 
-  const hemi = new THREE.HemisphereLight(0xfff1d6, 0x6b4423, 1.15);
+  const hemi = new THREE.HemisphereLight(0xfff3d6, 0x6b4423, 1.2);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe6b3, 1.2);
-  sun.position.set(220, 340, 180);
+  const sun = new THREE.DirectionalLight(0xffe9bd, 1.25);
+  sun.position.set(240, 360, 180);
   scene.add(sun);
 
-  // 1. Steampunk Desert Terrain Mesh + Extraction Beacon Ring at (0, 0)
+  // 1. Steampunk Desert Terrain + Rock Formations + Extraction Beacon at (0, 0)
   const size = ODNR_CONFIG.worldHalfSize * 2;
   const segs = 128;
   const tGeo = new THREE.PlaneGeometry(size, size, segs, segs);
   tGeo.rotateX(-Math.PI * 0.5);
   const posAttr = tGeo.attributes.position;
   const cols = new Float32Array(posAttr.count * 3);
-  const cSandLow = new THREE.Color("#c99352");
-  const cSandHigh = new THREE.Color("#e3b676");
+  const cSandLow = new THREE.Color("#b88244");
+  const cSandHigh = new THREE.Color("#deb070");
   const cTmp = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
@@ -128,14 +131,41 @@ export function createWorld3D(canvas) {
   const desertMesh = new THREE.Mesh(tGeo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
   scene.add(desertMesh);
 
-  // Extraction Zone Ring at world center (0, 0)
+  // Extraction Beacon Pillar & Ring at (0, 0)
+  const extractY = getDesertHeight(0, 0);
   const extractRing = new THREE.Mesh(
-    new THREE.RingGeometry(ODNR_CONFIG.extractionRadius - 1.5, ODNR_CONFIG.extractionRadius, 48),
-    new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+    new THREE.RingGeometry(ODNR_CONFIG.extractionRadius - 1.8, ODNR_CONFIG.extractionRadius, 48),
+    new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 })
   );
   extractRing.rotation.x = -Math.PI * 0.5;
-  extractRing.position.set(0, getDesertHeight(0, 0) + 0.3, 0);
+  extractRing.position.set(0, extractY + 0.35, 0);
   scene.add(extractRing);
+
+  addPart(scene, UNIT_CYL, "#78350f", 0, extractY + 6, 0, 3.2, 12, 3.2);
+  const beaconBeam = new THREE.Mesh(
+    UNIT_CYL,
+    new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22 })
+  );
+  beaconBeam.position.set(0, extractY + 65, 0);
+  beaconBeam.scale.set(2.2, 130, 2.2);
+  scene.add(beaconBeam);
+
+  // Deterministic desert rock spires & scrap pillars so the horizon always has landmarks
+  const rockMat = new THREE.MeshLambertMaterial({ color: "#7c4a2d", flatShading: true });
+  const scrapMat = new THREE.MeshLambertMaterial({ color: "#44403c", flatShading: true });
+  for (let i = 0; i < 85; i++) {
+    const ang = (i * 2.39996); // Golden angle distribution
+    const rad = 68 + ((i * 19.7) % 480);
+    const rx = Math.round(Math.cos(ang) * rad);
+    const rz = Math.round(Math.sin(ang) * rad);
+    const ry = getDesertHeight(rx, rz);
+    const sc = 4 + (i % 5) * 3.2;
+    if (i % 4 === 0) {
+      addPart(scene, UNIT_BOX, scrapMat, rx, ry + sc * 0.5, rz, sc * 0.55, sc * 1.4, sc * 0.55, 0.05, i * 0.4, -0.04);
+    } else {
+      addPart(scene, UNIT_ROCK, rockMat, rx, ry + sc * 0.45, rz, sc * 1.2, sc * 0.85, sc, i * 0.2, i * 0.5, 0.1);
+    }
+  }
 
   // 2. Giant 4-Legged Spider Walker Rig + Rarity-Colored Smoke Chimney
   const walkerRoot = new THREE.Group();
@@ -146,38 +176,36 @@ export function createWorld3D(canvas) {
   walkerRoot.add(legsGroup, walkerChassis, deckGroup, smokeGroup);
   scene.add(walkerRoot);
 
-  const deckW = ODNR_CONFIG.deckCols * ODNR_CONFIG.deckTileSize;
-  const deckD = ODNR_CONFIG.deckRows * ODNR_CONFIG.deckTileSize;
   const deckH = ODNR_CONFIG.deckHeight;
+  const deckFloorMesh = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: "#5c3d24" }));
+  deckFloorMesh.position.set(0, deckH, 0);
+  deckFloorMesh.userData.isDeck = true;
+  deckGroup.add(deckFloorMesh);
 
-  // Walkable platform floor + brass trim rails
-  const deckMesh = new THREE.Mesh(UNIT_BOX, new THREE.MeshLambertMaterial({ color: "#5c3d24" }));
-  deckMesh.scale.set(deckW, 0.75, deckD);
-  deckMesh.position.set(0, deckH, 0);
-  deckMesh.userData.isDeck = true;
-  deckGroup.add(deckMesh);
+  const railNorth = addPart(deckGroup, UNIT_BOX, "#b45309", 0, deckH + 0.42, 0, 1, 0.25, 0.35);
+  const railSouth = addPart(deckGroup, UNIT_BOX, "#b45309", 0, deckH + 0.42, 0, 1, 0.25, 0.35);
+  const railWest  = addPart(deckGroup, UNIT_BOX, "#78350f", 0, deckH + 0.42, 0, 0.35, 0.25, 1);
+  const railEast  = addPart(deckGroup, UNIT_BOX, "#78350f", 0, deckH + 0.42, 0, 0.35, 0.25, 1);
+  const underGirder = addPart(walkerChassis, UNIT_BOX, "#292524", 0, deckH - 0.65, 0, 1, 0.75, 1);
 
-  addPart(deckGroup, UNIT_BOX, "#b45309", 0, deckH + 0.42, -deckD * 0.5, deckW + 0.4, 0.25, 0.35);
-  addPart(deckGroup, UNIT_BOX, "#b45309", 0, deckH + 0.42, deckD * 0.5, deckW + 0.4, 0.25, 0.35);
-  addPart(deckGroup, UNIT_BOX, "#78350f", -deckW * 0.5, deckH + 0.42, 0, 0.35, 0.25, deckD);
-  addPart(deckGroup, UNIT_BOX, "#78350f", deckW * 0.5, deckH + 0.42, 0, 0.35, 0.25, deckD);
+  // Selection highlight box in Hangar 3D mode
+  const selectBox = new THREE.LineSegments(
+    new THREE.EdgesGeometry(UNIT_BOX),
+    new THREE.LineBasicMaterial({ color: 0xfacc15 })
+  );
+  selectBox.visible = false;
+  deckGroup.add(selectBox);
 
-  // Under-deck girder frame
-  addPart(walkerChassis, UNIT_BOX, "#292524", 0, deckH - 0.65, 0, deckW * 0.88, 0.75, deckD * 0.88);
-
-  // 4 Articulated Mechanical Spider Legs (Front-Left, Front-Right, Rear-Left, Rear-Right)
+  // 4 Articulated Mechanical Spider Legs
   const legConfigs = [
-    { name: "FL", hipX: -deckW * 0.44, hipZ: -deckD * 0.34, dirX: -1, dirZ: -1, phase: 0 },
-    { name: "FR", hipX:  deckW * 0.44, hipZ: -deckD * 0.34, dirX:  1, dirZ: -1, phase: Math.PI },
-    { name: "RL", hipX: -deckW * 0.44, hipZ:  deckD * 0.34, dirX: -1, dirZ:  1, phase: Math.PI },
-    { name: "RR", hipX:  deckW * 0.44, hipZ:  deckD * 0.34, dirX:  1, dirZ:  1, phase: 0 }
+    { dirX: -1, dirZ: -1, phase: 0 },
+    { dirX:  1, dirZ: -1, phase: Math.PI },
+    { dirX: -1, dirZ:  1, phase: Math.PI },
+    { dirX:  1, dirZ:  1, phase: 0 }
   ];
-
   const spiderLegs = [];
   for (const lc of legConfigs) {
     const hipGroup = new THREE.Group();
-    hipGroup.position.set(lc.hipX, deckH - 0.7, lc.hipZ);
-
     const upperLen = 6.2;
     const upperPivot = new THREE.Group();
     addPart(upperPivot, UNIT_BOX, "#44403c", lc.dirX * upperLen * 0.5, -1.2, lc.dirZ * 1.4, upperLen, 1.0, 1.0, 0, 0, -lc.dirX * 0.32);
@@ -193,10 +221,9 @@ export function createWorld3D(canvas) {
     upperPivot.add(kneeGroup);
     hipGroup.add(upperPivot);
     legsGroup.add(hipGroup);
-    spiderLegs.push({ upperPivot, kneeGroup, phase: lc.phase, dirX: lc.dirX });
+    spiderLegs.push({ hipGroup, upperPivot, kneeGroup, lc });
   }
 
-  // Rarity-colored smoke puffs rising from the Walker's engine stack
   const smokeMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.55 });
   const smokePuffs = [];
   let chimneyPos = new THREE.Vector3(0, deckH + 3.2, 4);
@@ -208,32 +235,59 @@ export function createWorld3D(canvas) {
     smokePuffs.push({ mesh: m, offset: i / 14 });
   }
 
-  // Crew rigs on the walkable deck
-  const crewRigs = new Map(); // id -> { rig, lx, lz, yaw, spd }
+  const crewRigs = new Map();
+  const moduleGroups = new Map(); // uid -> THREE.Group
   let localPlayerId = null;
+  let curDeckLevel = 0;
 
-  // ==================== BUILD WALKABLE DECK MODULES ====================
-  function rebuildDeckModules(blueprint) {
-    while (deckGroup.children.length > 5) {
+  function applyDeckSizing(deckLevel, legsId) {
+    curDeckLevel = deckLevel;
+    const dim = getDeckDimensions(deckLevel);
+    const ts = ODNR_CONFIG.deckTileSize;
+    const w = dim.cols * ts;
+    const d = dim.rows * ts;
+
+    deckFloorMesh.scale.set(w, 0.75, d);
+    railNorth.scale.set(w + 0.4, 0.25, 0.35); railNorth.position.z = -d * 0.5;
+    railSouth.scale.set(w + 0.4, 0.25, 0.35); railSouth.position.z =  d * 0.5;
+    railWest.scale.set(0.35, 0.25, d);        railWest.position.x  = -w * 0.5;
+    railEast.scale.set(0.35, 0.25, d);        railEast.position.x  =  w * 0.5;
+    underGirder.scale.set(w * 0.88, 0.75, d * 0.88);
+
+    const legsSpec = PARTS[legsId] || PARTS.legs_common;
+    const rRank = RARITIES[legsSpec.rarity]?.rank || 1;
+    const legScale = 0.92 + rRank * 0.04;
+
+    for (const sl of spiderLegs) {
+      sl.hipGroup.position.set(
+        sl.lc.dirX * (w * 0.42) * legScale,
+        deckH - 0.7,
+        sl.lc.dirZ * (d * 0.34) * legScale
+      );
+      sl.upperPivot.scale.set(legScale, 1, legScale);
+    }
+  }
+
+  function rebuildDeckModules(blueprint, selectedUid = null) {
+    while (deckGroup.children.length > 6) {
       deckGroup.remove(deckGroup.children[deckGroup.children.length - 1]);
     }
-    chimneyPos.set(0, deckH + 3.0, 4);
+    moduleGroups.clear();
+    selectBox.visible = false;
+    chimneyPos.set(0, deckH + 3.0, 2);
 
-    // Scale spider legs slightly with chassis tier
-    const legsSpec = PARTS[blueprint?.legsId] || PARTS.legs_common;
-    const rRank = RARITIES[legsSpec.rarity]?.rank || 1;
-    const legScale = 0.94 + rRank * 0.04;
-    legsGroup.scale.set(legScale, 1, legScale);
+    const deckLvl = blueprint?.deckLevel || 0;
+    applyDeckSizing(deckLvl, blueprint?.legsId);
 
     const mods = Array.isArray(blueprint?.modules) ? blueprint.modules : [];
     for (const m of mods) {
       const spec = PARTS[m.partId];
       if (!spec) continue;
-      const { lx, lz } = deckSlotToLocal(m.gx, m.gz);
+      const { lx, lz } = getModuleLocalPos(m, deckLvl);
       const rCol = RARITIES[spec.rarity]?.color || "#22c55e";
       const mg = new THREE.Group();
       mg.position.set(lx, deckH + 0.38, lz);
-      mg.rotation.y = (m.rot || 0) * (Math.PI * 0.5);
+      mg.rotation.y = getModuleRotRad(m);
 
       if (spec.category === "engine") {
         addPart(mg, UNIT_CYL, "#334155", 0, 1.0, 0, 1.15, 2.0, 1.15);
@@ -259,7 +313,6 @@ export function createWorld3D(canvas) {
         addPart(mg, UNIT_BOX, "#78350f", 0, 0.7, 0, 1.8, 1.3, 1.3);
         addPart(mg, UNIT_BOX, "#d97706", 0, 1.38, 0, 1.86, 0.16, 1.36);
       } else {
-        // Wall / bulwark
         addPart(mg, UNIT_BOX, "#57534e", 0, 0.9, 0, 2.7, 1.7, 0.45);
         addPart(mg, UNIT_BOX, "#d97706", 0, 1.82, 0, 2.76, 0.18, 0.52);
       }
@@ -272,7 +325,16 @@ export function createWorld3D(canvas) {
           o.userData.name = spec.name;
         }
       });
+
+      if (selectedUid && m.uid === selectedUid) {
+        selectBox.position.set(lx, deckH + 1.35, lz);
+        selectBox.scale.set(2.8, 2.7, 2.8);
+        selectBox.rotation.y = getModuleRotRad(m);
+        selectBox.visible = true;
+      }
+
       deckGroup.add(mg);
+      moduleGroups.set(m.uid, mg);
     }
   }
 
@@ -292,10 +354,7 @@ export function createWorld3D(canvas) {
       }
     }
     for (const [id, entry] of crewRigs.entries()) {
-      if (!seen.has(id)) {
-        deckGroup.remove(entry.rig.root);
-        crewRigs.delete(id);
-      }
+      if (!seen.has(id)) { deckGroup.remove(entry.rig.root); crewRigs.delete(id); }
     }
   }
 
@@ -318,29 +377,126 @@ export function createWorld3D(canvas) {
           distance: h.distance
         };
       }
-      if (h.object.userData.isDeck) {
-        return { type: "deck", distance: h.distance };
-      }
+      if (h.object.userData.isDeck) return { type: "deck", distance: h.distance };
     }
     return null;
   }
 
-  function renderExpedition(nowMs, dt, walkerState, smokeColorHex, camAngle, aimPitch) {
-    const s = 1 - Math.exp(-16 * dt);
+  // ==================== BLENDER-STYLE 3D HANGAR VIEWPORT ====================
+  const hangarCam = {
+    yaw: 0.78,
+    pitch: 0.52,
+    dist: 34,
+    target: new THREE.Vector3(0, deckH + 0.8, 0),
+    desiredTarget: new THREE.Vector3(0, deckH + 0.8, 0)
+  };
 
+  function orbitHangarCamera(dx, dy) {
+    hangarCam.yaw -= dx * 0.0075;
+    hangarCam.pitch = Math.max(0.12, Math.min(1.42, hangarCam.pitch + dy * 0.0065));
+  }
+
+  function zoomHangarCamera(deltaY) {
+    hangarCam.dist = Math.max(10, Math.min(85, hangarCam.dist + deltaY * 0.03));
+  }
+
+  function focusHangarOn(modUid = null) {
+    if (modUid && moduleGroups.has(modUid)) {
+      const mg = moduleGroups.get(modUid);
+      hangarCam.desiredTarget.set(mg.position.x, mg.position.y + 0.8, mg.position.z);
+      hangarCam.dist = 15;
+    } else {
+      hangarCam.desiredTarget.set(0, deckH + 0.8, 0);
+      hangarCam.dist = 34;
+    }
+  }
+
+  function pickHangarDeckPoint(clientX, clientY, domRect) {
+    const ndc = new THREE.Vector2(
+      ((clientX - domRect.left) / Math.max(1, domRect.width)) * 2 - 1,
+      -((clientY - domRect.top) / Math.max(1, domRect.height)) * 2 + 1
+    );
+    raycaster.setFromCamera(ndc, camera);
+    raycaster.far = 300;
+
+    // First check clicking an existing module to select it
+    const modHits = raycaster.intersectObjects(deckGroup.children, true);
+    for (const h of modHits) {
+      if (h.object.userData && h.object.userData.modUid) {
+        return { hitType: "module", uid: h.object.userData.modUid };
+      }
+    }
+
+    // Otherwise intersect the walkable deck plane at Y = deckH + 0.38
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(deckH + 0.38));
+    const pt = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(plane, pt)) return null;
+
+    const dim = getDeckDimensions(curDeckLevel);
+    const ts = ODNR_CONFIG.deckTileSize;
+    const gx = Math.max(0, Math.min(dim.cols - 1, Math.floor(pt.x / ts + dim.cols * 0.5)));
+    const gz = Math.max(0, Math.min(dim.rows - 1, Math.floor(pt.z / ts + dim.rows * 0.5)));
+    return { hitType: "deck", lx: pt.x, lz: pt.z, gx, gz };
+  }
+
+  function renderHangarPreview(nowMs, dt, blueprint) {
+    // Hide desert landmarks during studio inspection or keep clean studio backdrop
+    desertMesh.visible = false;
+    extractRing.visible = false;
+    beaconBeam.visible = false;
+    scene.background.setHex(0x1f160e);
+    scene.fog.density = 0.0;
+
+    walkerRoot.position.set(0, 0, 0);
+    walkerRoot.rotation.y = 0;
+
+    for (const sl of spiderLegs) {
+      sl.upperPivot.rotation.z = -sl.lc.dirX * 0.08;
+      sl.kneeGroup.rotation.z = sl.lc.dirX * 0.05;
+    }
+
+    const stColor = RARITIES[PARTS[blueprint?.legsId]?.rarity]?.smokeHex || 0x4ade80;
+    smokeMat.color.set(stColor);
+    for (const sp of smokePuffs) {
+      const cyc = ((nowMs * 0.0004 + sp.offset) % 1);
+      sp.mesh.position.set(chimneyPos.x + Math.sin(cyc * 5) * 1.2, chimneyPos.y + cyc * 7, chimneyPos.z);
+      sp.mesh.scale.setScalar(0.6 + cyc * 1.3);
+    }
+
+    hangarCam.target.lerp(hangarCam.desiredTarget, 1 - Math.exp(-10 * dt));
+    const cp = Math.cos(hangarCam.pitch), sp = Math.sin(hangarCam.pitch);
+    camera.position.set(
+      hangarCam.target.x + Math.sin(hangarCam.yaw) * cp * hangarCam.dist,
+      hangarCam.target.y + sp * hangarCam.dist,
+      hangarCam.target.z + Math.cos(hangarCam.yaw) * cp * hangarCam.dist
+    );
+    camera.lookAt(hangarCam.target);
+    camera.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+  }
+
+  function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+  function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
+
+  function renderExpedition(nowMs, dt, walkerState, smokeColorHex, camAngle, aimPitch) {
+    desertMesh.visible = true;
+    extractRing.visible = true;
+    beaconBeam.visible = true;
+    scene.background.setHex(0xc99c63);
+    scene.fog.density = 0.0014;
+
+    const s = 1 - Math.exp(-16 * dt);
     walkerRoot.position.set(walkerState.x, walkerState.y, walkerState.z);
     walkerRoot.rotation.y = walkerState.yaw;
 
-    // Animate 4 mechanical spider legs
-    for (const leg of spiderLegs) {
-      const p = (walkerState.legPhase || 0) + leg.phase;
+    for (const sl of spiderLegs) {
+      const p = (walkerState.legPhase || 0) + sl.lc.phase;
       const swing = Math.sin(p) * 0.26;
       const lift = Math.max(0, Math.cos(p)) * 0.24;
-      leg.upperPivot.rotation.z = -leg.dirX * (swing + lift);
-      leg.kneeGroup.rotation.z = leg.dirX * swing * 0.7;
+      sl.upperPivot.rotation.z = -sl.lc.dirX * (swing + lift);
+      sl.kneeGroup.rotation.z = sl.lc.dirX * swing * 0.7;
     }
 
-    // Update engine smoke color to match highest-tier engine rarity!
     if (smokeColorHex) smokeMat.color.set(smokeColorHex);
     for (const sp of smokePuffs) {
       const cycle = ((nowMs * 0.00045 + sp.offset) % 1);
@@ -354,23 +510,25 @@ export function createWorld3D(canvas) {
       smokeMat.opacity = (1 - cycle) * 0.55;
     }
 
-    // Update crew rigs in Walker-local coordinates (lx, lz)
     let myEntry = null;
     for (const [id, entry] of crewRigs.entries()) {
       entry.lx += (entry.tlx - entry.lx) * s;
       entry.lz += (entry.tlz - entry.lz) * s;
-      entry.yaw = lerpAngle(entry.yaw, entry.tyaw, s);
+      entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
       entry.rig.root.position.set(entry.lx, deckH + 0.38, entry.lz);
       entry.rig.body.rotation.y = entry.yaw;
       const sw = entry.spd > 1 ? Math.sin(nowMs * 0.015) * 0.65 : 0;
       entry.rig.legL.rotation.x = sw;
       entry.rig.legR.rotation.x = -sw;
-      if (id === localPlayerId) entry.rig.root.visible = false;
-      if (id === localPlayerId) myEntry = entry;
+      if (id === localPlayerId) {
+        entry.rig.root.visible = false;
+        myEntry = entry;
+      }
     }
 
-    // World position of local player on the moving Walker deck
-    const localWorld = new THREE.Vector3(myEntry ? myEntry.lx : 0, deckH + 2.25, myEntry ? myEntry.lz : 2.5);
+    // Force fresh world matrices before computing camera from local deck position
+    scene.updateMatrixWorld(true);
+    const localWorld = new THREE.Vector3(myEntry ? myEntry.lx : 0, deckH + 2.35, myEntry ? myEntry.lz : 2.5);
     walkerRoot.localToWorld(localWorld);
 
     const cosP = Math.cos(aimPitch), sinP = Math.sin(aimPitch);
@@ -379,22 +537,27 @@ export function createWorld3D(canvas) {
     const dirZ = Math.cos(camAngle) * cosP;
 
     camera.position.set(localWorld.x, localWorld.y, localWorld.z);
-    camera.lookAt(localWorld.x + dirX * 140, localWorld.y + dirY * 140, localWorld.z + dirZ * 140);
-    camera.updateMatrixWorld();
+    camera.lookAt(localWorld.x + dirX * 160, localWorld.y + dirY * 160, localWorld.z + dirZ * 160);
+    camera.updateMatrixWorld(true);
 
     renderer.render(scene, camera);
   }
 
-  function resize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
+  function resize(w = window.innerWidth, h = window.innerHeight) {
+    camera.aspect = Math.max(0.2, w / Math.max(1, h));
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(w, h, false);
   }
 
   return {
     rebuildDeckModules,
     syncCrew,
     raycastDeck,
+    orbitHangarCamera,
+    zoomHangarCamera,
+    focusHangarOn,
+    pickHangarDeckPoint,
+    renderHangarPreview,
     renderExpedition,
     resize
   };
