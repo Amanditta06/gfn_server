@@ -667,111 +667,314 @@
   }
 
   function build3DTextures() {
-    TEX3D.asphalt = makeCanvasTex(32, 95, 95, (g, s) => {
-      g.fillStyle = "#161a22"; g.fillRect(0, 0, s, s);
-      const pts = [[3,5,"#212732"],[12,8,"#101318"],[21,4,"#252c38"],[27,15,"#0f1217"],[6,22,"#202630"],[17,27,"#0e1116"],[28,28,"#1f252f"]];
-      for (const [x, y, col] of pts) { g.fillStyle = col; g.fillRect(x, y, 2, 2); }
+    const pxHash = (x, y, seed = 1) => {
+      let n = Math.imul(x + 37, 374761393) + Math.imul(y + 17, 668265263) + Math.imul(seed, 1442695041);
+      n = Math.imul(n ^ (n >>> 13), 1274126177);
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+    };
+
+    // Asfalto realista com granulação fina, variação mineral e emendas de piche
+    TEX3D.asphalt = makeCanvasTex(64, 58, 58, (g, s) => {
+      g.fillStyle = "#171c24"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 2) {
+        for (let x = 0; x < s; x += 2) {
+          const r = pxHash(x, y, 1);
+          if (r < 0.16) { g.fillStyle = "#11151c"; g.fillRect(x, y, 2, 2); }
+          else if (r > 0.86) { g.fillStyle = "#222936"; g.fillRect(x, y, 2, 2); }
+          else if (r > 0.80) { g.fillStyle = "#1c222d"; g.fillRect(x, y, 2, 2); }
+        }
+      }
+      g.fillStyle = "rgba(9,12,17,0.55)";
+      g.fillRect(10, 0, 1, 22); g.fillRect(11, 20, 6, 1);
+      g.fillRect(42, 34, 1, 24); g.fillRect(36, 46, 8, 1);
     });
-    TEX3D.water = makeCanvasTex(32, 180, 220, (g, s) => {
-      g.fillStyle = "#0a2547"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#103563"; g.fillRect(2, 6, 10, 2); g.fillRect(16, 18, 12, 2); g.fillRect(6, 26, 8, 2);
-      g.fillStyle = "#061933"; g.fillRect(14, 4, 8, 2); g.fillRect(4, 16, 10, 2);
+
+    // Água oceânica com ondas em camadas e reflexos suaves
+    TEX3D.water = makeCanvasTex(64, 95, 115, (g, s) => {
+      g.fillStyle = "#08203e"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) {
+        for (let x = 0; x < s; x += 8) {
+          const r = pxHash(x, y, 2);
+          const ox = Math.floor(r * 6);
+          if (r < 0.45) {
+            g.fillStyle = "#0d2e57"; g.fillRect((x + ox) % s, y, 10, 2);
+            g.fillStyle = "#16467a"; g.fillRect((x + ox + 2) % s, y, 5, 1);
+          } else if (r > 0.72) {
+            g.fillStyle = "#05162b"; g.fillRect((x + ox) % s, y + 1, 9, 2);
+          }
+          if (r > 0.90) {
+            g.fillStyle = "#3874ad"; g.fillRect((x + ox + 3) % s, y, 3, 1);
+          }
+        }
+      }
     });
-    TEX3D.grass = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#1e3422"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#29472e"; g.fillRect(2,4,2,4); g.fillRect(14,18,2,4); g.fillRect(24,8,2,4); g.fillRect(8,26,2,4);
-      g.fillStyle = "#162619"; g.fillRect(10,6,2,2); g.fillRect(22,22,2,2);
+
+    // Grama natural com variação de solo, tufos em 3 tons e pontinhos de trevo/flor
+    const paintGrass = (g, s, seedOff) => {
+      g.fillStyle = "#1e3522"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) {
+        for (let x = 0; x < s; x += 4) {
+          const r = pxHash(x, y, 3 + seedOff);
+          if (r < 0.25) { g.fillStyle = "#182b1c"; g.fillRect(x, y, 4, 4); }
+          else if (r > 0.72) { g.fillStyle = "#254129"; g.fillRect(x, y, 4, 4); }
+        }
+      }
+      for (let y = 0; y < s; y += 4) {
+        for (let x = 0; x < s; x += 4) {
+          const r = pxHash(x, y, 9 + seedOff);
+          if (r < 0.32) {
+            g.fillStyle = "#2f5333"; g.fillRect(x + 1, y, 1, 3);
+            g.fillStyle = "#3a663d"; g.fillRect(x + 2, y + 1, 1, 2);
+          } else if (r > 0.82) {
+            g.fillStyle = "#142417"; g.fillRect(x, y + 1, 2, 2);
+          } else if (r > 0.965) {
+            g.fillStyle = r > 0.982 ? "#d9c98a" : "#7fa872";
+            g.fillRect(x + 1, y + 1, 2, 2);
+          }
+        }
+      }
+    };
+    TEX3D.grass = makeCanvasTex(64, 0.011, 0.011, (g, s) => paintGrass(g, s, 0));
+    TEX3D.grassFlat = makeCanvasTex(64, 28, 28, (g, s) => paintGrass(g, s, 5));
+
+    // Piso comercial / calçada em ladrilhos chanfrados com rejunte e granulação
+    TEX3D.commercial = makeCanvasTex(64, 0.012, 0.012, (g, s) => {
+      g.fillStyle = "#2b3240"; g.fillRect(0, 0, s, s);
+      const tile = 16;
+      for (let ty = 0; ty < s; ty += tile) {
+        for (let tx = 0; tx < s; tx += tile) {
+          const r = pxHash(tx, ty, 4);
+          g.fillStyle = r < 0.35 ? "#2e3645" : r > 0.70 ? "#272e3b" : "#323b4b";
+          g.fillRect(tx + 1, ty + 1, tile - 2, tile - 2);
+          g.fillStyle = "#3d4759"; g.fillRect(tx + 1, ty + 1, tile - 2, 1); g.fillRect(tx + 1, ty + 1, 1, tile - 2);
+          g.fillStyle = "#1b2029"; g.fillRect(tx, ty, tile, 1); g.fillRect(tx, ty, 1, tile);
+          if (r > 0.5) { g.fillStyle = "#242a36"; g.fillRect(tx + 5, ty + 8, 2, 2); }
+        }
+      }
     });
-    TEX3D.grassFlat = makeCanvasTex(32, 50, 50, (g, s) => {
-      g.fillStyle = "#1e3422"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#29472e"; g.fillRect(2,4,2,4); g.fillRect(14,18,2,4); g.fillRect(24,8,2,4);
+
+    // Concreto industrial em placas com marcas de desgaste
+    TEX3D.industrial = makeCanvasTex(64, 0.012, 0.012, (g, s) => {
+      g.fillStyle = "#222832"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 2) {
+        for (let x = 0; x < s; x += 2) {
+          const r = pxHash(x, y, 6);
+          if (r < 0.18) { g.fillStyle = "#1b2029"; g.fillRect(x, y, 2, 2); }
+          else if (r > 0.84) { g.fillStyle = "#2c3442"; g.fillRect(x, y, 2, 2); }
+        }
+      }
+      g.fillStyle = "#141820";
+      g.fillRect(0, 0, s, 2); g.fillRect(0, 32, s, 1);
+      g.fillRect(0, 0, 2, s); g.fillRect(32, 0, 1, s);
+      g.fillStyle = "#353e4e"; g.fillRect(2, 2, s - 2, 1); g.fillRect(2, 2, 1, s - 2);
     });
-    TEX3D.commercial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#262c38"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#1b2029"; g.fillRect(0,0,s,2); g.fillRect(0,16,s,2); g.fillRect(0,0,2,s); g.fillRect(16,0,2,s);
-      g.fillStyle = "#313947"; g.fillRect(4,4,4,4); g.fillRect(20,20,4,4);
+
+    // Piso cívico (Delegacia) em pedras polidas
+    TEX3D.civic = makeCanvasTex(64, 0.013, 0.013, (g, s) => {
+      g.fillStyle = "#1d2c46"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 16) {
+        for (let x = 0; x < s; x += 16) {
+          const alt = ((x + y) / 16) % 2 === 0;
+          g.fillStyle = alt ? "#243757" : "#1c2b44";
+          g.fillRect(x + 1, y + 1, 14, 14);
+          g.fillStyle = "#314970"; g.fillRect(x + 1, y + 1, 14, 1);
+          g.fillStyle = "#131e30"; g.fillRect(x, y, 16, 1); g.fillRect(x, y, 1, 16);
+        }
+      }
     });
-    TEX3D.industrial = makeCanvasTex(32, 0.018, 0.018, (g, s) => {
-      g.fillStyle = "#1f242d"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#151920"; g.fillRect(0,0,s,2); g.fillRect(0,0,2,s);
-      g.fillStyle = "#2e3543"; g.fillRect(6,10,6,2); g.fillRect(18,22,6,2);
+
+    // Mármore clássico do Banco com veios suaves e friso dourado
+    TEX3D.bankFloor = makeCanvasTex(64, 6, 5, (g, s) => {
+      g.fillStyle = "#d5dde6"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 32) {
+        for (let x = 0; x < s; x += 32) {
+          const alt = ((x + y) / 32) % 2 === 0;
+          g.fillStyle = alt ? "#dbe3ec" : "#bcc7d4";
+          g.fillRect(x + 1, y + 1, 30, 30);
+          g.fillStyle = alt ? "#c3cedb" : "#a7b4c4";
+          g.fillRect(x + 5, y + 7, 10, 1); g.fillRect(x + 13, y + 8, 8, 1);
+          g.fillRect(x + 9, y + 20, 14, 1);
+          g.fillStyle = "#eab308"; g.fillRect(x, y, 32, 1); g.fillRect(x, y, 1, 32);
+        }
+      }
     });
-    TEX3D.civic = makeCanvasTex(32, 0.02, 0.02, (g, s) => {
-      g.fillStyle = "#1b283f"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#223350"; g.fillRect(0,0,16,16); g.fillRect(16,16,16,16);
-    });
-    TEX3D.bankFloor = makeCanvasTex(32, 10, 8, (g, s) => {
-      g.fillStyle = "#cbd5e1"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#94a3b8"; g.fillRect(0, 0, 16, 16); g.fillRect(16, 16, 16, 16);
-      g.fillStyle = "#eab308"; g.fillRect(0, 0, s, 1); g.fillRect(0, 0, 1, s);
-    });
+
+    // Heliponto sombreado com marcações nítidas e parafusos metálicos
     TEX3D.helipad = makeCanvasTex(128, 1, 1, (g, s) => {
-      g.fillStyle = "#1e293b"; g.fillRect(0, 0, s, s);
+      g.fillStyle = "#1b2432"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) {
+        if (pxHash(x, y, 12) > 0.78) { g.fillStyle = "#232e40"; g.fillRect(x, y, 2, 2); }
+      }
+      g.strokeStyle = "#0f172a"; g.lineWidth = 14;
+      g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.stroke();
       g.strokeStyle = "#facc15"; g.lineWidth = 8;
       g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = "#fef08a"; g.lineWidth = 2;
+      g.beginPath(); g.arc(64, 64, 49, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = "#0f172a";
+      g.fillRect(36, 28, 16, 72); g.fillRect(76, 28, 16, 72); g.fillRect(36, 56, 56, 16);
       g.fillStyle = "#facc15";
       g.fillRect(38, 30, 12, 68); g.fillRect(78, 30, 12, 68); g.fillRect(38, 58, 52, 12);
     });
-    TEX3D.wallApt = makeCanvasTex(32, 2, 3, (g, s) => {
-      g.fillStyle = "#384457"; g.fillRect(0, 0, s, s); g.fillStyle = "#283242"; g.fillRect(0, 0, s, 2);
-      for (let r = 4; r < s; r += 10) for (let c = 3; c < s; c += 10) { g.fillStyle = ((r * 3 + c * 7) % 11) < 5 ? "#fde68a" : "#111827"; g.fillRect(c, r, 6, 6); }
-    });
-    TEX3D.wallAptEm = makeCanvasTex(32, 2, 3, (g, s) => {
-      g.fillStyle = "#000"; g.fillRect(0, 0, s, s); g.fillStyle = "#fbbf24";
-      for (let r = 4; r < s; r += 10) for (let c = 3; c < s; c += 10) if (((r * 3 + c * 7) % 11) < 5) g.fillRect(c, r, 6, 6);
-    });
-    TEX3D.wallComm = makeCanvasTex(32, 2, 3, (g, s) => {
-      g.fillStyle = "#242d3d"; g.fillRect(0, 0, s, s);
-      for (let r = 3; r < s; r += 8) for (let c = 2; c < s; c += 8) {
-        const roll = (r * 5 + c * 3) % 9;
-        g.fillStyle = roll < 3 ? "#7dd3fc" : roll === 3 ? "#f472b6" : roll === 4 ? "#fef08a" : "#0b1120";
-        g.fillRect(c, r, 5, 5);
+
+    // Prédios residenciais/apartamentos com tijolos, peitoril, caixilhos e janelas acesas
+    TEX3D.wallApt = makeCanvasTex(64, 2, 3, (g, s) => {
+      g.fillStyle = "#3c485c"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 4) {
+        g.fillStyle = "#2f394a"; g.fillRect(0, y, s, 1);
+        const shift = (y % 8 === 0) ? 0 : 4;
+        for (let x = shift; x < s; x += 8) g.fillRect(x, y, 1, 4);
+      }
+      for (let r = 0; r < 4; r++) {
+        const wy = r * 16;
+        g.fillStyle = "#283140"; g.fillRect(0, wy, s, 2);
+        for (let c = 0; c < 4; c++) {
+          const wx = c * 16;
+          const lit = pxHash(c, r, 21) < 0.48;
+          g.fillStyle = "#1e2633"; g.fillRect(wx + 3, wy + 4, 10, 10);
+          g.fillStyle = lit ? "#fde68a" : "#111827"; g.fillRect(wx + 4, wy + 5, 8, 8);
+          if (lit) { g.fillStyle = "#f59e0b"; g.fillRect(wx + 4, wy + 5, 8, 2); }
+          else { g.fillStyle = "#1f2c40"; g.fillRect(wx + 4, wy + 5, 3, 3); }
+          g.fillStyle = "#263040"; g.fillRect(wx + 7, wy + 5, 2, 8); g.fillRect(wx + 4, wy + 9, 8, 1);
+          g.fillStyle = "#64748b"; g.fillRect(wx + 2, wy + 14, 12, 2);
+        }
       }
     });
-    TEX3D.wallCommEm = makeCanvasTex(32, 2, 3, (g, s) => {
+    TEX3D.wallAptEm = makeCanvasTex(64, 2, 3, (g, s) => {
       g.fillStyle = "#000"; g.fillRect(0, 0, s, s);
-      for (let r = 3; r < s; r += 8) for (let c = 2; c < s; c += 8) {
-        const roll = (r * 5 + c * 3) % 9;
-        if (roll < 3) { g.fillStyle = "#38bdf8"; g.fillRect(c, r, 5, 5); }
-        else if (roll === 3) { g.fillStyle = "#ec4899"; g.fillRect(c, r, 5, 5); }
-        else if (roll === 4) { g.fillStyle = "#fde047"; g.fillRect(c, r, 5, 5); }
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          if (pxHash(c, r, 21) < 0.48) {
+            const wx = c * 16, wy = r * 16;
+            g.fillStyle = "#fbbf24"; g.fillRect(wx + 4, wy + 5, 8, 8);
+            g.fillStyle = "#000"; g.fillRect(wx + 7, wy + 5, 2, 8); g.fillRect(wx + 4, wy + 9, 8, 1);
+          }
+        }
       }
     });
-    TEX3D.wallInd = makeCanvasTex(32, 3, 2, (g, s) => {
-      g.fillStyle = "#2d3748"; g.fillRect(0, 0, s, s);
-      for (let x = 0; x < s; x += 4) { g.fillStyle = x % 8 === 0 ? "#1f2937" : "#3a475c"; g.fillRect(x, 0, 2, s); }
-      g.fillStyle = "#f59e0b"; g.fillRect(4, 10, 6, 4); g.fillRect(20, 10, 6, 4);
+
+    // Arranha-céus comerciais estilo Tóquio com fachada de vidro, colunas metálicas e escritórios iluminados
+    TEX3D.wallComm = makeCanvasTex(64, 2, 3, (g, s) => {
+      g.fillStyle = "#1b2433"; g.fillRect(0, 0, s, s);
+      for (let r = 0; r < 4; r++) {
+        const wy = r * 16;
+        g.fillStyle = "#2d3b52"; g.fillRect(0, wy, s, 3);
+        g.fillStyle = "#111824"; g.fillRect(0, wy + 3, s, 1);
+        for (let c = 0; c < 4; c++) {
+          const wx = c * 16;
+          g.fillStyle = "#29364a"; g.fillRect(wx, wy, 2, 16);
+          const roll = pxHash(c, r, 31);
+          const bg = roll < 0.30 ? "#7dd3fc" : roll < 0.42 ? "#f472b6" : roll < 0.56 ? "#fef08a" : "#0e1726";
+          g.fillStyle = bg; g.fillRect(wx + 2, wy + 4, 13, 10);
+          if (roll < 0.56) {
+            g.fillStyle = "rgba(15,23,42,0.28)"; g.fillRect(wx + 2, wy + 4, 13, 3);
+          } else {
+            g.fillStyle = "#1c2d45"; g.fillRect(wx + 3, wy + 5, 4, 3); g.fillRect(wx + 8, wy + 10, 5, 2);
+          }
+          g.fillStyle = "#1d2738"; g.fillRect(wx + 8, wy + 4, 1, 10);
+        }
+      }
     });
-    TEX3D.wallHouse = makeCanvasTex(32, 2, 1, (g, s) => {
-      g.fillStyle = "#c8b8a6"; g.fillRect(0, 0, s, s); g.fillStyle = "#a89582"; g.fillRect(0, 26, s, 6);
-      g.fillStyle = "#1e293b"; g.fillRect(5, 8, 7, 9); g.fillRect(20, 8, 7, 9);
-      g.fillStyle = "#fde047"; g.fillRect(6, 9, 5, 7); g.fillRect(21, 9, 5, 7);
+    TEX3D.wallCommEm = makeCanvasTex(64, 2, 3, (g, s) => {
+      g.fillStyle = "#000"; g.fillRect(0, 0, s, s);
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const roll = pxHash(c, r, 31);
+          if (roll < 0.56) {
+            const wx = c * 16, wy = r * 16;
+            g.fillStyle = roll < 0.30 ? "#38bdf8" : roll < 0.42 ? "#ec4899" : "#fde047";
+            g.fillRect(wx + 2, wy + 5, 13, 9);
+            g.fillStyle = "#000"; g.fillRect(wx + 8, wy + 4, 1, 10);
+          }
+        }
+      }
     });
-    TEX3D.wallHouseEm = makeCanvasTex(32, 2, 1, (g, s) => {
-      g.fillStyle = "#000"; g.fillRect(0, 0, s, s); g.fillStyle = "#f59e0b"; g.fillRect(6, 9, 5, 7); g.fillRect(21, 9, 5, 7);
+
+    // Galpões industriais com chapa metálica corrugada, rebites, desgaste e venezianas
+    TEX3D.wallInd = makeCanvasTex(64, 2, 2, (g, s) => {
+      g.fillStyle = "#2e3746"; g.fillRect(0, 0, s, s);
+      for (let x = 0; x < s; x += 4) {
+        g.fillStyle = "#222935"; g.fillRect(x, 0, 1, s);
+        g.fillStyle = "#3c4759"; g.fillRect(x + 1, 0, 1, s);
+      }
+      g.fillStyle = "#1c232e"; g.fillRect(0, 30, s, 3); g.fillRect(0, 58, s, 6);
+      g.fillStyle = "#4b382c"; g.fillRect(10, 52, 12, 6); g.fillRect(44, 54, 10, 4);
+      for (const vx of [8, 38]) {
+        g.fillStyle = "#141923"; g.fillRect(vx, 10, 16, 12);
+        g.fillStyle = "#f59e0b"; g.fillRect(vx + 2, 12, 12, 3);
+        g.fillStyle = "#334155"; g.fillRect(vx + 2, 17, 12, 2); g.fillRect(vx + 2, 20, 12, 1);
+      }
     });
-    TEX3D.wallMyHouse = makeCanvasTex(32, 2, 1, (g, s) => {
-      g.fillStyle = "#86efac"; g.fillRect(0, 0, s, s); g.fillStyle = "#22c55e"; g.fillRect(0, 26, s, 6);
-      g.fillStyle = "#064e3b"; g.fillRect(5, 8, 7, 9); g.fillRect(20, 8, 7, 9);
-      g.fillStyle = "#fef08a"; g.fillRect(6, 9, 5, 7); g.fillRect(21, 9, 5, 7);
+
+    // Casas residenciais com tábuas horizontais, base de pedra, venezianas e janelas com cortina
+    const paintHouseWall = (g, s, wallBase, plankDark, trimCol, baseStone) => {
+      g.fillStyle = wallBase; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < 50; y += 6) { g.fillStyle = plankDark; g.fillRect(0, y, s, 1); }
+      g.fillStyle = baseStone; g.fillRect(0, 50, s, 14);
+      for (let x = 0; x < s; x += 8) { g.fillStyle = "rgba(0,0,0,0.22)"; g.fillRect(x, 50, 1, 14); }
+      g.fillStyle = trimCol; g.fillRect(0, 48, s, 3); g.fillRect(0, 0, s, 3);
+      for (const wx of [9, 39]) {
+        g.fillStyle = trimCol; g.fillRect(wx - 4, 16, 4, 18); g.fillRect(wx + 16, 16, 4, 18); // Venezianas
+        g.fillStyle = "#1e293b"; g.fillRect(wx, 15, 16, 20);
+        g.fillStyle = "#fef08a"; g.fillRect(wx + 2, 17, 12, 16);
+        g.fillStyle = "#f59e0b"; g.fillRect(wx + 2, 17, 12, 4);
+        g.fillStyle = "#f8fafc"; g.fillRect(wx + 7, 17, 2, 16); g.fillRect(wx + 2, 24, 12, 2);
+        g.fillStyle = "#cbd5e1"; g.fillRect(wx - 2, 35, 20, 3);
+      }
+    };
+    TEX3D.wallHouse = makeCanvasTex(64, 2, 1, (g, s) => paintHouseWall(g, s, "#cbbba8", "#b3a18d", "#5c4a3c", "#8f7f70"));
+    TEX3D.wallHouseEm = makeCanvasTex(64, 2, 1, (g, s) => {
+      g.fillStyle = "#000"; g.fillRect(0, 0, s, s);
+      for (const wx of [9, 39]) {
+        g.fillStyle = "#f59e0b"; g.fillRect(wx + 2, 17, 12, 16);
+        g.fillStyle = "#000"; g.fillRect(wx + 7, 17, 2, 16); g.fillRect(wx + 2, 24, 12, 2);
+      }
     });
-    TEX3D.roofHouse = makeCanvasTex(16, 3, 3, (g, s) => {
-      g.fillStyle = "#7c3f2c"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#5f2e1f"; g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2); g.fillRect(6, 0, 2, 6); g.fillRect(14, 8, 2, 6);
+    TEX3D.wallMyHouse = makeCanvasTex(64, 2, 1, (g, s) => paintHouseWall(g, s, "#86efac", "#5bd98b", "#14532d", "#22c55e"));
+
+    // Telhados com telhas escalonadas sombreadas
+    const paintShingles = (g, s, cBase, cLight, cDark) => {
+      g.fillStyle = cBase; g.fillRect(0, 0, s, s);
+      for (let row = 0; row < 8; row++) {
+        const y = row * 8, off = (row % 2) * 8;
+        g.fillStyle = cDark; g.fillRect(0, y + 7, s, 1);
+        g.fillStyle = cLight; g.fillRect(0, y, s, 1);
+        for (let x = off; x < s; x += 16) {
+          g.fillStyle = cDark; g.fillRect(x, y, 1, 8);
+          if (pxHash(x, y, 41) > 0.6) { g.fillStyle = cLight; g.fillRect(x + 2, y + 2, 10, 2); }
+        }
+      }
+    };
+    TEX3D.roofHouse = makeCanvasTex(64, 2, 2, (g, s) => paintShingles(g, s, "#80402d", "#99513b", "#59281a"));
+    TEX3D.roofMyHouse = makeCanvasTex(64, 2, 2, (g, s) => paintShingles(g, s, "#16a34a", "#4ade80", "#14532d"));
+
+    // Piso interno de tábuas de madeira com veios e encaixes
+    TEX3D.woodFloor = makeCanvasTex(64, 7, 5, (g, s) => {
+      g.fillStyle = "#734d31"; g.fillRect(0, 0, s, s);
+      for (let row = 0; row < 8; row++) {
+        const y = row * 8;
+        g.fillStyle = row % 2 === 0 ? "#7a5234" : "#6b472d"; g.fillRect(0, y, s, 7);
+        g.fillStyle = "#8a5e3c"; g.fillRect(0, y + 1, s, 1);
+        g.fillStyle = "#4d311d"; g.fillRect(0, y + 7, s, 1);
+        const joint = ((row * 23) % 48) + 8;
+        g.fillRect(joint, y, 1, 8);
+      }
     });
-    TEX3D.roofMyHouse = makeCanvasTex(16, 3, 3, (g, s) => {
-      g.fillStyle = "#16a34a"; g.fillRect(0, 0, s, s); g.fillStyle = "#15803d"; g.fillRect(0, 6, s, 2); g.fillRect(0, 14, s, 2);
-      g.fillStyle = "#4ade80"; g.fillRect(2, 2, 4, 2); g.fillRect(10, 10, 4, 2);
+
+    // Piso quadriculado da Delegacia com brilho chanfrado
+    TEX3D.policeFloor = makeCanvasTex(64, 5, 3, (g, s) => {
+      g.fillStyle = "#172554"; g.fillRect(0, 0, s, s);
+      for (let y = 0; y < s; y += 16) {
+        for (let x = 0; x < s; x += 16) {
+          const alt = ((x + y) / 16) % 2 === 0;
+          g.fillStyle = alt ? "#1e3a8a" : "#152554";
+          g.fillRect(x + 1, y + 1, 14, 14);
+          g.fillStyle = alt ? "#2d4ea8" : "#1e326e";
+          g.fillRect(x + 1, y + 1, 14, 1);
+        }
+      }
     });
-    TEX3D.woodFloor = makeCanvasTex(32, 10, 7, (g, s) => {
-      g.fillStyle = "#6e492e"; g.fillRect(0, 0, s, s);
-      g.fillStyle = "#523520"; g.fillRect(0,7,s,1); g.fillRect(0,15,s,1); g.fillRect(0,23,s,1); g.fillRect(0,31,s,1);
-      g.fillRect(12,0,1,8); g.fillRect(24,8,1,8); g.fillRect(6,16,1,8);
-      g.fillStyle = "#855a3b"; g.fillRect(2,2,8,3); g.fillRect(14,18,10,3);
-    });
-    TEX3D.policeFloor = makeCanvasTex(24, 6, 4, (g, s) => {
-      g.fillStyle = "#172554"; g.fillRect(0, 0, s, s); g.fillStyle = "#1e3a8a"; g.fillRect(0,0,12,12); g.fillRect(12,12,12,12);
-    });
+
     TEX3D.lampGlow = makeCanvasTex(64, 1, 1, (g, s) => {
       const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
       grad.addColorStop(0, "rgba(255, 215, 140, 0.44)");
@@ -982,9 +1185,43 @@
       for (let lx = -ext + 24; lx < size + ext - 24; lx += 52) unlitBoxes.push({ x: lx, y: 2.4, z: hw.y, sx: 26, sy: 0.2, sz: 3, c: "#facc15" });
     }
 
-    // 5. Voronoi Districts + Gang Ownership Overlays
+    // 5. Voronoi Districts + Border-Only Gang Territory Curbs (interior stays 100% untouched in 3D!)
     const roadLineMat = new THREE.LineDashedMaterial({ color: 0xfacc15, dashSize: 20, gapSize: 18, transparent: true, opacity: 0.42 });
     const curbLineMat = new THREE.LineBasicMaterial({ color: 0x475569 });
+
+    function buildBorderRibbonGeo(poly, center, borderWidth) {
+      let inner = poly.map((p) => ({ x: p.x, y: p.y }));
+      const n = poly.length;
+      for (let i = 0; i < n; i++) {
+        const a = poly[i], b = poly[(i + 1) % n];
+        const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+        if (len < 1e-4) continue;
+        let nx = -dy / len, ny = dx / len;
+        if ((center.x - a.x) * nx + (center.y - a.y) * ny < 0) { nx = -nx; ny = -ny; }
+        const mx = a.x + nx * borderWidth, my = a.y + ny * borderWidth;
+        const next = [];
+        for (let j = 0; j < inner.length; j++) {
+          const p1 = inner[j], p2 = inner[(j + 1) % inner.length];
+          const d1 = (p1.x - mx) * nx + (p1.y - my) * ny;
+          const d2 = (p2.x - mx) * nx + (p2.y - my) * ny;
+          if (d1 >= 0 && d2 >= 0) next.push(p2);
+          else if (d1 >= 0 && d2 < 0) { const f = d1 / (d1 - d2); next.push({ x: p1.x + (p2.x - p1.x) * f, y: p1.y + (p2.y - p1.y) * f }); }
+          else if (d1 < 0 && d2 >= 0) { const f = d1 / (d1 - d2); next.push({ x: p1.x + (p2.x - p1.x) * f, y: p1.y + (p2.y - p1.y) * f }, p2); }
+        }
+        inner = next;
+        if (inner.length < 3) break;
+      }
+
+      const outerPts = poly.map((p) => new THREE.Vector2(p.x, p.y));
+      if (THREE.ShapeUtils.isClockWise(outerPts)) outerPts.reverse();
+      const sh = new THREE.Shape(outerPts);
+      if (inner.length >= 3) {
+        const holePts = inner.map((p) => new THREE.Vector2(p.x, p.y));
+        if (!THREE.ShapeUtils.isClockWise(holePts)) holePts.reverse();
+        sh.holes.push(new THREE.Path(holePts));
+      }
+      return new THREE.ShapeGeometry(sh);
+    }
 
     for (const t of world.territories) {
       const shape = new THREE.Shape();
@@ -1015,16 +1252,11 @@
       }
 
       if (!t.isCivic) {
-        const ovMesh = new THREE.Mesh(blockGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
-        ovMesh.rotation.x = Math.PI * 0.5; ovMesh.position.y = 2.05; ovMesh.visible = false;
+        const borderGeo = buildBorderRibbonGeo(t.innerPoly, t.center, 13);
+        const ovMesh = new THREE.Mesh(borderGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.76, side: THREE.DoubleSide, depthWrite: false }));
+        ovMesh.rotation.x = Math.PI * 0.5; ovMesh.position.y = 2.12; ovMesh.visible = false;
         cityGroup.add(ovMesh); terrOverlayMeshes.set(t.id, ovMesh);
       }
-    }
-
-    if (hw) {
-      const hwCut = new THREE.Mesh(new THREE.PlaneGeometry(size, hw.width), MAT.asphalt);
-      hwCut.rotation.x = -Math.PI * 0.5; hwCut.position.set(size * 0.5, 2.25, hw.y);
-      cityGroup.add(hwCut);
     }
 
     // 6. North Island Bank Interior + 4 Vaults
