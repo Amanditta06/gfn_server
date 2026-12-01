@@ -219,8 +219,8 @@ const CARS = {
 };
 
 const GANG_COLORS = [
-  "#36c453", "#f5b319", "#a855f7", "#38bdf8",
-  "#ef4444", "#f97316", "#ec4899", "#14b8a6"
+  "#d946ef", "#f5b319", "#a855f7", "#38bdf8",
+  "#ef4444", "#f97316", "#ec4899", "#fb7185"
 ];
 
 function getCurrentSeasonId() {
@@ -491,8 +491,11 @@ export function attachSC2D(app, server, db = null) {
           for (const mk of rawMembers) {
             if (accounts.has(mk) && !cleanMembers.includes(mk) && cleanMembers.length < MAX_GANG_MEMBERS) cleanMembers.push(mk);
           }
+          let gCol = g.color || GANG_COLORS[0];
+          if (gCol.toLowerCase() === "#36c453") gCol = "#d946ef";
+          else if (gCol.toLowerCase() === "#14b8a6") gCol = "#fb7185";
           gangs.set(g.key, {
-            key: g.key, name: g.name, color: g.color || GANG_COLORS[0],
+            key: g.key, name: g.name, color: gCol,
             leaderKey: g.leaderKey || (cleanMembers[0] || null),
             leaderName: g.leaderName || (cleanMembers[0] ? accounts.get(cleanMembers[0]).name : ""),
             allyKey: migratedAlly, members: cleanMembers
@@ -527,7 +530,10 @@ export function attachSC2D(app, server, db = null) {
         const ts = territoryStates[t.id];
         if (ts && world.territories[t.id] && !world.territories[t.id].isCivic) {
           ts.ownerGang = t.ownerGang || null;
-          ts.color = t.color || null;
+          let tCol = t.color || null;
+          if (tCol && tCol.toLowerCase() === "#36c453") tCol = "#d946ef";
+          else if (tCol && tCol.toLowerCase() === "#14b8a6") tCol = "#fb7185";
+          ts.color = tCol;
         }
       }
       terrDirty = true;
@@ -2197,7 +2203,7 @@ export function attachSC2D(app, server, db = null) {
 
       if (ts.progress >= 100) {
         const gObj = gangs.get(topGang.toLowerCase());
-        ts.ownerGang = topGang; ts.color = gObj ? gObj.color : "#36c453";
+        ts.ownerGang = topGang; ts.color = gObj ? gObj.color : GANG_COLORS[0];
         ts.progress = 0; ts.capturingGang = null; gangStatsChanged = true; markDirty();
         broadcastFeed(`🏴 [${topGang}] captured ${world.territories[ts.id].name}!`, ts.color);
       }
