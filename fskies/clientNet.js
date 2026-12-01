@@ -115,6 +115,19 @@ export const SFX = (() => {
     } else if (k === "blaster") {
       tone(c, "sawtooth", 920, 180, 0.14, 0.16);
       tone(c, "square", 520, 120, 0.10, 0.09);
+    } else if (k === "cannon") {
+      tone(c, "sawtooth", 640, 110, 0.18, 0.17);
+      noise(c, 0.11, 820, 0.12, "bandpass");
+    } else if (k === "launch") {
+      noise(c, 0.95, 220, 0.28, "lowpass");
+      tone(c, "sawtooth", 75, 290, 0.90, 0.16);
+      tone(c, "sine", 140, 520, 0.85, 0.11, 0.1);
+    } else if (k === "reentry") {
+      noise(c, 1.05, 340, 0.26, "bandpass");
+      tone(c, "sawtooth", 280, 72, 0.95, 0.15);
+    } else if (k === "dock") {
+      tone(c, "sine", 420, 630, 0.14, 0.15);
+      tone(c, "sine", 630, 840, 0.18, 0.15, 0.12);
     } else if (k === "recharge") {
       tone(c, "sine", 380, 760, 0.12, 0.15);
       tone(c, "sine", 570, 1140, 0.14, 0.14, 0.08);
