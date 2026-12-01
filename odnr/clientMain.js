@@ -1,6 +1,6 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Blender Gizmos & Panel-by-Panel Hangar • Direct Helm/Cannon [F] • Fixed WASD
+// Blender 3D Base Builder • Wood/Metal Swap • Ladder Climb • Extraction
 // =========================================================================
 
 import {
@@ -20,6 +20,15 @@ import { createWorld3D } from "./clientWorld.js";
 const canvas = document.getElementById("gameCanvas");
 const promptEl = document.getElementById("interactPrompt");
 
+const WOOD_METAL_SWAP = {
+  panel_wood: "panel_iron", panel_iron: "panel_wood",
+  wall_wood: "wall_metal", wall_metal: "wall_wood",
+  window_wood: "window_metal", window_metal: "window_wood",
+  door_wood: "door_metal", door_metal: "door_wood",
+  roof_wood: "roof_metal", roof_metal: "roof_wood",
+  roof_hatch_wood: "roof_hatch_metal", roof_hatch_metal: "roof_hatch_wood"
+};
+
 let authMode = "login";
 let joined = false;
 let mySessionId = null;
@@ -28,20 +37,21 @@ let savedNick = "", savedPass = "";
 let profile = null;
 let party = null;
 let draftBp = createStarterBlueprint();
-let hangarTab = "add";         // "add" | "craft"
+let hangarTab = "build";       // "build" | "tech" | "craft"
 let selectedModUid = null;
 let snapEnabled = true;
-let gizmoMode = "translate";   // "translate" | "rotate"
+let gizmoMode = "translate";
 
 let inExpedition = false;
 let latestExpFrame = null;
-let myCrewState = null;
-let hoveredStation = null;     // { uid, category, name, distance } ONLY when close & looking!
+let myPlayerState = null;
+let prevOnWalkerId = null;
+let hoveredHit = null;
 let lastWorldAim = { worldYaw: 0, aimPitch: 0 };
 
 let pointerLocked = false;
-let localYaw = 0;              // Strictly in Walker local space (0 = looking toward Bow -Z!)
-let aimPitch = -0.06;
+let localYaw = 0;
+let aimPitch = -0.05;
 let rightDragging = false, lastDragX = 0, lastDragY = 0;
 let activeWeapon = "sniper";
 let stepAccum = 0;
@@ -58,9 +68,7 @@ const world = createWorld3D(canvas, {
     if (m) { m.lx = lx; m.ly = ly; m.lz = lz; m.rotRad = rotRad; }
     renderEngineeringSpecs();
   },
-  onLegStep: () => {
-    if (inExpedition) SFX.play("legStep");
-  }
+  onLegStep: () => { if (inExpedition) SFX.play("legStep"); }
 });
 
 try { document.getElementById("nickInput").value = localStorage.getItem("odnr_nick") || ""; } catch (e) {}
@@ -69,19 +77,28 @@ function escapeHtml(s) {
   return String(s || "").replace(/[&<>"']/g, (m) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[m]));
 }
 
+function formatMMSS(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
 function addFeed(text, color = "#facc15") {
   const el = document.createElement("div");
   el.className = "feed-item";
   el.style.color = color;
   el.textContent = text;
   document.getElementById("feed").appendChild(el);
-  setTimeout(() => el.remove(), 4400);
+  setTimeout(() => el.remove(), 4800);
 }
 
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
 
+function isModalOpen() {
+  return !document.getElementById("retreatOverlay").classList.contains("hidden");
+}
+
 function updateLockUI() {
-  const active = joined && inExpedition;
+  const active = joined && inExpedition && !isModalOpen();
   document.getElementById("crosshair").classList.toggle("hidden", !active);
   document.getElementById("lockPrompt").classList.toggle("hidden", !active || pointerLocked);
 }
@@ -136,29 +153,50 @@ const net = createNetClient({
     else if (msg.type === "expedition_enter") {
       inExpedition = true;
       latestExpFrame = null;
-      myCrewState = null;
-      hoveredStation = null;
+      myPlayerState = null;
+      prevOnWalkerId = msg.walkerId;
+      hoveredHit = null;
       localYaw = 0;
       aimPitch = -0.05;
 
       document.getElementById("hangarHud").classList.add("hidden");
+      document.getElementById("retreatOverlay").classList.add("hidden");
       canvas.classList.remove("hidden");
       document.getElementById("hudTopLeft").classList.remove("hidden");
       document.getElementById("hudTopRight").classList.remove("hidden");
       document.getElementById("weaponBar").classList.remove("hidden");
+      document.getElementById("worldBanner").classList.remove("hidden");
 
+      world.loadProceduralWorld(msg.world);
       world.rebuildWalker(msg.blueprint, null);
       world.setSceneMode("expedition");
       updateLockUI();
     }
     else if (msg.type === "exp_frame") {
       latestExpFrame = msg;
-      if (msg.crew && profile) {
-        const self = msg.crew.find((c) => c.name === profile.name);
-        if (self) { mySessionId = self.id; myCrewState = self; }
+      if (msg.players && profile) {
+        const self = msg.players.find((p) => p.name === profile.name);
+        if (self) {
+          // Convert camera yaw seamlessly when stepping off Walker <-> Desert Floor!
+          if (prevOnWalkerId && !self.onWalkerId) {
+            localYaw = wrapAngle((msg.walker?.yaw || 0) + localYaw);
+          } else if (!prevOnWalkerId && self.onWalkerId) {
+            localYaw = wrapAngle(localYaw - (msg.walker?.yaw || 0));
+          }
+          prevOnWalkerId = self.onWalkerId;
+          mySessionId = self.id;
+          myPlayerState = self;
+        }
       }
-      world.syncCrew(msg.crew, mySessionId);
+      world.syncBots(msg.bots);
+      world.syncPlayers(msg.players, mySessionId);
       updateExpHud(msg);
+    }
+    else if (msg.type === "crate_spawned" && msg.crate) {
+      world.addLootCrateVisual(msg.crate);
+    }
+    else if (msg.type === "crate_looted") {
+      world.removeLootCrateVisual(msg.crateId);
     }
     else if (msg.type === "cannon_fired") {
       SFX.play("cannon");
@@ -167,7 +205,7 @@ const net = createNetClient({
     else if (msg.type === "hangar_enter") {
       inExpedition = false;
       latestExpFrame = null;
-      myCrewState = null;
+      myPlayerState = null;
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
       showHangarScreen();
     }
@@ -178,14 +216,10 @@ const net = createNetClient({
 net.connect();
 
 function showHangarScreen() {
-  document.getElementById("crosshair").classList.add("hidden");
-  document.getElementById("lockPrompt").classList.add("hidden");
-  document.getElementById("hudTopLeft").classList.add("hidden");
-  document.getElementById("hudTopRight").classList.add("hidden");
-  document.getElementById("weaponBar").classList.add("hidden");
-  document.getElementById("helmGaugeHud").classList.add("hidden");
+  for (const id of ["crosshair", "lockPrompt", "hudTopLeft", "hudTopRight", "weaponBar", "helmGaugeHud", "worldBanner", "exitTimerBanner", "stormVignette", "retreatOverlay"]) {
+    document.getElementById(id).classList.add("hidden");
+  }
   promptEl.classList.add("hidden");
-
   canvas.classList.remove("hidden");
   document.getElementById("hangarHud").classList.remove("hidden");
 
@@ -224,14 +258,13 @@ document.getElementById("authSubmitBtn").onclick = submitAuth;
 document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-// ==================== BLENDER-STYLE 3D HANGAR FORGE UI ====================
+// ==================== BLENDER 3D HANGAR FORGE UI ====================
 function renderPartyBox() {
   const box = document.getElementById("partyInfo");
   if (!party) { box.textContent = "Solo"; return; }
   const names = (party.members || []).map((m) => `${escapeHtml(m.name)}${m.isLeader ? " ★" : ""}`).join(", ");
   box.innerHTML = `Code: <b style="color:#facc15;letter-spacing:1px;">${escapeHtml(party.code)}</b> (${party.members.length}/${party.maxSize})<br/><span style="color:#cbd5e1;">${names || "You"}</span>`;
 }
-
 document.getElementById("joinPartyBtn").onclick = () => {
   const code = document.getElementById("partyCodeInput").value.trim().toUpperCase();
   if (code) net.send({ type: "join_party", code });
@@ -240,13 +273,32 @@ document.getElementById("newPartyBtn").onclick = () => net.send({ type: "new_par
 
 function updateSelectedTag() {
   const tag = document.getElementById("selectedPartTag");
+  const swapBtn = document.getElementById("swapMatBtn");
   const mod = selectedModUid ? draftBp.modules.find((m) => m.uid === selectedModUid) : null;
   if (!mod || !PARTS[mod.partId]) {
     tag.textContent = "Click any piece on the Walker";
+    swapBtn.classList.add("hidden");
   } else {
     tag.textContent = `Selected: ${PARTS[mod.partId].name}`;
+    const swapTarget = WOOD_METAL_SWAP[mod.partId];
+    const canSwap = Boolean(swapTarget && profile?.unlockedParts.includes(swapTarget));
+    swapBtn.classList.toggle("hidden", !canSwap);
+    if (canSwap) swapBtn.textContent = `⇄ Swap to ${PARTS[swapTarget].material === "metal" ? "Metal" : "Wood"}`;
   }
 }
+
+document.getElementById("swapMatBtn").onclick = () => {
+  if (!selectedModUid) return;
+  const mod = draftBp.modules.find((m) => m.uid === selectedModUid);
+  if (!mod) return;
+  const target = WOOD_METAL_SWAP[mod.partId];
+  if (!target || !profile?.unlockedParts.includes(target)) return;
+  mod.partId = target;
+  world.rebuildWalker(draftBp, selectedModUid);
+  renderEngineeringSpecs();
+  updateSelectedTag();
+  SFX.play("craft");
+};
 
 function renderHangar() {
   if (!profile) return;
@@ -286,18 +338,15 @@ function renderEngineeringSpecs() {
 
   document.getElementById("engWeightTxt").textContent = `${st.weight} / ${st.maxWeight} kg`;
   const wBar = document.getElementById("engWeightBar");
-  wBar.style.width = `${wPct}%`;
-  wBar.style.background = st.weight > st.maxWeight ? "#ef4444" : "#22c55e";
+  wBar.style.width = `${wPct}%`; wBar.style.background = st.weight > st.maxWeight ? "#ef4444" : "#22c55e";
 
   document.getElementById("engPowerTxt").textContent = `${st.powerUse} / ${st.powerOut} W`;
   const pBar = document.getElementById("engPowerBar");
-  pBar.style.width = `${pPct}%`;
-  pBar.style.background = st.powerUse > st.powerOut ? "#ef4444" : "#38bdf8";
+  pBar.style.width = `${pPct}%`; pBar.style.background = st.powerUse > st.powerOut ? "#ef4444" : "#38bdf8";
 
   document.getElementById("engTorqueTxt").textContent = `${st.torque} / ${st.reqTorque} Nm`;
   const tBar = document.getElementById("engTorqueBar");
-  tBar.style.width = `${tPct}%`;
-  tBar.style.background = st.torque < st.reqTorque ? "#ef4444" : "#facc15";
+  tBar.style.width = `${tPct}%`; tBar.style.background = st.torque < st.reqTorque ? "#ef4444" : "#facc15";
 
   document.getElementById("engPanelsTxt").textContent = `${st.panelCount} panels`;
   document.getElementById("engSpeedTxt").textContent = `${st.maxSpeed.toFixed(1)} u/s`;
@@ -305,25 +354,19 @@ function renderEngineeringSpecs() {
   document.getElementById("engSmokeTxt").innerHTML = `<span style="color:${rInfo.color};font-weight:900;">● ${rInfo.name}</span>`;
 
   const iss = document.getElementById("engIssues");
-  if (st.canDeploy) {
-    iss.style.color = "#4ade80";
-    iss.textContent = "✔ Balanced & ready for desert deployment!";
-  } else {
-    iss.style.color = "#f87171";
-    iss.textContent = "⚠ " + st.issues.join(" • ");
-  }
+  iss.style.color = st.canDeploy ? "#4ade80" : "#f87171";
+  iss.textContent = st.canDeploy ? "✔ Balanced & ready to deploy!" : ("⚠ " + st.issues.join(" • "));
 }
 
 function spawnPartOntoWalker(partId) {
   const spec = PARTS[partId];
   if (!spec || spec.slot !== "deck") return;
 
-  // Smart default spawn: next to currently selected piece (or slightly right of center for panels)
   let lx = 0, ly = 0, lz = 0, rotRad = 0;
   const sel = selectedModUid ? draftBp.modules.find((m) => m.uid === selectedModUid) : null;
   if (sel) {
     const p = getModulePos(sel);
-    lx = p.lx + (spec.category === "panel" ? ODNR_CONFIG.deckTileSize : 1.7);
+    lx = p.lx + (spec.category === "panel" || spec.category === "roof" ? ODNR_CONFIG.deckTileSize : 1.7);
     ly = spec.category === "panel" ? 0 : p.ly;
     lz = p.lz;
     rotRad = getModuleRotRad(sel);
@@ -347,14 +390,11 @@ function duplicateSelectedPart() {
   if (!src) return;
   const spec = PARTS[src.partId];
   const p = getModulePos(src);
-  const step = spec?.category === "panel" ? ODNR_CONFIG.deckTileSize : 1.7;
+  const step = (spec?.category === "panel" || spec?.category === "roof") ? ODNR_CONFIG.deckTileSize : 1.7;
   const uid = `m_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
   draftBp.modules.push({
-    uid,
-    partId: src.partId,
-    lx: Math.min(ODNR_CONFIG.maxBuildRadius, p.lx + step),
-    ly: p.ly,
-    lz: p.lz,
+    uid, partId: src.partId,
+    lx: Math.min(ODNR_CONFIG.maxBuildRadius, p.lx + step), ly: p.ly, lz: p.lz,
     rotRad: getModuleRotRad(src)
   });
   selectedModUid = uid;
@@ -373,19 +413,27 @@ function deleteSelectedPart() {
   updateSelectedTag();
 }
 
+const ARCH_CATS = new Set(["panel", "wall", "door", "roof", "ladder"]);
+
 function renderCatalogTabs() {
-  document.getElementById("tabAddBtn").className = hangarTab === "add" ? "btn btn-gold" : "btn";
+  document.getElementById("tabBuildBtn").className = hangarTab === "build" ? "btn btn-gold" : "btn";
+  document.getElementById("tabTechBtn").className  = hangarTab === "tech"  ? "btn btn-gold" : "btn";
   document.getElementById("tabCraftBtn").className = hangarTab === "craft" ? "btn btn-gold" : "btn";
-  document.getElementById("catalogHint").textContent = hangarTab === "add"
-    ? "Click + Add to spawn a deck panel or module onto your Walker, then drag its 3D gizmos!"
-    : "Craft stronger Legs, Engines, Generators, Cannons & Armored Panels using desert scrap.";
 
   const box = document.getElementById("hangarCatalogBox");
   box.innerHTML = "";
 
-  if (hangarTab === "add") {
-    const ownedDeck = Object.values(PARTS).filter((pt) => pt.slot === "deck" && profile.unlockedParts.includes(pt.id));
-    for (const pt of ownedDeck) {
+  if (hangarTab === "build" || hangarTab === "tech") {
+    document.getElementById("catalogHint").textContent = hangarTab === "build"
+      ? "Build a full Wood or Metal fortress on your platform — swap Wood ↔ Metal anytime!"
+      : "Place Engines (rarity smoke!), Generators, Cannons, Helm & Loot Chests.";
+
+    const list = Object.values(PARTS).filter((pt) =>
+      pt.slot === "deck" &&
+      profile.unlockedParts.includes(pt.id) &&
+      (hangarTab === "build" ? ARCH_CATS.has(pt.category) : !ARCH_CATS.has(pt.category))
+    );
+    for (const pt of list) {
       const rCol = RARITIES[pt.rarity]?.color || "#22c55e";
       const chip = document.createElement("div");
       chip.className = "part-chip";
@@ -397,13 +445,13 @@ function renderCatalogTabs() {
     return;
   }
 
+  document.getElementById("catalogHint").textContent = "Craft upgraded Legs, Engines, Generators & Cannons using extracted desert scrap!";
   for (const pt of Object.values(PARTS)) {
     const owned = profile.unlockedParts.includes(pt.id);
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
     const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
       const have = profile.scraps[k] || 0;
-      const col = have >= q ? "#4ade80" : "#fca5a5";
-      return `<span style="color:${col};">${k}: ${have}/${q}</span>`;
+      return `<span style="color:${have >= q ? "#4ade80" : "#fca5a5"};">${k}: ${have}/${q}</span>`;
     }).join(" • ");
 
     const chip = document.createElement("div");
@@ -415,16 +463,16 @@ function renderCatalogTabs() {
   }
 }
 
-document.getElementById("tabAddBtn").onclick = () => { hangarTab = "add"; renderCatalogTabs(); };
+document.getElementById("tabBuildBtn").onclick = () => { hangarTab = "build"; renderCatalogTabs(); };
+document.getElementById("tabTechBtn").onclick  = () => { hangarTab = "tech"; renderCatalogTabs(); };
 document.getElementById("tabCraftBtn").onclick = () => { hangarTab = "craft"; renderCatalogTabs(); };
 
 function setGizmo(mode) {
   gizmoMode = mode;
   world.setGizmoMode(mode);
   document.getElementById("modeMoveBtn").className = mode === "translate" ? "btn btn-gold" : "btn";
-  document.getElementById("modeRotBtn").className = mode === "rotate" ? "btn btn-gold" : "btn";
+  document.getElementById("modeRotBtn").className  = mode === "rotate" ? "btn btn-gold" : "btn";
 }
-
 function toggleSnap() {
   snapEnabled = !snapEnabled;
   world.setSnapEnabled(snapEnabled);
@@ -434,7 +482,7 @@ function toggleSnap() {
 }
 
 document.getElementById("modeMoveBtn").onclick = () => setGizmo("translate");
-document.getElementById("modeRotBtn").onclick = () => setGizmo("rotate");
+document.getElementById("modeRotBtn").onclick  = () => setGizmo("rotate");
 document.getElementById("snapToggleBtn").onclick = toggleSnap;
 document.getElementById("focusPartBtn").onclick = () => world.focusHangarOn(selectedModUid);
 document.getElementById("focusWalkerBtn").onclick = () => world.focusHangarOn(null);
@@ -450,26 +498,24 @@ document.getElementById("deployBtn").onclick = () => {
   net.send({ type: "deploy_expedition", blueprint: draftBp });
 };
 
-// Click selection on 3D Hangar Canvas (only selects when not dragging orbit or gizmo!)
 let ptrDownX = 0, ptrDownY = 0;
-canvas.addEventListener("pointerdown", (e) => {
-  if (!joined || inExpedition) return;
-  ptrDownX = e.clientX; ptrDownY = e.clientY;
-});
+canvas.addEventListener("pointerdown", (e) => { if (joined && !inExpedition) { ptrDownX = e.clientX; ptrDownY = e.clientY; } });
 canvas.addEventListener("pointerup", (e) => {
-  if (!joined || inExpedition || e.button !== 0) return;
-  if (world.isGizmoDragging()) return;
+  if (!joined || inExpedition || e.button !== 0 || world.isGizmoDragging()) return;
   if (Math.hypot(e.clientX - ptrDownX, e.clientY - ptrDownY) > 5) return;
-
-  const pickedUid = world.pickHangarModule(e.clientX, e.clientY);
-  selectedModUid = pickedUid;
+  selectedModUid = world.pickHangarModule(e.clientX, e.clientY);
   world.selectModule(selectedModUid);
   updateSelectedTag();
 });
 
-// ==================== EXPEDITION HUD & DIRECT HELM / CANNON INTERACTION ====================
+// ==================== EXPEDITION HUD, EXTRACTION, STORM & INTERACTION ====================
 function updateExpHud(f) {
   const w = f.walker;
+  const hp = myPlayerState ? myPlayerState.hp : 100;
+  document.getElementById("hpText").textContent = `${hp}/100`;
+  document.getElementById("hpFill").style.width = `${Math.max(0, Math.min(100, hp))}%`;
+  document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
+
   const rInfo = Object.values(RARITIES).find((r) => r.color === f.smokeColor);
   const badge = document.getElementById("smokeBadge");
   badge.style.color = f.smokeColor || "#4ade80";
@@ -479,15 +525,60 @@ function updateExpHud(f) {
   const thrPct = Math.round(((w.throttle || 0) / 3) * 100);
   const turnDeg = Math.round((w.helmTurn || 0) * 45);
   const strPct = Math.round((w.helmStrafe || 0) * 100);
+  const whereTxt = !myPlayerState || myPlayerState.onWalkerId
+    ? (myPlayerState && myPlayerState.ly > 1.5 ? "On Roof" : "On Deck")
+    : "On Desert Sand";
 
-  document.getElementById("walkerStatusTag").textContent = `Speed: ${spdTotal.toFixed(1)} u/s (Fwd ${w.vFwd.toFixed(1)} / Str ${w.vStrafe.toFixed(1)})`;
+  document.getElementById("walkerStatusTag").textContent = `Speed: ${spdTotal.toFixed(1)} u/s • ${whereTxt}`;
   document.getElementById("hudHelmLockTag").textContent = `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`;
-  document.getElementById("hudPowerTag").textContent = `${f.canDeploy ? "ONLINE" : "OFFLINE"} (Max ${f.maxSpeed} u/s)`;
   document.getElementById("hudPosTag").textContent = `(${Math.round(w.x)}, ${Math.round(w.z)})`;
-  document.getElementById("hudExtractTag").textContent = f.nearExtraction ? "🟢 IN EXTRACTION ZONE" : "";
 
-  // Direct In-World Helm Gauge HUD (ONLY shown while physically holding the Helm!)
-  const onHelm = myCrewState && myCrewState.stationType === "helm";
+  // World Rotation & Lethal Sandstorm Banner
+  const wb = document.getElementById("worldBanner");
+  wb.classList.remove("closing", "storm");
+  if (f.stormActive) {
+    wb.classList.add("storm");
+    wb.textContent = `🌪 LETHAL SANDSTORM ACTIVE IN ${f.worldId} — TAKING DAMAGE! EXTRACT IMMEDIATELY!`;
+  } else if (f.worldClosing) {
+    wb.classList.add("closing");
+    wb.textContent = `⚠ ${f.worldId} CLOSING — SANDSTORM IN ${formatMMSS(f.worldTimerSec)}! REACH A GREEN EXTRACTION POINT!`;
+  } else {
+    wb.textContent = `🏜 DESERT ${f.worldId} • Next Procedural World Opens in ${formatMMSS(f.worldTimerSec)}`;
+  }
+  document.getElementById("stormVignette").classList.toggle("hidden", !f.stormActive);
+
+  // Extraction Button (Green when inside Extraction Point!)
+  const extBtn = document.getElementById("extractBtn");
+  extBtn.classList.toggle("hidden", !f.inExtractZone || Boolean(f.exitStatus));
+
+  // Active 2:00 Extraction OR 1:00 Emergency Retreat Countdown Banner
+  const eb = document.getElementById("exitTimerBanner");
+  if (f.exitStatus) {
+    eb.classList.remove("hidden");
+    const isExt = f.exitStatus.mode === "extract";
+    eb.classList.toggle("retreat", !isExt);
+    document.getElementById("exitTimerTitle").textContent = isExt
+      ? `🟢 EXTRACTING WITH LOOT — ${formatMMSS(f.exitStatus.remainingSec)}`
+      : `⏳ EMERGENCY RETURN (LOOT LOST) — ${formatMMSS(f.exitStatus.remainingSec)}`;
+    document.getElementById("exitTimerSub").textContent = "Keep the Walker COMPLETELY STOPPED — moving cancels!";
+    const pct = Math.min(100, Math.round(((f.exitStatus.totalSec - f.exitStatus.remainingSec) / Math.max(1, f.exitStatus.totalSec)) * 100));
+    const fill = document.getElementById("exitTimerFill");
+    fill.style.width = `${pct}%`;
+    fill.style.background = isExt ? "#22c55e" : "#f97316";
+  } else {
+    eb.classList.add("hidden");
+  }
+
+  // Expedition Loot Bag Summary
+  const bag = f.lootBag || { scraps: {}, parts: [] };
+  const scrapItems = SCRAP_ORDER.filter((k) => (bag.scraps[k] || 0) > 0).map((k) => `${SCRAPS[k].icon}${bag.scraps[k]}`).join(" ");
+  const partItems = (bag.parts || []).map((pid) => `★${PARTS[pid]?.name || pid}`).join(", ");
+  document.getElementById("lootBagBox").textContent = (scrapItems || partItems)
+    ? `🎒 Bag: ${scrapItems}${partItems ? " | " + partItems : ""}`
+    : "🎒 Bag: Empty — Loot villages & Fortress Bot wrecks, then Extract!";
+
+  // Direct In-World Helm Gauge
+  const onHelm = myPlayerState && myPlayerState.stationType === "helm";
   document.getElementById("helmGaugeHud").classList.toggle("hidden", !onHelm);
   if (onHelm) {
     document.getElementById("gThrottle").textContent = `${thrPct}%`;
@@ -497,11 +588,11 @@ function updateExpHud(f) {
 }
 
 function updateCrosshairInteraction() {
-  if (!inExpedition) return;
+  if (!inExpedition || isModalOpen()) { promptEl.classList.add("hidden"); return; }
 
-  const onStation = myCrewState && myCrewState.stationType;
+  const onStation = myPlayerState && myPlayerState.stationType;
   if (onStation) {
-    hoveredStation = null;
+    hoveredHit = null;
     promptEl.classList.remove("hidden");
     promptEl.textContent = onStation === "helm"
       ? "[F] Step Off Helm (Settings Stay Locked!)"
@@ -509,25 +600,64 @@ function updateCrosshairInteraction() {
     return;
   }
 
-  // Strictly require looking directly at the Helm or Cannon within 6.5 units!
-  const hit = world.raycastCrosshairModule(6.5);
-  if (hit && (hit.category === "helm" || hit.category === "cannon")) {
-    hoveredStation = hit;
+  const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
+  const hit = world.raycastExpeditionCrosshair(isOnGround);
+  hoveredHit = hit;
+
+  if (hit && hit.kind === "crate") {
     promptEl.classList.remove("hidden");
-    promptEl.textContent = hit.category === "helm"
-      ? "[F] Take Helm Controls"
-      : `[F] Man ${hit.name}`;
-    document.getElementById("deckInspector").textContent = `Looking at ${hit.name} (${hit.distance.toFixed(1)}m) — Press [F]`;
-  } else {
-    hoveredStation = null;
+    promptEl.textContent = hit.tier === "bot_wreck"
+      ? "[F] 📦 Loot Fortress Bot Wreckage (Purple/Golden Part!)"
+      : "[F] 📦 Loot Desert Crate";
+    document.getElementById("deckInspector").textContent = `Looking at Loot Crate (${hit.distance.toFixed(1)}m)`;
+  } else if (hit && hit.kind === "module") {
+    if (hit.category === "helm") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = "[F] 🧭 Take Helm Controls";
+    } else if (hit.category === "cannon") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = `[F] 💥 Man ${hit.name}`;
+    } else if (hit.category === "ladder") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = hit.ladderType === "interior"
+        ? "[F] 🪜 Climb Up / Down Roof Ladder"
+        : (isOnGround ? "[F] 🪜 Climb Aboard Walker" : "[F] 🪜 Descend to Desert Sand");
+    } else {
+      promptEl.classList.add("hidden");
+    }
+    document.getElementById("deckInspector").textContent = `Looking at ${hit.name} (${hit.distance.toFixed(1)}m)`;
+  } else if (hit && hit.kind === "bot") {
     promptEl.classList.add("hidden");
-    document.getElementById("deckInspector").textContent = hit
-      ? `⚙ ${hit.name}`
-      : "Walk up & look directly at the Helm or Cannon, then press [F]";
+    document.getElementById("deckInspector").textContent = `☠ Armored Fortress Bot (${hit.distance.toFixed(0)}m) — Fire Cannon or Sniper!`;
+  } else {
+    promptEl.classList.add("hidden");
+    document.getElementById("deckInspector").textContent = isOnGround
+      ? "On Desert Sand — Loot crates [F] or climb back up your Boarding Ladder [F]"
+      : "Look at Helm, Cannon or Ladder & press [F] • Drive to green beacon to Extract";
   }
 }
 
-document.getElementById("hangarReturnBtn").onclick = () => net.send({ type: "return_hangar" });
+// Extraction & Emergency Retreat Buttons
+document.getElementById("extractBtn").onclick = () => net.send({ type: "start_extract" });
+document.getElementById("hangarReturnBtn").onclick = () => {
+  if (latestExpFrame?.inExtractZone) {
+    net.send({ type: "start_extract" });
+  } else {
+    if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
+    document.getElementById("retreatOverlay").classList.remove("hidden");
+    updateLockUI();
+  }
+};
+document.getElementById("cancelRetreatBtn").onclick = () => {
+  document.getElementById("retreatOverlay").classList.add("hidden");
+  updateLockUI();
+};
+document.getElementById("confirmRetreatBtn").onclick = () => {
+  document.getElementById("retreatOverlay").classList.add("hidden");
+  updateLockUI();
+  net.send({ type: "start_emergency_retreat" });
+};
+
 document.getElementById("muteBtn").onclick = () => {
   document.getElementById("muteBtn").textContent = SFX.toggleMute() ? "🔇 Muted" : "🔊 SFX";
 };
@@ -546,7 +676,7 @@ window.addEventListener("blur", () => {
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
 canvas.addEventListener("mousedown", (e) => {
-  if (!inExpedition) return;
+  if (!inExpedition || isModalOpen()) return;
   SFX.unlock();
   if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY; return; }
   if (e.button === 0) {
@@ -554,8 +684,11 @@ canvas.addEventListener("mousedown", (e) => {
       try { canvas.requestPointerLock(); } catch (err) {}
       return;
     }
-    if (myCrewState && myCrewState.stationType === "cannon") {
+    if (myPlayerState && myPlayerState.stationType === "cannon") {
       net.send({ type: "fire_cannon", aimYaw: lastWorldAim.worldYaw, aimPitch: lastWorldAim.aimPitch });
+    } else if ((!myPlayerState || !myPlayerState.stationType) && (activeWeapon === "sniper" || activeWeapon === "pistol")) {
+      const targetBot = (hoveredHit && hoveredHit.kind === "bot") ? hoveredHit.botId : "";
+      net.send({ type: "fire_gun", botId: targetBot });
     }
   }
 });
@@ -563,9 +696,8 @@ canvas.addEventListener("mousedown", (e) => {
 window.addEventListener("mouseup", (e) => { if (e.button === 2) rightDragging = false; });
 
 window.addEventListener("mousemove", (e) => {
-  if (!inExpedition) return;
+  if (!inExpedition || isModalOpen()) return;
   if (pointerLocked) {
-    // Mouse Right -> decreases localYaw (Right-Handed: turns smoothly to Starboard!)
     localYaw = wrapAngle(localYaw - e.movementX * 0.0025);
     aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - e.movementY * 0.0023));
   } else if (rightDragging) {
@@ -580,7 +712,6 @@ window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   const k = e.key.toLowerCase();
 
-  // HANGAR BLENDER SHORTCUTS
   if (joined && !inExpedition) {
     if (e.repeat) return;
     if (k === "g") setGizmo("translate");
@@ -602,14 +733,27 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Shift") keys.sprint = true;
   if (!inExpedition || e.repeat) return;
 
-  // DIRECT STATION GRAB / RELEASE ([F] ONLY IF LOOKING AT HELM/CANNON OR ALREADY ON ONE!)
+  if (k === "escape" && isModalOpen()) {
+    document.getElementById("retreatOverlay").classList.add("hidden");
+    updateLockUI();
+    return;
+  }
+  if (isModalOpen()) return;
+
+  // DIRECT CONTEXT INTERACTION [F]: HELM, CANNON, LADDER (UP/DOWN) OR LOOT CRATE!
   if (k === "f") {
-    if (myCrewState && myCrewState.stationType) {
-      net.send({ type: "toggle_station", modUid: myCrewState.stationUid });
-    } else if (hoveredStation) {
-      net.send({ type: "toggle_station", modUid: hoveredStation.uid });
+    if (myPlayerState && myPlayerState.stationType) {
+      net.send({ type: "toggle_station", modUid: myPlayerState.stationUid });
+    } else if (hoveredHit && hoveredHit.kind === "crate") {
+      net.send({ type: "loot_crate", crateId: hoveredHit.crateId });
+    } else if (hoveredHit && hoveredHit.kind === "module") {
+      if (hoveredHit.category === "ladder") {
+        net.send({ type: "use_ladder", modUid: hoveredHit.uid });
+      } else if (hoveredHit.category === "helm" || hoveredHit.category === "cannon") {
+        net.send({ type: "toggle_station", modUid: hoveredHit.uid });
+      }
     } else {
-      addFeed("Look directly at the Helm or a Cannon while standing close, then press [F]!", "#f59e0b");
+      addFeed("Look directly at a Helm, Cannon, Ladder or Loot Crate while close, then press [F]!", "#f59e0b");
     }
   } else if (k === "1" || k === "2" || k === "3") {
     const map = { "1": "sniper", "2": "pistol", "3": "wrench" };
@@ -632,16 +776,17 @@ window.addEventListener("keyup", (e) => {
 
 setInterval(() => {
   if (!inExpedition) return;
+  const blocked = isModalOpen();
   net.send({
     type: "exp_input",
-    up: keys.up,
-    down: keys.down,
-    left: keys.left,
-    right: keys.right,
-    strafeLeft: keys.strafeLeft,
-    strafeRight: keys.strafeRight,
-    sprint: keys.sprint,
-    allStop: keys.allStop,
+    up: keys.up && !blocked,
+    down: keys.down && !blocked,
+    left: keys.left && !blocked,
+    right: keys.right && !blocked,
+    strafeLeft: keys.strafeLeft && !blocked,
+    strafeRight: keys.strafeRight && !blocked,
+    sprint: keys.sprint && !blocked,
+    allStop: keys.allStop && !blocked,
     localYaw,
     weapon: activeWeapon
   });
@@ -659,14 +804,14 @@ function animate(nowMs) {
   }
 
   if (inExpedition && latestExpFrame?.walker) {
-    const onStation = Boolean(myCrewState && myCrewState.stationType);
-    const movingOnDeck = !onStation && (keys.up || keys.down || keys.left || keys.right);
-    if (movingOnDeck) {
+    const onStation = Boolean(myPlayerState && myPlayerState.stationType);
+    const moving = !onStation && !isModalOpen() && (keys.up || keys.down || keys.left || keys.right);
+    if (moving) {
       stepAccum += dt;
       if (stepAccum >= (keys.sprint ? 0.25 : 0.36)) { stepAccum = 0; SFX.play("step"); }
     }
 
-    lastWorldAim = world.renderExpedition(nowMs, dt, latestExpFrame.walker, latestExpFrame.smokeColor, localYaw, aimPitch);
+    lastWorldAim = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
     updateCrosshairInteraction();
   }
 }
