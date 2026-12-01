@@ -1,22 +1,16 @@
 // =========================================================================
-// odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Rules & Terrain)
+// odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Rules & World)
 // Pure ES Module (imported by both Node.js server & Browser Three.js client)
 // =========================================================================
 
 export const ODNR_CONFIG = {
-  worldHalfSize: 640,     // Open steampunk desert: -640..+640 (1280x1280 units)
+  worldHalfSize: 640,     // Open steampunk desert: -640..+640
   maxSquadSize: 4,        // Solo or host + up to 3 friends
-  deckTileSize: 3.4,      // World units per deck tile
-  deckHeight: 7.4,        // Platform elevation above desert floor on spider legs
+  deckTileSize: 3.4,      // Size of 1 modular deck floor panel (3.4 x 3.4 units)
+  deckHeight: 7.6,        // Platform elevation above desert floor on spider legs
+  maxBuildRadius: 22.0,   // Max distance from center core that panels/modules can reach
   extractionRadius: 42
 };
-
-// Expandable Walkable Platform Tiers (5x7 -> 7x9 -> 9x11)
-export const DECK_TIERS = [
-  { level: 0, cols: 5, rows: 7, name: "Compact Deck (5×7)",  cost: {} },
-  { level: 1, cols: 7, rows: 9, name: "Broad Deck (7×9)",    cost: { metal: 18, wood: 12, brass: 8 } },
-  { level: 2, cols: 9, rows: 11, name: "Bastion Deck (9×11)", cost: { metal: 34, wood: 22, brass: 16, plastic: 10 } }
-];
 
 // ==================== 5-TIER RARITY & ENGINE SMOKE COLOR SYSTEM ====================
 export const RARITIES = {
@@ -45,28 +39,40 @@ export const PARTS = {
   // --- 4-LEGGED MECHANICAL SPIDER CHASSIS LEGS ---
   legs_common: {
     id: "legs_common", slot: "legs", rarity: "common", name: "Iron Strider Legs",
-    maxWeight: 320, reqTorque: 40, maxSpeed: 20, turnRate: 0.55, hp: 320,
+    maxWeight: 420, reqTorque: 40, maxSpeed: 20, turnRate: 0.65, hp: 320,
     craft: { metal: 12, wood: 6 }
   },
   legs_rare: {
     id: "legs_rare", slot: "legs", rarity: "rare", name: "Riveted Steel Legs",
-    maxWeight: 520, reqTorque: 75, maxSpeed: 23, turnRate: 0.62, hp: 480,
+    maxWeight: 660, reqTorque: 75, maxSpeed: 23, turnRate: 0.72, hp: 480,
     craft: { metal: 24, brass: 10, plastic: 6 }
   },
   legs_epic: {
     id: "legs_epic", slot: "legs", rarity: "epic", name: "Hydraulic Arachnid Legs",
-    maxWeight: 760, reqTorque: 120, maxSpeed: 26, turnRate: 0.70, hp: 680,
+    maxWeight: 940, reqTorque: 120, maxSpeed: 26, turnRate: 0.80, hp: 680,
     craft: { metal: 40, brass: 22, plastic: 14, cores: 4 }
   },
   legs_legendary: {
     id: "legs_legendary", slot: "legs", rarity: "legendary", name: "Gilded Piston Legs",
-    maxWeight: 1050, reqTorque: 175, maxSpeed: 29, turnRate: 0.78, hp: 920,
+    maxWeight: 1280, reqTorque: 175, maxSpeed: 29, turnRate: 0.88, hp: 920,
     craft: { metal: 65, brass: 38, plastic: 22, cores: 12 }
   },
   legs_mythic: {
     id: "legs_mythic", slot: "legs", rarity: "mythic", name: "Crimson Dreadnought Legs",
-    maxWeight: 1450, reqTorque: 240, maxSpeed: 33, turnRate: 0.86, hp: 1300,
+    maxWeight: 1750, reqTorque: 240, maxSpeed: 33, turnRate: 0.96, hp: 1300,
     craft: { metal: 100, brass: 60, plastic: 35, cores: 24 }
+  },
+
+  // --- EXPANDABLE FLOOR DECK PANELS (BUILD PLATFORM PANEL BY PANEL!) ---
+  panel_wood: {
+    id: "panel_wood", slot: "deck", category: "panel", rarity: "common", name: "Timber Deck Panel",
+    weight: 6, powerUse: 0, hp: 150,
+    craft: { wood: 2, metal: 1 }
+  },
+  panel_iron: {
+    id: "panel_iron", slot: "deck", category: "panel", rarity: "rare", name: "Riveted Iron Panel",
+    weight: 10, powerUse: 0, hp: 280,
+    craft: { metal: 4, brass: 2 }
   },
 
   // --- STEAM ENGINES (Emits smoke in its exact Rarity Color!) ---
@@ -123,30 +129,30 @@ export const PARTS = {
     craft: { metal: 75, brass: 60, plastic: 28, cores: 28 }
   },
 
-  // --- DECK CANNONS ---
+  // --- DECK CANNONS (Operated directly with [F] when close & looking at them) ---
   cannon_common: {
     id: "cannon_common", slot: "deck", category: "cannon", rarity: "common", name: "Cast-Iron Cannon",
-    damage: 45, range: 210, reloadSec: 2.8, weight: 45, powerUse: 10, hp: 150,
+    damage: 45, range: 220, reloadSec: 2.6, weight: 45, powerUse: 10, hp: 150,
     craft: { metal: 10, wood: 4 }
   },
   cannon_rare: {
     id: "cannon_rare", slot: "deck", category: "cannon", rarity: "rare", name: "Rifled Brass Cannon",
-    damage: 70, range: 250, reloadSec: 2.4, weight: 62, powerUse: 16, hp: 210,
+    damage: 70, range: 260, reloadSec: 2.2, weight: 62, powerUse: 16, hp: 210,
     craft: { metal: 18, brass: 12, plastic: 4 }
   },
   cannon_epic: {
     id: "cannon_epic", slot: "deck", category: "cannon", rarity: "epic", name: "Steam Siege Howitzer",
-    damage: 105, range: 295, reloadSec: 2.1, weight: 84, powerUse: 24, hp: 290,
+    damage: 105, range: 300, reloadSec: 1.9, weight: 84, powerUse: 24, hp: 290,
     craft: { metal: 32, brass: 22, cores: 5 }
   },
   cannon_legendary: {
     id: "cannon_legendary", slot: "deck", category: "cannon", rarity: "legendary", name: "Gilded Rail-Mortar",
-    damage: 150, range: 340, reloadSec: 1.8, weight: 108, powerUse: 34, hp: 380,
+    damage: 150, range: 345, reloadSec: 1.6, weight: 108, powerUse: 34, hp: 380,
     craft: { metal: 50, brass: 35, plastic: 16, cores: 12 }
   },
   cannon_mythic: {
     id: "cannon_mythic", slot: "deck", category: "cannon", rarity: "mythic", name: "Crimson Leviathan Gun",
-    damage: 215, range: 400, reloadSec: 1.5, weight: 140, powerUse: 48, hp: 500,
+    damage: 215, range: 400, reloadSec: 1.4, weight: 140, powerUse: 48, hp: 500,
     craft: { metal: 80, brass: 55, plastic: 26, cores: 24 }
   },
 
@@ -167,39 +173,101 @@ export const PARTS = {
     craft: { wood: 8, metal: 8 }
   },
   wall_common: {
-    id: "wall_common", slot: "deck", category: "wall", rarity: "common", name: "Scrap Bulwark",
-    weight: 18, powerUse: 0, hp: 240,
+    id: "wall_common", slot: "deck", category: "wall", rarity: "common", name: "Armored Bulwark",
+    weight: 16, powerUse: 0, hp: 240,
     craft: { metal: 6, wood: 4 }
   }
 };
 
-export function getDeckDimensions(deckLevel = 0) {
-  const tier = DECK_TIERS[Math.max(0, Math.min(DECK_TIERS.length - 1, Number(deckLevel) || 0))];
-  return { level: tier.level, cols: tier.cols, rows: tier.rows, name: tier.name, cost: tier.cost };
-}
-
+// Starter blueprint built from REAL attachable deck panels (3x5 = 15 panels) + core steampunk modules!
+// Convention: Local -Z is BOW (Front), Local +Z is STERN (Rear), Local +X is RIGHT (Starboard).
 export function createStarterBlueprint() {
+  const ts = ODNR_CONFIG.deckTileSize;
+  const modules = [];
+
+  for (let gz = -2; gz <= 2; gz++) {
+    for (let gx = -1; gx <= 1; gx++) {
+      modules.push({
+        uid: `p_${gx + 2}_${gz + 2}`,
+        partId: "panel_wood",
+        lx: Math.round(gx * ts * 100) / 100,
+        ly: 0,
+        lz: Math.round(gz * ts * 100) / 100,
+        rotRad: 0
+      });
+    }
+  }
+
+  modules.push(
+    { uid: "m_cannon", partId: "cannon_common", lx: 0,       ly: 0, lz: -2 * ts, rotRad: 0 },
+    { uid: "m_helm",   partId: "helm_common",   lx: 0,       ly: 0, lz: -1 * ts, rotRad: 0 },
+    { uid: "m_gen",    partId: "gen_common",    lx: -1 * ts, ly: 0, lz:  1 * ts, rotRad: 0 },
+    { uid: "m_engine", partId: "engine_common", lx:  1 * ts, ly: 0, lz:  1 * ts, rotRad: 0 },
+    { uid: "m_cargo",  partId: "cargo_common",  lx: 0,       ly: 0, lz:  2 * ts, rotRad: 0 },
+    { uid: "m_ladder", partId: "ladder_common", lx:  1.45 * ts, ly: 0, lz: 0, rotRad: Math.PI * 0.5 },
+    { uid: "m_wall_l", partId: "wall_common",   lx: -1.42 * ts, ly: 0, lz: -1 * ts, rotRad: Math.PI * 0.5 },
+    { uid: "m_wall_r", partId: "wall_common",   lx:  1.42 * ts, ly: 0, lz: -1 * ts, rotRad: Math.PI * 0.5 }
+  );
+
   return {
     name: "Rustbucket Mk I",
-    deckLevel: 0,
     legsId: "legs_common",
-    modules: [
-      { uid: "m_helm",   partId: "helm_common",   gx: 2, gz: 1, rotRad: 0 },
-      { uid: "m_cannon", partId: "cannon_common", gx: 2, gz: 0, rotRad: 0 },
-      { uid: "m_gen",    partId: "gen_common",    gx: 1, gz: 4, rotRad: 0 },
-      { uid: "m_engine", partId: "engine_common", gx: 3, gz: 4, rotRad: 0 },
-      { uid: "m_cargo",  partId: "cargo_common",  gx: 2, gz: 5, rotRad: 0 },
-      { uid: "m_ladder", partId: "ladder_common", gx: 4, gz: 3, rotRad: 0 },
-      { uid: "m_wall1",  partId: "wall_common",   gx: 0, gz: 1, rotRad: 0 },
-      { uid: "m_wall2",  partId: "wall_common",   gx: 4, gz: 1, rotRad: 0 }
-    ]
+    modules
   };
+}
+
+export function getModulePos(mod) {
+  const ts = ODNR_CONFIG.deckTileSize;
+  const lx = typeof mod.lx === "number" && Number.isFinite(mod.lx) ? mod.lx : ((mod.gx ?? 0) - 2) * ts;
+  const ly = typeof mod.ly === "number" && Number.isFinite(mod.ly) ? mod.ly : 0;
+  const lz = typeof mod.lz === "number" && Number.isFinite(mod.lz) ? mod.lz : ((mod.gz ?? 0) - 3) * ts;
+  return { lx, ly, lz };
+}
+
+export function getModuleRotRad(mod) {
+  if (typeof mod.rotRad === "number" && Number.isFinite(mod.rotRad)) return mod.rotRad;
+  return (Number(mod.rot) || 0) * (Math.PI * 0.5);
+}
+
+// Compute dynamic footprint & collision radius from all placed floor panels
+export function getWalkerFootprint(blueprint) {
+  const ts = ODNR_CONFIG.deckTileSize;
+  const half = ts * 0.5;
+  const panels = [{ lx: 0, lz: 0 }]; // Central core under the 4 legs is always solid
+  let maxX = half, maxZ = half, maxR = half * 1.42;
+
+  for (const m of (blueprint?.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec || spec.category !== "panel") continue;
+    const p = getModulePos(m);
+    panels.push({ lx: p.lx, lz: p.lz });
+    maxX = Math.max(maxX, Math.abs(p.lx) + half);
+    maxZ = Math.max(maxZ, Math.abs(p.lz) + half);
+    maxR = Math.max(maxR, Math.hypot(p.lx, p.lz) + half);
+  }
+
+  return {
+    panels,
+    halfW: maxX,
+    halfD: maxZ,
+    collisionRadius: Math.max(9.5, Math.round((maxR + 3.2) * 10) / 10)
+  };
+}
+
+// Check if a Walker-local point (lx, lz) stands on top of any placed deck panel
+export function isPointOnDeckPanels(lx, lz, panels) {
+  const half = ODNR_CONFIG.deckTileSize * 0.5 + 0.18;
+  for (let i = 0; i < panels.length; i++) {
+    const p = panels[i];
+    if (Math.abs(lx - p.lx) <= half && Math.abs(lz - p.lz) <= half) return true;
+  }
+  return false;
 }
 
 export function computeWalkerStats(blueprint, liveModuleHps = null) {
   const legs = PARTS[blueprint?.legsId] || PARTS.legs_common;
-  const deckDim = getDeckDimensions(blueprint?.deckLevel || 0);
   const mods = Array.isArray(blueprint?.modules) ? blueprint.modules : [];
+  const footprint = getWalkerFootprint(blueprint);
 
   let weight = 0;
   let powerUse = 0;
@@ -208,6 +276,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null) {
   let hasHelm = false;
   let hasEngine = false;
   let hasLadder = false;
+  let panelCount = 0;
   let bestEngineRarity = "common";
   let bestEngineRank = 0;
 
@@ -215,6 +284,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null) {
     const spec = PARTS[m.partId];
     if (!spec) continue;
     weight += spec.weight || 0;
+    if (spec.category === "panel") panelCount++;
 
     const alive = !liveModuleHps || (liveModuleHps[m.uid] ?? spec.hp) > 0;
     if (!alive) continue;
@@ -237,7 +307,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null) {
   const lowTorque = totalTorque < legs.reqTorque;
 
   const issues = [];
-  if (!hasHelm) issues.push("Needs a Ship's Helm");
+  if (!hasHelm) issues.push("Needs a Brass Ship's Helm");
   if (!hasEngine) issues.push("Needs at least 1 Steam Engine");
   if (overweight) issues.push(`Overweight (${weight}/${legs.maxWeight} kg) — upgrade Legs!`);
   if (underpowered) issues.push(`Insufficient Energy (${powerUse}/${powerOut} W) — add/upgrade Generator!`);
@@ -246,11 +316,12 @@ export function computeWalkerStats(blueprint, liveModuleHps = null) {
   const loadRatio = Math.min(1, weight / Math.max(1, legs.maxWeight));
   const effSpeed = (overweight || underpowered || lowTorque || !hasEngine)
     ? 0
-    : Math.round((legs.maxSpeed * (1 - loadRatio * 0.28)) * 10) / 10;
+    : Math.round((legs.maxSpeed * (1 - loadRatio * 0.25)) * 10) / 10;
 
   return {
     legs,
-    deckDim,
+    footprint,
+    panelCount,
     weight,
     maxWeight: legs.maxWeight,
     powerUse,
@@ -270,27 +341,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null) {
   };
 }
 
-export function deckSlotToLocal(gx, gz, deckLevel = 0) {
-  const { cols, rows } = getDeckDimensions(deckLevel);
-  const ts = ODNR_CONFIG.deckTileSize;
-  return {
-    lx: (gx - (cols - 1) * 0.5) * ts,
-    lz: (gz - (rows - 1) * 0.5) * ts
-  };
-}
-
-export function getModuleLocalPos(mod, deckLevel = 0) {
-  if (typeof mod.lx === "number" && Number.isFinite(mod.lx) && typeof mod.lz === "number" && Number.isFinite(mod.lz)) {
-    return { lx: mod.lx, lz: mod.lz };
-  }
-  return deckSlotToLocal(mod.gx ?? 0, mod.gz ?? 0, deckLevel);
-}
-
-export function getModuleRotRad(mod) {
-  if (typeof mod.rotRad === "number" && Number.isFinite(mod.rotRad)) return mod.rotRad;
-  return (Number(mod.rot) || 0) * (Math.PI * 0.5);
-}
-
+// ==================== DETERMINISTIC DESERT TERRAIN & SOLID OBSTACLES ====================
 export function getDesertHeight(x, z) {
   const raw =
     Math.sin(x * 0.011 + 0.7) * Math.cos(z * 0.010 - 0.4) * 9.5 +
@@ -300,3 +351,30 @@ export function getDesertHeight(x, z) {
   const flatBlend = Math.max(0, Math.min(1, (dCenter - 55) / 55));
   return Math.round(raw * flatBlend * 100) / 100;
 }
+
+// Shared exact list of solid rocks & scrap ruins used by BOTH Server (collision) & Client (3D render)!
+export const DESERT_OBSTACLES = (() => {
+  const list = [];
+  for (let i = 0; i < 88; i++) {
+    const ang = i * 2.3999632; // Golden angle spread
+    const rad = 74 + ((i * 23.7) % 500);
+    const x = Math.round(Math.cos(ang) * rad);
+    const z = Math.round(Math.sin(ang) * rad);
+    // Keep spawn safe corridor around (0, 120) and extraction (0, 0) clear
+    if (Math.hypot(x, z) < 62) continue;
+    const isPillar = i % 4 === 0;
+    const scale = 5.5 + (i % 5) * 2.8;
+    const radius = isPillar ? scale * 0.58 : scale * 1.05;
+    list.push({
+      id: `obs_${i}`,
+      kind: isPillar ? "scrap_tower" : "rock",
+      x,
+      z,
+      y: getDesertHeight(x, z),
+      scale,
+      radius: Math.round(radius * 10) / 10,
+      rotY: (i * 0.73) % (Math.PI * 2)
+    });
+  }
+  return list;
+})();
