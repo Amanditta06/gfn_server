@@ -28,6 +28,31 @@
     border-radius: 50%; background: #f5b319; box-shadow: 0 0 4px #000;
   }
 
+  /* POLICE-ONLY ACTIVE ROBBERY OVERLAY PINS (THROUGH-WALLS + PROXIMITY FADE) */
+  #robPinsLayer {
+    position: fixed; inset: 0; pointer-events: none; z-index: 18; overflow: hidden;
+  }
+  .rob-pin {
+    position: absolute; top: 0; left: 0;
+    transform: translate(-50%, -50%);
+    display: flex; flex-direction: column; align-items: center;
+    will-change: transform, opacity;
+  }
+  .rob-pin-badge {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: radial-gradient(circle, #ef4444 35%, #991b1b 100%);
+    border: 2px solid #000; outline: 2px solid #fca5a5;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; color: #fff;
+    box-shadow: 0 0 14px rgba(239, 68, 68, 0.9);
+  }
+  .rob-pin-label {
+    margin-top: 3px; padding: 1px 6px; border-radius: 3px;
+    background: rgba(127, 29, 29, 0.9); border: 1px solid #fca5a5;
+    font-size: 10px; font-weight: 800; color: #fff; white-space: nowrap;
+    text-shadow: 0 1px 2px #000;
+  }
+
   /* CITYWIDE RED BANK ROBBERY ALERT */
   #bankAlertBanner {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
@@ -45,6 +70,14 @@
     to { transform: translateX(-50%) scale(1.03); }
   }
 
+  /* POLICE EXCESS DEMOTION 20s WARNING */
+  #demoteBanner {
+    position: fixed; top: 56px; left: 50%; transform: translateX(-50%);
+    background: rgba(146, 64, 14, 0.94); border: 2px solid #000; outline: 1px solid #facc15;
+    color: #fef08a; padding: 7px 16px; border-radius: 6px;
+    font-size: 0.85rem; font-weight: 800; pointer-events: none; z-index: 35;
+  }
+
   #lockPrompt {
     position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
     background: rgba(10, 14, 22, 0.88); border: 1.5px solid #f5b319; color: #fef08a;
@@ -57,7 +90,7 @@
     outline: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px;
     padding: 10px 14px; z-index: 5;
   }
-  #hudTopLeft { top: 12px; left: 12px; width: 294px; }
+  #hudTopLeft { top: 12px; left: 12px; width: 300px; }
   .hud-title { font-weight: 800; font-size: 1.02rem; color: #f5b319; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center; }
   #clockTag { font-size: 0.78rem; color: #e2e8f0; background: rgba(30, 41, 59, 0.9); padding: 2px 7px; border-radius: 4px; border: 1px solid #000; }
   .hud-sub { font-size: 0.73rem; color: #94a3b8; margin-bottom: 6px; }
@@ -80,8 +113,9 @@
   #vehicleHud { margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
 
   .cash-line { font-size: 1.08rem; font-weight: 800; color: #4ade80; margin-top: 7px; display: flex; justify-content: space-between; align-items: center; }
-  .stats-mini { font-size: 0.72rem; color: #94a3b8; margin-top: 3px; }
+  .stats-mini { font-size: 0.71rem; color: #94a3b8; margin-top: 3px; }
   .loot-tag { font-size: 0.74rem; color: #facc15; font-weight: 800; margin-top: 3px; }
+  .strike-tag { font-size: 0.73rem; color: #fb923c; font-weight: 800; margin-top: 3px; }
   .regen-tag { font-size: 0.74rem; color: #34d399; font-weight: 700; margin-top: 3px; }
   .heli-rent-tag { font-size: 0.74rem; color: #38bdf8; font-weight: 800; margin-top: 3px; }
   .wpn-line { font-size: 0.84rem; color: #fde047; font-weight: 700; margin-top: 4px; }
@@ -107,7 +141,7 @@
   #captureHudFill { height: 100%; background: #ec4899; width: 0%; transition: width 0.1s linear; }
 
   #feed {
-    position: fixed; top: 56px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 5px;
     pointer-events: none; z-index: 14;
   }
@@ -117,7 +151,7 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   }
   #holdBarWrap {
-    position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: 330px;
+    position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: 335px;
     background: rgba(10, 12, 14, 0.94); border: 2px solid #000; outline: 1px solid #ef4444;
     border-radius: 6px; padding: 8px 12px; text-align: center; z-index: 25;
   }
@@ -125,7 +159,7 @@
   #holdBarFill { height: 100%; background: #ef4444; width: 0%; transition: width 0.05s linear; }
 
   #statusBanner {
-    position: fixed; top: 40%; left: 50%; transform: translate(-50%, -50%);
+    position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%);
     background: rgba(127, 29, 29, 0.92); border: 2px solid #000; outline: 1px solid #f87171;
     border-radius: 8px; padding: 14px 24px; text-align: center; font-weight: 800;
     font-size: 1.05rem; pointer-events: none; z-index: 20; max-width: 90vw;
@@ -239,7 +273,9 @@
 
 <canvas id="gameCanvas"></canvas>
 
+<div id="robPinsLayer"></div>
 <div id="bankAlertBanner" class="hidden">🚨 BANK ROBBERY IN PROGRESS AT TOKYO CENTRAL RESERVE BANK!</div>
+<div id="demoteBanner" class="hidden"></div>
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • Press ESC to unlock</div>
 
@@ -270,9 +306,10 @@
   </div>
   <div class="cash-line">
     <span id="cashText">$750</span>
-    <span id="onlineText" style="font-size:0.74rem; color:#94a3b8;">1 on</span>
+    <span id="onlineText" style="font-size:0.73rem; color:#94a3b8;">1/50</span>
   </div>
   <div class="stats-mini" id="roleStatsText">👮 Police: 0/0 • 🔫 Bandits: 0</div>
+  <div class="strike-tag hidden" id="strikeTag"></div>
   <div class="loot-tag hidden" id="lootTag"></div>
   <div class="heli-rent-tag hidden" id="heliRentTag"></div>
   <div class="regen-tag hidden" id="regenTag"></div>
@@ -314,10 +351,11 @@
   <button id="mapModeBtn" class="btn">[M] Radar</button>
   <button id="muteBtn" class="btn">🔊 SFX</button>
   <button id="invBtn" class="btn">[SHIFT] Inventory</button>
-  <button id="smugglerBtn" class="btn btn-gold hidden">[E] ☠$ Smuggler (Sell Loot)</button>
+  <button id="armoryBtn" class="btn btn-blue hidden">[E] Police Armory</button>
+  <button id="smugglerBtn" class="btn btn-gold hidden">Hold [E] ☠$ Fence Loot</button>
   <button id="robStoreBtn" class="btn btn-purple hidden">Hold [E] Rob Store</button>
   <button id="vaultBtn" class="btn btn-red hidden">Hold [E] Crack Vault</button>
-  <button id="rentHeliBtn" class="btn btn-cyan hidden">[E] Rent Heli ($900/m)</button>
+  <button id="rentHeliBtn" class="btn btn-cyan hidden">[E] Rent Heli ($2000/m)</button>
   <button id="returnHeliBtn" class="btn btn-green hidden">[E] Return Heli</button>
   <button id="refuelBtn" class="btn btn-red hidden">[E] Refuel</button>
   <button id="buyJerryBtn" class="btn btn-gold hidden">[B] Buy 5L Jerrycan ($120)</button>
@@ -359,21 +397,8 @@
     <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
     <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px;" disabled>Enter the 3 Islands</button>
     <p style="margin-top:12px; font-size:0.75rem; color:#94a3b8;">
-      <b>Rob Jewelry, Electronics &amp; Bank Vaults</b> → Fence stolen goods at <b>Smugglers (☠$)</b> • <b>Dying or Arrest = Lose Carried Inventory</b> (store items in your houses — max 2!) • <b>Heli:</b> WASD + Space (Up) + C (Down)
+      <b>50 Players Max (4 Police Reserved)</b> • <b>Rob Jewelry/Tech/Bank</b> → Hold <b>[E]</b> at <b>Smugglers (☠$)</b> as Bandit • <b>Police</b> get full duty kit + red ◆ robbery pins + HQ Armory • <b>2nd strike = 2 min Jail!</b>
     </p>
-  </div>
-</div>
-
-<!-- SMUGGLER BLACK MARKET MODAL -->
-<div id="smugglerOverlay" class="overlay hidden">
-  <div class="modal">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
-      <h2 id="smugglerTitle">☠💰 Black Market Smuggler</h2>
-      <button class="btn" onclick="closeModals()">✕</button>
-    </div>
-    <p>Fence stolen valuables from Jewelry stores, Electronics stores, and Bank Vaults for clean cash. No questions asked.</p>
-    <div id="smugglerItems"></div>
-    <button id="sellAllLootBtn" class="btn btn-green" style="width:100%; margin-top:8px;">💰 Sell All Stolen Goods</button>
   </div>
 </div>
 
@@ -442,7 +467,7 @@
       <h2>🏪 Ammu-Street</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Buy firearms and ballistic armor vests. Warning: carried weapons &amp; armor are lost on death or arrest!</p>
+    <p>Buy firearms, caliber ammo packs (Pistol 5 / SMG 15 / Rifle 30), and ballistic armor vests.</p>
     <div id="shopItems"></div>
   </div>
 </div>
@@ -490,6 +515,8 @@
 
   const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
   const WEAPON_ORDER = ["pistol", "uzi", "hk416", "fal"];
+  const AMMO_PACK_ORDER = ["ammo_pistol", "ammo_smg", "ammo_rifle"];
+  const AMMO_TYPES = ["pistol", "smg", "rifle"];
   const CAR_ORDER = ["sedan", "hatch", "muscle", "suv", "super"];
   const MED_ORDER = ["bandage", "painkiller", "serum", "medkit"];
   const LOOT_ORDER = ["electronics", "jewelry", "gold", "bonds", "diamonds"];
@@ -508,20 +535,27 @@
   const mmCanvas = document.getElementById("minimap");
   const mmCtx = mmCanvas.getContext("2d");
   const xhEl = document.getElementById("crosshair");
+  const robPinsLayer = document.getElementById("robPinsLayer");
 
   let ws = null, reconnectTimer = null, authMode = "login";
   let myId = null, joined = false, savedNick = "", savedPass = "";
   let world = null;
   let houseRoom = { w: 440, h: 300, doorX: 220, doorY: 266, stashX: 356, stashY: 74 };
   let jerrycanCfg = { price: 120, liters: 5, fuelPct: 40, maxCarry: 2 };
-  let freeCarRecoveryFee = 250, freeCarPaintFee = 250, maxGangMembers = 4, maxHouses = 2;
-  let heliRentPerMin = 900, vaultCrackSeconds = 45, storeRobSeconds = 20;
+  let freeCarRecoveryFee = 250, freeCarPaintFee = 250, maxGangMembers = 4, maxHouses = 2, maxPlayers = 50;
+  let heliRentPerMin = 2000, vaultCrackSeconds = 45, storeRobSeconds = 20, smugglerSellSeconds = 12;
 
-  let weaponsCatalog = {}, armorsCatalog = {}, medsCatalog = {}, carsCatalog = {}, lootCatalog = {};
+  let weaponsCatalog = {}, armorsCatalog = {}, ammoPacksCatalog = {}, medsCatalog = {}, carsCatalog = {}, lootCatalog = {};
   let gangsList = [], allianceInvites = [];
-  let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0 };
+  let roleCounts = { bandits: 0, police: 0, citizens: 0, maxPolice: 0, maxPlayers: 50 };
 
-  let myStash = { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0, loot: { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 } };
+  let myStash = {
+    weapons: [],
+    meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 },
+    jerrycans: 0,
+    loot: { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 },
+    ammo: { pistol: 0, smg: 0, rifle: 0 }
+  };
   let myCarCooldownUntil = {}, myCarFuel = {}, myCarColors = {}, myRentedHouses = [];
 
   let playersState = [], carsState = [], helisState = [], planesState = [];
@@ -543,20 +577,23 @@
   let fpsCount = 0, fpsDisplay = 0, lastFpsMs = performance.now();
 
   const keys = { up: false, down: false, left: false, right: false, brake: false, descend: false };
-  let holdingF = false, holdingVaultE = false, holdingStoreE = false, mouseDown = false, pointerLocked = false;
+  let holdingF = false, holdingVaultE = false, holdingStoreE = false, holdingSmugglerE = false;
+  let mouseDown = false, pointerLocked = false;
   let rightDragging = false, lastDragX = 0, lastDragY = 0;
 
   let camX = 1900, camY = 0, camZ = 1900, camAngle = -Math.PI * 0.5, aimPitch = -0.14;
   let cameraInitialized = false, camMode = "third", mapMode = "radar", stepAccum = 0;
-  let lastSlotsSig = "", lastShopSig = "", lastDealerSig = "", lastInvSig = "", lastPharmSig = "", lastStashSig = "", lastSmugglerSig = "";
+  let lastSlotsSig = "", lastShopSig = "", lastDealerSig = "", lastInvSig = "", lastPharmSig = "", lastStashSig = "";
   let lastParkingRefreshSec = 0;
   let activeMyHousesSig = "";
 
   let paintH = 0, paintS = 90, paintL = 50, paintDragging = false;
+  const robPinDomPool = [];
 
   try { document.getElementById("nickInput").value = localStorage.getItem("sc2d_nick") || ""; } catch (e) {}
+  // ==================== [FIM DA PARTE 1 / 4] ====================
 
-  // ==================== THREE.JS SCENE (24-MIN DAY/NIGHT CYCLE, ZERO LAG) ====================
+ // ==================== THREE.JS SCENE (24-MIN DAY/NIGHT CYCLE, ZERO LAG) ====================
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -825,7 +862,7 @@
     const aptBoxes = [], commBoxes = [], indBoxes = [], houseBoxes = [];
     const gableRoofs = [], hipRoofs = [], solidBoxes = [], unlitBoxes = [];
 
-    // 1. Vast Ocean Water Plane + 3 Island Decks & Concrete Seawall Skirts
+    // 1. Ocean Water + 3 Island Decks & Concrete Seawall Skirts
     const waterY = perim ? perim.waterLevel : -28;
     const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(11000, 14000), MAT.water);
     waterMesh.rotation.x = -Math.PI * 0.5;
@@ -1067,7 +1104,7 @@
       cityGroup.add(trkSign);
     }
 
-    // 8. Helipads & Black-Market Smugglers (3D NPC + Crate + ☠$ Sign!)
+    // 8. Helipads & Black-Market Smugglers
     for (const hp of (world.helipads || [])) {
       const pad = new THREE.Mesh(new THREE.CircleGeometry(hp.r, 24), MAT.helipad);
       pad.rotation.x = -Math.PI * 0.5; pad.position.set(hp.x, 2.55, hp.y);
@@ -1082,30 +1119,54 @@
     }
 
     for (const sm of (world.smugglers || [])) {
-      // Shady black-market fence stall (crate + hooded figure + glowing green strip)
       solidBoxes.push(
         { x: sm.x, y: 2.1, z: sm.y, sx: 46, sy: 0.8, sz: 46, c: "#18181b" },
         { x: sm.x - 10, y: 10, z: sm.y - 8, sx: 18, sy: 16, sz: 16, c: "#3f2e21" },
         { x: sm.x + 12, y: 7, z: sm.y + 8, sx: 14, sy: 10, sz: 12, c: "#27272a" },
-        // Hooded Smuggler NPC
         { x: sm.x + 6, y: 13, z: sm.y - 8, sx: 10, sy: 22, sz: 12, c: "#111827" },
         { x: sm.x + 6, y: 29, z: sm.y - 8, sx: 9, sy: 9, sz: 9, c: "#0f172a" }
       );
       unlitBoxes.push({ x: sm.x - 10, y: 19, z: sm.y - 8, sx: 12, sy: 2, sz: 12, c: "#4ade80" });
-      const smSign = makeSignSprite("☠$ SMUGGLER [E]", "#052e16", "#4ade80", "#bbf7d0", 84, 19);
+      const smSign = makeSignSprite("☠$ SMUGGLER [HOLD E]", "#052e16", "#4ade80", "#bbf7d0", 92, 19);
       smSign.position.set(sm.x, 48, sm.y);
       cityGroup.add(smSign);
     }
 
-    // 9. Police HQ, Parking Lots, Gas Stations & Mechanics
+    // 9. Police HQ (with 3D Jail Cell & Police Armory Locker!), Parking Lots, Gas Stations & Mechanics
     if (world.policeStation) {
       const ps = world.policeStation;
       const pFloor = new THREE.Mesh(new THREE.PlaneGeometry(ps.w, ps.h), MAT.policeFloor);
       pFloor.rotation.x = -Math.PI * 0.5; pFloor.position.set(ps.x + ps.w * 0.5, 2.4, ps.y + ps.h * 0.5);
       cityGroup.add(pFloor);
       const dpSign = makeSignSprite("★ POLICE HQ [F]", "#172554", "#60a5fa", "#dbeafe", 86, 20);
-      dpSign.position.set(ps.x + ps.w * 0.5, 64, ps.y + ps.h * 0.5);
+      dpSign.position.set(ps.x + ps.w * 0.5, 68, ps.y + ps.h * 0.5);
       cityGroup.add(dpSign);
+
+      // Jail Cell dark concrete pad, prison bunk & sign
+      if (ps.jailCell) {
+        const jc = ps.jailCell;
+        solidBoxes.push(
+          { x: jc.cx, y: 2.6, z: jc.cy, sx: jc.w, sy: 0.4, sz: jc.h, c: "#1e293b" },
+          { x: jc.x + 18, y: 8, z: jc.y + 16, sx: 28, sy: 10, sz: 16, c: "#475569" } // Prison bench/bunk
+        );
+        const jSign = makeSignSprite("⛓ JAIL CELL", "#450a0a", "#f87171", "#fecaca", 58, 14);
+        jSign.position.set(jc.cx, 52, jc.cy);
+        cityGroup.add(jSign);
+      }
+
+      // Police Armory Locker (restocks all weapons, ammo & 100% armor for on-duty Police!)
+      if (ps.armory) {
+        const arm = ps.armory;
+        solidBoxes.push(
+          { x: arm.x, y: 18, z: arm.y, sx: 40, sy: 34, sz: 16, c: "#1e3a8a" },
+          { x: arm.x - 10, y: 18, z: arm.y + 8.4, sx: 16, sy: 28, sz: 1.5, c: "#334155" },
+          { x: arm.x + 10, y: 18, z: arm.y + 8.4, sx: 16, sy: 28, sz: 1.5, c: "#334155" }
+        );
+        unlitBoxes.push({ x: arm.x, y: 36, z: arm.y, sx: 38, sy: 2.5, sz: 14, c: "#38bdf8" });
+        const aSign = makeSignSprite("🔫 ARMORY [E]", "#082f49", "#38bdf8", "#e0f2fe", 68, 16);
+        aSign.position.set(arm.x, 48, arm.y);
+        cityGroup.add(aSign);
+      }
     }
 
     for (const pk of world.parkings) {
@@ -1142,10 +1203,29 @@
       cityGroup.add(mcSign);
     }
 
-    // 10. All Buildings across the 3 Islands (including Jewelry & Electronics stores!)
+    // 10. All Buildings across the 3 Islands (including see-through 3D Jail Bars!)
     for (const b of world.buildings) {
       const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 58;
       if (b.kind === "police_wall") { solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e3a8a" }); continue; }
+      if (b.kind === "jail_bars") {
+        // See-through steel prison bars (vertical poles + top/mid/bottom rails)
+        const wide = b.w >= b.h;
+        const len = wide ? b.w : b.h;
+        const count = Math.max(3, Math.floor(len / 9));
+        for (let k = 0; k <= count; k++) {
+          const off = -len * 0.5 + (len / count) * k;
+          solidBoxes.push({
+            x: wide ? cx + off : cx, y: h * 0.5 + 1.6, z: wide ? cz : cz + off,
+            sx: 2.4, sy: h, sz: 2.4, c: "#cbd5e1"
+          });
+        }
+        solidBoxes.push(
+          { x: cx, y: 3.5, z: cz, sx: wide ? b.w : 3.2, sy: 3, sz: wide ? 3.2 : b.h, c: "#94a3b8" },
+          { x: cx, y: h * 0.52, z: cz, sx: wide ? b.w : 3.2, sy: 2.5, sz: wide ? 3.2 : b.h, c: "#94a3b8" },
+          { x: cx, y: h + 0.5, z: cz, sx: wide ? b.w : 3.6, sy: 3.5, sz: wide ? 3.6 : b.h, c: "#94a3b8" }
+        );
+        continue;
+      }
       if (b.kind === "bank_wall") { solidBoxes.push({ x: cx, y: h * 0.5 + 1.6, z: cz, sx: b.w, sy: h, sz: b.h, c: "#1e293b" }); continue; }
       if (b.kind === "control_tower") {
         solidBoxes.push(
@@ -1250,7 +1330,7 @@
     addInstancedBatch(UNIT_BOX, INST_MAT.solid, solidBoxes);
     addInstancedBatch(UNIT_BOX, INST_MAT.unlit, unlitBoxes);
 
-    // Reusable green highlight overlays for up to 2 rented houses!
+    // Reusable green highlight overlays for up to 2 rented houses
     for (let i = 0; i < 2; i++) {
       const grp = new THREE.Group();
       grp.visible = false;
@@ -1315,7 +1395,6 @@
     houseGroup.add(rug, bed, bl, pil, tbl, chest, lock, cSign, mat, eSign);
     scene.add(houseGroup);
   }
-  // ==================== [FIM DA PARTE 1 / 3] ====================
 
   // ==================== 24-MINUTE DAY/NIGHT SKY & LIGHTING CONTROLLER ====================
   const SKY_NIGHT = new THREE.Color(0x050914);
@@ -1358,8 +1437,9 @@
     const mm = String(totalMin % 60).padStart(2, "0");
     document.getElementById("clockTag").textContent = `${(tod >= 0.24 && tod < 0.75) ? "☀️" : "🌙"} ${hh}:${mm}`;
   }
+  // ==================== [FIM DA PARTE 2 / 4] ====================
 
-  // ==================== 3D PLAYERS, 6 CARS, HELICOPTERS & AIRPLANES ====================
+ // ==================== 3D PLAYERS, 6 CARS, HELICOPTERS & AIRPLANES ====================
   function createLabelSprite() {
     const c = document.createElement("canvas"); c.width = 256; c.height = 64;
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
@@ -1368,17 +1448,18 @@
     return { sprite: sp, canvas: c, ctx: c.getContext("2d"), tex, sig: "" };
   }
 
-  function updateLabelSprite(lbl, text, hp, downedSec, isPolice, hideBar) {
-    const sig = `${text}|${hp}|${downedSec}|${isPolice}|${hideBar}`;
+  function updateLabelSprite(lbl, text, hp, downedSec, isPolice, hideBar, jailSec = 0) {
+    const sig = `${text}|${hp}|${downedSec}|${isPolice}|${hideBar}|${jailSec}`;
     if (lbl.sig === sig) return;
     lbl.sig = sig;
     const g = lbl.ctx;
     g.clearRect(0, 0, 256, 64);
     g.font = "bold 22px sans-serif"; g.textAlign = "center";
     g.fillStyle = "rgba(0,0,0,0.68)"; g.fillRect(14, 4, 228, 30);
-    g.fillStyle = downedSec > 0 ? "#fca5a5" : (isPolice ? "#93c5fd" : "#ffffff");
-    g.fillText(downedSec > 0 ? `🩸 ${text} (${downedSec}s)` : text, 128, 26);
-    if (!hideBar && downedSec === 0) {
+    g.fillStyle = jailSec > 0 ? "#fb923c" : downedSec > 0 ? "#fca5a5" : (isPolice ? "#93c5fd" : "#ffffff");
+    const labelStr = jailSec > 0 ? `⛓ ${text} (${jailSec}s)` : downedSec > 0 ? `🩸 ${text} (${downedSec}s)` : text;
+    g.fillText(labelStr, 128, 26);
+    if (!hideBar && downedSec === 0 && jailSec === 0) {
       g.fillStyle = "#000"; g.fillRect(48, 40, 160, 14);
       g.fillStyle = hp > 35 ? "#22c55e" : "#ef4444";
       g.fillRect(51, 43, 154 * Math.max(0, Math.min(1, hp / 100)), 8);
@@ -1649,16 +1730,16 @@
     activeTracers.push({ line, geo, mat, born: nowMs });
   }
 
-  // ==================== WEB AUDIO SFX (UNIQUE CAR ENGINES + PURE BLADE CHOP HELI) ====================
+  // ==================== WEB AUDIO SFX (PURE DEEP CAR RUMBLE + PURE BLADE CHOP HELI) ====================
   const SFX = (() => {
     const MASTER_VOLUME = 2.4;
     let actx = null, masterGain = null, muted = false;
 
-    // Car engine multi-voice synth
-    let engMain = null, engSub = null, engWhine = null, engFilt = null, engGain = null, engSubGain = null, engWhineGain = null;
+    // Pure deep engine rumble synth (NO high-pitched whine oscillator!)
+    let engMain = null, engSub = null, engFilt = null, engGain = null, engSubGain = null;
     let currentCarModel = "";
 
-    // Pure helicopter blade chop ("tuc-tuc-tuc") — NO turbine buzz/hum!
+    // Pure helicopter blade chop ("tuc-tuc-tuc") — NO turbine buzz!
     let heliNoise = null, heliLfo = null, heliLfoGain = null, heliGain = null, heliLp = null;
 
     function ensureCtx() {
@@ -1722,35 +1803,32 @@
       else if (kind === "finish") { tone(c, "sawtooth", 140, 42, 0.22, 0.26*v); }
     }
 
+    // Pure deep engine rumbles — zero shrill whine, stronger warm bass growl per model!
     const CAR_SOUND_PROFILES = {
-      muscle:         { mainType: "sawtooth", subType: "square",   baseF: 34, topF: 94,  subMult: 0.5, subVol: 0.55, filtBase: 165, filtTop: 460,  whineBase: 420, whineTop: 1280, whineVol: 0.036, vol: 0.135 },
-      super:          { mainType: "sawtooth", subType: "sawtooth", baseF: 86, topF: 255, subMult: 1.5, subVol: 0.35, filtBase: 360, filtTop: 1200, whineBase: 640, whineTop: 1750, whineVol: 0.032, vol: 0.120 },
-      hatch:          { mainType: "sawtooth", subType: "triangle", baseF: 62, topF: 172, subMult: 2.0, subVol: 0.25, filtBase: 260, filtTop: 820,  whineBase: 540, whineTop: 1420, whineVol: 0.022, vol: 0.105 },
-      suv:            { mainType: "triangle", subType: "sawtooth", baseF: 36, topF: 84,  subMult: 0.5, subVol: 0.65, filtBase: 125, filtTop: 290,  whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.125 },
-      police_cruiser: { mainType: "sawtooth", subType: "triangle", baseF: 48, topF: 132, subMult: 0.5, subVol: 0.45, filtBase: 210, filtTop: 620,  whineBase: 480, whineTop: 950,  whineVol: 0.012, vol: 0.120 },
-      sedan:          { mainType: "triangle", subType: "sine",     baseF: 52, topF: 118, subMult: 1.0, subVol: 0.30, filtBase: 180, filtTop: 420,  whineBase: 300, whineTop: 400,  whineVol: 0.000, vol: 0.090 }
+      muscle:         { mainType: "sawtooth", subType: "triangle", baseF: 32, topF: 82,  subMult: 0.5, subVol: 0.75, filtBase: 145, filtTop: 340, vol: 0.215 },
+      super:          { mainType: "sawtooth", subType: "triangle", baseF: 54, topF: 145, subMult: 0.5, subVol: 0.58, filtBase: 205, filtTop: 490, vol: 0.190 },
+      hatch:          { mainType: "sawtooth", subType: "triangle", baseF: 46, topF: 118, subMult: 0.5, subVol: 0.52, filtBase: 180, filtTop: 410, vol: 0.175 },
+      suv:            { mainType: "triangle", subType: "sawtooth", baseF: 30, topF: 72,  subMult: 0.5, subVol: 0.82, filtBase: 115, filtTop: 255, vol: 0.205 },
+      police_cruiser: { mainType: "sawtooth", subType: "triangle", baseF: 38, topF: 98,  subMult: 0.5, subVol: 0.65, filtBase: 165, filtTop: 380, vol: 0.195 },
+      sedan:          { mainType: "triangle", subType: "sine",     baseF: 40, topF: 92,  subMult: 0.5, subVol: 0.50, filtBase: 145, filtTop: 305, vol: 0.155 }
     };
 
     function updateEngine(active, speed, modelId = "sedan") {
       if (muted || !active) {
         if (engGain && actx) engGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.08);
-        if (engWhineGain && actx) engWhineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.08);
         return;
       }
       const c = ensureCtx(); if (!c) return;
       if (!engMain) {
-        engMain = c.createOscillator(); engSub = c.createOscillator(); engWhine = c.createOscillator();
-        engFilt = c.createBiquadFilter(); engFilt.type = "lowpass";
+        engMain = c.createOscillator(); engSub = c.createOscillator();
+        engFilt = c.createBiquadFilter(); engFilt.type = "lowpass"; engFilt.Q.value = 1.2;
         engGain = c.createGain(); engGain.gain.value = 0.0001;
-        engSubGain = c.createGain(); engSubGain.gain.value = 0.4;
-        engWhineGain = c.createGain(); engWhineGain.gain.value = 0.0001;
-        engWhine.type = "sine";
+        engSubGain = c.createGain(); engSubGain.gain.value = 0.6;
 
         engMain.connect(engFilt);
         engSub.connect(engSubGain); engSubGain.connect(engFilt);
         engFilt.connect(engGain); engGain.connect(masterGain);
-        engWhine.connect(engWhineGain); engWhineGain.connect(masterGain);
-        engMain.start(); engSub.start(); engWhine.start();
+        engMain.start(); engSub.start();
       }
 
       const prof = CAR_SOUND_PROFILES[modelId] || CAR_SOUND_PROFILES.sedan;
@@ -1765,19 +1843,11 @@
       const freq = prof.baseF + rpm * (prof.topF - prof.baseF);
 
       engMain.frequency.setTargetAtTime(freq, c.currentTime, 0.06);
-      engSub.frequency.setTargetAtTime(Math.max(22, freq * prof.subMult), c.currentTime, 0.06);
+      engSub.frequency.setTargetAtTime(Math.max(20, freq * prof.subMult), c.currentTime, 0.06);
       engFilt.frequency.setTargetAtTime(prof.filtBase + norm * (prof.filtTop - prof.filtBase), c.currentTime, 0.07);
-      engGain.gain.setTargetAtTime(prof.vol * (0.45 + norm * 0.75), c.currentTime, 0.07);
-
-      if (prof.whineVol > 0) {
-        engWhine.frequency.setTargetAtTime(prof.whineBase + norm * (prof.whineTop - prof.whineBase), c.currentTime, 0.07);
-        engWhineGain.gain.setTargetAtTime(prof.whineVol * norm, c.currentTime, 0.08);
-      } else {
-        engWhineGain.gain.setTargetAtTime(0.0001, c.currentTime, 0.08);
-      }
+      engGain.gain.setTargetAtTime(prof.vol * (0.48 + norm * 0.78), c.currentTime, 0.07);
     }
 
-    // Pure blade chop ("tuc-tuc-tuc") — boosted volume & ZERO turbine hum!
     function updateHeliAudio(active, speed, altitude) {
       if (muted || !active) {
         if (heliGain && actx) heliGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.1);
@@ -1790,33 +1860,15 @@
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         heliNoise = c.createBufferSource(); heliNoise.buffer = buf; heliNoise.loop = true;
 
-        heliLp = c.createBiquadFilter();
-        heliLp.type = "lowpass";
-        heliLp.frequency.value = 175;
-        heliLp.Q.value = 1.6;
+        heliLp = c.createBiquadFilter(); heliLp.type = "lowpass"; heliLp.frequency.value = 175; heliLp.Q.value = 1.6;
+        const chop = c.createGain(); chop.gain.value = 0.52;
+        heliLfo = c.createOscillator(); heliLfo.type = "sawtooth"; heliLfo.frequency.value = 9.0;
+        heliLfoGain = c.createGain(); heliLfoGain.gain.value = 0.52;
+        heliGain = c.createGain(); heliGain.gain.value = 0.0001;
 
-        const chop = c.createGain();
-        chop.gain.value = 0.52;
-
-        heliLfo = c.createOscillator();
-        heliLfo.type = "sawtooth";
-        heliLfo.frequency.value = 9.0;
-
-        heliLfoGain = c.createGain();
-        heliLfoGain.gain.value = 0.52;
-
-        heliGain = c.createGain();
-        heliGain.gain.value = 0.0001;
-
-        heliLfo.connect(heliLfoGain);
-        heliLfoGain.connect(chop.gain);
-        heliNoise.connect(heliLp);
-        heliLp.connect(chop);
-        chop.connect(heliGain);
-        heliGain.connect(masterGain);
-
-        heliNoise.start();
-        heliLfo.start();
+        heliLfo.connect(heliLfoGain); heliLfoGain.connect(chop.gain);
+        heliNoise.connect(heliLp); heliLp.connect(chop); chop.connect(heliGain); heliGain.connect(masterGain);
+        heliNoise.start(); heliLfo.start();
       }
       const load = Math.min(1, (Math.abs(speed || 0) / 380) * 0.65 + (altitude > 8 ? 0.35 : 0));
       heliLfo.frequency.setTargetAtTime(8.2 + load * 4.4, c.currentTime, 0.08);
@@ -1828,7 +1880,6 @@
       muted = !muted;
       if (muted && actx) {
         if (engGain) engGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
-        if (engWhineGain) engWhineGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
         if (heliGain) heliGain.gain.setTargetAtTime(0.0001, actx.currentTime, 0.05);
       }
       return muted;
@@ -1976,6 +2027,7 @@
     if (holdingF) { holdingF = false; send({ type: "bandit_hold", active: false }); }
     if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
     if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
+    if (holdingSmugglerE) { holdingSmugglerE = false; send({ type: "smuggler_hold", active: false }); }
   }
   window.addEventListener("blur", resetInputState);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -1994,7 +2046,7 @@
   }
 
   function closeModals() {
-    for (const id of ["smugglerOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       document.getElementById(id).classList.add("hidden");
     }
     updateLockUI();
@@ -2002,7 +2054,7 @@
   window.closeModals = closeModals;
 
   function isModalOpen() {
-    for (const id of ["loginOverlay","smugglerOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
+    for (const id of ["loginOverlay","paintOverlay","invOverlay","stashOverlay","pharmacyOverlay","shopOverlay","dealerOverlay","parkingOverlay","gangOverlay"]) {
       if (!document.getElementById(id).classList.contains("hidden")) return true;
     }
     return false;
@@ -2096,6 +2148,8 @@
       if (!Array.isArray(p.houses)) p.houses = p.house ? [p.house] : [];
       if (!p.meds) p.meds = { bandage: 0, painkiller: 0, serum: 0, medkit: 0 };
       if (!p.loot) p.loot = { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 };
+      if (!p.resAmmo) p.resAmmo = { pistol: 0, smg: 0, rifle: 0 };
+      if (!Array.isArray(p.robPins)) p.robPins = [];
       if (p.jc === undefined) p.jc = 0;
 
       seenP.add(p.id);
@@ -2189,7 +2243,10 @@
   function returnToLoginScreen(statusText, feedColor) {
     joined = false; resetInputState(); releasePointerLock(); closeModals();
     SFX.updateEngine(false, 0); SFX.updateHeliAudio(false, 0, 0);
-    for (const id of ["hudTopLeft","minimapWrap","bottomBar","captureHud","statusBanner","holdBarWrap"]) document.getElementById(id).classList.add("hidden");
+    for (const p of robPinDomPool) p.el.style.display = "none";
+    for (const id of ["hudTopLeft","minimapWrap","bottomBar","captureHud","statusBanner","holdBarWrap","demoteBanner"]) {
+      document.getElementById(id).classList.add("hidden");
+    }
     document.getElementById("loginOverlay").classList.remove("hidden");
     document.getElementById("connStatus").textContent = statusText || "Signed out. Sign in to return to the city.";
     if (statusText) addFeed(statusText, feedColor || "#f5b319");
@@ -2209,6 +2266,7 @@
         myId = msg.playerId;
         if (typeof msg.tod === "number") timeOfDay = msg.tod;
         weaponsCatalog = msg.weapons || {}; armorsCatalog = msg.armors || {};
+        ammoPacksCatalog = msg.ammoPacks || {};
         medsCatalog = msg.meds || {}; carsCatalog = msg.cars || {};
         lootCatalog = msg.lootCatalog || {};
         if (msg.jerrycan) jerrycanCfg = msg.jerrycan;
@@ -2217,9 +2275,11 @@
         if (typeof msg.freeCarPaintFee === "number") freeCarPaintFee = msg.freeCarPaintFee;
         if (typeof msg.maxGangMembers === "number") maxGangMembers = msg.maxGangMembers;
         if (typeof msg.maxHouses === "number") maxHouses = msg.maxHouses;
+        if (typeof msg.maxPlayers === "number") maxPlayers = msg.maxPlayers;
         if (typeof msg.heliRentPerMin === "number") heliRentPerMin = msg.heliRentPerMin;
         if (typeof msg.vaultCrackSeconds === "number") vaultCrackSeconds = msg.vaultCrackSeconds;
         if (typeof msg.storeRobSeconds === "number") storeRobSeconds = msg.storeRobSeconds;
+        if (typeof msg.smugglerSellSeconds === "number") smugglerSellSeconds = msg.smugglerSellSeconds;
         gangsList = msg.gangs || []; allianceInvites = msg.invites || []; roleCounts = msg.counts || roleCounts;
         world = window.SCWorld.generateWorld(msg.seed);
         build3DCity();
@@ -2228,7 +2288,7 @@
         if (msg.stores) applyStoresUpdate(msg.stores);
         updateDayNightVisuals(timeOfDay);
         cameraInitialized = false;
-        document.getElementById("seasonLabel").textContent = `Season ${msg.season} • 3 Islands • ${world.territories.length} districts`;
+        document.getElementById("seasonLabel").textContent = `Season ${msg.season} • 3 Islands • Max ${maxPlayers} players`;
         document.getElementById("authSubmitBtn").disabled = false;
         if (joined && savedNick && savedPass) send({ type: "login", name: savedNick, password: savedPass });
       }
@@ -2243,7 +2303,10 @@
       }
       else if (msg.type === "logged_out") returnToLoginScreen(msg.message, msg.safe ? "#4ade80" : "#f87171");
       else if (msg.type === "meta") {
-        if (msg.stash) myStash = msg.stash;
+        if (msg.stash) {
+          myStash = msg.stash;
+          if (!myStash.ammo) myStash.ammo = { pistol: 0, smg: 0, rifle: 0 };
+        }
         if (msg.carFuel) myCarFuel = msg.carFuel;
         if (msg.carColors) myCarColors = msg.carColors;
         if (Array.isArray(msg.rentedHouses)) myRentedHouses = msg.rentedHouses;
@@ -2254,7 +2317,6 @@
         if (!document.getElementById("stashOverlay").classList.contains("hidden")) renderStashModal();
         if (!document.getElementById("parkingOverlay").classList.contains("hidden")) renderParkingModal();
         if (!document.getElementById("invOverlay").classList.contains("hidden")) renderInventoryModal();
-        if (!document.getElementById("smugglerOverlay").classList.contains("hidden")) renderSmugglerModal();
       }
       else if (msg.type === "sfx_me") SFX.play(msg.k, 0.9, msg.e || "");
       else if (msg.type === "wipe") {
@@ -2288,9 +2350,9 @@
 
   loadWorldGenScript(connectWS);
   setInterval(() => { if (joined) send({ type: "ping", t: performance.now() }); }, 4000);
-  // ==================== [FIM DA PARTE 2 / 3] ====================
+  // ==================== [FIM DA PARTE 3 / 4] ====================
 
-  // ==================== PROXIMITY & ENTITY LOOKUPS ====================
+ // ==================== PROXIMITY & ENTITY LOOKUPS ====================
   function getMe() { const e = interpPlayers.get(myId); return e ? e.data : null; }
   function findMyNearbyCar(me) {
     if (!me) return null;
@@ -2312,13 +2374,13 @@
 
   function getProximity(me) {
     const r = {
-      inPolice:false, nearShop:false, nearDealer:false, nearPharmacy:false,
+      inPolice:false, nearArmory:false, nearShop:false, nearDealer:false, nearPharmacy:false,
       nearGas:null, nearMechanic:null, nearParking:null, nearHelipad:null,
       nearSmuggler:null, nearRobStore:null,
       nearCar:null, nearHeli:null, nearHouse:null, nearVault:null, canReturnHeli:false,
       nearDoor:false, nearChest:false, downedArrest:null, downedRevive:null, downedFinish:null, injuredAlly:null
     };
-    if (!me || !world) return r;
+    if (!me || !world || me.jail > 0) return r;
     if (me.inH) {
       r.nearDoor = Math.hypot((me.hx || 0) - houseRoom.doorX, (me.hy || 0) - houseRoom.doorY) <= 75;
       r.nearChest = Math.hypot((me.hx || 0) - houseRoom.stashX, (me.hy || 0) - houseRoom.stashY) <= 105;
@@ -2335,6 +2397,7 @@
     for (const gs of (world.gasStations || [])) if (Math.hypot(me.x - gs.x, me.y - gs.y) <= 115) { r.nearGas = gs; break; }
     for (const mc of (world.mechanics || [])) if (Math.hypot(me.x - mc.x, me.y - mc.y) <= 115) { r.nearMechanic = mc; break; }
     r.inPolice = Boolean(world.policeStation && window.SCWorld.pointInRect(me.x, me.y, world.policeStation.interior));
+    r.nearArmory = Boolean(!me.carId && world.policeStation?.armory && Math.hypot(me.x - world.policeStation.armory.x, me.y - world.policeStation.armory.y) <= 72);
     r.nearShop = world.shops.some((s) => Math.hypot(me.x - s.x, me.y - s.y) <= 140);
     r.nearDealer = world.dealerships.some((d) => Math.hypot(me.x - d.x, me.y - d.y) <= 140);
     r.nearPharmacy = world.pharmacies.some((ph) => Math.hypot(me.x - ph.x, me.y - ph.y) <= 140);
@@ -2362,7 +2425,7 @@
       for (const c of carsState) if (!c.drv && Math.hypot(me.x - c.x, me.y - c.y) <= 64) { r.nearCar = c; break; }
       let bestD = 68, bestI = 68;
       for (const p of playersState) {
-        if (p.id === me.id || p.inH || p.dead > 0 || p.carId || p.heliId) continue;
+        if (p.id === me.id || p.inH || p.dead > 0 || p.jail > 0 || p.carId || p.heliId) continue;
         const d = Math.hypot(me.x - p.x, me.y - p.y);
         if (p.dn > 0 && d <= bestD) {
           if (me.role === "police" && p.role === "bandit") r.downedArrest = p;
@@ -2381,65 +2444,51 @@
   // ==================== MODALS ====================
   function openModalPrep() { resetInputState(); releasePointerLock(); }
 
-  function renderSmugglerModal() {
-    const me = getMe(); if (!me) return;
-    const prox = getProximity(me);
-    document.getElementById("smugglerTitle").textContent = prox.nearSmuggler ? `☠💰 ${prox.nearSmuggler.name}` : "☠💰 Black Market Smuggler";
-    const box = document.getElementById("smugglerItems"); box.innerHTML = "";
-    let totalVal = 0, totalQty = 0;
-
-    LOOT_ORDER.forEach((lId) => {
-      const def = lootCatalog[lId], qty = (me.loot && me.loot[lId]) || 0;
-      if (!def || qty <= 0) return;
-      totalQty += qty; totalVal += qty * def.value;
-      const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong>💎 ${escapeHtml(def.name)} <span style="color:#facc15;">x${qty}</span></strong><small>$${def.value} each • Total: $${qty * def.value}</small></div><button class="btn btn-gold">Sell ($${qty * def.value})</button>`;
-      row.querySelector("button").onclick = () => send({ type: "sell_loot", itemId: lId });
-      box.appendChild(row);
-    });
-
-    if (totalQty === 0) {
-      box.innerHTML = "<p style='text-align:center; color:#94a3b8;'>No stolen valuables in your bag. Rob Jewelry stores, Tech stores, or Bank Vaults (A, B, D) first!</p>";
-    }
-    const sellAllBtn = document.getElementById("sellAllLootBtn");
-    sellAllBtn.disabled = totalQty === 0;
-    sellAllBtn.textContent = totalQty > 0 ? `💰 Sell All Stolen Goods (+$${totalVal})` : "💰 Nothing to Sell";
-  }
-
-  function openSmugglerModal() {
-    openModalPrep(); lastSmugglerSig = ""; renderSmugglerModal();
-    document.getElementById("smugglerOverlay").classList.remove("hidden");
-    updateLockUI();
-  }
-
   function renderInventoryModal() {
     const me = getMe(); if (!me) return;
     const box = document.getElementById("invContent"); box.innerHTML = "";
 
-    // 1. Stolen Loot (fence to Smuggler ☠$)
+    // Police separate duty inventory notice
+    if (me.role === "police") {
+      const pPol = document.createElement("p");
+      pPol.style.cssText = "background:rgba(29,78,216,0.28); border:1px solid #3b82f6; padding:8px 10px; border-radius:5px; color:#bfdbfe; font-weight:700;";
+      pPol.textContent = "🚔 POLICE DUTY INVENTORY ACTIVE — Your personal Civil/Bandit inventory is safely stored until you go off duty. Restock ammo & armor at the Police HQ Armory Locker [E].";
+      box.appendChild(pPol);
+    }
+
+    // 1. Reserve Ammunition
+    const hAmmo = document.createElement("h3"); hAmmo.textContent = "🎯 Reserve Ammunition"; box.appendChild(hAmmo);
+    const ra = me.resAmmo || { pistol: 0, smg: 0, rifle: 0 };
+    const ammoRow = document.createElement("div"); ammoRow.className = "item-row";
+    ammoRow.innerHTML = `<div><strong>Pistol: <span style="color:#fde047;">${ra.pistol || 0}</span> • SMG: <span style="color:#fde047;">${ra.smg || 0}</span> • Rifle: <span style="color:#fde047;">${ra.rifle || 0}</span></strong><small>${me.role === "police" ? "Restock free at Police HQ Armory Locker [E]" : "Buy ammo packs (5 / 15 / 30) at any Gun Shop ($)"}</small></div>`;
+    box.appendChild(ammoRow);
+
+    // 2. Stolen Loot (Bandits only fence to Smugglers via Hold [E])
     const lootSum = getLootSummary(me.loot);
     if (lootSum.count > 0) {
       const hLoot = document.createElement("h3");
-      hLoot.textContent = `💎 Stolen Loot ($${lootSum.value} — Sell to ☠$ Smuggler)`;
+      hLoot.textContent = `💎 Stolen Loot ($${lootSum.value} — Hold [E] at ☠$ Smuggler as Bandit)`;
       box.appendChild(hLoot);
       LOOT_ORDER.forEach((lId) => {
         const def = lootCatalog[lId], qty = (me.loot && me.loot[lId]) || 0;
         if (!def || qty <= 0) return;
         const row = document.createElement("div"); row.className = "item-row";
-        row.innerHTML = `<div><strong style="color:#fde047;">💎 ${escapeHtml(def.name)} x${qty}</strong><small>Fence value: $${qty * def.value} (lost on death/arrest — store in house!)</small></div>`;
+        row.innerHTML = `<div><strong style="color:#fde047;">💎 ${escapeHtml(def.name)} x${qty}</strong><small>Fence value: $${qty * def.value} (Bandits only • lost on death/jail)</small></div>`;
         box.appendChild(row);
       });
     }
 
-    // 2. Emergency Fuel
-    const hFuel = document.createElement("h3"); hFuel.textContent = "⛽ Emergency Fuel (5L Jerrycan)"; box.appendChild(hFuel);
-    const jcCount = me.jc || 0, nearCar = findAnyNearbyRefuelCar(me);
-    const jcRow = document.createElement("div"); jcRow.className = "item-row";
-    jcRow.innerHTML = `<div><strong>⛽ 5L Jerrycan <span style="color:#facc15;">${jcCount}/${jerrycanCfg.maxCarry}</span></strong><small>Adds +${jerrycanCfg.fuelPct}% fuel to a nearby car</small></div><button class="btn btn-gold" ${jcCount <= 0 || !nearCar || (nearCar.fuel || 0) >= 99 ? "disabled" : ""}>Pour Fuel</button>`;
-    jcRow.querySelector("button").onclick = () => send({ type: "use_jerrycan" });
-    box.appendChild(jcRow);
+    // 3. Emergency Fuel
+    if (me.role !== "police") {
+      const hFuel = document.createElement("h3"); hFuel.textContent = "⛽ Emergency Fuel (5L Jerrycan)"; box.appendChild(hFuel);
+      const jcCount = me.jc || 0, nearCar = findAnyNearbyRefuelCar(me);
+      const jcRow = document.createElement("div"); jcRow.className = "item-row";
+      jcRow.innerHTML = `<div><strong>⛽ 5L Jerrycan <span style="color:#facc15;">${jcCount}/${jerrycanCfg.maxCarry}</span></strong><small>Adds +${jerrycanCfg.fuelPct}% fuel to a nearby car</small></div><button class="btn btn-gold" ${jcCount <= 0 || !nearCar || (nearCar.fuel || 0) >= 99 ? "disabled" : ""}>Pour Fuel</button>`;
+      jcRow.querySelector("button").onclick = () => send({ type: "use_jerrycan" });
+      box.appendChild(jcRow);
+    }
 
-    // 3. Medical Supplies
+    // 4. Medical Supplies
     const hMed = document.createElement("h3"); hMed.textContent = "💊 Medical Supplies"; box.appendChild(hMed);
     let anyMed = false;
     MED_ORDER.forEach((mId) => {
@@ -2452,22 +2501,22 @@
     });
     if (!anyMed) { const p = document.createElement("p"); p.textContent = "No medical supplies carried. Visit a City Pharmacy (+)."; box.appendChild(p); }
 
-    // 4. Firearms
+    // 5. Firearms
     const hWpn = document.createElement("h3");
-    hWpn.textContent = me.role === "citizen" ? "🔫 Firearms (Locked in Citizen Mode)" : "🔫 Firearms";
+    hWpn.textContent = me.role === "citizen" ? "🔫 Firearms (Locked in Citizen Mode)" : me.role === "police" ? "🔫 Police Issue Firearms" : "🔫 Firearms";
     box.appendChild(hWpn);
     let anyWpn = false;
     WEAPON_ORDER.forEach((wId) => {
       if (!me.own.includes(wId) || !weaponsCatalog[wId]) return; anyWpn = true;
       const w = weaponsCatalog[wId], isEq = me.role !== "citizen" && me.wpn === w.id;
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>DMG: ${w.damage} • Mag: ${w.magSize} • ${w.auto ? "Auto" : "Single"}</small></div><button class="btn ${isEq ? "btn-green" : "btn-gold"}" ${isEq || me.role === "citizen" ? "disabled" : ""}>${me.role === "citizen" ? "Locked" : isEq ? "Equipped" : "Equip"}</button>`;
+      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>Ammo: ${(w.ammoType || "").toUpperCase()} • DMG: ${w.damage} • Mag: ${w.magSize}</small></div><button class="btn ${isEq ? "btn-green" : "btn-gold"}" ${isEq || me.role === "citizen" ? "disabled" : ""}>${me.role === "citizen" ? "Locked" : isEq ? "Equipped" : "Equip"}</button>`;
       if (me.role !== "citizen" && !isEq) row.querySelector("button").onclick = () => send({ type: "equip", weaponId: w.id });
       box.appendChild(row);
     });
     if (!anyWpn) { const p = document.createElement("p"); p.textContent = "No firearms carried (check your House Storage or Gun Shop)."; box.appendChild(p); }
 
-    // 5. Garage & Rented Houses (Up to 2 + Abandon button to relocate!)
+    // 6. Garage & Rented Houses
     const hCar = document.createElement("h3"); hCar.textContent = "🚗 Garage"; box.appendChild(hCar);
     const pCar = document.createElement("p");
     pCar.textContent = (me.cars || ["sedan"]).map((cid) => `${carsCatalog[cid] ? carsCatalog[cid].name : cid} (${myCarFuel[cid] !== undefined ? myCarFuel[cid] : 100}% fuel)`).join(" • ");
@@ -2479,7 +2528,7 @@
     box.appendChild(hHouse);
 
     if (ownedHIds.length === 0) {
-      const pH = document.createElement("p"); pH.textContent = "No houses rented yet. Rent up to 2 houses in residential districts to store loot & log out safely."; box.appendChild(pH);
+      const pH = document.createElement("p"); pH.textContent = "No houses rented yet. Rent up to 2 houses in residential districts to store gear & log out safely."; box.appendChild(pH);
     } else if (world) {
       ownedHIds.forEach((hId, idx) => {
         const hObj = world.houses.find((h) => h.id === hId);
@@ -2492,14 +2541,14 @@
       });
     }
 
-    // 6. Logout Section
+    // 7. Logout Section
     const safeHere = Boolean(me.inH && ownedHIds.includes(me.inH));
     const logoutBox = document.createElement("div"); logoutBox.className = "logout-box";
     logoutBox.innerHTML = `
       <div class="logout-warn" style="color:${safeHere ? "#4ade80" : "#fca5a5"};">
         ${safeHere
           ? "🏠 SAFE ZONE: You are inside your rented house. Logging out keeps all carried items."
-          : "⚠ WARNING: Logging out outside your house (or dying/getting arrested) LOSES all carried weapons, armor, meds, jerrycans & stolen loot! Enter a house or use the West/East Exit Highway."}
+          : "⚠ WARNING: Logging out outside your house (or dying/getting jailed) LOSES all carried civil weapons, ammo, armor, meds, jerrycans & stolen loot! Enter a house or use the West/East Exit Highway."}
       </div>
       <button id="logoutCityBtn" class="btn ${safeHere ? "btn-green" : "btn-red"}" style="width:100%;">
         🚪 ${safeHere ? "Log Out Safely" : "Log Out (Lose Carried Inventory)"}
@@ -2520,6 +2569,14 @@
       const row = document.createElement("div"); row.className = "item-row";
       row.innerHTML = `<div><strong>${escapeHtml(weaponsCatalog[wId].name)}</strong><small>Weapon</small></div><button class="btn btn-gold">Store →</button>`;
       row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "weapon", itemId: wId });
+      colInv.appendChild(row);
+    });
+    AMMO_TYPES.forEach((at) => {
+      const qty = (me.resAmmo && me.resAmmo[at]) || 0; if (qty <= 0) return; ic++;
+      const pack = at === "pistol" ? 5 : at === "smg" ? 15 : 30;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong>🎯 ${at.toUpperCase()} Ammo (${qty})</strong><small>Reserve</small></div><button class="btn btn-gold">Store ${Math.min(pack, qty)} →</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "deposit", kind: "ammo", itemId: at });
       colInv.appendChild(row);
     });
     LOOT_ORDER.forEach((lId) => {
@@ -2552,6 +2609,14 @@
       const row = document.createElement("div"); row.className = "item-row";
       row.innerHTML = `<div><strong>${escapeHtml(weaponsCatalog[wId].name)}</strong><small>Stored Weapon</small></div><button class="btn btn-green">← Take</button>`;
       row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "weapon", itemId: wId });
+      colBox.appendChild(row);
+    });
+    AMMO_TYPES.forEach((at) => {
+      const qty = (myStash.ammo && myStash.ammo[at]) || 0; if (qty <= 0) return; bc++;
+      const pack = at === "pistol" ? 5 : at === "smg" ? 15 : 30;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong>🎯 ${at.toUpperCase()} Ammo (${qty})</strong><small>Stored Ammo</small></div><button class="btn btn-green">← Take ${Math.min(pack, qty)}</button>`;
+      row.querySelector("button").onclick = () => send({ type: "stash_transfer", direction: "withdraw", kind: "ammo", itemId: at });
       colBox.appendChild(row);
     });
     LOOT_ORDER.forEach((lId) => {
@@ -2597,14 +2662,28 @@
   function renderShopModal() {
     const me = getMe(); if (!me) return;
     const box = document.getElementById("shopItems"); box.innerHTML = "";
+
+    const h1 = document.createElement("h3"); h1.textContent = "🔫 Firearms"; box.appendChild(h1);
     WEAPON_ORDER.forEach((wId) => {
       const w = weaponsCatalog[wId]; if (!w) return;
       const owned = me.own.includes(w.id), stored = (myStash.weapons || []).includes(w.id), eq = me.role !== "citizen" && me.wpn === w.id;
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>DMG: ${w.damage} • Mag: ${w.magSize} • ${w.auto ? "Auto" : "Single"} • Range: ${w.effectiveRange}–${w.maxRange}</small></div><button class="btn ${eq ? "btn-green" : "btn-gold"}" ${eq || stored ? "disabled" : ""}>${eq ? "Equipped" : stored ? "In House" : owned ? (me.role === "citizen" ? "Owned" : "Equip") : "$" + w.price}</button>`;
+      row.innerHTML = `<div><strong>${escapeHtml(w.name)}</strong><small>Caliber: ${(w.ammoType || "").toUpperCase()} • DMG: ${w.damage} • Mag: ${w.magSize} • ${w.auto ? "Auto" : "Single"}</small></div><button class="btn ${eq ? "btn-green" : "btn-gold"}" ${eq || stored ? "disabled" : ""}>${eq ? "Equipped" : stored ? "In House" : owned ? (me.role === "citizen" ? "Owned" : "Equip") : "$" + w.price}</button>`;
       row.querySelector("button").onclick = () => send(owned ? { type: "equip", weaponId: w.id } : { type: "buy", itemId: w.id });
       box.appendChild(row);
     });
+
+    const h2 = document.createElement("h3"); h2.textContent = "🎯 Ammo Packs"; box.appendChild(h2);
+    AMMO_PACK_ORDER.forEach((pId) => {
+      const pk = ammoPacksCatalog[pId]; if (!pk) return;
+      const cur = (me.resAmmo && me.resAmmo[pk.ammoType]) || 0;
+      const row = document.createElement("div"); row.className = "item-row";
+      row.innerHTML = `<div><strong>🎯 ${escapeHtml(pk.name)}</strong><small>Reserve: ${cur}/${pk.maxCarry} rounds</small></div><button class="btn btn-gold" ${cur >= pk.maxCarry ? "disabled" : ""}>${cur >= pk.maxCarry ? "Full" : "$" + pk.price}</button>`;
+      row.querySelector("button").onclick = () => send({ type: "buy", itemId: pk.id });
+      box.appendChild(row);
+    });
+
+    const h3 = document.createElement("h3"); h3.textContent = "🛡 Ballistic Armor"; box.appendChild(h3);
     Object.values(armorsCatalog).forEach((a) => {
       const row = document.createElement("div"); row.className = "item-row";
       row.innerHTML = `<div><strong>🛡 ${escapeHtml(a.name)}</strong><small>Absorbs 75% bullet damage (Current: ${me.ar}/100)</small></div><button class="btn btn-gold" ${me.ar >= 100 ? "disabled" : ""}>$${a.price}</button>`;
@@ -2693,8 +2772,7 @@
   }
 
   document.getElementById("invBtn").onclick = openInventoryModal;
-  document.getElementById("smugglerBtn").onclick = openSmugglerModal;
-  document.getElementById("sellAllLootBtn").onclick = () => send({ type: "sell_loot", itemId: "all" });
+  document.getElementById("armoryBtn").onclick = () => send({ type: "police_armory" });
   document.getElementById("rentHeliBtn").onclick = () => send({ type: "rent_heli" });
   document.getElementById("returnHeliBtn").onclick = () => send({ type: "return_heli" });
   document.getElementById("refuelBtn").onclick = () => send({ type: "refuel_car" });
@@ -2727,12 +2805,14 @@
     document.getElementById("newGangInput").value = ""; closeModals();
   };
 
-  // Pointer-hold support for Bank Vault & Robbable Store buttons
+  // Hold-button support for Bank Vaults, Robbable Stores & Smuggler Fencing
   document.getElementById("vaultBtn").addEventListener("pointerdown", () => { holdingVaultE = true; send({ type: "vault_hold", active: true }); });
   document.getElementById("robStoreBtn").addEventListener("pointerdown", () => { holdingStoreE = true; send({ type: "store_hold", active: true }); });
+  document.getElementById("smugglerBtn").addEventListener("pointerdown", () => { holdingSmugglerE = true; send({ type: "smuggler_hold", active: true }); });
   window.addEventListener("pointerup", () => {
     if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
     if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
+    if (holdingSmugglerE) { holdingSmugglerE = false; send({ type: "smuggler_hold", active: false }); }
   });
 
   // ==================== GTA FREE-PITCH 3D AIM & INPUTS ====================
@@ -2767,7 +2847,7 @@
     }
     for (const pe of interpPlayers.values()) {
       const tp = pe.data;
-      if (tp.id === me.id || tp.inH || tp.dead > 0 || tp.carId || tp.heliId) continue;
+      if (tp.id === me.id || tp.inH || tp.dead > 0 || tp.jail > 0 || tp.carId || tp.heliId) continue;
       const t = window.SCWorld.segmentCylinderHit3D(ox, oy, oz, ex, ey, ez, pe.visX, pe.visY, 14, 0, tp.dn > 0 ? 12 : 36);
       if (t !== null && t > 0.01 && t < bestT) { bestT = t; overTarget = true; }
     }
@@ -2796,7 +2876,7 @@
     let angle = camAngle, pitch = aimPitch, steer = 0;
 
     if (meEntry && me) {
-      if (me.inH || me.heliId) { angle = camAngle; pitch = 0; }
+      if (me.inH || me.heliId || me.jail > 0) { angle = camAngle; pitch = 0; }
       else if (me.carId && interpCars.has(me.carId)) { steer = computeDirectCarSteer(interpCars.get(me.carId)); pitch = 0; }
       else if (world) { const aim = computeCenterAim3D(meEntry); angle = aim.yaw; pitch = aim.pitch; }
     }
@@ -2829,22 +2909,26 @@
     if (k === "a" || k === "arrowleft") keys.left = true;
     if (k === "d" || k === "arrowright") keys.right = true;
     if (k === " ") keys.brake = true;
-    // Helicopter descent bound strictly to [C] (CTRL removed!)
-    if (k === "c") keys.descend = true;
+    if (k === "c") keys.descend = true; // Helicopter descent strictly [C] (no CTRL)
     if (!joined) return;
 
     if (k === "v" && !e.repeat && !isModalOpen()) toggleCamMode();
     if (k === "m" && !e.repeat && !isModalOpen()) toggleMapMode();
+    if (k === "escape") { closeModals(); return; }
+
+    const meNow = getMe();
+    if (meNow && meNow.jail > 0) return;
+
     if (k === "r" && !isModalOpen()) send({ type: "reload" });
     if (["1","2","3","4"].includes(k) && !isModalOpen()) {
-      const wId = WEAPON_ORDER[Number(k) - 1], me = getMe();
-      if (me && wId && me.own.includes(wId) && me.wpn !== wId) send({ type: "equip", weaponId: wId });
+      const wId = WEAPON_ORDER[Number(k) - 1];
+      if (meNow && wId && meNow.own.includes(wId) && meNow.wpn !== wId) send({ type: "equip", weaponId: wId });
     }
     if (k === "p" && !e.repeat) {
       if (!document.getElementById("paintOverlay").classList.contains("hidden")) { closeModals(); return; }
       if (!isModalOpen()) {
-        const me = getMe(), prox = getProximity(me), myCar = findMyNearbyCar(me);
-        if (prox.nearMechanic && myCar && !myCar.pol && myCar.own === me.id) openPaintModal();
+        const prox = getProximity(meNow), myCar = findMyNearbyCar(meNow);
+        if (prox.nearMechanic && myCar && !myCar.pol && myCar.own === meNow.id) openPaintModal();
       }
     }
     if (k === "b" && !e.repeat && !isModalOpen()) send({ type: "buy_jerrycan" });
@@ -2853,34 +2937,35 @@
     if (k === "x" && !isModalOpen()) send({ type: "finish_player" });
 
     if (k === "f" && !isModalOpen() && !e.repeat) {
-      const me = getMe(); if (!me || me.dead > 0 || me.dn > 0) return;
-      if (me.inH) { send({ type: "exit_house" }); return; }
-      const prox = getProximity(me);
-      if (me.heliId || me.carId) send({ type: "toggle_car" });
+      if (!meNow || meNow.dead > 0 || meNow.dn > 0) return;
+      if (meNow.inH) { send({ type: "exit_house" }); return; }
+      const prox = getProximity(meNow);
+      if (meNow.heliId || meNow.carId) send({ type: "toggle_car" });
       else if (prox.inPolice) send({ type: "toggle_police" });
       else if (prox.nearHeli || prox.nearCar) send({ type: "toggle_car" });
-      else if (me.role === "citizen") { holdingF = true; send({ type: "bandit_hold", active: true }); }
+      else if (meNow.role === "citizen") { holdingF = true; send({ type: "bandit_hold", active: true }); }
     }
 
     if (k === "e" && !e.repeat) {
       if (isModalOpen()) { closeModals(); return; }
-      const me = getMe(); if (!me || me.dead > 0 || me.dn > 0) return;
-      const prox = getProximity(me), myCar = findMyNearbyCar(me);
+      if (!meNow || meNow.dead > 0 || meNow.dn > 0) return;
+      const prox = getProximity(meNow), myCar = findMyNearbyCar(meNow);
 
-      if (me.inH) { if (prox.nearChest) openStashModal(); else if (prox.nearDoor) send({ type: "exit_house" }); return; }
+      if (meNow.inH) { if (prox.nearChest) openStashModal(); else if (prox.nearDoor) send({ type: "exit_house" }); return; }
 
       if (prox.canReturnHeli && prox.nearHelipad) { send({ type: "return_heli" }); return; }
-      if (me.heliId) return;
+      if (meNow.heliId) return;
 
       if (prox.nearGas && myCar) { send({ type: "refuel_car" }); return; }
       if (prox.nearGas && !myCar) { send({ type: "buy_jerrycan" }); return; }
       if (prox.nearMechanic && myCar) { send({ type: "repair_car" }); return; }
-      if (me.carId) return;
+      if (meNow.carId) return;
 
-      if (prox.nearSmuggler) { openSmugglerModal(); return; }
+      if (prox.nearArmory && meNow.role === "police") { send({ type: "police_armory" }); return; }
+      if (prox.nearSmuggler) { holdingSmugglerE = true; send({ type: "smuggler_hold", active: true }); return; }
       if (prox.nearVault) { holdingVaultE = true; send({ type: "vault_hold", active: true }); return; }
       if (prox.nearRobStore) { holdingStoreE = true; send({ type: "store_hold", active: true }); return; }
-      if (prox.nearHelipad && !findMyRentedHeli(me)) { send({ type: "rent_heli" }); return; }
+      if (prox.nearHelipad && !findMyRentedHeli(meNow)) { send({ type: "rent_heli" }); return; }
 
       if (prox.downedArrest) send({ type: "arrest_player" });
       else if (prox.downedRevive) send({ type: "revive_player" });
@@ -2889,19 +2974,18 @@
       else if (prox.nearDealer) openDealerModal();
       else if (prox.nearShop) openShopModal();
       else if (prox.nearHouse) {
-        if ((me.houses || []).includes(prox.nearHouse.id)) send({ type: "enter_house" });
+        if ((meNow.houses || []).includes(prox.nearHouse.id)) send({ type: "enter_house" });
         else send({ type: "rent_house" });
       }
       else if (prox.injuredAlly) send({ type: "revive_player" });
     }
 
     if (k === "g") {
-      const me = getMe(); if (!me) return;
+      if (!meNow) return;
       if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
-      else if (me.role === "bandit") { openModalPrep(); renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); updateLockUI(); }
+      else if (meNow.role === "bandit") { openModalPrep(); renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); updateLockUI(); }
       else addFeed("Only Bandits can join gangs. Hold [F] 5s as a Citizen!", "#f87171");
     }
-    if (k === "escape") closeModals();
   });
 
   window.addEventListener("keyup", (e) => {
@@ -2916,6 +3000,7 @@
     if (k === "e") {
       if (holdingVaultE) { holdingVaultE = false; send({ type: "vault_hold", active: false }); }
       if (holdingStoreE) { holdingStoreE = false; send({ type: "store_hold", active: false }); }
+      if (holdingSmugglerE) { holdingSmugglerE = false; send({ type: "smuggler_hold", active: false }); }
     }
   });
 
@@ -2954,15 +3039,13 @@
     const me = getMe();
     if (!me || !world || me.cash === undefined) return;
 
-    // Highlight up to 2 rented houses in bright 3D green
+    // Highlight up to 2 rented houses in 3D
     const ownedHIds = Array.isArray(me.houses) ? me.houses : [];
     const housesSig = ownedHIds.join(",");
     if (housesSig !== activeMyHousesSig && myHouseHighlights.length > 0) {
       activeMyHousesSig = housesSig;
       for (let i = 0; i < myHouseHighlights.length; i++) {
-        const grp = myHouseHighlights[i];
-        const hId = ownedHIds[i];
-        const b = hId ? houseSpecs.get(hId) : null;
+        const grp = myHouseHighlights[i], hId = ownedHIds[i], b = hId ? houseSpecs.get(hId) : null;
         if (b) {
           const cx = b.x + b.w * 0.5, cz = b.y + b.h * 0.5, h = b.height || 44, roofH = 15;
           const { mhWall, mhGable, mhHip, mhSign } = grp.userData;
@@ -2980,9 +3063,7 @@
           }
           mhSign.position.set(cx, h + 30, cz);
           grp.visible = true;
-        } else {
-          grp.visible = false;
-        }
+        } else grp.visible = false;
       }
     }
 
@@ -3002,19 +3083,33 @@
     cashEl.textContent = me.cash < 0 ? `-$${Math.abs(me.cash)}` : `$${me.cash}`;
     cashEl.style.color = me.cash < 0 ? "#ef4444" : "#4ade80";
 
-    document.getElementById("onlineText").textContent = `${playersState.length} on • ${pingMs}ms • ${fpsDisplay} FPS`;
+    document.getElementById("onlineText").textContent = `${playersState.length}/${maxPlayers} • ${pingMs}ms • ${fpsDisplay} FPS`;
     document.getElementById("roleStatsText").textContent = `👮 Police: ${roleCounts.police}/${roleCounts.maxPolice} • 🔫 Bandits: ${roleCounts.bandits} • 🏠 ${ownedHIds.length}/${maxHouses} • ⛽ ${me.jc || 0}/${jerrycanCfg.maxCarry}`;
+
+    // Police demotion 20s warning banner
+    const demEl = document.getElementById("demoteBanner");
+    if (me.pdem > 0) {
+      demEl.textContent = `⚠ EXCESS POLICE: Returning to Citizen in ${me.pdem}s (Bandits left the city)`;
+      demEl.classList.remove("hidden");
+    } else demEl.classList.add("hidden");
+
+    // Misconduct strike warning tag (1/2)
+    const strikeEl = document.getElementById("strikeTag");
+    if (me.strikes > 0 && me.jail === 0) {
+      strikeEl.textContent = `⚠ Warning Strike ${me.strikes}/2 (Next offense = 2 min Jail!)`;
+      strikeEl.classList.remove("hidden");
+    } else strikeEl.classList.add("hidden");
 
     const lootSum = getLootSummary(me.loot);
     const lootTag = document.getElementById("lootTag");
     if (lootSum.count > 0) {
-      lootTag.textContent = `💎 Stolen Loot: ${lootSum.count} item(s) ($${lootSum.value}) — Sell at ☠$`;
+      lootTag.textContent = `💎 Stolen Loot: ${lootSum.count} item(s) ($${lootSum.value}) — Hold [E] at ☠$`;
       lootTag.classList.remove("hidden");
     } else lootTag.classList.add("hidden");
 
     const heliRentTag = document.getElementById("heliRentTag");
     if (me.hr > 0) {
-      heliRentTag.textContent = `🚁 Heli Rental Active: -$${heliRentPerMin}/min (next in ${me.hr}s)`;
+      heliRentTag.textContent = `🚁 Heli Rental: -$${heliRentPerMin}/min (next in ${me.hr}s)`;
       heliRentTag.classList.remove("hidden");
     } else heliRentTag.classList.add("hidden");
 
@@ -3049,28 +3144,39 @@
 
     const regenEl = document.getElementById("regenTag");
     if (me.hot > 0) { regenEl.textContent = `💊 Medical regen active (${me.hot}s)`; regenEl.classList.remove("hidden"); }
-    else if (me.role === "citizen" && me.hp < 100 && me.dead === 0 && me.dn === 0) { regenEl.textContent = "♥ Citizen passive regen"; regenEl.classList.remove("hidden"); }
+    else if (me.role === "citizen" && me.hp < 100 && me.dead === 0 && me.dn === 0 && me.jail === 0) { regenEl.textContent = "♥ Citizen passive regen"; regenEl.classList.remove("hidden"); }
     else regenEl.classList.add("hidden");
 
     const banner = document.getElementById("statusBanner");
-    if (me.dead > 0) {
+    if (me.jail > 0) {
+      const m = Math.floor(me.jail / 60), s = String(me.jail % 60).padStart(2, "0");
+      banner.style.background = "rgba(124, 45, 18, 0.92)"; banner.style.outlineColor = "#fb923c";
+      banner.innerHTML = `⛓ JAILED IN POLICE HQ — ${m}:${s} REMAINING<small>Locked in holding cell for misconduct (carried gear confiscated)</small>`;
+      banner.classList.remove("hidden");
+    } else if (me.dead > 0) {
       banner.style.background = me.arr ? "rgba(30, 58, 138, 0.92)" : "rgba(127, 29, 29, 0.92)";
       banner.style.outlineColor = me.arr ? "#60a5fa" : "#f87171";
-      banner.innerHTML = me.arr ? `🚔 ARRESTED — RELEASE IN ${me.dead}s<small>Carried inventory &amp; stolen loot confiscated</small>` : `☠ ELIMINATED — RESPAWN IN ${me.dead}s<small>Carried inventory &amp; stolen loot lost</small>`;
+      banner.innerHTML = me.arr ? `🚔 ARRESTED — RELEASE IN ${me.dead}s<small>Carried inventory &amp; stolen loot confiscated</small>` : `☠ ELIMINATED — RESPAWN IN ${me.dead}s<small>${me.role === "police" ? "Respawning at Police HQ" : "Carried inventory &amp; stolen loot lost"}</small>`;
       banner.classList.remove("hidden");
     } else if (me.dn > 0) {
       banner.style.background = "rgba(127, 29, 29, 0.92)"; banner.style.outlineColor = "#fb923c";
-      banner.innerHTML = `🩸 DOWNED — BLEEDING OUT IN ${me.dn}s<small>Waiting for revival (dying or arrest loses all carried items)</small>`;
+      banner.innerHTML = `🩸 DOWNED — BLEEDING OUT IN ${me.dn}s<small>Waiting for revival (dying or arrest loses carried items)</small>`;
       banner.classList.remove("hidden");
     } else banner.classList.add("hidden");
 
-    // Hold progress bar (Bank Vault / Robbable Store / Bandit Hold)
+    // Hold progress bar (Smuggler Selling / Bank Vault / Store Robbery / Bandit Hold)
     let activeVault = null, activeStore = null;
     for (const v of vaultsMap.values()) if (v.by === me.name && v.p > 0) { activeVault = v; break; }
     for (const st of storesMap.values()) if (st.by === me.name && st.p > 0) { activeStore = st; break; }
 
     const holdWrap = document.getElementById("holdBarWrap");
-    if (activeVault) {
+    if (me.sellP > 0) {
+      holdWrap.classList.remove("hidden"); holdWrap.style.outlineColor = "#4ade80";
+      document.getElementById("holdBarFill").style.background = "#22c55e";
+      document.getElementById("holdBarFill").style.width = `${me.sellP}%`;
+      const remS = Math.max(0, smugglerSellSeconds * (1 - me.sellP / 100)).toFixed(1);
+      document.getElementById("holdBarLabel").textContent = `☠💰 Fencing Stolen Goods — ${me.sellP}% (${remS}s) • KEEP HOLDING [E]!`;
+    } else if (activeVault) {
       holdWrap.classList.remove("hidden"); holdWrap.style.outlineColor = "#facc15";
       document.getElementById("holdBarFill").style.background = "#facc15";
       document.getElementById("holdBarFill").style.width = `${activeVault.p}%`;
@@ -3090,7 +3196,9 @@
     } else holdWrap.classList.add("hidden");
 
     const w = weaponsCatalog[me.wpn];
-    if (me.inH) document.getElementById("wpnText").textContent = "🏠 Inside Your House (Safe Logout Zone)";
+    const resCount = (w && me.resAmmo) ? (me.resAmmo[w.ammoType] || 0) : 0;
+    if (me.jail > 0) document.getElementById("wpnText").textContent = `⛓ Serving Jail Sentence (${me.jail}s)`;
+    else if (me.inH) document.getElementById("wpnText").textContent = "🏠 Inside Your House (Safe Logout Zone)";
     else if (pilotingHeli) document.getElementById("wpnText").textContent = `🚁 Helicopter • ${pilotingHeli.spd || 0} kt • Alt ${Math.round(pilotingHeli.z || 0)}m`;
     else if (drivingCar) {
       const grassTag = drivingCar.gr ? " • 🌿 Grass (Slow)" : "";
@@ -3098,7 +3206,7 @@
     }
     else if (me.role === "citizen") document.getElementById("wpnText").textContent = "🚫 Unarmed (Citizen — [SHIFT] Inventory)";
     else if (!w) document.getElementById("wpnText").textContent = "No Weapon Carried (Buy at Gun Shop)";
-    else document.getElementById("wpnText").textContent = me.dead > 0 ? (me.arr ? `🚔 In Jail (${me.dead}s)` : `☠ Respawn in ${me.dead}s`) : me.dn > 0 ? `🩸 Downed (${me.dn}s)` : me.rel ? `${w.name} — RELOADING...` : `${w.name} — ${me.ammo}/${w.magSize}`;
+    else document.getElementById("wpnText").textContent = me.dead > 0 ? (me.arr ? `🚔 In Jail (${me.dead}s)` : `☠ Respawn in ${me.dead}s`) : me.dn > 0 ? `🩸 Downed (${me.dn}s)` : me.rel ? `${w.name} — RELOADING...` : `${w.name} — ${me.ammo}/${w.magSize} | Res: ${resCount}`;
 
     const slotsSig = `${me.role}|${me.wpn}|${me.own.join(",")}`;
     if (slotsSig !== lastSlotsSig) {
@@ -3116,34 +3224,37 @@
       }
     }
 
-    const prox = getProximity(me), alive = me.dead === 0 && me.dn === 0;
+    const prox = getProximity(me), alive = me.dead === 0 && me.dn === 0 && me.jail === 0;
     const hasRentedHeli = Boolean(findMyRentedHeli(me));
 
-    // Smuggler button
+    // Police HQ Armory Locker button
+    document.getElementById("armoryBtn").classList.toggle("hidden", !alive || me.role !== "police" || !prox.nearArmory);
+
+    // Smuggler Hold-to-Sell button (Bandits ONLY)
     const smBtn = document.getElementById("smugglerBtn");
     if (alive && !me.inH && prox.nearSmuggler && !me.carId && !me.heliId) {
       smBtn.classList.remove("hidden");
-      smBtn.textContent = lootSum.count > 0 ? `[E] ☠$ Fence Loot (+$${lootSum.value})` : "[E] ☠$ Smuggler";
+      if (me.role !== "bandit") {
+        smBtn.disabled = true;
+        smBtn.textContent = "☠$ Smuggler (Bandits Only)";
+      } else if (lootSum.count <= 0) {
+        smBtn.disabled = true;
+        smBtn.textContent = "☠$ Smuggler (No Stolen Loot)";
+      } else {
+        smBtn.disabled = false;
+        smBtn.textContent = `Hold [E] ☠$ Fence Loot (+$${lootSum.value})`;
+      }
     } else smBtn.classList.add("hidden");
 
-    // Robbable Store button
     const robBtn = document.getElementById("robStoreBtn");
     if (alive && !me.inH && prox.nearRobStore && !me.carId && !me.heliId) {
       const ss = storesMap.get(prox.nearRobStore.id);
       robBtn.classList.remove("hidden");
-      if (ss && ss.cd > 0) {
-        robBtn.disabled = true;
-        robBtn.textContent = `🔒 Store Looted (${ss.cd}s)`;
-      } else if (me.role !== "bandit") {
-        robBtn.disabled = true;
-        robBtn.textContent = `💎 ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (Bandits Only)`;
-      } else {
-        robBtn.disabled = false;
-        robBtn.textContent = `Hold [E] Rob ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (${storeRobSeconds}s)`;
-      }
+      if (ss && ss.cd > 0) { robBtn.disabled = true; robBtn.textContent = `🔒 Store Looted (${ss.cd}s)`; }
+      else if (me.role !== "bandit") { robBtn.disabled = true; robBtn.textContent = `💎 ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (Bandits Only)`; }
+      else { robBtn.disabled = false; robBtn.textContent = `Hold [E] Rob ${prox.nearRobStore.kind === "jewelry" ? "Jewelry" : "Tech"} (${storeRobSeconds}s)`; }
     } else robBtn.classList.add("hidden");
 
-    // Bank Vault button
     const vBtn = document.getElementById("vaultBtn");
     if (alive && !me.inH && prox.nearVault && !me.carId && !me.heliId) {
       const vs = vaultsMap.get(prox.nearVault.id);
@@ -3173,7 +3284,7 @@
     } else refuelBtn.classList.add("hidden");
 
     const buyJerryBtn = document.getElementById("buyJerryBtn");
-    if (alive && !me.inH && !me.heliId && prox.nearGas) {
+    if (alive && !me.inH && !me.heliId && me.role !== "police" && prox.nearGas) {
       buyJerryBtn.classList.remove("hidden");
       buyJerryBtn.disabled = (me.jc || 0) >= jerrycanCfg.maxCarry;
       buyJerryBtn.textContent = (me.jc || 0) >= jerrycanCfg.maxCarry ? `⛽ Jerrycans Full (${me.jc}/${jerrycanCfg.maxCarry})` : `[B] Buy 5L Jerrycan ($${jerrycanCfg.price})`;
@@ -3220,50 +3331,41 @@
     else carBtn.classList.add("hidden");
 
     document.getElementById("parkingBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.nearParking || Boolean(me.carId) || Boolean(me.heliId));
-    document.getElementById("pharmacyBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.nearPharmacy || Boolean(me.carId) || Boolean(me.heliId));
+    document.getElementById("pharmacyBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || me.role === "police" || !prox.nearPharmacy || Boolean(me.carId) || Boolean(me.heliId));
     document.getElementById("dealerBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.nearDealer || Boolean(me.carId) || Boolean(me.heliId));
-    document.getElementById("shopBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || !prox.nearShop || Boolean(me.carId) || Boolean(me.heliId));
+    document.getElementById("shopBtn").classList.toggle("hidden", !alive || Boolean(me.inH) || me.role === "police" || !prox.nearShop || Boolean(me.carId) || Boolean(me.heliId));
 
     const houseBtn = document.getElementById("houseBtn");
-    const showH = alive && !me.inH && prox.nearHouse && !me.carId && !me.heliId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.nearGas && !prox.nearMechanic && !prox.nearSmuggler && !prox.nearRobStore && !prox.downedArrest && !prox.downedRevive;
+    const showH = alive && !me.inH && me.role !== "police" && prox.nearHouse && !me.carId && !me.heliId && !prox.nearParking && !prox.nearPharmacy && !prox.nearDealer && !prox.nearShop && !prox.nearGas && !prox.nearMechanic && !prox.nearSmuggler && !prox.nearRobStore && !prox.downedArrest && !prox.downedRevive;
     if (showH) {
       const isMineH = ownedHIds.includes(prox.nearHouse.id);
       houseBtn.classList.remove("hidden");
       houseBtn.disabled = !isMineH && ownedHIds.length >= maxHouses;
-      houseBtn.textContent = isMineH
-        ? "[E] Enter My House"
-        : ownedHIds.length >= maxHouses
-          ? `🏠 Houses Full (${ownedHIds.length}/${maxHouses} — Abandon in SHIFT)`
-          : `[E] Rent House ($${prox.nearHouse.dailyRent || prox.nearHouse.rentPrice}/day)`;
+      houseBtn.textContent = isMineH ? "[E] Enter My House" : ownedHIds.length >= maxHouses ? `🏠 Houses Full (${ownedHIds.length}/${maxHouses})` : `[E] Rent House ($${prox.nearHouse.dailyRent || prox.nearHouse.rentPrice}/day)`;
     } else houseBtn.classList.add("hidden");
 
-    document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit");
-    document.getElementById("reloadBtn").classList.toggle("hidden", Boolean(me.carId) || Boolean(me.heliId) || Boolean(me.inH) || me.role === "citizen" || !w);
+    document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit" || me.jail > 0);
+    document.getElementById("reloadBtn").classList.toggle("hidden", !alive || Boolean(me.carId) || Boolean(me.heliId) || Boolean(me.inH) || me.role === "citizen" || !w);
     document.getElementById("citizenHint").classList.toggle("hidden", me.role !== "citizen" || Boolean(me.carId) || Boolean(me.heliId) || Boolean(me.inH) || prox.inPolice || !alive);
     document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !alive);
     document.getElementById("heliHint").classList.toggle("hidden", !me.heliId || !alive);
 
-    // Refresh open modals cleanly
-    if (!document.getElementById("smugglerOverlay").classList.contains("hidden")) {
-      const s = `${me.cash}|${JSON.stringify(me.loot)}`;
-      if (s !== lastSmugglerSig) { lastSmugglerSig = s; renderSmugglerModal(); }
-    }
     if (!document.getElementById("shopOverlay").classList.contains("hidden")) {
-      const s = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${(myStash.weapons || []).join(",")}`;
+      const s = `${me.cash}|${me.role}|${me.wpn}|${me.ar}|${me.own.join(",")}|${JSON.stringify(me.resAmmo)}|${(myStash.weapons || []).join(",")}`;
       if (s !== lastShopSig) { lastShopSig = s; renderShopModal(); }
     }
     if (!document.getElementById("dealerOverlay").classList.contains("hidden")) {
       const s = `${me.cash}|${(me.cars || []).join(",")}`; if (s !== lastDealerSig) { lastDealerSig = s; renderDealerModal(); }
     }
     if (!document.getElementById("invOverlay").classList.contains("hidden")) {
-      const s = `${me.hp}|${me.dn}|${me.inH}|${ownedHIds.join(",")}|${me.role}|${me.wpn}|${me.jc}|${anyRefuelCar ? anyRefuelCar.fuel : -1}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${me.own.join(",")}`;
+      const s = `${me.hp}|${me.dn}|${me.inH}|${ownedHIds.join(",")}|${me.role}|${me.wpn}|${me.jc}|${anyRefuelCar ? anyRefuelCar.fuel : -1}|${JSON.stringify(me.resAmmo)}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${me.own.join(",")}`;
       if (s !== lastInvSig) { lastInvSig = s; renderInventoryModal(); }
     }
     if (!document.getElementById("pharmacyOverlay").classList.contains("hidden")) {
       const s = `${me.cash}|${JSON.stringify(me.meds)}`; if (s !== lastPharmSig) { lastPharmSig = s; renderPharmacyModal(); }
     }
     if (!document.getElementById("stashOverlay").classList.contains("hidden")) {
-      const s = `${me.own.join(",")}|${me.jc}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${JSON.stringify(myStash)}`;
+      const s = `${me.own.join(",")}|${me.jc}|${JSON.stringify(me.resAmmo)}|${JSON.stringify(me.meds)}|${JSON.stringify(me.loot)}|${JSON.stringify(myStash)}`;
       if (s !== lastStashSig) { lastStashSig = s; renderStashModal(); }
     }
     if (!document.getElementById("parkingOverlay").classList.contains("hidden")) {
@@ -3273,6 +3375,7 @@
 
     const capHud = document.getElementById("captureHud");
     if (me.inH) { document.getElementById("districtTag").textContent = "🏠 Private House Interior"; capHud.classList.add("hidden"); }
+    else if (me.jail > 0) { document.getElementById("districtTag").textContent = "⛓ Police HQ Holding Cell"; capHud.classList.add("hidden"); }
     else if (window.SCWorld.isInsideBank(world, me.x, me.y)) { document.getElementById("districtTag").textContent = "🏦 Central Reserve Bank"; capHud.classList.add("hidden"); }
     else if (me.y < 0 && me.y > -480) { document.getElementById("districtTag").textContent = "🌉 North Financial Bridge"; capHud.classList.add("hidden"); }
     else if (me.y > world.size && me.y < 4280) { document.getElementById("districtTag").textContent = "🌉 South Speedway Bridge"; capHud.classList.add("hidden"); }
@@ -3294,7 +3397,76 @@
     updateLockUI();
   }
 
-  // ==================== 3D RENDER LOOP & RADAR / FULL 3-ISLAND MINIMAP ====================
+  // ==================== POLICE-ONLY THROUGH-WALLS RED DIAMOND ROBBERY PINS ====================
+  const pinProjVec = new THREE.Vector3();
+  const pinCamFwd = new THREE.Vector3();
+  const pinDeltaVec = new THREE.Vector3();
+
+  function getOrCreatePinDom(idx) {
+    while (robPinDomPool.length <= idx) {
+      const el = document.createElement("div");
+      el.className = "rob-pin";
+      el.style.display = "none";
+      const badge = document.createElement("div");
+      badge.className = "rob-pin-badge";
+      badge.textContent = "◆";
+      const label = document.createElement("div");
+      label.className = "rob-pin-label";
+      el.appendChild(badge);
+      el.appendChild(label);
+      robPinsLayer.appendChild(el);
+      robPinDomPool.push({ el, label });
+    }
+    return robPinDomPool[idx];
+  }
+
+  function updateRobberyPins(me) {
+    const pins = (me && me.role === "police" && !me.inH && Array.isArray(me.robPins)) ? me.robPins : [];
+    const W = window.innerWidth, H = window.innerHeight;
+    camera.getWorldDirection(pinCamFwd);
+
+    for (let i = 0; i < robPinDomPool.length; i++) {
+      if (i >= pins.length) robPinDomPool[i].el.style.display = "none";
+    }
+    if (!pins.length) return;
+
+    for (let i = 0; i < pins.length; i++) {
+      const pin = pins[i];
+      const dom = getOrCreatePinDom(i);
+      const dist = Math.hypot(pin.x - me.x, pin.y - me.y);
+
+      // Fades smoothly to completely invisible as Police gets very close!
+      if (dist <= 95) {
+        dom.el.style.display = "none";
+        continue;
+      }
+      const opacity = dist >= 380 ? 1 : (dist - 95) / (380 - 95);
+
+      pinProjVec.set(pin.x, 46, pin.y);
+      pinDeltaVec.subVectors(pinProjVec, camera.position);
+      const inFront = pinDeltaVec.dot(pinCamFwd) > 0;
+      pinProjVec.project(camera);
+
+      let nx = pinProjVec.x, ny = pinProjVec.y;
+      if (!inFront) {
+        // Keep off-screen pin glued to the correct edge toward the robbery
+        nx = -nx; ny = -ny;
+        const mag = Math.hypot(nx, ny) || 1;
+        nx = (nx / mag) * 1.2;
+        ny = (ny / mag) * 1.2;
+      }
+
+      const sx = Math.max(30, Math.min(W - 30, (nx * 0.5 + 0.5) * W));
+      const sy = Math.max(36, Math.min(H - 64, (-ny * 0.5 + 0.5) * H));
+
+      dom.el.style.display = "flex";
+      dom.el.style.opacity = opacity.toFixed(2);
+      dom.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+      dom.label.textContent = `ROBBERY • ${Math.round(dist)}m`;
+    }
+  }
+
+  // ==================== 3D RENDER LOOP & MINIMAP ====================
   function stepInterpolation(nowMs, dt) {
     const alpha = Math.min(1.0, (nowMs - lastStateMs) / Math.max(20, avgStepMs));
     const ps = 1 - Math.exp(-26 * dt);
@@ -3386,7 +3558,7 @@
       if (p.dead > 0 || (p.inH && p.id !== myId)) { pm.root.visible = false; continue; }
       pm.root.visible = true;
 
-      pm.jacketMat.color.set(p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1"));
+      pm.jacketMat.color.set(p.jail > 0 ? "#ea580c" : p.role === "police" ? "#1d4ed8" : (p.color || "#cbd5e1"));
       pm.hatMat.color.set(p.role === "police" ? "#172554" : p.role === "bandit" ? (p.color || "#dc2626") : "#3f2e21");
       pm.capBrim.visible = p.role === "police";
       pm.vest.visible = p.ar > 0;
@@ -3396,14 +3568,14 @@
         const he = interpHelis.get(p.heliId);
         pm.root.position.set(he.visX, 2 + he.visZ, he.visY); pm.body.visible = false; pm.downRing.visible = false;
         pm.lbl.sprite.position.set(0, 44, 0);
-        updateLabelSprite(pm.lbl, tag, p.hp, 0, p.role === "police", true);
+        updateLabelSprite(pm.lbl, tag, p.hp, 0, p.role === "police", true, 0);
         continue;
       }
       if (p.carId && interpCars.has(p.carId)) {
         const ce = interpCars.get(p.carId);
         pm.root.position.set(ce.visX, 2, ce.visY); pm.body.visible = false; pm.downRing.visible = false;
         pm.lbl.sprite.position.set(0, 40, 0);
-        updateLabelSprite(pm.lbl, tag, p.hp, 0, p.role === "police", true);
+        updateLabelSprite(pm.lbl, tag, p.hp, 0, p.role === "police", true, 0);
         continue;
       }
 
@@ -3418,7 +3590,7 @@
         pm.lbl.sprite.position.set(0, 26, 0);
       } else {
         pm.body.rotation.z = 0; pm.body.position.y = 0; pm.downRing.visible = false; pm.lbl.sprite.position.set(0, 46, 0);
-        const armed = p.role !== "citizen" && p.wpn && p.wpn !== "none" && !p.inH;
+        const armed = p.role !== "citizen" && p.wpn && p.wpn !== "none" && !p.inH && !(p.jail > 0);
         pm.gunGroup.visible = armed;
         if (armed) {
           const len = p.wpn === "fal" ? 21 : p.wpn === "hk416" ? 18 : p.wpn === "uzi" ? 12 : 9;
@@ -3434,7 +3606,7 @@
         const ls = (p.spd || 0) > 10 ? Math.sin(nowMs * 0.015) * 0.65 : 0;
         pm.legL.rotation.z = -ls; pm.legR.rotation.z = ls;
       }
-      updateLabelSprite(pm.lbl, tag, p.hp, p.dn, p.role === "police", false);
+      updateLabelSprite(pm.lbl, tag, p.hp, p.dn, p.role === "police", false, p.jail || 0);
     }
 
     for (let i = activeTracers.length - 1; i >= 0; i--) {
@@ -3513,21 +3685,17 @@
     mmCtx.fillStyle = "#ef4444"; for (const gs of (world.gasStations || [])) mmCtx.fillRect(toX(gs.x)-2, toY(gs.y)-2, 4, 4);
     mmCtx.fillStyle = "#f97316"; for (const mc of (world.mechanics || [])) mmCtx.fillRect(toX(mc.x)-2, toY(mc.y)-2, 4, 4);
 
-    // Robbable Stores (Jewelry = sky blue diamond, Tech = purple)
     for (const st of (world.robStores || [])) {
       mmCtx.fillStyle = st.kind === "jewelry" ? "#38bdf8" : "#a855f7";
       mmCtx.fillRect(toX(st.x) - 2.5, toY(st.y) - 2.5, 5, 5);
     }
 
-    // Helipads (cyan circles)
     mmCtx.fillStyle = "#38bdf8";
     for (const hp of (world.helipads || [])) { mmCtx.beginPath(); mmCtx.arc(toX(hp.x), toY(hp.y), 3, 0, Math.PI * 2); mmCtx.fill(); }
 
-    // City Bank (gold) & Police HQ (blue)
     if (world.bank) { const bk = world.bank; mmCtx.fillStyle = "#facc15"; mmCtx.fillRect(toX(bk.x + bk.w * 0.5) - 4, toY(bk.y + bk.h * 0.5) - 4, 8, 8); }
     if (world.policeStation) { const ps = world.policeStation; mmCtx.fillStyle = "#3b82f6"; mmCtx.fillRect(toX(ps.x + ps.w * 0.5) - 3.5, toY(ps.y + ps.h * 0.5) - 3.5, 7, 7); }
 
-    // Player's Rented Houses (up to 2 green squares)
     if (me && Array.isArray(me.houses)) {
       mmCtx.fillStyle = "#4ade80";
       for (const hId of me.houses) {
@@ -3536,10 +3704,9 @@
       }
     }
 
-    // Smugglers — Skull + Cash Symbol (☠$) on minimap!
+    // Smugglers — Skull + Cash (☠$) on minimap
     mmCtx.font = "bold 9px sans-serif";
-    mmCtx.textAlign = "center";
-    mmCtx.textBaseline = "middle";
+    mmCtx.textAlign = "center"; mmCtx.textBaseline = "middle";
     for (const sm of (world.smugglers || [])) {
       const sx = toX(sm.x), sy = toY(sm.y);
       if (sx < -8 || sx > W + 8 || sy < -8 || sy > H + 8) continue;
@@ -3550,7 +3717,19 @@
       mmCtx.fillText("☠$", sx, sy + 0.5);
     }
 
-    // Players
+    // Active Robbery Red Diamond Markers on Minimap (Police ONLY)
+    if (me && me.role === "police" && Array.isArray(me.robPins)) {
+      for (const pin of me.robPins) {
+        const px = Math.max(7, Math.min(W - 7, toX(pin.x)));
+        const py = Math.max(7, Math.min(H - 7, toY(pin.y)));
+        mmCtx.fillStyle = "#ef4444";
+        mmCtx.beginPath(); mmCtx.arc(px, py, 6, 0, Math.PI * 2); mmCtx.fill();
+        mmCtx.strokeStyle = "#ffffff"; mmCtx.lineWidth = 1.2; mmCtx.stroke();
+        mmCtx.fillStyle = "#ffffff";
+        mmCtx.fillText("◆", px, py + 0.5);
+      }
+    }
+
     for (const pe of interpPlayers.values()) {
       const p = pe.data; if (p.dead > 0 || p.inH) continue;
       const mx = toX(pe.visX), my = toY(pe.visY);
@@ -3658,7 +3837,7 @@
       }
 
       camera.updateMatrixWorld();
-      if (!driving && !flying && !isModalOpen()) computeCenterAim3D(meEntry);
+      if (!driving && !flying && !isModalOpen() && !(me.jail > 0)) computeCenterAim3D(meEntry);
       else xhEl.style.setProperty("--xh-color", "rgba(255, 255, 255, 0.92)");
     } else {
       playerHeadlight.intensity = 0;
@@ -3668,6 +3847,7 @@
     }
 
     renderer.render(scene, camera);
+    updateRobberyPins(me);
     if (nowMs - lastMinimapMs > 120) { lastMinimapMs = nowMs; drawMinimap(me); }
   }
 
