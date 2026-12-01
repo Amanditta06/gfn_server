@@ -500,10 +500,11 @@
       <h2>🤝 Gangs &amp; Alliances</h2>
       <button class="btn" onclick="closeModals()">✕</button>
     </div>
-    <p>Max <b>4 members</b> per gang. Non-leader members earn <b>50%</b> of the leader's turf income &amp; shop/helipad cuts. Alliances require mutual acceptance (max 1 ally).</p>
-    <div style="display:flex; gap:6px; margin-bottom:14px;">
-      <input type="text" id="newGangInput" maxlength="24" placeholder="Create or join a gang..." style="margin:0; flex:1;" />
-      <button id="setGangBtn" class="btn btn-green">Save</button>
+    <p>Max <b>4 members</b> per gang. Non-leader members earn <b>50%</b> of the leader's turf income &amp; shop/helipad cuts. To switch gangs, members must <b>Leave</b> and leaders must <b>Delete</b> their current gang first.</p>
+    <div id="myGangBox"></div>
+    <div id="gangCreateRow" style="display:flex; gap:6px; margin-bottom:14px;">
+      <input type="text" id="newGangInput" maxlength="24" placeholder="Create a new gang..." style="margin:0; flex:1;" />
+      <button id="setGangBtn" class="btn btn-green">Create</button>
     </div>
     <div id="gangInvitesBox"></div>
     <div id="gangList"></div>
@@ -2972,8 +2973,44 @@
   function renderGangModal() {
     const me = getMe(), myKey = me && me.gang ? me.gang.toLowerCase() : "";
     const myG = gangsList.find((g) => g.name.toLowerCase() === myKey) || null;
+    const inGang = Boolean(myKey && myG);
+
+    // Hide Create input while already in a gang; show current gang panel with Leave / Delete
+    const createRow = document.getElementById("gangCreateRow");
+    if (createRow) createRow.classList.toggle("hidden", inGang);
+
+    const myBox = document.getElementById("myGangBox");
+    myBox.innerHTML = "";
+    if (inGang && me) {
+      const isLeader = Boolean(me.ldr);
+      const statusText = me.role === "citizen"
+        ? "Inactive as Citizen (hold [F] 5s to act as Bandit)"
+        : "Active Bandit";
+      const card = document.createElement("div");
+      card.className = "item-row";
+      card.style.borderColor = myG.color || "#f5b319";
+      card.style.marginBottom = "12px";
+      card.innerHTML = `<div><strong style="color:${escapeHtml(myG.color)}">${isLeader ? "👑" : "🏴"} ${escapeHtml(myG.name)} (${isLeader ? "LEADER" : "MEMBER"})</strong><small>${statusText} • Members: ${myG.memberCount}/${myG.maxMembers || maxGangMembers} • Turf: ${myG.territories}</small></div><button class="btn btn-red" id="gangExitActionBtn">${isLeader ? "Delete Gang" : "Leave Gang"}</button>`;
+      const actionBtn = card.querySelector("#gangExitActionBtn");
+      if (isLeader) {
+        let armed = false;
+        actionBtn.onclick = () => {
+          if (!armed) {
+            armed = true;
+            actionBtn.textContent = "Confirm Delete?";
+            setTimeout(() => { if (armed) { armed = false; actionBtn.textContent = "Delete Gang"; } }, 4000);
+            return;
+          }
+          send({ type: "gang", action: "delete" });
+        };
+      } else {
+        actionBtn.onclick = () => send({ type: "gang", action: "leave" });
+      }
+      myBox.appendChild(card);
+    }
+
     const invBox = document.getElementById("gangInvitesBox"); invBox.innerHTML = "";
-    if (myKey) {
+    if (inGang) {
       const inc = allianceInvites.filter((inv) => inv.toKey === myKey);
       if (inc.length > 0) {
         const h = document.createElement("h3"); h.textContent = "📨 Incoming Alliance Invites"; invBox.appendChild(h);
@@ -2986,6 +3023,7 @@
         });
       }
     }
+
     const box = document.getElementById("gangList"); box.innerHTML = "";
     if (!gangsList.length) { box.innerHTML = "<p style='text-align:center'>No gangs created yet this season.</p>"; return; }
     gangsList.forEach((g) => {
@@ -2994,8 +3032,9 @@
       const isAlly = Boolean(myG && myG.ally && myG.ally.toLowerCase() === gKey);
       const sent = Boolean(myKey && allianceInvites.some((inv) => inv.fromKey === myKey && inv.toKey === gKey));
       const canInv = Boolean(myG && !isMine && !myG.ally && !g.ally && !sent);
+      const showJoin = !inGang && !isMine;
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong><small>Leader: ${escapeHtml(g.leaderName)} • Members: ${mCount}/${mMax} • Turf: ${g.territories}${g.ally ? " • Ally: " + escapeHtml(g.ally) : ""}</small></div><div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">${!isMine ? `<button class="btn ${isFull ? "" : "btn-green"} btn-join" ${isFull ? "disabled" : ""}>${isFull ? `Full (${mCount}/${mMax})` : "Join"}</button>` : ""}${isAlly ? `<button class="btn btn-red btn-break">Break Ally</button>` : ""}${sent ? `<button class="btn" disabled>Invited</button>` : ""}${canInv ? `<button class="btn btn-purple btn-inv">Invite Ally</button>` : ""}</div>`;
+      row.innerHTML = `<div><strong style="color:${escapeHtml(g.color)}">${escapeHtml(g.name)} ${isMine ? "(YOURS)" : ""}</strong><small>Leader: ${escapeHtml(g.leaderName)} • Members: ${mCount}/${mMax} • Turf: ${g.territories}${g.ally ? " • Ally: " + escapeHtml(g.ally) : ""}</small></div><div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">${showJoin ? `<button class="btn ${isFull ? "" : "btn-green"} btn-join" ${isFull ? "disabled" : ""}>${isFull ? `Full (${mCount}/${mMax})` : "Join"}</button>` : ""}${isAlly ? `<button class="btn btn-red btn-break">Break Ally</button>` : ""}${sent ? `<button class="btn" disabled>Invited</button>` : ""}${canInv ? `<button class="btn btn-purple btn-inv">Invite Ally</button>` : ""}</div>`;
       const jb = row.querySelector(".btn-join"); if (jb && !isFull) jb.onclick = () => { send({ type: "gang", action: "set", name: g.name }); closeModals(); };
       const bb = row.querySelector(".btn-break"); if (bb) bb.onclick = () => send({ type: "gang", action: "ally_break" });
       const ib = row.querySelector(".btn-inv"); if (ib) ib.onclick = () => send({ type: "gang", action: "ally_request", targetName: g.name });
@@ -3215,8 +3254,8 @@
     if (k === "g") {
       if (!meNow) return;
       if (!document.getElementById("gangOverlay").classList.contains("hidden")) closeModals();
-      else if (meNow.role === "bandit") { openModalPrep(); renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); updateLockUI(); }
-      else addFeed("Only Bandits can join gangs. Hold [F] 5s as a Citizen!", "#f87171");
+      else if (meNow.role !== "police") { openModalPrep(); renderGangModal(); document.getElementById("gangOverlay").classList.remove("hidden"); updateLockUI(); }
+      else addFeed("Go off Police duty at Police HQ to manage gangs.", "#60a5fa");
     }
   });
 
@@ -3304,7 +3343,12 @@
     else if (me.role === "bandit") {
       badge.textContent = me.gang ? `${me.ldr ? "👑" : "🔫"} BANDIT [${me.gang}]` : "🔫 BANDIT";
       badge.className = "role-badge role-bandit";
-    } else { badge.textContent = "🧑 CITIZEN"; badge.className = "role-badge role-citizen"; }
+    } else {
+      badge.textContent = me.gang
+        ? `🧑 CITIZEN • ${me.ldr ? "👑" : ""}[${me.gang}] (INACTIVE)`
+        : "🧑 CITIZEN";
+      badge.className = "role-badge role-citizen";
+    }
 
     document.getElementById("hpText").textContent = `${me.hp}/100`;
     document.getElementById("hpFill").style.width = `${me.hp}%`;
@@ -3576,7 +3620,12 @@
       houseBtn.textContent = isMineH ? "[E] Enter My House" : ownedHIds.length >= maxHouses ? `🏠 Houses Full (${ownedHIds.length}/${maxHouses})` : `[E] Rent House ($${prox.nearHouse.dailyRent || prox.nearHouse.rentPrice}/day)`;
     } else houseBtn.classList.add("hidden");
 
-    document.getElementById("gangBtn").classList.toggle("hidden", me.role !== "bandit" || me.jail > 0);
+    document.getElementById("gangBtn").classList.toggle("hidden", me.role === "police" || me.jail > 0);
+    const gangOv = document.getElementById("gangOverlay");
+    if (!gangOv.classList.contains("hidden")) {
+      const gSig = `${me.role}|${me.gang || ""}|${me.ldr || 0}`;
+      if (gangOv.dataset.sig !== gSig) { gangOv.dataset.sig = gSig; renderGangModal(); }
+    }
     document.getElementById("reloadBtn").classList.toggle("hidden", !alive || Boolean(me.carId) || Boolean(me.heliId) || Boolean(me.inH) || me.role === "citizen" || !w);
     document.getElementById("citizenHint").classList.toggle("hidden", me.role !== "citizen" || Boolean(me.carId) || Boolean(me.heliId) || Boolean(me.inH) || prox.inPolice || !alive);
     document.getElementById("driveHint").classList.toggle("hidden", !me.carId || !alive);
