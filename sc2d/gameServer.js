@@ -25,35 +25,43 @@ const DOWNED_FINISH_HP = 40;
 const RESPAWN_SECONDS = 8;
 const JAIL_RESPAWN_SECONDS = 12;
 
-const ARREST_BOUNTY = 250;              // Police ONLY earn cash by arresting bandits
-const BANDIT_KILL_REWARD = 150;
+const ARREST_BOUNTY = 350;              // Police ONLY earn cash by arresting bandits
+const BANDIT_KILL_REWARD = 200;
 const TERRITORY_TAX_PCT = 0.20;         // 20% of non-member shop spending -> district gang leader
-const HELI_TERRITORY_TAX_PCT = 0.50;    // 50% of helicopter rent ($250/min) -> helipad gang leader
+const HELI_TERRITORY_TAX_PCT = 0.50;    // 50% of helicopter rent -> helipad gang leader
 const MAX_GANG_MEMBERS = 4;             // Max 4 members per gang
+const MAX_RENTED_HOUSES = 2;            // Max 2 rented houses per player
 
-const CAR_DESTROY_COOLDOWN_MS = 120000; // 2 minutes cooldown after vehicle destruction
-const FREE_CAR_RECOVERY_FEE = 100;      // Instant recovery fee for $0 starter/police cars
-const FREE_CAR_PAINT_FEE = 100;         // Repaint fee for $0 starter car (others = 50% of price)
+// Economy (rebalanced higher prices across the board)
+const CAR_DESTROY_COOLDOWN_MS = 120000;
+const FREE_CAR_RECOVERY_FEE = 250;
+const FREE_CAR_PAINT_FEE = 250;
 const FUEL_BURN_DRIVE = 1.15;
 const FUEL_BURN_IDLE = 0.15;
-const FUEL_PRICE_PER_UNIT = 0.85;
-const REPAIR_PRICE_PER_HP = 0.80;
+const FUEL_PRICE_PER_UNIT = 1.80;       // ~$180 for a full 0->100% tank
+const REPAIR_PRICE_PER_HP = 1.70;
 const GRASS_SPEED_MULT = 0.50;
 const GRASS_ACCEL_MULT = 0.65;
 
 // Emergency 5L Jerrycan
-const JERRYCAN_PRICE = 45;
+const JERRYCAN_PRICE = 120;
 const JERRYCAN_FUEL_PCT = 40;
 const MAX_JERRYCANS = 2;
 
-// Bank Heist (4 high-security vaults — hard & resets to 0% if interrupted!)
-const VAULT_CRACK_SECONDS = 45;         // 45s continuous hold per vault
-const VAULT_RESTOCK_MS = 10 * 60 * 1000; // 10 min restock after being looted
-const VAULT_REWARDS = [2200, 2500, 2800, 3500];
+// Bank Heist (4 vaults: 3 give stolen valuables to fence, Vault C gives direct cash)
+const VAULT_CRACK_SECONDS = 45;
+const VAULT_RESTOCK_MS = 10 * 60 * 1000;
+const VAULT_CASH_REWARD = 3200;         // Direct cash for Vault C
 const VAULT_INTERACT_DIST = 66;
 
-// Helicopter Rental ($500/min, charges even outside if player has cash; negative if inside broke; despawns if outside broke)
-const HELI_RENT_PER_MIN = 500;
+// Robbable Stores (Jewelry & Electronics) & Smugglers
+const STORE_ROB_SECONDS = 20;
+const STORE_RESTOCK_MS = 5 * 60 * 1000;
+const STORE_INTERACT_DIST = 115;
+const SMUGGLER_INTERACT_DIST = 95;
+
+// Helicopter Rental ($900/min)
+const HELI_RENT_PER_MIN = 900;
 const HELI_BILL_INTERVAL_MS = 60000;
 const HELI_MAX_HP = 340;
 const HELI_MAX_SPEED = 420;
@@ -68,8 +76,8 @@ const DAY_CYCLE_MS = 24 * 60 * 1000;
 const PLANE_MIN_INTERVAL_MS = 35000;
 const PLANE_MAX_INTERVAL_MS = 58000;
 
-const DAY_MS = 24 * 60 * 60 * 1000;     // Daily automatic house rent (24h real time)
-const HIGHWAY_EXIT_TRIGGER = 135;       // Distance past city wall on W/E exit highway
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HIGHWAY_EXIT_TRIGGER = 135;
 
 const INTERACT_DIST = 140;
 const DRIVE_IN_DIST = 115;
@@ -78,16 +86,13 @@ const CAR_ENTER_DIST = 64;
 const PLAYER_INTERACT_DIST = 68;
 const BANDIT_HOLD_MS = 5000;
 
-// Citizen-only passive regeneration
 const CITIZEN_REGEN_DELAY_MS = 4000;
 const CITIZEN_REGEN_PER_SEC = 4.5;
 
-// Police cap: 4 officers per 10 online bandits
 const POLICE_PER_BLOCK = 4;
 const BANDITS_PER_BLOCK = 10;
 const POLICE_MIN_SLOTS = 0;
 
-// House interior dimensions
 const HOUSE_ROOM = {
   w: 440,
   h: 300,
@@ -97,61 +102,70 @@ const HOUSE_ROOM = {
   stashY: 74
 };
 
-// --- WEAPONS CATALOG ---
+// --- STOLEN LOOT CATALOG (SOLD TO SMUGGLERS) ---
+const LOOT_ITEMS = {
+  electronics: { id: "electronics", name: "Stolen Electronics", value: 950 },
+  jewelry:     { id: "jewelry",     name: "Stolen Jewelry",     value: 1350 },
+  gold:        { id: "gold",        name: "Bank Gold Bars",     value: 2600 },
+  bonds:       { id: "bonds",       name: "Bearer Bonds",       value: 3000 },
+  diamonds:    { id: "diamonds",    name: "Vault Diamonds",     value: 4200 }
+};
+
+// --- WEAPONS CATALOG (HIGHER PRICES) ---
 const WEAPONS = {
   pistol: {
-    id: "pistol", name: "9mm Pistol", price: 0, auto: false,
+    id: "pistol", name: "9mm Pistol", price: 250, auto: false,
     fireRateMs: 280, magSize: 12, reloadMs: 1400,
     damage: 18, effectiveRange: 260, maxRange: 520
   },
   uzi: {
-    id: "uzi", name: "Micro UZI", price: 450, auto: true,
+    id: "uzi", name: "Micro UZI", price: 1100, auto: true,
     fireRateMs: 110, magSize: 30, reloadMs: 1900,
     damage: 13, effectiveRange: 230, maxRange: 480
   },
   hk416: {
-    id: "hk416", name: "HK 416", price: 1100, auto: true,
+    id: "hk416", name: "HK 416", price: 2600, auto: true,
     fireRateMs: 135, magSize: 30, reloadMs: 2200,
     damage: 22, effectiveRange: 380, maxRange: 720
   },
   fal: {
-    id: "fal", name: "FN FAL 7.62", price: 1800, auto: true,
+    id: "fal", name: "FN FAL 7.62", price: 4200, auto: true,
     fireRateMs: 185, magSize: 20, reloadMs: 2400,
     damage: 34, effectiveRange: 460, maxRange: 880
   }
 };
 
-// --- ARMOR CATALOG ---
+// --- ARMOR CATALOG (HIGHER PRICES) ---
 const ARMOR_ITEMS = {
-  vest_light: { id: "vest_light", name: "Light Vest (+50)", price: 250, armor: 50 },
-  vest_heavy: { id: "vest_heavy", name: "Heavy Vest (100)", price: 550, armor: 100 }
+  vest_light: { id: "vest_light", name: "Light Vest (+50)", price: 600, armor: 50 },
+  vest_heavy: { id: "vest_heavy", name: "Heavy Vest (100)", price: 1350, armor: 100 }
 };
 
-// --- MEDICAL ITEMS CATALOG ---
+// --- MEDICAL ITEMS CATALOG (HIGHER PRICES) ---
 const MED_ITEMS = {
   bandage: {
-    id: "bandage", name: "Bandage", price: 55,
+    id: "bandage", name: "Bandage", price: 140,
     kind: "instant", heal: 25, cooldownMs: 2500,
     desc: "+25 HP instant heal (fast use)"
   },
   painkiller: {
-    id: "painkiller", name: "Painkillers", price: 95,
+    id: "painkiller", name: "Painkillers", price: 240,
     kind: "hot", ratePerSec: 5, durationSec: 12, cooldownMs: 3000,
     desc: "Steady regen (+5 HP/s for 12s = +60 HP)"
   },
   serum: {
-    id: "serum", name: "Rapid Serum", price: 135,
+    id: "serum", name: "Rapid Serum", price: 340,
     kind: "hot", ratePerSec: 12, durationSec: 5, cooldownMs: 3000,
     desc: "Fast regen (+12 HP/s for 5s = +60 HP)"
   },
   medkit: {
-    id: "medkit", name: "Medkit", price: 195,
+    id: "medkit", name: "Medkit", price: 480,
     kind: "instant", heal: 80, cooldownMs: 5000,
     desc: "+80 HP instant heavy recovery"
   }
 };
 
-// --- CARS CATALOG ---
+// --- CARS CATALOG (HIGHER PRICES) ---
 const CARS = {
   sedan: {
     id: "sedan", name: "Compact Sedan", price: 0,
@@ -159,22 +173,22 @@ const CARS = {
     policeOnly: false
   },
   hatch: {
-    id: "hatch", name: "Turbo Hatch", price: 650,
+    id: "hatch", name: "Turbo Hatch", price: 1600,
     maxSpeed: 355, accel: 310, turnSpeed: 2.85, maxHp: 120, color: "#f97316",
     policeOnly: false
   },
   muscle: {
-    id: "muscle", name: "Charger V8", price: 1400,
+    id: "muscle", name: "Charger V8", price: 3400,
     maxSpeed: 405, accel: 345, turnSpeed: 2.65, maxHp: 165, color: "#18181b",
     policeOnly: false
   },
   suv: {
-    id: "suv", name: "Armored SUV", price: 2200,
+    id: "suv", name: "Armored SUV", price: 5200,
     maxSpeed: 335, accel: 255, turnSpeed: 2.35, maxHp: 280, color: "#475569",
     policeOnly: false
   },
   super: {
-    id: "super", name: "Super GT", price: 3800,
+    id: "super", name: "Super GT", price: 8800,
     maxSpeed: 465, accel: 415, turnSpeed: 2.95, maxHp: 140, color: "#eab308",
     policeOnly: false
   },
@@ -198,7 +212,6 @@ function getCurrentSeasonId() {
 }
 
 function getTimeOfDay(now = Date.now()) {
-  // 0.00 = midnight, 0.25 = 6:00 sunrise, 0.50 = 12:00 noon, 0.75 = 18:00 sunset
   return Math.round(((now % DAY_CYCLE_MS) / DAY_CYCLE_MS) * 10000) / 10000;
 }
 
@@ -229,22 +242,31 @@ function normalizeMeds(raw) {
   return out;
 }
 
+function normalizeLoot(raw) {
+  const out = { electronics: 0, jewelry: 0, gold: 0, bonds: 0, diamonds: 0 };
+  if (raw && typeof raw === "object") {
+    for (const k of Object.keys(out)) {
+      out[k] = Math.max(0, Math.min(99, parseInt(raw[k], 10) || 0));
+    }
+  }
+  return out;
+}
+
 function normalizeStash(raw) {
   const weapons = Array.isArray(raw?.weapons)
     ? raw.weapons.filter((w) => Boolean(WEAPONS[w]))
     : [];
   const meds = normalizeMeds(raw?.meds);
   const jerrycans = Math.max(0, Math.min(20, parseInt(raw?.jerrycans, 10) || 0));
-  return { weapons: Array.from(new Set(weapons)), meds, jerrycans };
+  const loot = normalizeLoot(raw?.loot);
+  return { weapons: Array.from(new Set(weapons)), meds, jerrycans, loot };
 }
 
 function normalizeCarMap(raw, fallbackVal) {
   const out = {};
   if (raw && typeof raw === "object") {
     for (const [k, v] of Object.entries(raw)) {
-      if (CARS[k] && typeof v === "number" && Number.isFinite(v)) {
-        out[k] = v;
-      }
+      if (CARS[k] && typeof v === "number" && Number.isFinite(v)) out[k] = v;
     }
   }
   if (fallbackVal !== undefined) {
@@ -271,13 +293,13 @@ function normalizeCarColors(raw) {
 function getCarRecoveryFee(modelId) {
   const spec = CARS[modelId];
   if (!spec || spec.price <= 0) return FREE_CAR_RECOVERY_FEE;
-  return Math.max(50, Math.ceil(spec.price * 0.5));
+  return Math.max(100, Math.ceil(spec.price * 0.5));
 }
 
 function getCarPaintFee(modelId) {
   const spec = CARS[modelId];
   if (!spec || spec.price <= 0) return FREE_CAR_PAINT_FEE;
-  return Math.max(50, Math.ceil(spec.price * 0.5));
+  return Math.max(100, Math.ceil(spec.price * 0.5));
 }
 
 function canHealOrRevive(healerRole, targetRole) {
@@ -298,7 +320,8 @@ export function attachSC2D(app, server, db = null) {
   let world = null;
   let housesById = new Map();
   let territoryStates = [];
-  let vaultStates = [];            // [{ id, name, x, y, reward, progress, crackerId, lootedUntil }]
+  let vaultStates = [];
+  let storeStates = [];
   let lastBankAlarmAt = 0;
 
   const accounts = new Map();
@@ -307,8 +330,8 @@ export function attachSC2D(app, server, db = null) {
   let allianceInvites = [];
   const players = new Map();
   const cars = new Map();
-  const helicopters = new Map();   // heliId -> { id, ownerId, ownerAccountKey, pilotId, x, y, z, a, vx, vy, vz, hp, maxHp, rentedTerritoryId, nextBillAt, color }
-  const planes = [];               // Ambient low-flying sky airplanes
+  const helicopters = new Map();
+  const planes = [];
   const ramCooldowns = new Map();
 
   let pendingTracers = [];
@@ -322,6 +345,7 @@ export function attachSC2D(app, server, db = null) {
   let tickCounter = 0;
   let terrDirty = true;
   let vaultDirty = true;
+  let storeDirty = true;
   let gameLoopTimer = null;
   let saveDirty = false;
   let saveInFlight = false;
@@ -338,19 +362,14 @@ export function attachSC2D(app, server, db = null) {
     const gangArr = [];
     for (const g of gangs.values()) {
       gangArr.push({
-        key: g.key,
-        name: g.name,
-        color: g.color,
-        leaderKey: g.leaderKey || null,
-        leaderName: g.leaderName || "",
+        key: g.key, name: g.name, color: g.color,
+        leaderKey: g.leaderKey || null, leaderName: g.leaderName || "",
         allyKey: g.allyKey || null,
         members: Array.isArray(g.members) ? g.members : []
       });
     }
 
-    const terrArr = territoryStates.map((t) => ({
-      id: t.id, ownerGang: t.ownerGang, color: t.color
-    }));
+    const terrArr = territoryStates.map((t) => ({ id: t.id, ownerGang: t.ownerGang, color: t.color }));
 
     return JSON.stringify({
       season: currentSeason,
@@ -394,12 +413,32 @@ export function attachSC2D(app, server, db = null) {
       const now = Date.now();
       for (const a of (data.accounts || [])) {
         if (a && a.nameLower && a.passHash) {
-          const validHouse = a.rentedHouseId && housesById.has(a.rentedHouseId) ? a.rentedHouseId : null;
+          // Support both new `rentedHouses` array (max 2) and legacy `rentedHouseId`
+          const rawHouses = [];
+          if (Array.isArray(a.rentedHouses)) {
+            for (const h of a.rentedHouses) {
+              if (h && h.id && housesById.has(h.id)) {
+                rawHouses.push({ id: h.id, nextRentAt: Number(h.nextRentAt) || (now + DAY_MS) });
+              }
+            }
+          } else if (a.rentedHouseId && housesById.has(a.rentedHouseId)) {
+            rawHouses.push({ id: a.rentedHouseId, nextRentAt: Number(a.nextRentAt) || (now + DAY_MS) });
+          }
+
+          const validHouses = [];
+          for (const rh of rawHouses) {
+            if (validHouses.length >= MAX_RENTED_HOUSES) break;
+            if (!houseRentals.has(rh.id) && !validHouses.some((x) => x.id === rh.id)) {
+              validHouses.push(rh);
+              houseRentals.set(rh.id, { ownerKey: a.nameLower, ownerName: a.name });
+            }
+          }
+
           const accObj = {
             name: a.name,
             nameLower: a.nameLower,
             passHash: a.passHash,
-            cash: Number.isFinite(Number(a.cash)) ? Number(a.cash) : 0, // Supports negative balance!
+            cash: Number.isFinite(Number(a.cash)) ? Number(a.cash) : 0,
             armor: Math.max(0, Math.min(100, parseInt(a.armor, 10) || 0)),
             ownedWeapons: Array.isArray(a.ownedWeapons) ? a.ownedWeapons.filter((w) => Boolean(WEAPONS[w])) : [],
             ownedCars: Array.isArray(a.ownedCars) && a.ownedCars.length ? a.ownedCars : ["sedan"],
@@ -408,18 +447,12 @@ export function attachSC2D(app, server, db = null) {
             carColors: normalizeCarColors(a.carColors),
             meds: a.meds ? normalizeMeds(a.meds) : { bandage: 0, painkiller: 0, serum: 0, medkit: 0 },
             jerrycans: Math.max(0, Math.min(MAX_JERRYCANS, parseInt(a.jerrycans, 10) || 0)),
+            loot: normalizeLoot(a.loot),
             houseStash: normalizeStash(a.houseStash),
-            rentedHouseId: validHouse,
-            nextRentAt: validHouse ? (Number(a.nextRentAt) || (now + DAY_MS)) : 0,
+            rentedHouses: validHouses,
             savedGang: a.savedGang || null
           };
           accounts.set(a.nameLower, accObj);
-          if (validHouse && !houseRentals.has(validHouse)) {
-            houseRentals.set(validHouse, { ownerKey: accObj.nameLower, ownerName: accObj.name });
-          } else if (validHouse) {
-            accObj.rentedHouseId = null;
-            accObj.nextRentAt = 0;
-          }
         }
       }
 
@@ -427,25 +460,18 @@ export function attachSC2D(app, server, db = null) {
       for (const g of (data.gangs || [])) {
         if (g && g.key && g.name) {
           let migratedAlly = g.allyKey || null;
-          if (!migratedAlly && Array.isArray(g.allies) && g.allies.length > 0) {
-            migratedAlly = String(g.allies[0]).toLowerCase();
-          }
+          if (!migratedAlly && Array.isArray(g.allies) && g.allies.length > 0) migratedAlly = String(g.allies[0]).toLowerCase();
           const rawMembers = Array.isArray(g.members) ? g.members : [];
           const cleanMembers = [];
           if (g.leaderKey && accounts.has(g.leaderKey)) cleanMembers.push(g.leaderKey);
           for (const mk of rawMembers) {
-            if (accounts.has(mk) && !cleanMembers.includes(mk) && cleanMembers.length < MAX_GANG_MEMBERS) {
-              cleanMembers.push(mk);
-            }
+            if (accounts.has(mk) && !cleanMembers.includes(mk) && cleanMembers.length < MAX_GANG_MEMBERS) cleanMembers.push(mk);
           }
           gangs.set(g.key, {
-            key: g.key,
-            name: g.name,
-            color: g.color || GANG_COLORS[0],
+            key: g.key, name: g.name, color: g.color || GANG_COLORS[0],
             leaderKey: g.leaderKey || (cleanMembers[0] || null),
             leaderName: g.leaderName || (cleanMembers[0] ? accounts.get(cleanMembers[0]).name : ""),
-            allyKey: migratedAlly,
-            members: cleanMembers
+            allyKey: migratedAlly, members: cleanMembers
           });
         }
       }
@@ -458,9 +484,7 @@ export function attachSC2D(app, server, db = null) {
           if (g.members.length < MAX_GANG_MEMBERS) {
             g.members.push(acc.nameLower);
             if (!g.leaderKey) { g.leaderKey = acc.nameLower; g.leaderName = acc.name; }
-          } else {
-            acc.savedGang = null;
-          }
+          } else acc.savedGang = null;
         }
       }
 
@@ -493,10 +517,7 @@ export function attachSC2D(app, server, db = null) {
   async function wipeOldSeasonsInDb(activeSeason) {
     if (!db) return;
     try {
-      await db.query(
-        "DELETE FROM kvstore WHERE id LIKE 'SC2D_STATE_%' AND id <> $1",
-        [getSeasonDbKey(activeSeason)]
-      );
+      await db.query("DELETE FROM kvstore WHERE id LIKE 'SC2D_STATE_%' AND id <> $1", [getSeasonDbKey(activeSeason)]);
     } catch (e) {}
   }
 
@@ -511,16 +532,36 @@ export function attachSC2D(app, server, db = null) {
       id: t.id, ownerGang: null, color: null, progress: 0, capturingGang: null
     }));
 
-    vaultStates = (world.bank ? world.bank.vaults : []).map((v, idx) => ({
-      id: v.id,
-      name: v.name,
-      x: v.x,
-      y: v.y,
-      reward: VAULT_REWARDS[idx % VAULT_REWARDS.length],
-      progress: 0,
-      crackerId: null,
-      lootedUntil: 0
-    }));
+    vaultStates = (world.bank ? world.bank.vaults : []).map((v) => {
+      const lootDef = v.lootType && LOOT_ITEMS[v.lootType];
+      return {
+        id: v.id,
+        name: v.name,
+        lootType: v.lootType || "cash",
+        x: v.x,
+        y: v.y,
+        reward: lootDef ? lootDef.value : VAULT_CASH_REWARD,
+        progress: 0,
+        crackerId: null,
+        lootedUntil: 0
+      };
+    });
+
+    storeStates = (world.robStores || []).map((st) => {
+      const lootDef = LOOT_ITEMS[st.lootType] || LOOT_ITEMS.electronics;
+      return {
+        id: st.id,
+        kind: st.kind,
+        lootType: lootDef.id,
+        name: st.name,
+        x: st.x,
+        y: st.y,
+        reward: lootDef.value,
+        progress: 0,
+        robberId: null,
+        robbedUntil: 0
+      };
+    });
 
     accounts.clear();
     houseRentals.clear();
@@ -532,9 +573,10 @@ export function attachSC2D(app, server, db = null) {
     ramCooldowns.clear();
     terrDirty = true;
     vaultDirty = true;
+    storeDirty = true;
     console.log(
       `[SC2D] Season ${currentSeason} | 3 Islands | Districts: ${world.territories.length} | ` +
-      `Vaults: ${vaultStates.length} | Helipads: ${(world.helipads || []).length}`
+      `RobStores: ${storeStates.length} | Smugglers: ${(world.smugglers || []).length}`
     );
   }
 
@@ -564,24 +606,13 @@ export function attachSC2D(app, server, db = null) {
   // --- WEBSOCKET SERVER ---
   const wss = new WebSocketServer({ server, path: "/sc2d/ws" });
 
-  function sendJson(ws, obj) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
-  }
-
+  function sendJson(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
   function broadcastJson(obj) {
     const str = JSON.stringify(obj);
-    for (const client of wss.clients) {
-      if (client.readyState === 1) client.send(str);
-    }
+    for (const client of wss.clients) if (client.readyState === 1) client.send(str);
   }
-
-  function broadcastFeed(text, color = "#f5b319") {
-    broadcastJson({ type: "feed", text, color });
-  }
-
-  function pushSfx(kind, x, y, extra = "") {
-    pendingSfx.push({ k: kind, x: Math.round(x), y: Math.round(y), e: extra });
-  }
+  function broadcastFeed(text, color = "#f5b319") { broadcastJson({ type: "feed", text, color }); }
+  function pushSfx(kind, x, y, extra = "") { pendingSfx.push({ k: kind, x: Math.round(x), y: Math.round(y), e: extra }); }
 
   function sendPlayerMeta(p) {
     const now = Date.now();
@@ -590,23 +621,20 @@ export function attachSC2D(app, server, db = null) {
       if (until > now) cdSec[mId] = Math.ceil((until - now) / 1000);
     }
     const fuelSnap = {};
-    for (const [mId, f] of Object.entries(p.carFuel || {})) {
-      fuelSnap[mId] = Math.round(f);
-    }
+    for (const [mId, f] of Object.entries(p.carFuel || {})) fuelSnap[mId] = Math.round(f);
+
     sendJson(p.ws, {
       type: "meta",
       stash: p.houseStash,
       carCooldowns: cdSec,
       carFuel: fuelSnap,
       carColors: p.carColors || {},
-      nextRentAt: p.nextRentAt || 0
+      rentedHouses: p.rentedHouses || []
     });
   }
 
   function findOnlinePlayerByAccount(accountKey) {
-    for (const p of players.values()) {
-      if (p.accountKey === accountKey) return p;
-    }
+    for (const p of players.values()) if (p.accountKey === accountKey) return p;
     return null;
   }
 
@@ -619,13 +647,10 @@ export function attachSC2D(app, server, db = null) {
     const live = findOnlinePlayerByAccount(accountKey);
     if (live) {
       live.cash = acc.cash;
-      if (reasonToast) {
-        sendJson(live.ws, { type: "toast", text: reasonToast, color: "#4ade80" });
-      }
+      if (reasonToast) sendJson(live.ws, { type: "toast", text: reasonToast, color: "#4ade80" });
     }
   }
 
-  // Territory tax (standard shops = 20% to leader; helicopter rental = 50% to leader)
   function applyTerritorySpendingTax(payerAccountKey, payerGangName, territoryId, spentAmount, sourceLabel, taxPct = TERRITORY_TAX_PCT) {
     if (spentAmount <= 0 || territoryId === undefined || territoryId === null) return;
     const ts = territoryStates[territoryId];
@@ -642,20 +667,11 @@ export function attachSC2D(app, server, db = null) {
     const districtName = world.territories[territoryId]?.name || "your turf";
 
     if (ownerGang.leaderKey !== payerAccountKey) {
-      creditAccountCash(
-        ownerGang.leaderKey,
-        leaderCut,
-        `💰 Turf cut +$${leaderCut} from ${sourceLabel} in ${districtName}!`
-      );
+      creditAccountCash(ownerGang.leaderKey, leaderCut, `💰 Turf cut +$${leaderCut} from ${sourceLabel} in ${districtName}!`);
     }
-
     for (const mKey of ownerGang.members) {
       if (mKey === ownerGang.leaderKey || mKey === payerAccountKey) continue;
-      creditAccountCash(
-        mKey,
-        memberCut,
-        `💰 Member turf cut +$${memberCut} from ${sourceLabel} in ${districtName}!`
-      );
+      creditAccountCash(mKey, memberCut, `💰 Member turf cut +$${memberCut} from ${sourceLabel} in ${districtName}!`);
     }
 
     if (ownerGang.allyKey) {
@@ -665,70 +681,75 @@ export function attachSC2D(app, server, db = null) {
         const allyMemberCut = Math.max(1, Math.round(allyLeaderCut * 0.5));
 
         if (allyGang.leaderKey !== payerAccountKey) {
-          creditAccountCash(
-            allyGang.leaderKey,
-            allyLeaderCut,
-            `🤝 Ally turf share +$${allyLeaderCut} from ${sourceLabel} in ${districtName}!`
-          );
+          creditAccountCash(allyGang.leaderKey, allyLeaderCut, `🤝 Ally turf share +$${allyLeaderCut} from ${sourceLabel} in ${districtName}!`);
         }
         for (const amKey of allyGang.members) {
           if (amKey === allyGang.leaderKey || amKey === payerAccountKey) continue;
-          creditAccountCash(
-            amKey,
-            allyMemberCut,
-            `🤝 Ally member share +$${allyMemberCut} from ${sourceLabel} in ${districtName}!`
-          );
+          creditAccountCash(amKey, allyMemberCut, `🤝 Ally member share +$${allyMemberCut} from ${sourceLabel} in ${districtName}!`);
         }
       }
     }
   }
 
+  // Daily automatic house rent processor for up to 2 rented houses per account
   function processDailyHouseRents() {
     const now = Date.now();
     for (const acc of accounts.values()) {
-      if (!acc.rentedHouseId) continue;
-      const house = housesById.get(acc.rentedHouseId);
-      if (!house) { acc.rentedHouseId = null; acc.nextRentAt = 0; markDirty(); continue; }
-      if (!acc.nextRentAt) { acc.nextRentAt = now + DAY_MS; markDirty(); continue; }
+      if (!Array.isArray(acc.rentedHouses) || acc.rentedHouses.length === 0) continue;
+      const live = findOnlinePlayerByAccount(acc.nameLower);
+      const surviving = [];
 
-      let guard = 0;
-      while (acc.rentedHouseId && now >= acc.nextRentAt && guard < 31) {
-        guard++;
-        const cost = house.dailyRent || house.rentPrice || 100;
-        const live = findOnlinePlayerByAccount(acc.nameLower);
-        const currentCash = live ? live.cash : acc.cash;
-
-        if (currentCash >= cost) {
-          acc.cash = currentCash - cost;
-          acc.nextRentAt += DAY_MS;
-          if (live) {
-            live.cash = acc.cash;
-            live.nextRentAt = acc.nextRentAt;
-            sendJson(live.ws, { type: "toast", text: `🏠 Daily house rent deducted: -$${cost} (${house.districtName}).`, color: "#f5b319" });
-            sendPlayerMeta(live);
-          }
-          applyTerritorySpendingTax(acc.nameLower, live ? live.gang : acc.savedGang, house.territoryId, cost, "house rent");
+      for (const entry of acc.rentedHouses) {
+        const house = housesById.get(entry.id);
+        if (!house) {
+          if (houseRentals.get(entry.id)?.ownerKey === acc.nameLower) houseRentals.delete(entry.id);
           markDirty();
-        } else {
-          const oldId = acc.rentedHouseId;
-          if (houseRentals.get(oldId)?.ownerKey === acc.nameLower) houseRentals.delete(oldId);
-          acc.rentedHouseId = null;
-          acc.nextRentAt = 0;
-          if (live) {
-            live.rentedHouseId = null;
-            live.nextRentAt = 0;
-            if (live.inHouse === oldId) {
-              live.inHouse = null;
-              live.x = house.cx;
-              live.y = house.y + house.h + 24;
-              resolveCircleBuildings(live, PLAYER_RADIUS);
-            }
-            sendJson(live.ws, { type: "toast", text: `🏠 You lost your house in ${house.districtName}! Not enough cash ($${cost}) for daily rent.`, color: "#f87171" });
-            sendPlayerMeta(live);
-          }
-          markDirty();
-          break;
+          continue;
         }
+        if (!entry.nextRentAt) {
+          entry.nextRentAt = now + DAY_MS;
+          markDirty();
+        }
+
+        let lost = false;
+        let guard = 0;
+        while (now >= entry.nextRentAt && guard < 31) {
+          guard++;
+          const cost = house.dailyRent || house.rentPrice || 220;
+          const currentCash = live ? live.cash : acc.cash;
+
+          if (currentCash >= cost) {
+            acc.cash = currentCash - cost;
+            entry.nextRentAt += DAY_MS;
+            if (live) {
+              live.cash = acc.cash;
+              sendJson(live.ws, { type: "toast", text: `🏠 Daily house rent deducted: -$${cost} (${house.districtName}).`, color: "#f5b319" });
+            }
+            applyTerritorySpendingTax(acc.nameLower, live ? live.gang : acc.savedGang, house.territoryId, cost, "house rent");
+            markDirty();
+          } else {
+            lost = true;
+            if (houseRentals.get(entry.id)?.ownerKey === acc.nameLower) houseRentals.delete(entry.id);
+            if (live) {
+              if (live.inHouse === entry.id) {
+                live.inHouse = null;
+                live.x = house.cx;
+                live.y = house.y + house.h + 24;
+                resolveCircleBuildings(live, PLAYER_RADIUS);
+              }
+              sendJson(live.ws, { type: "toast", text: `🏠 You lost your house in ${house.districtName}! Not enough cash ($${cost}) for daily rent.`, color: "#f87171" });
+            }
+            markDirty();
+            break;
+          }
+        }
+        if (!lost) surviving.push(entry);
+      }
+
+      acc.rentedHouses = surviving;
+      if (live) {
+        live.rentedHouses = surviving.map((h) => ({ ...h }));
+        sendPlayerMeta(live);
       }
     }
   }
@@ -758,15 +779,28 @@ export function attachSC2D(app, server, db = null) {
     acc.carColors = { ...p.carColors };
     acc.meds = { ...p.meds };
     acc.jerrycans = Math.max(0, Math.min(MAX_JERRYCANS, p.jerrycans || 0));
+    acc.loot = { ...p.loot };
     acc.houseStash = {
       weapons: [...p.houseStash.weapons],
       meds: { ...p.houseStash.meds },
-      jerrycans: Math.max(0, p.houseStash.jerrycans || 0)
+      jerrycans: Math.max(0, p.houseStash.jerrycans || 0),
+      loot: { ...p.houseStash.loot }
     };
-    acc.rentedHouseId = p.rentedHouseId || null;
-    acc.nextRentAt = p.nextRentAt || 0;
+    acc.rentedHouses = (p.rentedHouses || []).map((h) => ({ id: h.id, nextRentAt: h.nextRentAt }));
     if (p.role === "bandit") acc.savedGang = p.gang;
     markDirty();
+  }
+
+  // Wipes ALL carried inventory (weapons, armor, meds, jerrycans, stolen loot) — House Storage remains untouched!
+  function clearCarriedInventory(p) {
+    p.ownedWeapons = [];
+    p.weaponId = "none";
+    p.ammo = 0;
+    p.reloadingUntil = 0;
+    p.armor = 0;
+    p.meds = { bandage: 0, painkiller: 0, serum: 0, medkit: 0 };
+    p.jerrycans = 0;
+    p.loot = normalizeLoot({});
   }
 
   function removeAccountFromAllGangs(accountKey, keepGangKey = null) {
@@ -782,9 +816,7 @@ export function attachSC2D(app, server, db = null) {
             g.leaderKey = nextKey;
             g.leaderName = nextAcc ? nextAcc.name : nextKey;
             const liveNewLeader = findOnlinePlayerByAccount(nextKey);
-            if (liveNewLeader) {
-              sendJson(liveNewLeader.ws, { type: "toast", text: `👑 You are now the Leader of [${g.name}]!`, color: "#f5b319" });
-            }
+            if (liveNewLeader) sendJson(liveNewLeader.ws, { type: "toast", text: `👑 You are now the Leader of [${g.name}]!`, color: "#f5b319" });
           } else {
             g.leaderKey = null;
             g.leaderName = "";
@@ -801,7 +833,6 @@ export function attachSC2D(app, server, db = null) {
       removeAccountFromAllGangs(player.accountKey, null);
       return { ok: true, gang: null };
     }
-
     const key = clean.toLowerCase();
     let g = gangs.get(key);
     if (g) {
@@ -815,7 +846,6 @@ export function attachSC2D(app, server, db = null) {
       markDirty();
       return { ok: true, gang: g };
     }
-
     removeAccountFromAllGangs(player.accountKey, null);
     const color = GANG_COLORS[gangs.size % GANG_COLORS.length];
     g = {
@@ -836,18 +866,20 @@ export function attachSC2D(app, server, db = null) {
     return Boolean(ga && gb && ga.allyKey === gb.key && gb.allyKey === ga.key);
   }
 
-  function findSafeSpawn(role, gangName, rentedHouseId = null) {
+  function findSafeSpawn(role, gangName, rentedHouses = []) {
     if (role === "police" && world.policeStation) {
       return {
         x: world.policeStation.x + world.policeStation.w * 0.5,
         y: world.policeStation.y + world.policeStation.h * 0.5
       };
     }
-    if (rentedHouseId && housesById.has(rentedHouseId)) {
-      const h = housesById.get(rentedHouseId);
-      const pt = { x: h.cx, y: h.y + h.h + 24 };
-      resolveCircleBuildings(pt, PLAYER_RADIUS);
-      return pt;
+    if (Array.isArray(rentedHouses) && rentedHouses.length > 0) {
+      const h = housesById.get(rentedHouses[0].id);
+      if (h) {
+        const pt = { x: h.cx, y: h.y + h.h + 24 };
+        resolveCircleBuildings(pt, PLAYER_RADIUS);
+        return pt;
+      }
     }
     const owned = territoryStates.filter((ts) => gangName && ts.ownerGang === gangName && world.territories[ts.id].island === "main");
     const nonCivic = territoryStates.filter((ts) => !world.territories[ts.id].isCivic && world.territories[ts.id].island === "main");
@@ -857,7 +889,6 @@ export function attachSC2D(app, server, db = null) {
     return { x: terr.center.x, y: terr.center.y };
   }
 
-  // Building collision + 3-Island & Bridge dry-land bounds
   function resolveCircleBuildings(entity, radius) {
     let hitWall = false;
     const nearby = SCWorld.getNearbyBuildings(world, entity.x, entity.y, radius + 110);
@@ -866,8 +897,7 @@ export function attachSC2D(app, server, db = null) {
         const b = nearby[i];
         const closestX = Math.max(b.x, Math.min(entity.x, b.x + b.w));
         const closestY = Math.max(b.y, Math.min(entity.y, b.y + b.h));
-        const dx = entity.x - closestX;
-        const dy = entity.y - closestY;
+        const dx = entity.x - closestX, dy = entity.y - closestY;
         const dist2 = dx * dx + dy * dy;
 
         if (dist2 < radius * radius) {
@@ -878,10 +908,8 @@ export function attachSC2D(app, server, db = null) {
             entity.x += (dx / dist) * overlap;
             entity.y += (dy / dist) * overlap;
           } else {
-            const leftPen = entity.x - b.x;
-            const rightPen = b.x + b.w - entity.x;
-            const topPen = entity.y - b.y;
-            const botPen = b.y + b.h - entity.y;
+            const leftPen = entity.x - b.x, rightPen = b.x + b.w - entity.x;
+            const topPen = entity.y - b.y, botPen = b.y + b.h - entity.y;
             const minPen = Math.min(leftPen, rightPen, topPen, botPen);
             if (minPen === leftPen) entity.x = b.x - radius;
             else if (minPen === rightPen) entity.x = b.x + b.w + radius;
@@ -891,10 +919,7 @@ export function attachSC2D(app, server, db = null) {
         }
       }
     }
-
-    if (SCWorld.resolveLandBounds(world, entity, radius)) {
-      hitWall = true;
-    }
+    if (SCWorld.resolveLandBounds(world, entity, radius)) hitWall = true;
     return hitWall;
   }
 
@@ -939,10 +964,26 @@ export function attachSC2D(app, server, db = null) {
   }
 
   function findNearbyHelipad(x, y, maxDist = HELIPAD_INTERACT_DIST) {
-    for (const hp of (world.helipads || [])) {
-      if (Math.hypot(x - hp.x, y - hp.y) <= maxDist) return hp;
+    for (const hp of (world.helipads || [])) if (Math.hypot(x - hp.x, y - hp.y) <= maxDist) return hp;
+    return null;
+  }
+
+  function findNearbySmuggler(p) {
+    if (p.inHouse || p.carId || p.heliId) return null;
+    for (const sm of (world.smugglers || [])) {
+      if (Math.hypot(p.x - sm.x, p.y - sm.y) <= SMUGGLER_INTERACT_DIST) return sm;
     }
     return null;
+  }
+
+  function findNearbyRobStore(p) {
+    if (p.inHouse || p.carId || p.heliId) return null;
+    let best = null, bestDist = STORE_INTERACT_DIST;
+    for (const st of storeStates) {
+      const d = Math.hypot(p.x - st.x, p.y - st.y);
+      if (d <= bestDist) { bestDist = d; best = st; }
+    }
+    return best;
   }
 
   function findNearbyParking(p) {
@@ -983,9 +1024,7 @@ export function attachSC2D(app, server, db = null) {
   }
 
   function findPlayerRentedHeli(playerId) {
-    for (const h of helicopters.values()) {
-      if (h.ownerId === playerId) return h;
-    }
+    for (const h of helicopters.values()) if (h.ownerId === playerId) return h;
     return null;
   }
 
@@ -1011,14 +1050,13 @@ export function attachSC2D(app, server, db = null) {
     return best;
   }
 
-  // Cancel any bank vault cracking by this player (progress resets to ZERO!)
-  function cancelVaultCrack(playerId) {
+  // Cancel any active bank vault or store robbery (resets progress to 0%!)
+  function cancelAllRobberies(playerId) {
     for (const v of vaultStates) {
-      if (v.crackerId === playerId) {
-        v.crackerId = null;
-        v.progress = 0;
-        vaultDirty = true;
-      }
+      if (v.crackerId === playerId) { v.crackerId = null; v.progress = 0; vaultDirty = true; }
+    }
+    for (const st of storeStates) {
+      if (st.robberId === playerId) { st.robberId = null; st.progress = 0; storeDirty = true; }
     }
   }
 
@@ -1027,10 +1065,7 @@ export function attachSC2D(app, server, db = null) {
       if (car.ownerId === playerId) {
         const ownerLive = players.get(playerId);
         if (ownerLive) ownerLive.carFuel[car.modelId] = Math.max(0, Math.min(100, car.fuel));
-        if (car.driverId) {
-          const drv = players.get(car.driverId);
-          if (drv) drv.carId = null;
-        }
+        if (car.driverId) { const drv = players.get(car.driverId); if (drv) drv.carId = null; }
         cars.delete(cid);
       }
     }
@@ -1039,13 +1074,7 @@ export function attachSC2D(app, server, db = null) {
   function removePlayerHelis(playerId) {
     for (const [hid, heli] of helicopters.entries()) {
       if (heli.ownerId === playerId) {
-        if (heli.pilotId) {
-          const pilot = players.get(heli.pilotId);
-          if (pilot) {
-            pilot.heliId = null;
-            pilot.z = 0;
-          }
-        }
+        if (heli.pilotId) { const pilot = players.get(heli.pilotId); if (pilot) { pilot.heliId = null; pilot.z = 0; } }
         helicopters.delete(hid);
       }
     }
@@ -1056,14 +1085,8 @@ export function attachSC2D(app, server, db = null) {
     const car = cars.get(p.carId);
     p.carId = null;
     if (car) {
-      car.driverId = null;
-      car.speed = 0;
-      car.steerVal = 0;
-      car.lastUsedAt = Date.now();
-      if (car.ownerId === p.id) {
-        p.carFuel[car.modelId] = Math.max(0, Math.min(100, car.fuel));
-        syncAccountFromPlayer(p);
-      }
+      car.driverId = null; car.speed = 0; car.steerVal = 0; car.lastUsedAt = Date.now();
+      if (car.ownerId === p.id) { p.carFuel[car.modelId] = Math.max(0, Math.min(100, car.fuel)); syncAccountFromPlayer(p); }
       p.x = car.x + Math.cos(car.angle - Math.PI * 0.5) * 34;
       p.y = car.y + Math.sin(car.angle - Math.PI * 0.5) * 34;
       resolveCircleBuildings(p, PLAYER_RADIUS);
@@ -1077,7 +1100,7 @@ export function attachSC2D(app, server, db = null) {
     if (!heli) { p.heliId = null; p.z = 0; return true; }
 
     if (heli.z > 24 && !silent) {
-      sendJson(p.ws, { type: "toast", text: "Descend closer to the ground before exiting the helicopter! Hold [C].", color: "#f5b319" });
+      sendJson(p.ws, { type: "toast", text: "Descend closer to the ground before exiting! Hold [C].", color: "#f5b319" });
       return false;
     }
     if (!isPointOnDryLand(heli.x, heli.y, 20) && !silent) {
@@ -1085,10 +1108,8 @@ export function attachSC2D(app, server, db = null) {
       return false;
     }
 
-    p.heliId = null;
-    p.z = 0;
-    heli.pilotId = null;
-    heli.vx = 0; heli.vy = 0; heli.vz = 0;
+    p.heliId = null; p.z = 0;
+    heli.pilotId = null; heli.vx = 0; heli.vy = 0; heli.vz = 0;
     p.x = heli.x + Math.cos(heli.angle - Math.PI * 0.5) * 44;
     p.y = heli.y + Math.sin(heli.angle - Math.PI * 0.5) * 44;
     resolveCircleBuildings(p, PLAYER_RADIUS);
@@ -1099,25 +1120,16 @@ export function attachSC2D(app, server, db = null) {
   function destroyCar(car, now) {
     if (!cars.has(car.id)) return;
     pushSfx("crash", car.x, car.y);
-
     const ownerAcc = accounts.get(car.ownerAccountKey);
     const cdUntil = now + CAR_DESTROY_COOLDOWN_MS;
-    if (ownerAcc) {
-      ownerAcc.carCooldowns[car.modelId] = cdUntil;
-      ownerAcc.carFuel[car.modelId] = 100;
-      markDirty();
-    }
+    if (ownerAcc) { ownerAcc.carCooldowns[car.modelId] = cdUntil; ownerAcc.carFuel[car.modelId] = 100; markDirty(); }
 
     const ownerLive = players.get(car.ownerId);
     if (ownerLive) {
       ownerLive.carCooldowns[car.modelId] = cdUntil;
       ownerLive.carFuel[car.modelId] = 100;
       const fee = getCarRecoveryFee(car.modelId);
-      sendJson(ownerLive.ws, {
-        type: "toast",
-        text: `💥 Your ${car.name} was destroyed! Wait 2 min or pay $${fee} at a Parking Lot to recover it.`,
-        color: "#f87171"
-      });
+      sendJson(ownerLive.ws, { type: "toast", text: `💥 Your ${car.name} was destroyed! Wait 2 min or pay $${fee} to recover it.`, color: "#f87171" });
       sendPlayerMeta(ownerLive);
     }
 
@@ -1138,23 +1150,15 @@ export function attachSC2D(app, server, db = null) {
   function destroyHeli(heli, now) {
     if (!helicopters.has(heli.id)) return;
     pushSfx("crash", heli.x, heli.y);
-
     const ownerLive = players.get(heli.ownerId);
-    if (ownerLive) {
-      sendJson(ownerLive.ws, {
-        type: "toast",
-        text: "💥 Your rented helicopter was destroyed! Rental billing has stopped.",
-        color: "#f87171"
-      });
-    }
+    if (ownerLive) sendJson(ownerLive.ws, { type: "toast", text: "💥 Your rented helicopter was destroyed! Rental billing stopped.", color: "#f87171" });
 
     if (heli.pilotId) {
       const pilot = players.get(heli.pilotId);
       if (pilot) {
-        pilot.heliId = null;
-        pilot.z = 0;
+        pilot.heliId = null; pilot.z = 0;
         if (!isPointOnDryLand(heli.x, heli.y, PLAYER_RADIUS)) {
-          const sp = findSafeSpawn(pilot.role, pilot.gang, pilot.rentedHouseId);
+          const sp = findSafeSpawn(pilot.role, pilot.gang, pilot.rentedHouses);
           pilot.x = sp.x; pilot.y = sp.y;
         } else {
           pilot.x = heli.x; pilot.y = heli.y;
@@ -1170,7 +1174,6 @@ export function attachSC2D(app, server, db = null) {
   function tryEnterVehicle(p) {
     if (p.carId || p.heliId || p.inHouse || p.deadUntil > 0 || p.downedUntil > 0) return false;
 
-    // 1. Check nearby helicopters first
     let bestHeli = null, bestHDist = HELI_ENTER_DIST;
     for (const h of helicopters.values()) {
       if (h.pilotId || h.z > 24) continue;
@@ -1178,20 +1181,15 @@ export function attachSC2D(app, server, db = null) {
       if (d <= bestHDist) { bestHDist = d; bestHeli = h; }
     }
     if (bestHeli) {
-      if (bestHeli.ownerId !== p.id) {
-        sendJson(p.ws, { type: "toast", text: "This helicopter is rented by another player.", color: "#f87171" });
-        return true;
-      }
-      cancelVaultCrack(p.id);
+      if (bestHeli.ownerId !== p.id) { sendJson(p.ws, { type: "toast", text: "This helicopter is rented by another player.", color: "#f87171" }); return true; }
+      cancelAllRobberies(p.id);
       bestHeli.pilotId = p.id;
-      p.heliId = bestHeli.id;
-      p.x = bestHeli.x; p.y = bestHeli.y; p.z = bestHeli.z;
+      p.heliId = bestHeli.id; p.x = bestHeli.x; p.y = bestHeli.y; p.z = bestHeli.z;
       p.banditHoldStart = 0;
       pushSfx("door", bestHeli.x, bestHeli.y);
       return true;
     }
 
-    // 2. Check nearby cars
     let bestCar = null, bestDist = CAR_ENTER_DIST;
     for (const car of cars.values()) {
       if (car.driverId) continue;
@@ -1200,28 +1198,18 @@ export function attachSC2D(app, server, db = null) {
     }
     if (!bestCar) return false;
 
-    if (bestCar.isPolice && p.role !== "police") {
-      sendJson(p.ws, { type: "toast", text: "Only Police officers can drive a Police Cruiser!", color: "#60a5fa" });
-      return true;
-    }
-    if (!bestCar.isPolice && bestCar.ownerId !== p.id) {
-      sendJson(p.ws, { type: "toast", text: "This vehicle belongs to another player.", color: "#f87171" });
-      return true;
-    }
+    if (bestCar.isPolice && p.role !== "police") { sendJson(p.ws, { type: "toast", text: "Only Police officers can drive a Police Cruiser!", color: "#60a5fa" }); return true; }
+    if (!bestCar.isPolice && bestCar.ownerId !== p.id) { sendJson(p.ws, { type: "toast", text: "This vehicle belongs to another player.", color: "#f87171" }); return true; }
 
-    cancelVaultCrack(p.id);
-    bestCar.driverId = p.id;
-    bestCar.steerVal = 0;
-    bestCar.lastUsedAt = Date.now();
-    p.carId = bestCar.id;
-    p.x = bestCar.x; p.y = bestCar.y;
-    p.banditHoldStart = 0;
+    cancelAllRobberies(p.id);
+    bestCar.driverId = p.id; bestCar.steerVal = 0; bestCar.lastUsedAt = Date.now();
+    p.carId = bestCar.id; p.x = bestCar.x; p.y = bestCar.y; p.banditHoldStart = 0;
     pushSfx("door", bestCar.x, bestCar.y);
     return true;
   }
 
   function downPlayer(target, attacker, now, reasonText) {
-    cancelVaultCrack(target.id);
+    cancelAllRobberies(target.id);
     target.hp = 0;
     target.downedUntil = now + DOWNED_SECONDS * 1000;
     target.downedHp = DOWNED_FINISH_HP;
@@ -1229,25 +1217,29 @@ export function attachSC2D(app, server, db = null) {
     target.healEffects = [];
     target.reloadingUntil = 0;
     target.banditHoldStart = 0;
-    sendJson(target.ws, {
-      type: "toast",
-      text: "🩸 You are DOWNED! You have 60s to be revived before bleeding out.",
-      color: "#fb7185"
-    });
+    sendJson(target.ws, { type: "toast", text: "🩸 You are DOWNED! 60s to be revived before dying & losing your inventory.", color: "#fb7185" });
     broadcastFeed(reasonText, "#f97316");
   }
 
+  // PERMANENT DEATH (bleed out OR finished off) -> LOSES ALL CARRIED INVENTORY!
   function eliminateDownedPlayer(target, killer, now) {
-    cancelVaultCrack(target.id);
+    cancelAllRobberies(target.id);
+    clearCarriedInventory(target);
     target.downedUntil = 0;
     target.downedHp = 0;
     target.downedBy = null;
     target.hp = 0;
-    target.armor = 0;
     target.healEffects = [];
     target.arrested = false;
     target.deadUntil = now + RESPAWN_SECONDS * 1000;
+    syncAccountFromPlayer(target);
     pushSfx("finish", target.x, target.y);
+
+    sendJson(target.ws, {
+      type: "toast",
+      text: "☠ You died! All carried inventory & stolen loot were lost (House Storage kept safe).",
+      color: "#ef4444"
+    });
 
     if (killer) {
       if (killer.role === "bandit") {
@@ -1256,11 +1248,7 @@ export function attachSC2D(app, server, db = null) {
         sendJson(killer.ws, { type: "sfx_me", k: "cash" });
         broadcastFeed(`☠ ${killer.name} finished off ${target.name} (+$${BANDIT_KILL_REWARD})`, "#fb7185");
       } else if (killer.role === "police") {
-        sendJson(killer.ws, {
-          type: "toast",
-          text: "No bounty earned: Police only get paid by arresting downed suspects [E].",
-          color: "#93c5fd"
-        });
+        sendJson(killer.ws, { type: "toast", text: "No bounty earned: Police only get paid by arresting downed suspects [E].", color: "#93c5fd" });
         broadcastFeed(`☠ Officer ${killer.name} eliminated ${target.name}.`, "#fb7185");
       } else {
         broadcastFeed(`☠ ${target.name} was eliminated.`, "#fb7185");
@@ -1276,13 +1264,9 @@ export function attachSC2D(app, server, db = null) {
       const ownedCount = territoryStates.filter((t) => t.ownerGang === g.name).length;
       const allyObj = g.allyKey ? gangs.get(g.allyKey) : null;
       list.push({
-        name: g.name,
-        color: g.color,
-        leaderName: g.leaderName || "—",
-        memberCount: g.members.length,
-        maxMembers: MAX_GANG_MEMBERS,
-        territories: ownedCount,
-        ally: allyObj ? allyObj.name : null
+        name: g.name, color: g.color, leaderName: g.leaderName || "—",
+        memberCount: g.members.length, maxMembers: MAX_GANG_MEMBERS,
+        territories: ownedCount, ally: allyObj ? allyObj.name : null
       });
     }
     return list.sort((a, b) => b.territories - a.territories);
@@ -1292,30 +1276,28 @@ export function attachSC2D(app, server, db = null) {
     return vaultStates.map((v) => {
       const cracker = v.crackerId ? players.get(v.crackerId) : null;
       const cd = v.lootedUntil > now ? Math.ceil((v.lootedUntil - now) / 1000) : 0;
-      return {
-        id: v.id,
-        p: Math.round(v.progress),
-        cd,
-        rw: v.reward,
-        by: cracker ? cracker.name : null
-      };
+      return { id: v.id, lt: v.lootType, p: Math.round(v.progress), cd, rw: v.reward, by: cracker ? cracker.name : null };
+    });
+  }
+
+  function serializeStores(now = Date.now()) {
+    return storeStates.map((st) => {
+      const robber = st.robberId ? players.get(st.robberId) : null;
+      const cd = st.robbedUntil > now ? Math.ceil((st.robbedUntil - now) / 1000) : 0;
+      return { id: st.id, lt: st.lootType, p: Math.round(st.progress), cd, rw: st.reward, by: robber ? robber.name : null };
     });
   }
 
   function broadcastGangsAndInvites() {
-    broadcastJson({
-      type: "gangs",
-      gangs: serializeGangs(),
-      invites: allianceInvites
-    });
+    broadcastJson({ type: "gangs", gangs: serializeGangs(), invites: allianceInvites });
   }
 
   function handlePlayerLeave(p, isExplicitLogout, exitReason = "manual") {
     if (!p || p.loggedOut) return;
     p.loggedOut = true;
 
-    cancelVaultCrack(p.id);
-    const safeViaHouse = Boolean(p.inHouse && p.rentedHouseId && p.inHouse === p.rentedHouseId);
+    cancelAllRobberies(p.id);
+    const safeViaHouse = Boolean(p.inHouse && (p.rentedHouses || []).some((h) => h.id === p.inHouse));
     const safeViaHighway = exitReason === "highway";
     const isSafeExit = safeViaHouse || safeViaHighway;
 
@@ -1324,14 +1306,7 @@ export function attachSC2D(app, server, db = null) {
     removePlayerCars(p.id);
     removePlayerHelis(p.id);
 
-    if (!isSafeExit) {
-      p.ownedWeapons = [];
-      p.weaponId = "none";
-      p.ammo = 0;
-      p.armor = 0;
-      p.meds = { bandage: 0, painkiller: 0, serum: 0, medkit: 0 };
-      p.jerrycans = 0;
-    }
+    if (!isSafeExit) clearCarriedInventory(p);
 
     syncAccountFromPlayer(p);
     players.delete(p.id);
@@ -1341,29 +1316,21 @@ export function attachSC2D(app, server, db = null) {
         ? "🛣 Safely exited the city via the Highway! All carried inventory was preserved."
         : safeViaHouse
           ? "🏠 Safely logged out inside your house. All carried inventory was preserved."
-          : "⚠ Logged out outside your house — all carried inventory items were lost (House Storage kept safe).";
-      sendJson(p.ws, {
-        type: "logged_out",
-        safe: isSafeExit,
-        reason: exitReason,
-        message: msgText
-      });
+          : "⚠ Logged out outside your house — all carried inventory & stolen loot were lost (House Storage kept safe).";
+      sendJson(p.ws, { type: "logged_out", safe: isSafeExit, reason: exitReason, message: msgText });
     }
 
-    broadcastFeed(
-      safeViaHighway ? `🛣 ${p.name} left the city via the Exit Highway.` : `${p.name} left the city.`,
-      safeViaHighway ? "#38bdf8" : "#94a3b8"
-    );
+    broadcastFeed(safeViaHighway ? `🛣 ${p.name} left the city via the Exit Highway.` : `${p.name} left the city.`, safeViaHighway ? "#38bdf8" : "#94a3b8");
     if (players.size === 0) {
       stopGameLoop();
       if (saveDirty) saveStateNow();
     }
   }
 
-  // --- FULL 3D RAYCAST SHOOTING (PLAYERS, CARS, HELICOPTERS & BUILDINGS) ---
+  // --- FULL 3D RAYCAST SHOOTING ---
   function fireWeapon(shooter, now) {
     if (shooter.carId || shooter.heliId || shooter.inHouse || shooter.role === "citizen" || shooter.downedUntil > 0) return;
-    cancelVaultCrack(shooter.id);
+    cancelAllRobberies(shooter.id);
 
     const w = WEAPONS[shooter.weaponId];
     if (!w) return;
@@ -1380,32 +1347,24 @@ export function attachSC2D(app, server, db = null) {
 
     const yaw = shooter.angle;
     const pitch = Math.max(-1.25, Math.min(1.25, shooter.pitch || 0));
-    const cosP = Math.cos(pitch);
-    const sinP = Math.sin(pitch);
-    const dirX = Math.cos(yaw) * cosP;
-    const dirY = Math.sin(yaw) * cosP;
-    const dirZ = sinP;
+    const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+    const dirX = Math.cos(yaw) * cosP, dirY = Math.sin(yaw) * cosP, dirZ = sinP;
 
     const x1 = shooter.x + Math.cos(yaw) * (PLAYER_RADIUS + 6);
     const y1 = shooter.y + Math.sin(yaw) * (PLAYER_RADIUS + 6);
     const z1 = 20;
-    const x2 = x1 + dirX * w.maxRange;
-    const y2 = y1 + dirY * w.maxRange;
-    const z2 = z1 + dirZ * w.maxRange;
+    const x2 = x1 + dirX * w.maxRange, y2 = y1 + dirY * w.maxRange, z2 = z1 + dirZ * w.maxRange;
 
     pushSfx("shot", shooter.x, shooter.y, w.id);
 
     let closestT = 1.0;
-
     if (z2 < 0 && dirZ < -1e-5) {
       const tGround = (0 - z1) / (z2 - z1);
       if (tGround >= 0 && tGround < closestT) closestT = tGround;
     }
 
-    const midX = (x1 + x2) * 0.5;
-    const midY = (y1 + y2) * 0.5;
-    const horizSpan = Math.hypot(x2 - x1, y2 - y1) * 0.5 + 120;
-    const nearbyBuildings = SCWorld.getNearbyBuildings(world, midX, midY, horizSpan);
+    const midX = (x1 + x2) * 0.5, midY = (y1 + y2) * 0.5;
+    const nearbyBuildings = SCWorld.getNearbyBuildings(world, midX, midY, Math.hypot(x2 - x1, y2 - y1) * 0.5 + 120);
     for (let i = 0; i < nearbyBuildings.length; i++) {
       const t = SCWorld.segmentBoxHit3D(x1, y1, z1, x2, y2, z2, nearbyBuildings[i]);
       if (t !== null && t < closestT) closestT = t;
@@ -1436,34 +1395,26 @@ export function attachSC2D(app, server, db = null) {
       if (t !== null && t < closestT) { closestT = t; hitPlayer = target; hitCar = null; hitHeli = null; }
     }
 
-    const hitX = x1 + (x2 - x1) * closestT;
-    const hitY = y1 + (y2 - y1) * closestT;
-    const hitZ = z1 + (z2 - z1) * closestT;
+    const hitX = x1 + (x2 - x1) * closestT, hitY = y1 + (y2 - y1) * closestT, hitZ = z1 + (z2 - z1) * closestT;
 
     const calcDmg = () => {
       const dist = closestT * w.maxRange;
       if (dist <= w.effectiveRange) return w.damage;
-      if (dist < w.maxRange) {
-        const factor = 1 - (dist - w.effectiveRange) / (w.maxRange - w.effectiveRange);
-        return Math.max(1, Math.round(w.damage * factor));
-      }
+      if (dist < w.maxRange) return Math.max(1, Math.round(w.damage * (1 - (dist - w.effectiveRange) / (w.maxRange - w.effectiveRange))));
       return 0;
     };
 
     if (hitHeli) {
-      const dmg = calcDmg();
-      hitHeli.hp = Math.max(0, hitHeli.hp - dmg);
+      hitHeli.hp = Math.max(0, hitHeli.hp - calcDmg());
       pushSfx("hit", hitX, hitY);
       if (hitHeli.hp <= 0) destroyHeli(hitHeli, now);
     } else if (hitCar) {
-      const dmg = calcDmg();
-      hitCar.hp = Math.max(0, hitCar.hp - dmg);
+      hitCar.hp = Math.max(0, hitCar.hp - calcDmg());
       pushSfx("hit", hitX, hitY);
       if (hitCar.hp <= 0) destroyCar(hitCar, now);
     } else if (hitPlayer) {
       let dmg = calcDmg();
       pushSfx("hit", hitX, hitY);
-
       if (hitPlayer.downedUntil > 0) {
         hitPlayer.downedHp -= dmg;
         if (hitPlayer.downedHp <= 0) eliminateDownedPlayer(hitPlayer, shooter, now);
@@ -1475,7 +1426,6 @@ export function attachSC2D(app, server, db = null) {
           dmg -= absorbed;
         }
         hitPlayer.hp -= dmg;
-
         if (hitPlayer.hp <= 0) {
           downPlayer(hitPlayer, shooter, now, `🩸 ${shooter.name} downed ${hitPlayer.name}! (60s to revive, arrest, or finish)`);
         }
@@ -1501,41 +1451,30 @@ export function attachSC2D(app, server, db = null) {
     for (let i = 0; i < carList.length; i++) {
       const a = carList[i];
       if (!cars.has(a.id)) continue;
-
       for (let j = i + 1; j < carList.length; j++) {
         const b = carList[j];
         if (!cars.has(b.id)) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
+        if (dist >= CAR_RADIUS * 2) continue;
 
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = CAR_RADIUS * 2;
-        if (dist >= minDist) continue;
-
-        const nx = dist > 0.001 ? dx / dist : 1;
-        const ny = dist > 0.001 ? dy / dist : 0;
-        const overlap = (minDist - dist) * 0.52;
-
-        a.x -= nx * overlap; a.y -= ny * overlap;
-        b.x += nx * overlap; b.y += ny * overlap;
+        const nx = dist > 0.001 ? dx / dist : 1, ny = dist > 0.001 ? dy / dist : 0;
+        const overlap = (CAR_RADIUS * 2 - dist) * 0.52;
+        a.x -= nx * overlap; a.y -= ny * overlap; b.x += nx * overlap; b.y += ny * overlap;
 
         const relSpeed = Math.hypot(
           Math.cos(a.angle) * a.speed - Math.cos(b.angle) * b.speed,
           Math.sin(a.angle) * a.speed - Math.sin(b.angle) * b.speed
         );
-
         if (relSpeed > 45) {
           const baseDmg = Math.round((relSpeed - 40) * 0.20);
           let dmgA = baseDmg, dmgB = baseDmg;
-
           if (a.isPolice && !b.isPolice) { dmgA = Math.max(1, Math.round(baseDmg * 0.4)); dmgB = Math.round(baseDmg * 1.9); }
           else if (b.isPolice && !a.isPolice) { dmgB = Math.max(1, Math.round(baseDmg * 0.4)); dmgA = Math.round(baseDmg * 1.9); }
           else if (a.isPolice && b.isPolice) { dmgA = Math.max(1, Math.round(baseDmg * 0.5)); dmgB = Math.max(1, Math.round(baseDmg * 0.5)); }
 
-          a.hp = Math.max(0, a.hp - dmgA);
-          b.hp = Math.max(0, b.hp - dmgB);
+          a.hp = Math.max(0, a.hp - dmgA); b.hp = Math.max(0, b.hp - dmgB);
           a.speed *= 0.35; b.speed *= 0.35;
           pushSfx("crash", (a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-
           if (a.hp <= 0) destroyCar(a, now);
           if (b.hp <= 0) destroyCar(b, now);
         } else {
@@ -1547,26 +1486,19 @@ export function attachSC2D(app, server, db = null) {
     for (const car of cars.values()) {
       const absSpeed = Math.abs(car.speed);
       const driver = car.driverId ? players.get(car.driverId) : null;
-
       for (const target of players.values()) {
         if (target.id === car.driverId || target.carId || target.heliId || target.inHouse || target.deadUntil > 0) continue;
+        const dx = target.x - car.x, dy = target.y - car.y, dist = Math.hypot(dx, dy);
+        if (dist >= CAR_RADIUS + PLAYER_RADIUS) continue;
 
-        const dx = target.x - car.x, dy = target.y - car.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = CAR_RADIUS + PLAYER_RADIUS;
-        if (dist >= minDist) continue;
-
-        const nx = dist > 0.001 ? dx / dist : Math.cos(car.angle);
-        const ny = dist > 0.001 ? dy / dist : Math.sin(car.angle);
-        const pushOut = (minDist - dist) + (absSpeed > 60 ? 18 : 2);
+        const nx = dist > 0.001 ? dx / dist : Math.cos(car.angle), ny = dist > 0.001 ? dy / dist : Math.sin(car.angle);
+        const pushOut = (CAR_RADIUS + PLAYER_RADIUS - dist) + (absSpeed > 60 ? 18 : 2);
         target.x += nx * pushOut; target.y += ny * pushOut;
         resolveCircleBuildings(target, PLAYER_RADIUS);
 
         if (absSpeed < 55) continue;
-
         const cdKey = `${car.id}_${target.id}`;
-        const lastHit = ramCooldowns.get(cdKey) || 0;
-        if (now - lastHit < 650) continue;
+        if (now - (ramCooldowns.get(cdKey) || 0) < 650) continue;
         ramCooldowns.set(cdKey, now);
 
         if (driver) {
@@ -1587,18 +1519,13 @@ export function attachSC2D(app, server, db = null) {
           let remDmg = dmg;
           if (target.armor > 0) {
             const absorbed = Math.min(target.armor, Math.ceil(remDmg * 0.5));
-            target.armor -= absorbed;
-            remDmg -= absorbed;
+            target.armor -= absorbed; remDmg -= absorbed;
           }
           target.hp -= remDmg;
-          if (target.hp <= 0) {
-            const drvName = driver ? driver.name : "A speeding vehicle";
-            downPlayer(target, driver, now, `🚗 ${drvName} ran over ${target.name}! (60s to revive, arrest, or finish)`);
-          }
+          if (target.hp <= 0) downPlayer(target, driver, now, `🚗 ${driver ? driver.name : "A speeding vehicle"} ran over ${target.name}!`);
         }
       }
     }
-
     if (tickCounter % 100 === 0 && ramCooldowns.size > 0) {
       for (const [k, t] of ramCooldowns.entries()) if (now - t > 2000) ramCooldowns.delete(k);
     }
@@ -1608,65 +1535,38 @@ export function attachSC2D(app, server, db = null) {
   function updateAmbientPlanes(now, dt) {
     if (planes.length < 2 && now >= nextPlaneSpawnAt) {
       nextPlaneSpawnAt = now + PLANE_MIN_INTERVAL_MS + Math.random() * (PLANE_MAX_INTERVAL_MS - PLANE_MIN_INTERVAL_MS);
-      const routeType = Math.random();
+      const r = Math.random();
       let sx, sy, ex, ey, alt;
-      if (routeType < 0.4) {
-        // Low flyover aligned with the South Airport runway!
+      if (r < 0.4) {
         const dir = Math.random() < 0.5 ? 1 : -1;
-        sx = dir > 0 ? -1200 : 5200;
-        ex = dir > 0 ? 5200 : -1200;
-        sy = ey = 5520;
-        alt = 360 + Math.round(Math.random() * 60);
-      } else if (routeType < 0.75) {
-        // Diagonal flyover across Downtown Tokyo & North Bank Island
+        sx = dir > 0 ? -1200 : 5200; ex = dir > 0 ? 5200 : -1200; sy = ey = 5520; alt = 360 + Math.round(Math.random() * 60);
+      } else if (r < 0.75) {
         const dir = Math.random() < 0.5 ? 1 : -1;
-        sx = dir > 0 ? -1000 : 4900;
-        ex = dir > 0 ? 4900 : -1000;
-        sy = 400 + Math.random() * 2600;
-        ey = 400 + Math.random() * 2600;
-        alt = 410 + Math.round(Math.random() * 90);
+        sx = dir > 0 ? -1000 : 4900; ex = dir > 0 ? 4900 : -1000;
+        sy = 400 + Math.random() * 2600; ey = 400 + Math.random() * 2600; alt = 410 + Math.round(Math.random() * 90);
       } else {
-        // North-South corridor across all 3 islands
         const dir = Math.random() < 0.5 ? 1 : -1;
-        sx = ex = 900 + Math.random() * 2000;
-        sy = dir > 0 ? -3200 : 7100;
-        ey = dir > 0 ? 7100 : -3200;
-        alt = 420 + Math.round(Math.random() * 80);
+        sx = ex = 900 + Math.random() * 2000; sy = dir > 0 ? -3200 : 7100; ey = dir > 0 ? 7100 : -3200; alt = 420 + Math.round(Math.random() * 80);
       }
-
-      const angle = Math.atan2(ey - sy, ex - sx);
-      planes.push({
-        id: String(nextPlaneId++),
-        x: sx, y: sy, z: alt,
-        ex, ey, angle,
-        speed: 340 + Math.random() * 80
-      });
+      planes.push({ id: String(nextPlaneId++), x: sx, y: sy, z: alt, ex, ey, angle: Math.atan2(ey - sy, ex - sx), speed: 340 + Math.random() * 80 });
     }
-
     for (let i = planes.length - 1; i >= 0; i--) {
       const pl = planes[i];
       pl.x += Math.cos(pl.angle) * pl.speed * dt;
       pl.y += Math.sin(pl.angle) * pl.speed * dt;
-      if (Math.hypot(pl.ex - pl.x, pl.ey - pl.y) < 120) {
-        planes.splice(i, 1);
-      }
+      if (Math.hypot(pl.ex - pl.x, pl.ey - pl.y) < 120) planes.splice(i, 1);
     }
   }
 
-  // --- HELICOPTER FLIGHT PHYSICS & PER-MINUTE RENTAL BILLING ---
+  // --- HELICOPTER PHYSICS & PER-MINUTE RENTAL BILLING ---
   function updateHelicopters(now, dt) {
     const bnd = world.bounds;
-    const minX = bnd.minX - 500, maxX = bnd.maxX + 500;
-    const minY = bnd.minY - 500, maxY = bnd.maxY + 500;
+    const minX = bnd.minX - 500, maxX = bnd.maxX + 500, minY = bnd.minY - 500, maxY = bnd.maxY + 500;
 
     for (const [hid, heli] of Array.from(helicopters.entries())) {
       const owner = players.get(heli.ownerId);
-      if (!owner) {
-        helicopters.delete(hid);
-        continue;
-      }
+      if (!owner) { helicopters.delete(hid); continue; }
 
-      // 1. Per-minute rental billing ($500/min)
       if (now >= heli.nextBillAt) {
         const ownerInside = heli.pilotId === owner.id;
         if (owner.cash >= HELI_RENT_PER_MIN) {
@@ -1674,38 +1574,22 @@ export function attachSC2D(app, server, db = null) {
           heli.nextBillAt += HELI_BILL_INTERVAL_MS;
           syncAccountFromPlayer(owner);
           applyTerritorySpendingTax(owner.accountKey, owner.gang, heli.rentedTerritoryId, HELI_RENT_PER_MIN, "Helicopter Rent", HELI_TERRITORY_TAX_PCT);
-          sendJson(owner.ws, {
-            type: "toast",
-            text: `🚁 Helicopter rental billed: -$${HELI_RENT_PER_MIN}/min (Return to any Helipad [E] to stop).`,
-            color: "#f5b319"
-          });
+          sendJson(owner.ws, { type: "toast", text: `🚁 Helicopter rental billed: -$${HELI_RENT_PER_MIN}/min (Return to any Helipad [E] to stop).`, color: "#f5b319" });
         } else if (ownerInside) {
-          // Out of money while INSIDE helicopter -> keeps charging into NEGATIVE balance!
           owner.cash -= HELI_RENT_PER_MIN;
           heli.nextBillAt += HELI_BILL_INTERVAL_MS;
           syncAccountFromPlayer(owner);
           applyTerritorySpendingTax(owner.accountKey, owner.gang, heli.rentedTerritoryId, HELI_RENT_PER_MIN, "Helicopter Rent", HELI_TERRITORY_TAX_PCT);
-          sendJson(owner.ws, {
-            type: "toast",
-            text: `⚠ Helicopter billed -$${HELI_RENT_PER_MIN}! Balance is now NEGATIVE ($${owner.cash}). Return to any Helipad [E]!`,
-            color: "#ef4444"
-          });
+          sendJson(owner.ws, { type: "toast", text: `⚠ Helicopter billed -$${HELI_RENT_PER_MIN}! Balance is NEGATIVE ($${owner.cash}). Return to any Helipad [E]!`, color: "#ef4444" });
         } else {
-          // Out of money while OUTSIDE helicopter -> helicopter vanishes & stops billing!
-          sendJson(owner.ws, {
-            type: "toast",
-            text: "🚁 Your rented helicopter vanished — you ran out of cash while outside it.",
-            color: "#f87171"
-          });
+          sendJson(owner.ws, { type: "toast", text: "🚁 Your rented helicopter vanished — you ran out of cash while outside it.", color: "#f87171" });
           helicopters.delete(hid);
           continue;
         }
       }
 
-      // 2. Flight dynamics
       const pilot = heli.pilotId ? players.get(heli.pilotId) : null;
       if (pilot) {
-        // Nose follows camera yaw cleanly
         const diff = wrapAngle(pilot.input.camAngle - heli.angle);
         heli.angle = wrapAngle(heli.angle + diff * Math.min(1, 6.5 * dt));
 
@@ -1713,20 +1597,16 @@ export function attachSC2D(app, server, db = null) {
         const strafe = (pilot.input.right ? 1 : 0) - (pilot.input.left ? 1 : 0);
         const climb = (pilot.input.ascend ? 1 : 0) - (pilot.input.descend ? 1 : 0);
 
-        const cosA = Math.cos(heli.angle);
-        const sinA = Math.sin(heli.angle);
-        const airborneMult = heli.z > 6 ? 1.0 : 0.25; // Slow taxi when skids are on the ground
-        const targetVx = (cosA * fwd * HELI_MAX_SPEED - sinA * strafe * HELI_STRAFE_SPEED) * airborneMult;
-        const targetVy = (sinA * fwd * HELI_MAX_SPEED + cosA * strafe * HELI_STRAFE_SPEED) * airborneMult;
+        const cosA = Math.cos(heli.angle), sinA = Math.sin(heli.angle);
+        const airMult = heli.z > 6 ? 1.0 : 0.25;
+        const targetVx = (cosA * fwd * HELI_MAX_SPEED - sinA * strafe * HELI_STRAFE_SPEED) * airMult;
+        const targetVy = (sinA * fwd * HELI_MAX_SPEED + cosA * strafe * HELI_STRAFE_SPEED) * airMult;
         const targetVz = climb * HELI_CLIMB_SPEED;
 
-        const lerpH = Math.min(1, 3.6 * dt);
-        const lerpV = Math.min(1, 5.5 * dt);
-        heli.vx += (targetVx - heli.vx) * lerpH;
-        heli.vy += (targetVy - heli.vy) * lerpH;
-        heli.vz += (targetVz - heli.vz) * lerpV;
+        heli.vx += (targetVx - heli.vx) * Math.min(1, 3.6 * dt);
+        heli.vy += (targetVy - heli.vy) * Math.min(1, 3.6 * dt);
+        heli.vz += (targetVz - heli.vz) * Math.min(1, 5.5 * dt);
       } else {
-        // Unpiloted: damp horizontal speed and gently settle onto ground/rooftop
         heli.vx *= Math.max(0, 1 - 4 * dt);
         heli.vy *= Math.max(0, 1 - 4 * dt);
         heli.vz = heli.z > 0.5 ? -85 : 0;
@@ -1736,66 +1616,48 @@ export function attachSC2D(app, server, db = null) {
       heli.y = Math.max(minY, Math.min(maxY, heli.y + heli.vy * dt));
       heli.z = Math.max(0, Math.min(HELI_MAX_ALT, heli.z + heli.vz * dt));
 
-      // 3. 3D Building collisions & Rooftop landings
       let floorZ = 0;
       const nearby = SCWorld.getNearbyBuildings(world, heli.x, heli.y, HELI_RADIUS + 110);
       for (let i = 0; i < nearby.length; i++) {
         const b = nearby[i];
         const closestX = Math.max(b.x, Math.min(heli.x, b.x + b.w));
         const closestY = Math.max(b.y, Math.min(heli.y, b.y + b.h));
-        const dx = heli.x - closestX;
-        const dy = heli.y - closestY;
+        const dx = heli.x - closestX, dy = heli.y - closestY;
         const dist2 = dx * dx + dy * dy;
         if (dist2 >= HELI_RADIUS * HELI_RADIUS) continue;
 
         const bTop = (b.totalHeight || b.height || 58) + 2;
         if (heli.z >= bTop - 8) {
-          // Flying over or landing on top of this building roof!
           if (bTop > floorZ) floorZ = bTop;
         } else {
-          // Side collision with building wall
           const dist = Math.sqrt(dist2);
           if (dist > 0.001) {
             const overlap = HELI_RADIUS - dist;
-            heli.x += (dx / dist) * overlap;
-            heli.y += (dy / dist) * overlap;
+            heli.x += (dx / dist) * overlap; heli.y += (dy / dist) * overlap;
           }
           const spd = Math.hypot(heli.vx, heli.vy);
           if (spd > 150) {
             heli.hp = Math.max(0, heli.hp - Math.round((spd - 130) * 0.14));
             pushSfx("crash", heli.x, heli.y);
-            if (heli.hp <= 0) {
-              destroyHeli(heli, now);
-              break;
-            }
+            if (heli.hp <= 0) { destroyHeli(heli, now); break; }
           }
-          heli.vx *= -0.25;
-          heli.vy *= -0.25;
+          heli.vx *= -0.25; heli.vy *= -0.25;
         }
       }
 
       if (!helicopters.has(hid)) continue;
-      if (heli.z < floorZ) {
-        heli.z = floorZ;
-        if (heli.vz < 0) heli.vz = 0;
-      }
+      if (heli.z < floorZ) { heli.z = floorZ; if (heli.vz < 0) heli.vz = 0; }
 
       if (pilot) {
-        pilot.x = heli.x;
-        pilot.y = heli.y;
-        pilot.z = heli.z;
-        pilot.angle = heli.angle;
-        pilot.moveSpeed = Math.hypot(heli.vx, heli.vy);
+        pilot.x = heli.x; pilot.y = heli.y; pilot.z = heli.z;
+        pilot.angle = heli.angle; pilot.moveSpeed = Math.hypot(heli.vx, heli.vy);
       }
     }
   }
 
   // --- MAIN GAME LOOP (25Hz) ---
   function gameTick() {
-    if (players.size === 0) {
-      stopGameLoop();
-      return;
-    }
+    if (players.size === 0) { stopGameLoop(); return; }
 
     tickCounter++;
     const now = Date.now();
@@ -1808,14 +1670,10 @@ export function attachSC2D(app, server, db = null) {
 
       if (p.deadUntil > 0) {
         if (now >= p.deadUntil) {
-          const sp = findSafeSpawn(p.role, p.gang, p.rentedHouseId);
+          const sp = findSafeSpawn(p.role, p.gang, p.rentedHouses);
           p.x = sp.x; p.y = sp.y; p.z = 0;
-          p.inHouse = null;
-          p.hp = p.maxHp;
-          p.deadUntil = 0;
-          p.downedUntil = 0;
-          p.arrested = false;
-          p.healEffects = [];
+          p.inHouse = null; p.hp = p.maxHp;
+          p.deadUntil = 0; p.downedUntil = 0; p.arrested = false; p.healEffects = [];
           if (WEAPONS[p.weaponId]) p.ammo = WEAPONS[p.weaponId].magSize;
         }
         continue;
@@ -1833,13 +1691,9 @@ export function attachSC2D(app, server, db = null) {
       if (p.healEffects.length > 0) {
         let rateSum = 0;
         const alive = [];
-        for (const eff of p.healEffects) {
-          if (now < eff.endsAt) { rateSum += eff.ratePerSec; alive.push(eff); }
-        }
+        for (const eff of p.healEffects) { if (now < eff.endsAt) { rateSum += eff.ratePerSec; alive.push(eff); } }
         p.healEffects = alive;
-        if (rateSum > 0 && p.hp < p.maxHp) {
-          p.hp = Math.min(p.maxHp, p.hp + rateSum * dt);
-        }
+        if (rateSum > 0 && p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + rateSum * dt);
       }
 
       if (p.reloadingUntil > 0 && now >= p.reloadingUntil) {
@@ -1848,27 +1702,23 @@ export function attachSC2D(app, server, db = null) {
       }
 
       if (p.role === "citizen" && !p.carId && !p.heliId && !p.inHouse && p.banditHoldStart > 0) {
-        if (isInsidePoliceStation(p)) {
-          p.banditHoldStart = 0;
-        } else if ((now - p.banditHoldStart) >= BANDIT_HOLD_MS) {
-          p.banditHoldStart = 0;
-          p.role = "bandit";
+        if (isInsidePoliceStation(p)) p.banditHoldStart = 0;
+        else if ((now - p.banditHoldStart) >= BANDIT_HOLD_MS) {
+          p.banditHoldStart = 0; p.role = "bandit";
           const acc = accounts.get(p.accountKey);
           const savedKey = acc && acc.savedGang ? acc.savedGang.toLowerCase() : null;
           const gObj = savedKey ? gangs.get(savedKey) : null;
           if (gObj && (gObj.members.includes(p.accountKey) || gObj.members.length < MAX_GANG_MEMBERS)) {
             if (!gObj.members.includes(p.accountKey)) gObj.members.push(p.accountKey);
             if (!gObj.leaderKey) { gObj.leaderKey = p.accountKey; gObj.leaderName = p.name; }
-            p.gang = gObj.name;
-            p.color = gObj.color;
+            p.gang = gObj.name; p.color = gObj.color;
             broadcastGangsAndInvites();
           } else {
-            p.gang = null;
-            p.color = "#ef4444";
+            p.gang = null; p.color = "#ef4444";
             if (acc) acc.savedGang = null;
           }
           broadcastFeed(`🔫 ${p.name} joined the streets as a BANDIT!`, "#f87171");
-          sendJson(p.ws, { type: "toast", text: "You are now a BANDIT! Weapons unlocked & press [G] for gangs.", color: "#f87171" });
+          sendJson(p.ws, { type: "toast", text: "You are now a BANDIT! Rob stores/bank, sell to Smugglers & press [G] for gangs.", color: "#f87171" });
         }
       }
 
@@ -1877,26 +1727,17 @@ export function attachSC2D(app, server, db = null) {
         const vy = (p.input.down ? 1 : 0) - (p.input.up ? 1 : 0);
         if (vx !== 0 || vy !== 0) {
           const len = Math.hypot(vx, vy);
-          p.hx += (vx / len) * PLAYER_WALK_SPEED * dt;
-          p.hy += (vy / len) * PLAYER_WALK_SPEED * dt;
-          p.hx = Math.max(28, Math.min(HOUSE_ROOM.w - 28, p.hx));
-          p.hy = Math.max(28, Math.min(HOUSE_ROOM.h - 28, p.hy));
+          p.hx = Math.max(28, Math.min(HOUSE_ROOM.w - 28, p.hx + (vx / len) * PLAYER_WALK_SPEED * dt));
+          p.hy = Math.max(28, Math.min(HOUSE_ROOM.h - 28, p.hy + (vy / len) * PLAYER_WALK_SPEED * dt));
           p.moveSpeed = PLAYER_WALK_SPEED;
         }
         p.input.shotQueued = false;
         continue;
       }
 
-      // Piloting Helicopter (movement handled in updateHelicopters)
-      if (p.heliId && helicopters.has(p.heliId)) {
-        p.input.shotQueued = false;
-        continue;
-      } else {
-        p.heliId = null;
-        p.z = 0;
-      }
+      if (p.heliId && helicopters.has(p.heliId)) { p.input.shotQueued = false; continue; }
+      else { p.heliId = null; p.z = 0; }
 
-      // Driving Car
       if (p.carId && cars.has(p.carId)) {
         const car = cars.get(p.carId);
         const spec = CARS[car.modelId] || CARS.sedan;
@@ -1918,7 +1759,7 @@ export function attachSC2D(app, server, db = null) {
           if (car.ownerId === p.id) p.carFuel[car.modelId] = car.fuel;
           if (car.fuel <= 0.05 && !car.emptyWarned) {
             car.emptyWarned = true;
-            sendJson(p.ws, { type: "toast", text: "⛽ Out of fuel! Use a 5L Jerrycan [SHIFT] or refuel at a Gas Station.", color: "#f87171" });
+            sendJson(p.ws, { type: "toast", text: "⛽ Out of fuel! Use a 5L Jerrycan [J] or refuel at a Gas Station.", color: "#f87171" });
           }
         }
 
@@ -1943,8 +1784,7 @@ export function attachSC2D(app, server, db = null) {
         if (Math.abs(car.steerVal) > 0.002 && absSpeed > 4) {
           const lowSpeedFactor = Math.min(1, (absSpeed - 4) / 85);
           const highSpeedStability = 1 - Math.min(0.22, (absSpeed / spec.maxSpeed) * 0.22);
-          const dirSign = car.speed >= 0 ? 1 : -1;
-          car.angle += car.steerVal * spec.turnSpeed * lowSpeedFactor * highSpeedStability * dirSign * dt;
+          car.angle += car.steerVal * spec.turnSpeed * lowSpeedFactor * highSpeedStability * (car.speed >= 0 ? 1 : -1) * dt;
         }
 
         car.x += Math.cos(car.angle) * car.speed * dt;
@@ -1961,11 +1801,9 @@ export function attachSC2D(app, server, db = null) {
           car.speed *= -0.18;
         }
 
-        p.x = car.x; p.y = car.y; p.angle = car.angle;
-        p.moveSpeed = Math.abs(car.speed);
+        p.x = car.x; p.y = car.y; p.angle = car.angle; p.moveSpeed = Math.abs(car.speed);
         p.input.shotQueued = false;
       } else {
-        // Walking outdoors
         p.carId = null;
         const fwd = (p.input.up ? 1 : 0) - (p.input.down ? 1 : 0);
         const strafe = (p.input.right ? 1 : 0) - (p.input.left ? 1 : 0);
@@ -1986,12 +1824,9 @@ export function attachSC2D(app, server, db = null) {
             if (w.auto && p.input.shooting) fireWeapon(p, now);
             else if (!w.auto && p.input.shotQueued) { p.input.shotQueued = false; fireWeapon(p, now); }
           }
-        } else {
-          p.input.shotQueued = false;
-        }
+        } else p.input.shotQueued = false;
       }
 
-      // Safe Exit Highway trigger (West/East bridges)
       if (
         world.highway &&
         SCWorld.isOnExitHighway(world, p.x, p.y, true) &&
@@ -2001,7 +1836,6 @@ export function attachSC2D(app, server, db = null) {
         continue;
       }
 
-      // Territory capture presence (all 3 islands, excluding water bridges)
       if (p.role === "bandit" && p.gang) {
         const terr = SCWorld.getTerritoryAt(world, p.x, p.y);
         if (terr && !terr.isCivic && SCWorld.pointInPoly(p.x, p.y, terr.poly)) {
@@ -2012,24 +1846,20 @@ export function attachSC2D(app, server, db = null) {
       }
     }
 
-    // 2. Update Helicopters, Bank Vault Cracking, Collisions & Sky Planes
+    // 2. Helicopters, Bank Vaults, Store Robberies, Collisions & Sky Planes
     if (helicopters.size > 0) updateHelicopters(now, dt);
 
+    // Bank Vault Cracking (45s continuous hold; Gold/Bonds/Diamonds give stolen items, Vault C gives direct cash)
     for (const v of vaultStates) {
       if (!v.crackerId) continue;
       const robber = players.get(v.crackerId);
       if (
-        !robber ||
-        robber.role !== "bandit" ||
+        !robber || robber.role !== "bandit" ||
         robber.inHouse || robber.carId || robber.heliId ||
         robber.deadUntil > 0 || robber.downedUntil > 0 ||
-        v.lootedUntil > now ||
-        Math.hypot(robber.x - v.x, robber.y - v.y) > VAULT_INTERACT_DIST
+        v.lootedUntil > now || Math.hypot(robber.x - v.x, robber.y - v.y) > VAULT_INTERACT_DIST
       ) {
-        // Interrupted -> progress resets strictly to ZERO!
-        v.crackerId = null;
-        v.progress = 0;
-        vaultDirty = true;
+        v.crackerId = null; v.progress = 0; vaultDirty = true;
         continue;
       }
 
@@ -2037,22 +1867,63 @@ export function attachSC2D(app, server, db = null) {
       vaultDirty = true;
 
       if (v.progress >= 100) {
-        v.progress = 0;
-        v.crackerId = null;
-        v.lootedUntil = now + VAULT_RESTOCK_MS;
-        robber.cash += v.reward;
+        v.progress = 0; v.crackerId = null; v.lootedUntil = now + VAULT_RESTOCK_MS;
+        if (v.lootType === "cash") {
+          robber.cash += v.reward;
+          syncAccountFromPlayer(robber);
+          sendJson(robber.ws, { type: "sfx_me", k: "cash" });
+          sendJson(robber.ws, { type: "toast", text: `💰 CRACKED ${v.name}! Looted +$${v.reward} cash!`, color: "#4ade80" });
+          broadcastFeed(`💰 ${robber.name} emptied ${v.name} at the City Bank (+$${v.reward})!`, "#ef4444");
+        } else {
+          const itemDef = LOOT_ITEMS[v.lootType];
+          robber.loot[v.lootType] = (robber.loot[v.lootType] || 0) + 1;
+          syncAccountFromPlayer(robber);
+          sendJson(robber.ws, { type: "sfx_me", k: "cash" });
+          sendJson(robber.ws, {
+            type: "toast",
+            text: `💎 CRACKED ${v.name}! Stole 1x ${itemDef.name} (Sell to a Smuggler ☠$ for $${itemDef.value})!`,
+            color: "#facc15"
+          });
+          broadcastFeed(`💎 ${robber.name} stole ${itemDef.name} from the City Bank!`, "#ef4444");
+        }
+      }
+    }
+
+    // Robbable Stores (Jewelry & Electronics — 20s hold, resets to 0% if stopped!)
+    for (const st of storeStates) {
+      if (!st.robberId) continue;
+      const robber = players.get(st.robberId);
+      if (
+        !robber || robber.role !== "bandit" ||
+        robber.inHouse || robber.carId || robber.heliId ||
+        robber.deadUntil > 0 || robber.downedUntil > 0 ||
+        st.robbedUntil > now || Math.hypot(robber.x - st.x, robber.y - st.y) > STORE_INTERACT_DIST
+      ) {
+        st.robberId = null; st.progress = 0; storeDirty = true;
+        continue;
+      }
+
+      st.progress = Math.min(100, st.progress + (100 / STORE_ROB_SECONDS) * dt);
+      storeDirty = true;
+
+      if (st.progress >= 100) {
+        st.progress = 0; st.robberId = null; st.robbedUntil = now + STORE_RESTOCK_MS;
+        const itemDef = LOOT_ITEMS[st.lootType];
+        robber.loot[st.lootType] = (robber.loot[st.lootType] || 0) + 1;
         syncAccountFromPlayer(robber);
         sendJson(robber.ws, { type: "sfx_me", k: "cash" });
-        sendJson(robber.ws, { type: "toast", text: `💰 CRACKED ${v.name}! Looted +$${v.reward}!`, color: "#4ade80" });
-        broadcastFeed(`💰 ${robber.name} cracked ${v.name} at the City Bank (+$${v.reward})!`, "#ef4444");
+        sendJson(robber.ws, {
+          type: "toast",
+          text: `💎 ROBBED ${st.name}! Stole 1x ${itemDef.name} — sell to a Smuggler (☠$) for $${itemDef.value}!`,
+          color: "#facc15"
+        });
+        broadcastFeed(`🚨 ${robber.name} robbed ${st.name} and escaped with ${itemDef.name}!`, "#f97316");
       }
     }
 
     if (cars.size > 0) {
       resolveVehicleCollisions(now);
-      for (const [cid, car] of cars.entries()) {
-        if (!car.driverId && (now - car.lastUsedAt) > 300000) cars.delete(cid);
-      }
+      for (const [cid, car] of cars.entries()) if (!car.driverId && (now - car.lastUsedAt) > 300000) cars.delete(cid);
     }
 
     updateAmbientPlanes(now, dt);
@@ -2063,69 +1934,44 @@ export function attachSC2D(app, server, db = null) {
       if (world.territories[ts.id].isCivic) continue;
       const counts = presence.get(ts.id);
       if (!counts || counts.size === 0) {
-        if (ts.progress > 0) {
-          ts.progress = Math.max(0, ts.progress - 4 * dt);
-          if (ts.progress === 0) ts.capturingGang = null;
-          terrDirty = true;
-        }
+        if (ts.progress > 0) { ts.progress = Math.max(0, ts.progress - 4 * dt); if (ts.progress === 0) ts.capturingGang = null; terrDirty = true; }
         continue;
       }
-
       let topGang = null, topC = 0, secondC = 0;
       for (const [gName, c] of counts.entries()) {
-        if (c > topC) { secondC = topC; topC = c; topGang = gName; }
-        else if (c > secondC) { secondC = c; }
+        if (c > topC) { secondC = topC; topC = c; topGang = gName; } else if (c > secondC) secondC = c;
       }
-
       if (topC === secondC) continue;
       if (ts.ownerGang && areAllied(topGang, ts.ownerGang)) {
-        if (ts.progress > 0) {
-          ts.progress = Math.max(0, ts.progress - 14 * dt);
-          if (ts.progress === 0) ts.capturingGang = null;
-          terrDirty = true;
-        }
+        if (ts.progress > 0) { ts.progress = Math.max(0, ts.progress - 14 * dt); if (ts.progress === 0) ts.capturingGang = null; terrDirty = true; }
         continue;
       }
-
       const rate = (topC - secondC) * 10 * dt;
-      if (!ts.capturingGang || ts.capturingGang === topGang) {
-        ts.capturingGang = topGang;
-        ts.progress = Math.min(100, ts.progress + rate);
-      } else {
-        ts.progress -= rate;
-        if (ts.progress <= 0) { ts.capturingGang = topGang; ts.progress = Math.abs(ts.progress); }
-      }
+      if (!ts.capturingGang || ts.capturingGang === topGang) { ts.capturingGang = topGang; ts.progress = Math.min(100, ts.progress + rate); }
+      else { ts.progress -= rate; if (ts.progress <= 0) { ts.capturingGang = topGang; ts.progress = Math.abs(ts.progress); } }
       terrDirty = true;
 
       if (ts.progress >= 100) {
         const gObj = gangs.get(topGang.toLowerCase());
-        ts.ownerGang = topGang;
-        ts.color = gObj ? gObj.color : "#36c453";
-        ts.progress = 0;
-        ts.capturingGang = null;
-        gangStatsChanged = true;
-        markDirty();
+        ts.ownerGang = topGang; ts.color = gObj ? gObj.color : "#36c453";
+        ts.progress = 0; ts.capturingGang = null; gangStatsChanged = true; markDirty();
         broadcastFeed(`🏴 [${topGang}] captured ${world.territories[ts.id].name}!`, ts.color);
       }
     }
 
-    // 4. Passive territory income (Leader = 100%, Non-leader members = 50%)
+    // 4. Passive territory income
     if (now - lastIncomeTime >= 10000) {
       lastIncomeTime = now;
       const gangIncome = new Map();
       for (const ts of territoryStates) {
-        if (ts.ownerGang) {
-          const inc = world.territories[ts.id].income;
-          gangIncome.set(ts.ownerGang, (gangIncome.get(ts.ownerGang) || 0) + inc);
-        }
+        if (ts.ownerGang) gangIncome.set(ts.ownerGang, (gangIncome.get(ts.ownerGang) || 0) + world.territories[ts.id].income);
       }
       for (const p of players.values()) {
         if (p.role === "bandit" && p.gang && gangIncome.has(p.gang)) {
           const fullInc = gangIncome.get(p.gang);
           const gObj = gangs.get(p.gang.toLowerCase());
           const isLeader = Boolean(gObj && gObj.leaderKey === p.accountKey);
-          const payout = isLeader ? fullInc : Math.max(1, Math.round(fullInc * 0.5));
-          p.cash += payout;
+          p.cash += isLeader ? fullInc : Math.max(1, Math.round(fullInc * 0.5));
           syncAccountFromPlayer(p);
         }
       }
@@ -2139,13 +1985,10 @@ export function attachSC2D(app, server, db = null) {
     for (const p of players.values()) {
       publicPlayers.push({
         id: p.id, name: p.name, role: p.role, gang: p.gang, color: p.color,
-        x: Math.round(p.x * 10) / 10,
-        y: Math.round(p.y * 10) / 10,
-        z: Math.round((p.z || 0) * 10) / 10,
-        a: Math.round(p.angle * 1000) / 1000,
-        pt: Math.round((p.pitch || 0) * 100) / 100,
-        hp: Math.round(p.hp), ar: p.armor,
-        wpn: p.weaponId, inH: p.inHouse, carId: p.carId, heliId: p.heliId,
+        x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10, z: Math.round((p.z || 0) * 10) / 10,
+        a: Math.round(p.angle * 1000) / 1000, pt: Math.round((p.pitch || 0) * 100) / 100,
+        hp: Math.round(p.hp), ar: p.armor, wpn: p.weaponId, inH: p.inHouse,
+        carId: p.carId, heliId: p.heliId,
         dn: p.downedUntil > now ? Math.ceil((p.downedUntil - now) / 1000) : 0,
         dead: p.deadUntil > now ? Math.ceil((p.deadUntil - now) / 1000) : 0,
         spd: Math.round(p.moveSpeed)
@@ -2156,56 +1999,29 @@ export function attachSC2D(app, server, db = null) {
     for (const car of cars.values()) {
       carSnap.push({
         id: car.id, m: car.modelId,
-        x: Math.round(car.x * 10) / 10,
-        y: Math.round(car.y * 10) / 10,
-        a: Math.round(car.angle * 1000) / 1000,
-        spd: Math.round(car.speed),
-        fuel: Math.round(car.fuel),
-        gr: car.onGrass ? 1 : 0,
-        c: car.color, hp: car.hp, mhp: car.maxHp,
-        pol: car.isPolice ? 1 : 0, drv: car.driverId, own: car.ownerId
+        x: Math.round(car.x * 10) / 10, y: Math.round(car.y * 10) / 10, a: Math.round(car.angle * 1000) / 1000,
+        spd: Math.round(car.speed), fuel: Math.round(car.fuel), gr: car.onGrass ? 1 : 0,
+        c: car.color, hp: car.hp, mhp: car.maxHp, pol: car.isPolice ? 1 : 0, drv: car.driverId, own: car.ownerId
       });
     }
 
     const heliSnap = [];
     for (const h of helicopters.values()) {
       heliSnap.push({
-        id: h.id,
-        x: Math.round(h.x * 10) / 10,
-        y: Math.round(h.y * 10) / 10,
-        z: Math.round(h.z * 10) / 10,
-        a: Math.round(h.angle * 1000) / 1000,
-        spd: Math.round(Math.hypot(h.vx, h.vy)),
-        hp: h.hp, mhp: h.maxHp,
-        c: h.color, plt: h.pilotId, own: h.ownerId
+        id: h.id, x: Math.round(h.x * 10) / 10, y: Math.round(h.y * 10) / 10, z: Math.round(h.z * 10) / 10,
+        a: Math.round(h.angle * 1000) / 1000, spd: Math.round(Math.hypot(h.vx, h.vy)),
+        hp: h.hp, mhp: h.maxHp, c: h.color, plt: h.pilotId, own: h.ownerId
       });
     }
 
-    const statePacket = {
-      type: "state",
-      tod: getTimeOfDay(now),
-      counts,
-      players: publicPlayers,
-      cars: carSnap,
-      helis: heliSnap
-    };
-
-    if (planes.length > 0) {
-      statePacket.planes = planes.map((pl) => ({
-        id: pl.id, x: Math.round(pl.x), y: Math.round(pl.y), z: pl.z,
-        a: Math.round(pl.angle * 1000) / 1000
-      }));
-    }
+    const statePacket = { type: "state", tod: getTimeOfDay(now), counts, players: publicPlayers, cars: carSnap, helis: heliSnap };
+    if (planes.length > 0) statePacket.planes = planes.map((pl) => ({ id: pl.id, x: Math.round(pl.x), y: Math.round(pl.y), z: pl.z, a: Math.round(pl.angle * 1000) / 1000 }));
     if (terrDirty || tickCounter % 50 === 0) {
       terrDirty = false;
-      statePacket.territories = territoryStates.map((ts) => ({
-        id: ts.id, o: ts.ownerGang, c: ts.color, p: Math.round(ts.progress), cg: ts.capturingGang
-      }));
+      statePacket.territories = territoryStates.map((ts) => ({ id: ts.id, o: ts.ownerGang, c: ts.color, p: Math.round(ts.progress), cg: ts.capturingGang }));
     }
-    if (vaultDirty || tickCounter % 25 === 0) {
-      vaultDirty = false;
-      statePacket.vaults = serializeVaults(now);
-    }
+    if (vaultDirty || tickCounter % 25 === 0) { vaultDirty = false; statePacket.vaults = serializeVaults(now); }
+    if (storeDirty || tickCounter % 25 === 0) { storeDirty = false; statePacket.stores = serializeStores(now); }
     if (pendingTracers.length > 0) statePacket.tracers = pendingTracers;
     if (pendingSfx.length > 0) statePacket.sfx = pendingSfx;
 
@@ -2215,24 +2031,19 @@ export function attachSC2D(app, server, db = null) {
     for (const client of wss.clients) {
       if (client.readyState !== 1) continue;
       if (client.bufferedAmount > 32768) continue;
-
       const p = players.get(client._sc2dId);
       if (p) {
-        const holdPct = (p.role === "citizen" && p.banditHoldStart > 0)
-          ? Math.min(100, Math.round(((now - p.banditHoldStart) / BANDIT_HOLD_MS) * 100))
-          : 0;
+        const holdPct = (p.role === "citizen" && p.banditHoldStart > 0) ? Math.min(100, Math.round(((now - p.banditHoldStart) / BANDIT_HOLD_MS) * 100)) : 0;
         let hotRem = 0;
-        for (const eff of p.healEffects) {
-          const r = Math.ceil((eff.endsAt - now) / 1000);
-          if (r > hotRem) hotRem = r;
-        }
+        for (const eff of p.healEffects) { const r = Math.ceil((eff.endsAt - now) / 1000); if (r > hotRem) hotRem = r; }
         const gObj = p.gang ? gangs.get(p.gang.toLowerCase()) : null;
-        const isGangLeader = Boolean(gObj && gObj.leaderKey === p.accountKey);
         const myHeli = findPlayerRentedHeli(p.id);
+        const houseIds = (p.rentedHouses || []).map((h) => h.id);
         const meObj = {
           id: p.id, cash: p.cash, own: p.ownedWeapons, cars: p.ownedCars,
-          meds: p.meds, jc: p.jerrycans, house: p.rentedHouseId,
-          ldr: isGangLeader ? 1 : 0,
+          meds: p.meds, jc: p.jerrycans, loot: p.loot,
+          houses: houseIds, house: houseIds[0] || null,
+          ldr: Boolean(gObj && gObj.leaderKey === p.accountKey) ? 1 : 0,
           hr: myHeli ? Math.max(0, Math.ceil((myHeli.nextBillAt - now) / 1000)) : 0,
           hx: Math.round(p.hx * 10) / 10, hy: Math.round(p.hy * 10) / 10,
           ammo: p.ammo, rel: p.reloadingUntil > now ? 1 : 0,
@@ -2248,22 +2059,13 @@ export function attachSC2D(app, server, db = null) {
     pendingSfx = [];
   }
 
-  function ensureGameLoop() {
-    if (!gameLoopTimer) {
-      lastIncomeTime = Date.now();
-      gameLoopTimer = setInterval(gameTick, TICK_MS);
-    }
-  }
-
+  function ensureGameLoop() { if (!gameLoopTimer) { lastIncomeTime = Date.now(); gameLoopTimer = setInterval(gameTick, TICK_MS); } }
   function stopGameLoop() {
-    if (gameLoopTimer) {
-      clearInterval(gameLoopTimer);
-      gameLoopTimer = null;
-    }
-    pendingTracers = [];
-    pendingSfx = [];
+    if (gameLoopTimer) { clearInterval(gameLoopTimer); gameLoopTimer = null; }
+    pendingTracers = []; pendingSfx = [];
     for (const ts of territoryStates) { ts.progress = 0; ts.capturingGang = null; }
     for (const v of vaultStates) { v.progress = 0; v.crackerId = null; }
+    for (const st of storeStates) { st.progress = 0; st.robberId = null; }
   }
 
   function spawnPlayerSession(ws, id, acc) {
@@ -2272,27 +2074,24 @@ export function attachSC2D(app, server, db = null) {
     for (const [oldId, oldP] of players.entries()) {
       if (oldP.accountKey === acc.nameLower) {
         oldP.loggedOut = true;
-        cancelVaultCrack(oldId);
-        exitCar(oldP, true);
-        exitHeli(oldP, true);
-        removePlayerCars(oldId);
-        removePlayerHelis(oldId);
+        cancelAllRobberies(oldId);
+        exitCar(oldP, true); exitHeli(oldP, true);
+        removePlayerCars(oldId); removePlayerHelis(oldId);
         syncAccountFromPlayer(oldP);
         players.delete(oldId);
         try { oldP.ws.close(4001, "Signed in from another tab"); } catch (e) {}
       }
     }
 
-    const spawn = findSafeSpawn("citizen", null, acc.rentedHouseId);
+    const rentedHouses = Array.isArray(acc.rentedHouses) ? acc.rentedHouses.map((h) => ({ id: h.id, nextRentAt: h.nextRentAt })) : [];
+    const spawn = findSafeSpawn("citizen", null, rentedHouses);
     const defaultWpn = acc.ownedWeapons.length > 0 ? acc.ownedWeapons[0] : "none";
     const p = {
-      id, ws, loggedOut: false,
-      accountKey: acc.nameLower, name: acc.name,
+      id, ws, loggedOut: false, accountKey: acc.nameLower, name: acc.name,
       role: "citizen", gang: null, color: "#e2e8f0",
       x: spawn.x, y: spawn.y, z: 0, angle: -Math.PI * 0.5, pitch: 0,
       hp: 100, maxHp: 100,
-      armor: Math.max(0, Math.min(100, parseInt(acc.armor, 10) || 0)),
-      maxArmor: 100,
+      armor: Math.max(0, Math.min(100, parseInt(acc.armor, 10) || 0)), maxArmor: 100,
       cash: acc.cash,
       ownedWeapons: [...acc.ownedWeapons],
       ownedCars: [...acc.ownedCars],
@@ -2301,27 +2100,20 @@ export function attachSC2D(app, server, db = null) {
       carColors: normalizeCarColors(acc.carColors),
       meds: normalizeMeds(acc.meds),
       jerrycans: Math.max(0, Math.min(MAX_JERRYCANS, parseInt(acc.jerrycans, 10) || 0)),
+      loot: normalizeLoot(acc.loot),
       houseStash: normalizeStash(acc.houseStash),
-      rentedHouseId: acc.rentedHouseId || null,
-      nextRentAt: acc.nextRentAt || 0,
+      rentedHouses,
       inHouse: null, hx: HOUSE_ROOM.doorX, hy: HOUSE_ROOM.doorY - 24,
-      weaponId: defaultWpn,
-      ammo: WEAPONS[defaultWpn] ? WEAPONS[defaultWpn].magSize : 0,
+      weaponId: defaultWpn, ammo: WEAPONS[defaultWpn] ? WEAPONS[defaultWpn].magSize : 0,
       carId: null, heliId: null,
       reloadingUntil: 0, lastShotAt: 0, lastDamagedAt: 0, lastMedUseAt: 0,
       healEffects: [], downedUntil: 0, downedHp: 0, downedBy: null,
-      deadUntil: 0, arrested: false, banditHoldStart: 0, moveSpeed: 0,
-      lastInputSeq: 0,
-      input: {
-        up: false, down: false, left: false, right: false, brake: false,
-        ascend: false, descend: false,
-        steer: 0, camAngle: -Math.PI * 0.5, shooting: false, shotQueued: false
-      }
+      deadUntil: 0, arrested: false, banditHoldStart: 0, moveSpeed: 0, lastInputSeq: 0,
+      input: { up: false, down: false, left: false, right: false, brake: false, ascend: false, descend: false, steer: 0, camAngle: -Math.PI * 0.5, shooting: false, shotQueued: false }
     };
 
     players.set(id, p);
     ensureGameLoop();
-
     sendJson(ws, { type: "auth_ok", playerId: id, name: acc.name });
     sendPlayerMeta(p);
     broadcastFeed(`${acc.name} entered the city as a Citizen.`, "#cbd5e1");
@@ -2337,18 +2129,14 @@ export function attachSC2D(app, server, db = null) {
 
     sendJson(ws, {
       type: "welcome",
-      playerId: id,
-      season: currentSeason,
-      seed: world.seed,
-      tod: getTimeOfDay(),
-      dayCycleMs: DAY_CYCLE_MS,
-      weapons: WEAPONS,
-      armors: ARMOR_ITEMS,
-      meds: MED_ITEMS,
-      cars: CARS,
+      playerId: id, season: currentSeason, seed: world.seed,
+      tod: getTimeOfDay(), dayCycleMs: DAY_CYCLE_MS,
+      weapons: WEAPONS, armors: ARMOR_ITEMS, meds: MED_ITEMS, cars: CARS, lootCatalog: LOOT_ITEMS,
       jerrycan: { price: JERRYCAN_PRICE, liters: 5, fuelPct: JERRYCAN_FUEL_PCT, maxCarry: MAX_JERRYCANS },
       heliRentPerMin: HELI_RENT_PER_MIN,
       vaultCrackSeconds: VAULT_CRACK_SECONDS,
+      storeRobSeconds: STORE_ROB_SECONDS,
+      maxHouses: MAX_RENTED_HOUSES,
       houseRoom: HOUSE_ROOM,
       freeCarRecoveryFee: FREE_CAR_RECOVERY_FEE,
       freeCarPaintFee: FREE_CAR_PAINT_FEE,
@@ -2356,9 +2144,8 @@ export function attachSC2D(app, server, db = null) {
       gangs: serializeGangs(),
       invites: allianceInvites,
       vaults: serializeVaults(),
-      territories: territoryStates.map((ts) => ({
-        id: ts.id, o: ts.ownerGang, c: ts.color, p: Math.round(ts.progress), cg: ts.capturingGang
-      })),
+      stores: serializeStores(),
+      territories: territoryStates.map((ts) => ({ id: ts.id, o: ts.ownerGang, c: ts.color, p: Math.round(ts.progress), cg: ts.capturingGang })),
       counts: getRoleCounts()
     });
 
@@ -2378,16 +2165,16 @@ export function attachSC2D(app, server, db = null) {
 
         const acc = {
           name, nameLower: key, passHash: hashPassword(key, password),
-          cash: 450, armor: 0,
+          cash: 750, armor: 0,
           ownedWeapons: ["pistol"], ownedCars: ["sedan"],
           carFuel: normalizeCarMap({}, 100), carCooldowns: {}, carColors: {},
-          meds: { bandage: 1, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0,
-          houseStash: { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0 },
-          rentedHouseId: null, nextRentAt: 0, savedGang: null
+          meds: { bandage: 1, painkiller: 0, serum: 0, medkit: 0 },
+          jerrycans: 0, loot: normalizeLoot({}),
+          houseStash: { weapons: [], meds: { bandage: 0, painkiller: 0, serum: 0, medkit: 0 }, jerrycans: 0, loot: normalizeLoot({}) },
+          rentedHouses: [], savedGang: null
         };
         accounts.set(key, acc);
-        markDirty();
-        saveStateNow();
+        markDirty(); saveStateNow();
         spawnPlayerSession(ws, id, acc);
         return;
       }
@@ -2409,13 +2196,9 @@ export function attachSC2D(app, server, db = null) {
       if (msg.type === "logout") { handlePlayerLeave(p, true, "manual"); return; }
 
       if (msg.type === "input") {
-        p.input.up = Boolean(msg.up);
-        p.input.down = Boolean(msg.down);
-        p.input.left = Boolean(msg.left);
-        p.input.right = Boolean(msg.right);
-        p.input.brake = Boolean(msg.brake);
-        p.input.ascend = Boolean(msg.ascend);
-        p.input.descend = Boolean(msg.descend);
+        p.input.up = Boolean(msg.up); p.input.down = Boolean(msg.down);
+        p.input.left = Boolean(msg.left); p.input.right = Boolean(msg.right);
+        p.input.brake = Boolean(msg.brake); p.input.ascend = Boolean(msg.ascend); p.input.descend = Boolean(msg.descend);
         if (typeof msg.seq === "number" && Number.isFinite(msg.seq)) p.lastInputSeq = msg.seq;
         if (typeof msg.steer === "number" && Number.isFinite(msg.steer)) p.input.steer = Math.max(-1, Math.min(1, msg.steer));
         if (typeof msg.camAngle === "number" && Number.isFinite(msg.camAngle)) p.input.camAngle = msg.camAngle;
@@ -2426,64 +2209,85 @@ export function attachSC2D(app, server, db = null) {
         p.input.shooting = wantShoot;
       }
 
-      // BANK VAULT CRACKING (HOLD [E] — STOPPING RESETS TO 0%!)
+      // BANK VAULT CRACKING
       else if (msg.type === "vault_hold") {
-        if (!msg.active) {
-          cancelVaultCrack(p.id);
-          return;
-        }
+        if (!msg.active) { cancelAllRobberies(p.id); return; }
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
-        if (p.role !== "bandit") {
-          sendJson(ws, { type: "toast", text: "Only Bandits can rob the City Bank vaults!", color: "#f87171" });
-          return;
-        }
+        if (p.role !== "bandit") { sendJson(ws, { type: "toast", text: "Only Bandits can rob the City Bank vaults!", color: "#f87171" }); return; }
         const vault = findNearbyVault(p);
         if (!vault) return;
         const now = Date.now();
         if (vault.lootedUntil > now) {
-          const rem = Math.ceil((vault.lootedUntil - now) / 1000);
-          sendJson(ws, { type: "toast", text: `${vault.name} is empty! Restocks in ${rem}s.`, color: "#f5b319" });
-          return;
+          sendJson(ws, { type: "toast", text: `${vault.name} is empty! Restocks in ${Math.ceil((vault.lootedUntil - now) / 1000)}s.`, color: "#f5b319" }); return;
         }
-        if (vault.crackerId && vault.crackerId !== p.id) {
-          sendJson(ws, { type: "toast", text: "Another robber is already cracking this vault!", color: "#f5b319" });
-          return;
-        }
+        if (vault.crackerId && vault.crackerId !== p.id) { sendJson(ws, { type: "toast", text: "Another robber is already cracking this vault!", color: "#f5b319" }); return; }
         if (vault.crackerId !== p.id) {
-          cancelVaultCrack(p.id);
-          vault.crackerId = p.id;
-          vault.progress = 0;
-          vaultDirty = true;
-
-          // Global RED citywide robbery alert!
+          cancelAllRobberies(p.id);
+          vault.crackerId = p.id; vault.progress = 0; vaultDirty = true;
           if (now - lastBankAlarmAt > 15000) {
             lastBankAlarmAt = now;
             pushSfx("arrest", vault.x, vault.y);
-            broadcastJson({
-              type: "bank_alert",
-              text: "🚨 BANK ROBBERY IN PROGRESS AT TOKYO CENTRAL RESERVE BANK (NORTH ISLAND)!"
-            });
+            broadcastJson({ type: "bank_alert", text: "🚨 BANK ROBBERY IN PROGRESS AT TOKYO CENTRAL RESERVE BANK (NORTH ISLAND)!" });
             broadcastFeed("🚨 ALERT: Tokyo Central Reserve Bank is being robbed on the North Island!", "#ef4444");
           }
         }
       }
 
-      // HELICOPTER RENTAL ($500/min, 50% TO GANG LEADER OF HELIPAD DISTRICT)
+      // ROBBABLE STORE (JEWELRY / ELECTRONICS — HOLD [E] 20s)
+      else if (msg.type === "store_hold") {
+        if (!msg.active) { cancelAllRobberies(p.id); return; }
+        if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
+        if (p.role !== "bandit") { sendJson(ws, { type: "toast", text: "Only Bandits can rob Jewelry & Electronics stores!", color: "#f87171" }); return; }
+        const st = findNearbyRobStore(p);
+        if (!st) return;
+        const now = Date.now();
+        if (st.robbedUntil > now) {
+          sendJson(ws, { type: "toast", text: `${st.name} was already hit! Restocks in ${Math.ceil((st.robbedUntil - now) / 1000)}s.`, color: "#f5b319" }); return;
+        }
+        if (st.robberId && st.robberId !== p.id) { sendJson(ws, { type: "toast", text: "Someone is already robbing this store!", color: "#f5b319" }); return; }
+        if (st.robberId !== p.id) {
+          cancelAllRobberies(p.id);
+          st.robberId = p.id; st.progress = 0; storeDirty = true;
+          pushSfx("arrest", st.x, st.y);
+          broadcastFeed(`🚨 Silent alarm triggered at ${st.name}!`, "#f97316");
+        }
+      }
+
+      // SELL STOLEN LOOT TO SMUGGLER (SKULL + CASH ICON)
+      else if (msg.type === "sell_loot") {
+        if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
+        const sm = findNearbySmuggler(p);
+        if (!sm) { sendJson(ws, { type: "toast", text: "Find a Smuggler (☠$ on the map) to sell stolen goods!", color: "#f87171" }); return; }
+        const targetId = String(msg.itemId || "all");
+        let totalEarned = 0, soldCount = 0;
+
+        for (const key of Object.keys(LOOT_ITEMS)) {
+          if (targetId !== "all" && targetId !== key) continue;
+          const qty = p.loot[key] || 0;
+          if (qty <= 0) continue;
+          totalEarned += qty * LOOT_ITEMS[key].value;
+          soldCount += qty;
+          p.loot[key] = 0;
+        }
+
+        if (soldCount === 0) {
+          sendJson(ws, { type: "toast", text: "You have no stolen valuables to fence. Rob Jewelry, Electronics, or Bank Vaults!", color: "#f5b319" });
+          return;
+        }
+
+        p.cash += totalEarned;
+        syncAccountFromPlayer(p);
+        sendJson(ws, { type: "sfx_me", k: "cash" });
+        sendJson(ws, { type: "toast", text: `☠💰 Fenced ${soldCount} stolen item(s) to ${sm.name} for +$${totalEarned}!`, color: "#4ade80" });
+      }
+
+      // HELICOPTER RENTAL & RETURN
       else if (msg.type === "rent_heli") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
         const hp = findNearbyHelipad(p.x, p.y);
-        if (!hp) {
-          sendJson(ws, { type: "toast", text: "Stand on a Helipad (H) to rent a helicopter.", color: "#f87171" });
-          return;
-        }
-        if (findPlayerRentedHeli(p.id)) {
-          sendJson(ws, { type: "toast", text: "You already have a rented helicopter! Return it to any Helipad first.", color: "#f5b319" });
-          return;
-        }
-        if (p.cash < HELI_RENT_PER_MIN) {
-          sendJson(ws, { type: "toast", text: `Not enough cash ($${HELI_RENT_PER_MIN}/min) to rent a helicopter.`, color: "#f87171" });
-          return;
-        }
+        if (!hp) { sendJson(ws, { type: "toast", text: "Stand on a Helipad (H) to rent a helicopter.", color: "#f87171" }); return; }
+        if (findPlayerRentedHeli(p.id)) { sendJson(ws, { type: "toast", text: "You already have a rented helicopter! Return it at any Helipad first.", color: "#f5b319" }); return; }
+        if (p.cash < HELI_RENT_PER_MIN) { sendJson(ws, { type: "toast", text: `Not enough cash ($${HELI_RENT_PER_MIN}/min) to rent a helicopter.`, color: "#f87171" }); return; }
 
         const now = Date.now();
         p.cash -= HELI_RENT_PER_MIN;
@@ -2494,64 +2298,32 @@ export function attachSC2D(app, server, db = null) {
         const hid = String(nextHeliId++);
         const heliColor = p.role === "police" ? "#1d4ed8" : (p.gang ? p.color : "#38bdf8");
         helicopters.set(hid, {
-          id: hid,
-          ownerId: p.id,
-          ownerAccountKey: p.accountKey,
-          pilotId: p.id,
-          x: hp.x, y: hp.y, z: 0,
-          angle: p.angle,
-          vx: 0, vy: 0, vz: 0,
-          hp: HELI_MAX_HP, maxHp: HELI_MAX_HP,
-          color: heliColor,
-          rentedTerritoryId: hp.territoryId,
-          nextBillAt: now + HELI_BILL_INTERVAL_MS
+          id: hid, ownerId: p.id, ownerAccountKey: p.accountKey, pilotId: p.id,
+          x: hp.x, y: hp.y, z: 0, angle: p.angle, vx: 0, vy: 0, vz: 0,
+          hp: HELI_MAX_HP, maxHp: HELI_MAX_HP, color: heliColor,
+          rentedTerritoryId: hp.territoryId, nextBillAt: now + HELI_BILL_INTERVAL_MS
         });
-        p.heliId = hid;
-        p.x = hp.x; p.y = hp.y; p.z = 0;
-        p.banditHoldStart = 0;
+        p.heliId = hid; p.x = hp.x; p.y = hp.y; p.z = 0; p.banditHoldStart = 0;
         pushSfx("door", hp.x, hp.y);
-        sendJson(ws, {
-          type: "toast",
-          text: `🚁 Helicopter rented ($${HELI_RENT_PER_MIN}/min)! [Space] Up • [C] Down • Return at any Helipad [E] to stop billing.`,
-          color: "#38bdf8"
-        });
+        sendJson(ws, { type: "toast", text: `🚁 Helicopter rented ($${HELI_RENT_PER_MIN}/min)! [Space] Up • [C] Down • Return at Helipad [E].`, color: "#38bdf8" });
       }
 
-      // RETURN RENTED HELICOPTER AT ANY HELIPAD TO STOP BILLING
       else if (msg.type === "return_heli") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.inHouse) return;
         const heli = findPlayerRentedHeli(p.id);
-        if (!heli) {
-          sendJson(ws, { type: "toast", text: "You don't have a rented helicopter.", color: "#f5b319" });
-          return;
-        }
+        if (!heli) { sendJson(ws, { type: "toast", text: "You don't have a rented helicopter.", color: "#f5b319" }); return; }
         const hp = findNearbyHelipad(heli.x, heli.y, HELIPAD_INTERACT_DIST + 20);
-        if (!hp) {
-          sendJson(ws, { type: "toast", text: "Bring your helicopter onto any city Helipad (H) to return it!", color: "#f87171" });
-          return;
-        }
-        if (heli.z > 28) {
-          sendJson(ws, { type: "toast", text: "Land the helicopter on the helipad before returning it (Hold [C]).", color: "#f5b319" });
-          return;
-        }
-        if (p.heliId === heli.id) {
-          p.heliId = null;
-          p.z = 0;
-          p.x = hp.x; p.y = hp.y;
-          resolveCircleBuildings(p, PLAYER_RADIUS);
-        }
+        if (!hp) { sendJson(ws, { type: "toast", text: "Bring your helicopter onto any Helipad (H) to return it!", color: "#f87171" }); return; }
+        if (heli.z > 28) { sendJson(ws, { type: "toast", text: "Land the helicopter on the helipad before returning it (Hold [C]).", color: "#f5b319" }); return; }
+        if (p.heliId === heli.id) { p.heliId = null; p.z = 0; p.x = hp.x; p.y = hp.y; resolveCircleBuildings(p, PLAYER_RADIUS); }
         helicopters.delete(heli.id);
         pushSfx("door", hp.x, hp.y);
         sendJson(ws, { type: "toast", text: `🚁 Helicopter returned at ${hp.name}! Rental billing stopped.`, color: "#4ade80" });
       }
 
       else if (msg.type === "bandit_hold") {
-        if (p.role !== "citizen" || p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse || isInsidePoliceStation(p)) {
-          p.banditHoldStart = 0;
-          return;
-        }
-        if (msg.active) { if (p.banditHoldStart === 0) p.banditHoldStart = Date.now(); }
-        else p.banditHoldStart = 0;
+        if (p.role !== "citizen" || p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse || isInsidePoliceStation(p)) { p.banditHoldStart = 0; return; }
+        if (msg.active) { if (p.banditHoldStart === 0) p.banditHoldStart = Date.now(); } else p.banditHoldStart = 0;
       }
 
       else if (msg.type === "toggle_police") {
@@ -2559,21 +2331,16 @@ export function attachSC2D(app, server, db = null) {
         if (!isInsidePoliceStation(p)) { sendJson(ws, { type: "toast", text: "Step inside Police HQ first.", color: "#60a5fa" }); return; }
         if (p.role === "bandit") { sendJson(ws, { type: "toast", text: "Bandits cannot join the Police force!", color: "#f87171" }); return; }
         if (p.role === "police") {
-          p.role = "citizen"; p.color = "#e2e8f0";
-          removePlayerCars(p.id);
+          p.role = "citizen"; p.color = "#e2e8f0"; removePlayerCars(p.id);
           broadcastFeed(`👮 ${p.name} went off duty (now a Citizen).`, "#94a3b8");
           sendJson(ws, { type: "toast", text: "You are now off duty (Citizen).", color: "#cbd5e1" });
           return;
         }
         const counts = getRoleCounts();
-        if (counts.police >= counts.maxPolice) {
-          sendJson(ws, { type: "toast", text: `Police slots full (${counts.police}/${counts.maxPolice}). Limit: 4 officers per 10 online bandits.`, color: "#f87171" });
-          return;
-        }
-        p.role = "police"; p.gang = null; p.color = "#2563eb"; p.banditHoldStart = 0;
-        removePlayerCars(p.id);
+        if (counts.police >= counts.maxPolice) { sendJson(ws, { type: "toast", text: `Police slots full (${counts.police}/${counts.maxPolice}). Limit: 4 officers per 10 online bandits.`, color: "#f87171" }); return; }
+        p.role = "police"; p.gang = null; p.color = "#2563eb"; p.banditHoldStart = 0; removePlayerCars(p.id);
         broadcastFeed(`🚔 ${p.name} joined the POLICE! (${counts.police + 1}/${counts.maxPolice})`, "#60a5fa");
-        sendJson(ws, { type: "toast", text: "You are now a Police Officer! Arrest downed bandits [E] for $250 bounties.", color: "#60a5fa" });
+        sendJson(ws, { type: "toast", text: `You are now a Police Officer! Arrest downed bandits [E] for $${ARREST_BOUNTY} bounties.`, color: "#60a5fa" });
       }
 
       else if (msg.type === "revive_player") {
@@ -2592,35 +2359,36 @@ export function attachSC2D(app, server, db = null) {
         }
         const injured = findNearestInjuredPlayer(p);
         if (injured) {
-          if (!canHealOrRevive(p.role, injured.role)) {
-            sendJson(ws, { type: "toast", text: "You cannot heal that player's class.", color: "#f87171" });
-            return;
-          }
+          if (!canHealOrRevive(p.role, injured.role)) { sendJson(ws, { type: "toast", text: "You cannot heal that player's class.", color: "#f87171" }); return; }
           if ((p.meds.bandage || 0) <= 0) { sendJson(ws, { type: "toast", text: "You need a Bandage in your inventory to heal another player.", color: "#f5b319" }); return; }
-          p.meds.bandage--;
-          injured.hp = Math.min(injured.maxHp, injured.hp + 25);
-          syncAccountFromPlayer(p);
-          pushSfx("med", injured.x, injured.y);
+          p.meds.bandage--; injured.hp = Math.min(injured.maxHp, injured.hp + 25);
+          syncAccountFromPlayer(p); pushSfx("med", injured.x, injured.y);
           sendJson(ws, { type: "toast", text: `🩹 You bandaged ${injured.name} (+25 HP).`, color: "#4ade80" });
           sendJson(injured.ws, { type: "toast", text: `🩹 ${p.name} bandaged you (+25 HP)!`, color: "#4ade80" });
         }
       }
 
+      // ARREST DOWNED BANDIT -> CONFISCATES ALL CARRIED INVENTORY & STOLEN LOOT!
       else if (msg.type === "arrest_player") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
         if (p.role !== "police") { sendJson(ws, { type: "toast", text: "Only Police officers can arrest suspects!", color: "#f87171" }); return; }
         const suspect = findNearestDownedPlayer(p, (t) => t.role === "bandit");
         if (!suspect) { sendJson(ws, { type: "toast", text: "No downed Bandit nearby to arrest.", color: "#93c5fd" }); return; }
+
+        cancelAllRobberies(suspect.id);
+        clearCarriedInventory(suspect);
         suspect.downedUntil = 0; suspect.downedHp = 0; suspect.downedBy = null;
-        suspect.hp = 0; suspect.armor = 0; suspect.healEffects = [];
+        suspect.hp = 0; suspect.healEffects = [];
         suspect.arrested = true;
         suspect.deadUntil = Date.now() + JAIL_RESPAWN_SECONDS * 1000;
+        syncAccountFromPlayer(suspect);
+
         p.cash += ARREST_BOUNTY;
         syncAccountFromPlayer(p);
         pushSfx("arrest", suspect.x, suspect.y);
         sendJson(ws, { type: "sfx_me", k: "cash" });
-        sendJson(ws, { type: "toast", text: `🚔 Arrested ${suspect.name}! Earned +$${ARREST_BOUNTY} bounty.`, color: "#60a5fa" });
-        sendJson(suspect.ws, { type: "toast", text: `🚔 You were arrested by Officer ${p.name}!`, color: "#60a5fa" });
+        sendJson(ws, { type: "toast", text: `🚔 Arrested ${suspect.name} & confiscated all gear! (+$${ARREST_BOUNTY} bounty)`, color: "#60a5fa" });
+        sendJson(suspect.ws, { type: "toast", text: `🚔 Arrested by Officer ${p.name}! All carried inventory & stolen loot were confiscated.`, color: "#ef4444" });
         broadcastFeed(`🚔 Officer ${p.name} arrested ${suspect.name} (+$${ARREST_BOUNTY})!`, "#60a5fa");
       }
 
@@ -2652,27 +2420,19 @@ export function attachSC2D(app, server, db = null) {
         else if (!p.ownedCars.includes(modelId) || !CARS[modelId] || CARS[modelId].policeOnly) {
           sendJson(ws, { type: "toast", text: "You do not own this car.", color: "#f87171" }); return;
         }
-
-        const now = Date.now();
-        const cdUntil = p.carCooldowns[modelId] || 0;
+        const now = Date.now(), cdUntil = p.carCooldowns[modelId] || 0;
         if (cdUntil > now) {
           const fee = getCarRecoveryFee(modelId);
           if (msg.payRecovery) {
             if (p.cash < fee) { sendJson(ws, { type: "toast", text: `Not enough cash ($${fee}) for instant recovery.`, color: "#f87171" }); return; }
-            p.cash -= fee;
-            delete p.carCooldowns[modelId];
-            p.carFuel[modelId] = 100;
-            syncAccountFromPlayer(p);
-            sendJson(ws, { type: "sfx_me", k: "cash" });
+            p.cash -= fee; delete p.carCooldowns[modelId]; p.carFuel[modelId] = 100;
+            syncAccountFromPlayer(p); sendJson(ws, { type: "sfx_me", k: "cash" });
             applyTerritorySpendingTax(p.accountKey, p.gang, pk.territoryId, fee, "vehicle recovery");
           } else {
-            const rem = Math.ceil((cdUntil - now) / 1000);
-            sendJson(ws, { type: "toast", text: `Vehicle destroyed! Wait ${rem}s or click Recover ($${fee}) to spawn now.`, color: "#f5b319" });
-            sendPlayerMeta(p);
-            return;
+            sendJson(ws, { type: "toast", text: `Vehicle destroyed! Wait ${Math.ceil((cdUntil - now) / 1000)}s or click Recover ($${fee}).`, color: "#f5b319" });
+            sendPlayerMeta(p); return;
           }
         }
-
         const spec = CARS[modelId];
         removePlayerCars(p.id);
         let sx = pk.spawnX, sy = pk.spawnY;
@@ -2683,21 +2443,17 @@ export function attachSC2D(app, server, db = null) {
           sx = pk.x + 30 + Math.random() * Math.max(10, pk.w - 60);
           sy = pk.y + 24 + Math.random() * Math.max(10, pk.h - 48);
         }
-
         const savedFuel = p.carFuel[spec.id] !== undefined ? p.carFuel[spec.id] : 100;
         const customColor = (!spec.policeOnly && p.carColors[spec.id]) ? p.carColors[spec.id] : spec.color;
         const cid = String(nextCarId++);
         cars.set(cid, {
-          id: cid, ownerId: p.id, ownerAccountKey: p.accountKey,
-          modelId: spec.id, name: spec.name,
-          x: sx, y: sy, angle: pk.spawnAngle || 0,
-          speed: 0, steerVal: 0, onGrass: false,
+          id: cid, ownerId: p.id, ownerAccountKey: p.accountKey, modelId: spec.id, name: spec.name,
+          x: sx, y: sy, angle: pk.spawnAngle || 0, speed: 0, steerVal: 0, onGrass: false,
           fuel: Math.max(0, Math.min(100, savedFuel)), emptyWarned: savedFuel <= 0.05,
           hp: spec.maxHp, maxHp: spec.maxHp, color: customColor,
           isPolice: Boolean(spec.policeOnly), driverId: null, lastUsedAt: now
         });
-        sendPlayerMeta(p);
-        pushSfx("door", sx, sy);
+        sendPlayerMeta(p); pushSfx("door", sx, sy);
         sendJson(ws, { type: "toast", text: `${spec.policeOnly ? "🚔 Police Cruiser" : "🚗 " + spec.name} spawned! Press [F] nearby to drive.`, color: spec.policeOnly ? "#60a5fa" : "#4ade80" });
       }
 
@@ -2709,7 +2465,7 @@ export function attachSC2D(app, server, db = null) {
         if (!car) { sendJson(ws, { type: "toast", text: "Bring your vehicle to the Gas Station.", color: "#f5b319" }); return; }
         const missing = 100 - car.fuel;
         if (missing < 2) { sendJson(ws, { type: "toast", text: "Your fuel tank is already full!", color: "#f5b319" }); return; }
-        const cost = Math.max(10, Math.ceil(missing * FUEL_PRICE_PER_UNIT));
+        const cost = Math.max(20, Math.ceil(missing * FUEL_PRICE_PER_UNIT));
         if (p.cash < cost) { sendJson(ws, { type: "toast", text: `Not enough cash ($${cost}) to refuel.`, color: "#f87171" }); return; }
         p.cash -= cost; car.fuel = 100; car.emptyWarned = false;
         if (car.ownerId === p.id) p.carFuel[car.modelId] = 100;
@@ -2723,18 +2479,18 @@ export function attachSC2D(app, server, db = null) {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.inHouse || p.heliId) return;
         const gs = findNearbyGasStation(p);
         if (!gs) { sendJson(ws, { type: "toast", text: "Visit a Gas Station to buy a 5L Jerrycan.", color: "#f87171" }); return; }
-        if (p.jerrycans >= MAX_JERRYCANS) { sendJson(ws, { type: "toast", text: `You can only carry up to ${MAX_JERRYCANS} Jerrycans at once.`, color: "#f5b319" }); return; }
+        if (p.jerrycans >= MAX_JERRYCANS) { sendJson(ws, { type: "toast", text: `Max ${MAX_JERRYCANS} Jerrycans carried.`, color: "#f5b319" }); return; }
         if (p.cash < JERRYCAN_PRICE) { sendJson(ws, { type: "toast", text: `Not enough cash ($${JERRYCAN_PRICE}) for a 5L Jerrycan.`, color: "#f87171" }); return; }
         p.cash -= JERRYCAN_PRICE; p.jerrycans++;
         syncAccountFromPlayer(p);
         sendJson(ws, { type: "sfx_me", k: "cash" });
-        sendJson(ws, { type: "toast", text: `⛽ Bought 5L Jerrycan (${p.jerrycans}/${MAX_JERRYCANS}). Stand near your car to refuel it!`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `⛽ Bought 5L Jerrycan (${p.jerrycans}/${MAX_JERRYCANS}).`, color: "#4ade80" });
         applyTerritorySpendingTax(p.accountKey, p.gang, gs.territoryId, JERRYCAN_PRICE, "Gas Station");
       }
 
       else if (msg.type === "use_jerrycan") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.inHouse || p.heliId) return;
-        if (p.jerrycans <= 0) { sendJson(ws, { type: "toast", text: "You have no 5L Jerrycans. Buy one at any Gas Station.", color: "#f87171" }); return; }
+        if (p.jerrycans <= 0) { sendJson(ws, { type: "toast", text: "You have no 5L Jerrycans.", color: "#f87171" }); return; }
         let car = findPlayerActiveCar(p);
         if (!car) {
           let bestDist = 75;
@@ -2742,41 +2498,38 @@ export function attachSC2D(app, server, db = null) {
         }
         if (!car) { sendJson(ws, { type: "toast", text: "Stand closer to a vehicle to pour your 5L Jerrycan!", color: "#f5b319" }); return; }
         if (car.fuel >= 99) { sendJson(ws, { type: "toast", text: "That vehicle's fuel tank is already full!", color: "#f5b319" }); return; }
-        p.jerrycans--;
-        car.fuel = Math.min(100, car.fuel + JERRYCAN_FUEL_PCT); car.emptyWarned = false;
+        p.jerrycans--; car.fuel = Math.min(100, car.fuel + JERRYCAN_FUEL_PCT); car.emptyWarned = false;
         if (car.ownerId === p.id) p.carFuel[car.modelId] = car.fuel;
-        syncAccountFromPlayer(p); sendPlayerMeta(p);
-        pushSfx("med", car.x, car.y);
+        syncAccountFromPlayer(p); sendPlayerMeta(p); pushSfx("med", car.x, car.y);
         sendJson(ws, { type: "toast", text: `⛽ Poured 5L Jerrycan (+${JERRYCAN_FUEL_PCT}% fuel → ${Math.round(car.fuel)}%).`, color: "#4ade80" });
       }
 
       else if (msg.type === "repair_car") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.inHouse || p.heliId) return;
         const mc = findNearbyMechanic(p);
-        if (!mc) { sendJson(ws, { type: "toast", text: "Pull into a Mechanic shop bay to repair your vehicle.", color: "#f87171" }); return; }
+        if (!mc) { sendJson(ws, { type: "toast", text: "Pull into a Mechanic bay to repair.", color: "#f87171" }); return; }
         const car = findPlayerActiveCar(p);
-        if (!car) { sendJson(ws, { type: "toast", text: "Bring your vehicle to the Mechanic shop.", color: "#f5b319" }); return; }
+        if (!car) { sendJson(ws, { type: "toast", text: "Bring your vehicle to the Mechanic.", color: "#f5b319" }); return; }
         const missingHp = car.maxHp - car.hp;
         if (missingHp <= 0) { sendJson(ws, { type: "toast", text: "Your vehicle is already at 100% durability!", color: "#f5b319" }); return; }
-        const cost = Math.max(15, Math.ceil(missingHp * REPAIR_PRICE_PER_HP));
+        const cost = Math.max(30, Math.ceil(missingHp * REPAIR_PRICE_PER_HP));
         if (p.cash < cost) { sendJson(ws, { type: "toast", text: `Not enough cash ($${cost}) for repairs.`, color: "#f87171" }); return; }
-        p.cash -= cost; car.hp = car.maxHp;
-        syncAccountFromPlayer(p);
+        p.cash -= cost; car.hp = car.maxHp; syncAccountFromPlayer(p);
         sendJson(ws, { type: "sfx_me", k: "reload" });
-        sendJson(ws, { type: "toast", text: `🔧 Vehicle fully repaired to ${car.maxHp} HP (-$${cost}).`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `🔧 Vehicle repaired to ${car.maxHp} HP (-$${cost}).`, color: "#4ade80" });
         applyTerritorySpendingTax(p.accountKey, p.gang, mc.territoryId, cost, "Mechanic Shop");
       }
 
       else if (msg.type === "paint_car") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.inHouse || p.heliId) return;
         const mc = findNearbyMechanic(p);
-        if (!mc) { sendJson(ws, { type: "toast", text: "Pull into a Mechanic shop bay to paint your vehicle.", color: "#f87171" }); return; }
+        if (!mc) { sendJson(ws, { type: "toast", text: "Pull into a Mechanic bay to paint.", color: "#f87171" }); return; }
         const car = findPlayerActiveCar(p);
-        if (!car) { sendJson(ws, { type: "toast", text: "Bring your vehicle to the Mechanic shop to repaint it.", color: "#f5b319" }); return; }
-        if (car.isPolice) { sendJson(ws, { type: "toast", text: "Official Police Cruisers cannot be repainted.", color: "#60a5fa" }); return; }
+        if (!car) { sendJson(ws, { type: "toast", text: "Bring your vehicle to the Mechanic.", color: "#f5b319" }); return; }
+        if (car.isPolice) { sendJson(ws, { type: "toast", text: "Police Cruisers cannot be repainted.", color: "#60a5fa" }); return; }
         if (car.ownerId !== p.id) { sendJson(ws, { type: "toast", text: "You can only repaint your own vehicle.", color: "#f87171" }); return; }
         const safeColor = sanitizeHexColor(msg.color);
-        if (!safeColor) { sendJson(ws, { type: "toast", text: "Invalid paint color selected.", color: "#f87171" }); return; }
+        if (!safeColor) { sendJson(ws, { type: "toast", text: "Invalid paint color.", color: "#f87171" }); return; }
         const cost = getCarPaintFee(car.modelId);
         if (p.cash < cost) { sendJson(ws, { type: "toast", text: `Not enough cash ($${cost}) to repaint your ${car.name}.`, color: "#f87171" }); return; }
         p.cash -= cost; car.color = safeColor; p.carColors[car.modelId] = safeColor;
@@ -2804,14 +2557,13 @@ export function attachSC2D(app, server, db = null) {
       else if (msg.type === "buy_med") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
         const ph = findNearbyPharmacy(p);
-        if (!ph) { sendJson(ws, { type: "toast", text: "Visit a Pharmacy (+) to buy medical supplies.", color: "#f87171" }); return; }
+        if (!ph) { sendJson(ws, { type: "toast", text: "Visit a Pharmacy (+) to buy meds.", color: "#f87171" }); return; }
         const item = MED_ITEMS[msg.itemId];
         if (!item) return;
         if (p.cash < item.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${item.price}).`, color: "#f87171" }); return; }
-        if ((p.meds[item.id] || 0) >= 20) { sendJson(ws, { type: "toast", text: "Max 20 units of this item in your inventory.", color: "#f5b319" }); return; }
+        if ((p.meds[item.id] || 0) >= 20) { sendJson(ws, { type: "toast", text: "Max 20 units carried.", color: "#f5b319" }); return; }
         p.cash -= item.price; p.meds[item.id] = (p.meds[item.id] || 0) + 1;
-        syncAccountFromPlayer(p);
-        sendJson(ws, { type: "sfx_me", k: "cash" });
+        syncAccountFromPlayer(p); sendJson(ws, { type: "sfx_me", k: "cash" });
         sendJson(ws, { type: "toast", text: `💊 Bought ${item.name}! Press [SHIFT] to use.`, color: "#4ade80" });
         applyTerritorySpendingTax(p.accountKey, p.gang, ph.territoryId, item.price, "Pharmacy");
       }
@@ -2820,12 +2572,11 @@ export function attachSC2D(app, server, db = null) {
         if (p.deadUntil > 0 || p.downedUntil > 0) return;
         const item = MED_ITEMS[msg.itemId];
         if (!item) return;
-        if ((p.meds[item.id] || 0) <= 0) { sendJson(ws, { type: "toast", text: `You have no ${item.name} in your inventory.`, color: "#f87171" }); return; }
-        if (p.hp >= p.maxHp) { sendJson(ws, { type: "toast", text: "Your health is already full (100/100).", color: "#f5b319" }); return; }
+        if ((p.meds[item.id] || 0) <= 0) { sendJson(ws, { type: "toast", text: `You have no ${item.name}.`, color: "#f87171" }); return; }
+        if (p.hp >= p.maxHp) { sendJson(ws, { type: "toast", text: "Health is already full (100/100).", color: "#f5b319" }); return; }
         const now = Date.now();
         if (now - p.lastMedUseAt < item.cooldownMs) {
-          const rem = ((item.cooldownMs - (now - p.lastMedUseAt)) / 1000).toFixed(1);
-          sendJson(ws, { type: "toast", text: `Wait ${rem}s before using another medical item.`, color: "#f5b319" });
+          sendJson(ws, { type: "toast", text: `Wait ${((item.cooldownMs - (now - p.lastMedUseAt)) / 1000).toFixed(1)}s before using another med.`, color: "#f5b319" });
           return;
         }
         p.meds[item.id]--; p.lastMedUseAt = now;
@@ -2840,30 +2591,79 @@ export function attachSC2D(app, server, db = null) {
         syncAccountFromPlayer(p);
       }
 
+      // RENT HOUSE (UP TO 2 HOUSES PER PLAYER!)
       else if (msg.type === "rent_house") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
         const h = findNearbyHouse(p);
         if (!h) { sendJson(ws, { type: "toast", text: "Stand near a house in a residential district to rent it.", color: "#f87171" }); return; }
-        if (p.rentedHouseId === h.id) { sendJson(ws, { type: "toast", text: "You already rent this house! Press [E] to enter.", color: "#4ade80" }); return; }
+        if (p.rentedHouses.some((rh) => rh.id === h.id)) {
+          sendJson(ws, { type: "toast", text: "You already rent this house! Press [E] to enter.", color: "#4ade80" }); return;
+        }
+        if (p.rentedHouses.length >= MAX_RENTED_HOUSES) {
+          sendJson(ws, { type: "toast", text: `You already own ${MAX_RENTED_HOUSES}/${MAX_RENTED_HOUSES} houses! Abandon one in Inventory [SHIFT] to relocate.`, color: "#f5b319" });
+          return;
+        }
         const existingRental = houseRentals.get(h.id);
         if (existingRental && existingRental.ownerKey !== p.accountKey) {
           sendJson(ws, { type: "toast", text: `This house is already rented by ${existingRental.ownerName}.`, color: "#f87171" }); return;
         }
-        const rentCost = h.dailyRent || h.rentPrice || 100;
+        const rentCost = h.dailyRent || h.rentPrice || 220;
         if (p.cash < rentCost) { sendJson(ws, { type: "toast", text: `Not enough cash ($${rentCost}/day) to rent this house.`, color: "#f87171" }); return; }
-        if (p.rentedHouseId && houseRentals.get(p.rentedHouseId)?.ownerKey === p.accountKey) houseRentals.delete(p.rentedHouseId);
-        p.cash -= rentCost; p.rentedHouseId = h.id; p.nextRentAt = Date.now() + DAY_MS;
+
+        p.cash -= rentCost;
+        p.rentedHouses.push({ id: h.id, nextRentAt: Date.now() + DAY_MS });
         houseRentals.set(h.id, { ownerKey: p.accountKey, ownerName: p.name });
-        syncAccountFromPlayer(p); sendPlayerMeta(p);
+        syncAccountFromPlayer(p);
+        sendPlayerMeta(p);
         sendJson(ws, { type: "sfx_me", k: "cash" });
-        sendJson(ws, { type: "toast", text: `🏠 Rented house in ${h.districtName} ($${rentCost}/day). Press [E] to enter!`, color: "#4ade80" });
+        sendJson(ws, {
+          type: "toast",
+          text: `🏠 Rented house (${p.rentedHouses.length}/${MAX_RENTED_HOUSES}) in ${h.districtName} ($${rentCost}/day). Press [E] to enter!`,
+          color: "#4ade80"
+        });
         applyTerritorySpendingTax(p.accountKey, p.gang, h.territoryId, rentCost, "house rent");
+      }
+
+      // ABANDON A RENTED HOUSE TO RELOCATE
+      else if (msg.type === "abandon_house") {
+        if (p.deadUntil > 0 || p.downedUntil > 0) return;
+        let targetId = String(msg.houseId || "");
+        if (!targetId) {
+          if (p.inHouse) targetId = p.inHouse;
+          else {
+            const nearH = findNearbyHouse(p);
+            if (nearH && p.rentedHouses.some((rh) => rh.id === nearH.id)) targetId = nearH.id;
+          }
+        }
+        const idx = p.rentedHouses.findIndex((rh) => rh.id === targetId);
+        if (idx === -1) {
+          sendJson(ws, { type: "toast", text: "You do not rent that house.", color: "#f87171" });
+          return;
+        }
+        const houseObj = housesById.get(targetId);
+        p.rentedHouses.splice(idx, 1);
+        if (houseRentals.get(targetId)?.ownerKey === p.accountKey) houseRentals.delete(targetId);
+
+        if (p.inHouse === targetId) {
+          p.inHouse = null;
+          if (houseObj) { p.x = houseObj.cx; p.y = houseObj.y + houseObj.h + 24; resolveCircleBuildings(p, PLAYER_RADIUS); }
+        }
+        syncAccountFromPlayer(p);
+        sendPlayerMeta(p);
+        sendJson(ws, { type: "sfx_me", k: "door" });
+        sendJson(ws, {
+          type: "toast",
+          text: `🏠 Abandoned house in ${houseObj ? houseObj.districtName : "district"}. (${p.rentedHouses.length}/${MAX_RENTED_HOUSES} houses active)`,
+          color: "#f5b319"
+        });
       }
 
       else if (msg.type === "enter_house") {
         if (p.deadUntil > 0 || p.downedUntil > 0 || p.carId || p.heliId || p.inHouse) return;
         const h = findNearbyHouse(p);
-        if (!h || p.rentedHouseId !== h.id) { sendJson(ws, { type: "toast", text: "You can only enter your own rented house.", color: "#f87171" }); return; }
+        if (!h || !p.rentedHouses.some((rh) => rh.id === h.id)) {
+          sendJson(ws, { type: "toast", text: "You can only enter your own rented house.", color: "#f87171" }); return;
+        }
         p.inHouse = h.id; p.hx = HOUSE_ROOM.doorX; p.hy = HOUSE_ROOM.doorY - 26; p.banditHoldStart = 0;
         sendJson(ws, { type: "sfx_me", k: "door" });
         sendPlayerMeta(p);
@@ -2877,12 +2677,14 @@ export function attachSC2D(app, server, db = null) {
         sendJson(ws, { type: "sfx_me", k: "door" });
       }
 
+      // HOUSE STORAGE CHEST (WEAPONS, MEDS, JERRYCANS & STOLEN LOOT!)
       else if (msg.type === "stash_transfer") {
         if (!p.inHouse || p.deadUntil > 0 || p.downedUntil > 0) return;
         if (Math.hypot(p.hx - HOUSE_ROOM.stashX, p.hy - HOUSE_ROOM.stashY) > 105) {
           sendJson(ws, { type: "toast", text: "Walk closer to the Storage Chest inside your house.", color: "#f5b319" }); return;
         }
         const dir = msg.direction, kind = msg.kind, itemId = String(msg.itemId || "");
+
         if (kind === "weapon" && WEAPONS[itemId]) {
           if (dir === "deposit") {
             if (!p.ownedWeapons.includes(itemId)) return;
@@ -2892,7 +2694,7 @@ export function attachSC2D(app, server, db = null) {
               p.weaponId = p.ownedWeapons.length > 0 ? p.ownedWeapons[0] : "none";
               p.ammo = WEAPONS[p.weaponId] ? WEAPONS[p.weaponId].magSize : 0; p.reloadingUntil = 0;
             }
-            sendJson(ws, { type: "toast", text: `📦 Stored ${WEAPONS[itemId].name} in House Storage.`, color: "#4ade80" });
+            sendJson(ws, { type: "toast", text: `📦 Stored ${WEAPONS[itemId].name}.`, color: "#4ade80" });
           } else if (dir === "withdraw") {
             if (!p.houseStash.weapons.includes(itemId)) return;
             p.houseStash.weapons = p.houseStash.weapons.filter((w) => w !== itemId);
@@ -2908,7 +2710,7 @@ export function attachSC2D(app, server, db = null) {
             sendJson(ws, { type: "toast", text: `📦 Stored 1x ${MED_ITEMS[itemId].name}.`, color: "#4ade80" });
           } else if (dir === "withdraw") {
             if ((p.houseStash.meds[itemId] || 0) <= 0) return;
-            if ((p.meds[itemId] || 0) >= 20) { sendJson(ws, { type: "toast", text: "Inventory full for this item (max 20).", color: "#f5b319" }); return; }
+            if ((p.meds[itemId] || 0) >= 20) { sendJson(ws, { type: "toast", text: "Inventory full (max 20).", color: "#f5b319" }); return; }
             p.houseStash.meds[itemId]--; p.meds[itemId] = (p.meds[itemId] || 0) + 1;
             sendJson(ws, { type: "toast", text: `🎒 Withdrew 1x ${MED_ITEMS[itemId].name}.`, color: "#4ade80" });
           }
@@ -2923,6 +2725,17 @@ export function attachSC2D(app, server, db = null) {
             if (p.jerrycans >= MAX_JERRYCANS) { sendJson(ws, { type: "toast", text: `Max ${MAX_JERRYCANS} Jerrycans carried.`, color: "#f5b319" }); return; }
             p.houseStash.jerrycans--; p.jerrycans++;
             sendJson(ws, { type: "toast", text: "🎒 Withdrew 1x 5L Jerrycan.", color: "#4ade80" });
+          }
+          syncAccountFromPlayer(p); sendPlayerMeta(p);
+        } else if (kind === "loot" && LOOT_ITEMS[itemId]) {
+          if (dir === "deposit") {
+            if ((p.loot[itemId] || 0) <= 0) return;
+            p.loot[itemId]--; p.houseStash.loot[itemId] = (p.houseStash.loot[itemId] || 0) + 1;
+            sendJson(ws, { type: "toast", text: `📦 Stored 1x ${LOOT_ITEMS[itemId].name}.`, color: "#4ade80" });
+          } else if (dir === "withdraw") {
+            if ((p.houseStash.loot[itemId] || 0) <= 0) return;
+            p.houseStash.loot[itemId]--; p.loot[itemId] = (p.loot[itemId] || 0) + 1;
+            sendJson(ws, { type: "toast", text: `🎒 Withdrew 1x ${LOOT_ITEMS[itemId].name}.`, color: "#4ade80" });
           }
           syncAccountFromPlayer(p); sendPlayerMeta(p);
         }
@@ -2961,7 +2774,7 @@ export function attachSC2D(app, server, db = null) {
           if (p.role !== "citizen") { p.weaponId = w.id; p.ammo = w.magSize; p.reloadingUntil = 0; }
           syncAccountFromPlayer(p);
           sendJson(ws, { type: "sfx_me", k: "cash" });
-          sendJson(ws, { type: "toast", text: p.role === "citizen" ? `Obtained ${w.name} (stored in Inventory).` : `Bought and equipped ${w.name}!`, color: "#4ade80" });
+          sendJson(ws, { type: "toast", text: p.role === "citizen" ? `Bought ${w.name} (stored in Inventory).` : `Bought and equipped ${w.name}!`, color: "#4ade80" });
           if (w.price > 0) applyTerritorySpendingTax(p.accountKey, p.gang, shp.territoryId, w.price, "Gun Shop");
         } else if (ARMOR_ITEMS[msg.itemId]) {
           const a = ARMOR_ITEMS[msg.itemId];
@@ -2994,8 +2807,7 @@ export function attachSC2D(app, server, db = null) {
         }
         else if (msg.action === "ally_request") {
           if (!p.gang) { sendJson(ws, { type: "toast", text: "Join a gang first to propose an alliance.", color: "#f87171" }); return; }
-          const myG = gangs.get(p.gang.toLowerCase());
-          const targetG = gangs.get(String(msg.targetName || "").trim().toLowerCase());
+          const myG = gangs.get(p.gang.toLowerCase()), targetG = gangs.get(String(msg.targetName || "").trim().toLowerCase());
           if (!myG || !targetG || myG.key === targetG.key) { sendJson(ws, { type: "toast", text: "Target gang not found.", color: "#f87171" }); return; }
           if (myG.allyKey) { sendJson(ws, { type: "toast", text: "Your gang already has 1 allied gang.", color: "#f5b319" }); return; }
           if (targetG.allyKey) { sendJson(ws, { type: "toast", text: `[${targetG.name}] already has an allied gang (max 1).`, color: "#f5b319" }); return; }
@@ -3013,8 +2825,7 @@ export function attachSC2D(app, server, db = null) {
         }
         else if (msg.action === "ally_accept") {
           if (!p.gang) return;
-          const myG = gangs.get(p.gang.toLowerCase());
-          const fromKey = String(msg.fromName || "").trim().toLowerCase();
+          const myG = gangs.get(p.gang.toLowerCase()), fromKey = String(msg.fromName || "").trim().toLowerCase();
           const idx = allianceInvites.findIndex((inv) => inv.fromKey === fromKey && inv.toKey === myG.key);
           if (idx === -1) { sendJson(ws, { type: "toast", text: "Alliance invite no longer exists.", color: "#f87171" }); return; }
           const fromG = gangs.get(fromKey);
