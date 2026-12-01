@@ -1,5 +1,7 @@
 // =========================================================================
 // fskies/clientMain.js — Frontierless Skies Main Controller & UI
+// Phase 1 + Phase 2: Surface Survival • Seamless Atmospheric Transitions
+// 6DOF Space Flight • Asteroid Mining • Faction Space Stations
 // =========================================================================
 
 import {
@@ -9,15 +11,21 @@ import {
   SHIP_REPAIRS,
   SHIP_UPGRADES,
   OPENING_LORE,
-  QUESTS,
-  generatePlanetData
+  QUESTS
 } from "./universeGen.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createWorld3D } from "./clientWorld.js";
+import { createSpace3D } from "./clientSpace.js";
 
-const canvas = document.getElementById("gameCanvas");
-const xhEl = document.getElementById("crosshair");
-const world = createWorld3D(canvas);
+const planetCanvas = document.getElementById("gameCanvas");
+const spaceCanvas  = document.getElementById("spaceCanvas");
+const xhEl         = document.getElementById("crosshair");
+const atmoVeil     = document.getElementById("atmoVeil");
+const atmoTitle    = document.getElementById("atmoVeilTitle");
+const atmoSub      = document.getElementById("atmoVeilSub");
+
+const world = createWorld3D(planetCanvas);
+const space = createSpace3D(spaceCanvas);
 
 // ==================== RUNTIME STATE ====================
 let authMode = "login";
@@ -27,10 +35,16 @@ let profile = null;
 let curSystem = null;
 let curPlanet = null;
 let seasonSeed = "";
+let stationOwner = null;
+let elementPrices = { H: 12, C: 10, O: 10, Si: 14, Fe: 16, Cu: 28, Li: 42, Ti: 55, U: 85 };
 let timeOfDay = 0.36;
 
-let activeMode = "mine"; // mine | dig | raise | blaster | build
-let camMode = "third";   // third | first
+let sceneMode = "planet";   // "planet" | "space"
+let transitionState = null; // null | "launching" | "reentering"
+let launchCamLift = 0;
+
+let activeMode = "mine";    // mine | dig | raise | blaster | build
+let camMode = "third";      // third | first
 let camAngle = -Math.PI * 0.5;
 let aimPitch = -0.15;
 let pointerLocked = false;
@@ -41,6 +55,7 @@ const keys = { up: false, down: false, left: false, right: false, sprint: false 
 const pl = { x: 10, y: 0, z: 20, a: -Math.PI * 0.5, tx: 10, ty: 0, tz: 20, ta: -Math.PI * 0.5, spd: 0 };
 
 let currentTarget = null;
+let lastSpaceInfo = null;
 let primaryContextFn = null;
 let lastActionSig = "";
 let lastToolFireMs = 0;
@@ -49,6 +64,10 @@ let lastSkyMs = 0;
 let stepAccum = 0;
 
 try { document.getElementById("nickInput").value = localStorage.getItem("fskies_nick") || ""; } catch (e) {}
+
+function getActiveCanvas() {
+  return sceneMode === "space" ? spaceCanvas : planetCanvas;
+}
 
 function escapeHtml(s) {
   return String(s || "").replace(/[&<>"']/g, (m) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;" }[m]));
@@ -66,8 +85,83 @@ function addFeed(text, color = "#38bdf8") {
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
 function lerpAngle(a, b, t) { return wrapAngle(a + wrapAngle(b - a) * t); }
 
+// ==================== SEAMLESS ATMOSPHERIC TRANSITIONS (NMS STYLE) ====================
+function showAtmoVeil(title, sub, innerCol, outerCol) {
+  atmoTitle.textContent = title;
+  atmoSub.textContent = sub;
+  atmoVeil.style.background = `radial-gradient(circle at center, ${innerCol}, ${outerCol})`;
+  atmoVeil.classList.add("active");
+}
+
+function hideAtmoVeil() {
+  atmoVeil.classList.remove("active");
+}
+
+function beginLaunchToSpace() {
+  if (transitionState || sceneMode !== "planet" || !profile) return;
+  const canLaunch = profile.ship.repairs.thrusters && profile.ship.repairs.hull && profile.ship.repairs.pulse;
+  if (!canLaunch) {
+    addFeed("🔧 Repair Launch Thrusters, Hull & Orbital Pulse Engine before takeoff!", "#f87171");
+    return;
+  }
+  if ((profile.ship.fuel || 0) < 8) {
+    addFeed("⛽ Need at least 8 Hydrogen fuel to break atmosphere! Refuel with H.", "#38bdf8");
+    return;
+  }
+
+  closeModals();
+  transitionState = "launching";
+  launchCamLift = 0;
+  SFX.play("launch");
+
+  const skyHex = curPlanet?.biome?.skyDay || "#67b7f7";
+  showAtmoVeil(
+    "BREAKING ATMOSPHERE",
+    `Departing ${curPlanet ? curPlanet.name : "Surface"} — Engaging 6DOF Orbital Drive`,
+    skyHex,
+    "#061326"
+  );
+
+  setTimeout(() => {
+    net.send({ type: "launch_to_space" });
+  }, 720);
+}
+
+function beginAtmosphericReentry(planetData) {
+  if (transitionState || sceneMode !== "space" || !planetData) return;
+  transitionState = "reentering";
+  mouseDown = false;
+  SFX.play("reentry");
+
+  const skyHex = planetData.biome?.skyDay || "#67b7f7";
+  showAtmoVeil(
+    `ENTERING ATMOSPHERE — ${planetData.name.toUpperCase()}`,
+    `${planetData.biome.name} • Heat Shield Active`,
+    "rgba(251, 146, 60, 0.90)",
+    skyHex
+  );
+
+  setTimeout(() => {
+    net.send({ type: "land_planet", planetIdx: planetData.planetIdx });
+  }, 760);
+}
+
+function applySceneVisibility(mode) {
+  sceneMode = mode;
+  const isSpace = mode === "space";
+  planetCanvas.classList.toggle("hidden", isSpace);
+  spaceCanvas.classList.toggle("hidden", !isSpace);
+  document.getElementById("hotbarWrap").classList.toggle("hidden", isSpace || !joined);
+  document.getElementById("spaceHud").classList.toggle("hidden", !isSpace || !joined);
+  document.getElementById("batBarRow").classList.toggle("hidden", isSpace);
+  document.getElementById("camModeBtn").classList.toggle("hidden", isSpace);
+  document.getElementById("rechargeBtn").textContent = isSpace ? "⛽ Refuel [R]" : "🔋 Charge [R]";
+  if (isSpace) document.getElementById("stormBanner").classList.add("hidden");
+  lastActionSig = "";
+}
+
 // ==================== POINTER LOCK & MODALS ====================
-const MODAL_IDS = ["invOverlay", "questOverlay", "shipOverlay"];
+const MODAL_IDS = ["invOverlay", "questOverlay", "shipOverlay", "stationOverlay"];
 
 function isModalOpen() {
   if (!document.getElementById("loginOverlay").classList.contains("hidden")) return true;
@@ -83,8 +177,9 @@ function releasePointerLock() {
 
 function requestPointerLock() {
   if (!joined || isModalOpen()) return;
-  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
-    try { canvas.requestPointerLock(); } catch (e) {}
+  const target = getActiveCanvas();
+  if (document.pointerLockElement !== target && target.requestPointerLock) {
+    try { target.requestPointerLock(); } catch (e) {}
   }
 }
 
@@ -95,7 +190,7 @@ function updateLockUI() {
 }
 
 document.addEventListener("pointerlockchange", () => {
-  pointerLocked = document.pointerLockElement === canvas;
+  pointerLocked = (document.pointerLockElement === planetCanvas || document.pointerLockElement === spaceCanvas);
   updateLockUI();
 });
 
@@ -113,9 +208,7 @@ function openModal(id, renderFn) {
   updateLockUI();
 }
 
-document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-  btn.onclick = closeModals;
-});
+document.querySelectorAll("[data-close-modal]").forEach((btn) => { btn.onclick = closeModals; });
 
 // ==================== NETWORKING ====================
 const net = createNetClient({
@@ -142,10 +235,8 @@ const net = createNetClient({
       document.getElementById("loginOverlay").classList.add("hidden");
       document.getElementById("hudTopLeft").classList.remove("hidden");
       document.getElementById("hudTopRight").classList.remove("hidden");
-      document.getElementById("hotbarWrap").classList.remove("hidden");
       document.getElementById("actionBar").classList.remove("hidden");
       if (msg.isNew) {
-        // Show opening lore & first quests to brand new explorers
         setTimeout(() => openModal("questOverlay", renderQuestModal), 350);
       } else {
         updateLockUI();
@@ -155,10 +246,36 @@ const net = createNetClient({
       seasonSeed = msg.seasonSeed || seasonSeed;
       curSystem = msg.system;
       curPlanet = msg.planet;
+      releasePointerLock();
+      applySceneVisibility("planet");
       world.loadPlanet(curPlanet, msg.terrainDeltas, msg.nodes, profile?.ship?.repairs, msg.stormActive);
       world.updateSky(timeOfDay);
       updateStormBanner(Boolean(msg.stormActive));
       updateHud();
+
+      if (transitionState === "reentering") {
+        setTimeout(() => { hideAtmoVeil(); transitionState = null; }, 220);
+      } else {
+        hideAtmoVeil(); transitionState = null;
+      }
+      updateLockUI();
+    }
+    else if (msg.type === "space_enter") {
+      seasonSeed = msg.seasonSeed || seasonSeed;
+      curSystem = msg.system;
+      stationOwner = msg.stationOwner || null;
+      if (msg.elementPrices) elementPrices = msg.elementPrices;
+      releasePointerLock();
+      applySceneVisibility("space");
+      space.loadSystem(seasonSeed, curSystem, msg.asteroids, msg.spawnPlanetIdx || 0);
+      updateHud();
+
+      if (transitionState === "launching") {
+        setTimeout(() => { hideAtmoVeil(); transitionState = null; launchCamLift = 0; }, 220);
+      } else {
+        hideAtmoVeil(); transitionState = null; launchCamLift = 0;
+      }
+      updateLockUI();
     }
     else if (msg.type === "profile_sync") {
       const prevRep = profile ? JSON.stringify(profile.ship?.repairs) : "";
@@ -171,6 +288,7 @@ const net = createNetClient({
       if (!document.getElementById("invOverlay").classList.contains("hidden")) renderInvModal();
       if (!document.getElementById("questOverlay").classList.contains("hidden")) renderQuestModal();
       if (!document.getElementById("shipOverlay").classList.contains("hidden")) renderShipModal();
+      if (!document.getElementById("stationOverlay").classList.contains("hidden")) renderStationModal();
     }
     else if (msg.type === "frame") {
       if (typeof msg.tod === "number") timeOfDay = msg.tod;
@@ -182,8 +300,17 @@ const net = createNetClient({
       world.syncPeers(msg.peers);
       world.syncCreatures(msg.creatures);
     }
+    else if (msg.type === "space_frame") {
+      if (profile) {
+        profile.hp = msg.hp; profile.shield = msg.sh;
+        if (profile.ship) profile.ship.fuel = msg.fuel;
+        updateBarsOnly();
+      }
+      space.syncPeers(msg.peers);
+    }
     else if (msg.type === "terrain_patch") world.patchTerrain(msg.deltas);
     else if (msg.type === "node_update") world.updateNode(msg.node);
+    else if (msg.type === "asteroid_update") space.updateAsteroid(msg.asteroid);
     else if (msg.type === "storm_state") {
       world.setStorm(Boolean(msg.active));
       updateStormBanner(Boolean(msg.active), msg.hazard);
@@ -225,7 +352,7 @@ document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.
 // ==================== HUD & MODAL RENDERERS ====================
 function updateStormBanner(active, hazard = "") {
   const el = document.getElementById("stormBanner");
-  el.classList.toggle("hidden", !active);
+  el.classList.toggle("hidden", !active || sceneMode === "space");
   if (active) {
     const hz = hazard || curPlanet?.biome?.hazard || "Atmospheric Storm";
     el.textContent = `🌩 ${hz.toUpperCase()} — Shelter near ship or press [O] to recharge shield`;
@@ -240,13 +367,23 @@ function updateBarsOnly() {
   document.getElementById("shFill").style.width = `${Math.max(0, Math.min(100, profile.shield))}%`;
   document.getElementById("batText").textContent = `${profile.battery}%`;
   document.getElementById("batFill").style.width = `${Math.max(0, Math.min(100, profile.battery))}%`;
+
+  const tankSpec = SHIP_UPGRADES.fuelTank[profile.ship?.fuelTankLevel || 0] || SHIP_UPGRADES.fuelTank[0];
+  const curFuel = Math.round(profile.ship?.fuel || 0);
+  document.getElementById("fuelText").textContent = `${curFuel}/${tankSpec.maxFuel}`;
+  document.getElementById("fuelFill").style.width = `${Math.max(0, Math.min(100, Math.round((curFuel / tankSpec.maxFuel) * 100)))}%`;
 }
 
 function updateHud() {
   if (!profile) return;
   updateBarsOnly();
 
-  if (curPlanet && curSystem) {
+  if (sceneMode === "space" && curSystem) {
+    const fac = FACTIONS[curSystem.faction];
+    document.getElementById("planetBadge").textContent = `🚀 DEEP SPACE • ${curSystem.name.toUpperCase()}`;
+    document.getElementById("sysSubTag").textContent = `Galaxy #${profile.galaxy} • ${curSystem.planetCount} Planets • ${stationOwner ? `Claimed by ${stationOwner}` : (fac ? fac.name : curSystem.faction)}`;
+    document.getElementById("clockPill").textContent = "✦ 6DOF";
+  } else if (curPlanet && curSystem) {
     const fac = FACTIONS[curSystem.faction];
     document.getElementById("planetBadge").textContent = `🪐 ${curPlanet.name.toUpperCase()} • ${curPlanet.biome.name.toUpperCase()}`;
     document.getElementById("sysSubTag").textContent = `Galaxy #${profile.galaxy} • ${curSystem.name} (${fac ? fac.name : curSystem.faction})`;
@@ -261,7 +398,7 @@ function updateHud() {
     document.getElementById("questMiniDesc").textContent = nextQ.desc;
   } else {
     document.getElementById("questMiniTitle").textContent = "✦ ALL FRONTIER QUESTS COMPLETE";
-    document.getElementById("questMiniDesc").textContent = "Explore procedural planets, tame fauna & prepare for orbital flight!";
+    document.getElementById("questMiniDesc").textContent = "Free exploration across the procedural frontier!";
   }
 }
 
@@ -272,15 +409,15 @@ function renderInvModal() {
 
   const quickRow = document.createElement("div");
   quickRow.className = "item-row";
-  quickRow.innerHTML = `<div><strong>⚡ Suit &amp; Multi-tool Power</strong><small>Battery: ${profile.battery}% (uses C or Li) • Shield: ${profile.shield}/100 (uses O)</small></div>
-    <div style="display:flex; gap:6px;">
-      <button class="btn btn-purple bC">Battery (2 C)</button>
-      <button class="btn btn-cyan bLi">Full (1 Li)</button>
-      <button class="btn btn-green bO">Shield (2 O)</button>
+  quickRow.innerHTML = `<div><strong>⚡ Suit, Multi-tool &amp; Ship Power</strong><small>Battery: ${profile.battery}% (C/Li) • Shield: ${profile.shield}/100 (O) • Ship Fuel: ${Math.round(profile.ship?.fuel || 0)}</small></div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      ${sceneMode === "planet" ? `<button class="btn btn-purple bC">Battery (2 C)</button><button class="btn btn-cyan bLi">Full (1 Li)</button><button class="btn btn-green bO">Shield (2 O)</button>` : ""}
+      <button class="btn btn-gold bFuel">Refuel Ship (H)</button>
     </div>`;
-  quickRow.querySelector(".bC").onclick = () => net.send({ type: "recharge_tool", element: "C" });
-  quickRow.querySelector(".bLi").onclick = () => net.send({ type: "recharge_tool", element: "Li" });
-  quickRow.querySelector(".bO").onclick = () => net.send({ type: "recharge_shield" });
+  if (quickRow.querySelector(".bC")) quickRow.querySelector(".bC").onclick = () => net.send({ type: "recharge_tool", element: "C" });
+  if (quickRow.querySelector(".bLi")) quickRow.querySelector(".bLi").onclick = () => net.send({ type: "recharge_tool", element: "Li" });
+  if (quickRow.querySelector(".bO")) quickRow.querySelector(".bO").onclick = () => net.send({ type: "recharge_shield" });
+  quickRow.querySelector(".bFuel").onclick = () => net.send({ type: "refuel_ship" });
   box.appendChild(quickRow);
 
   const h1 = document.createElement("h3"); h1.textContent = "⚛ Periodic Table Elements"; box.appendChild(h1);
@@ -301,11 +438,11 @@ function renderInvModal() {
 
   const bioKeys = Object.keys(profile.bioGoods || {}).filter((k) => (profile.bioGoods[k]?.qty || 0) > 0);
   if (bioKeys.length > 0) {
-    const h2 = document.createElement("h3"); h2.textContent = "🧬 Alien Bio-Products (From Fed Fauna)"; box.appendChild(h2);
+    const h2 = document.createElement("h3"); h2.textContent = "🧬 Alien Bio-Products (Trade at Space Stations)"; box.appendChild(h2);
     for (const name of bioKeys) {
       const g = profile.bioGoods[name];
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong>🧬 ${escapeHtml(name)} x${g.qty}</strong><small>Trade value at Space Stations: ~${g.unitValue} Cr each</small></div>`;
+      row.innerHTML = `<div><strong>🧬 ${escapeHtml(name)} x${g.qty}</strong><small>Base value: ${g.unitValue} Cr each (+25% at Horizon Stations)</small></div>`;
       box.appendChild(row);
     }
   }
@@ -339,6 +476,17 @@ function renderShipModal() {
   const box = document.getElementById("shipContent");
   box.innerHTML = "";
 
+  const canLaunch = profile.ship.repairs.thrusters && profile.ship.repairs.hull && profile.ship.repairs.pulse;
+  if (canLaunch) {
+    const launchRow = document.createElement("div");
+    launchRow.className = "item-row";
+    launchRow.style.borderColor = "#4ade80";
+    launchRow.innerHTML = `<div><strong style="color:#4ade80;">🚀 Orbital Flight Ready!</strong><small>Launch seamlessly into 6DOF Space (costs 8 Hydrogen fuel). Fly to the Space Station or dive into any planet in this system!</small></div>
+      <button class="btn btn-green" ${(profile.ship.fuel || 0) < 8 ? "disabled" : ""}>Launch to Space</button>`;
+    launchRow.querySelector("button").onclick = beginLaunchToSpace;
+    box.appendChild(launchRow);
+  }
+
   const tankSpec = SHIP_UPGRADES.fuelTank[profile.ship.fuelTankLevel || 0] || SHIP_UPGRADES.fuelTank[0];
   const fuelRow = document.createElement("div");
   fuelRow.className = "item-row";
@@ -364,41 +512,139 @@ function renderShipModal() {
     if (!fixed) row.querySelector("button").onclick = () => net.send({ type: "repair_ship", partId: r.id });
     box.appendChild(row);
   }
+}
 
-  // System Planets Preview (Available once Thrusters + Hull + Pulse Engine are repaired!)
-  const canLaunch = profile.ship.repairs.thrusters && profile.ship.repairs.hull && profile.ship.repairs.pulse;
-  const h2 = document.createElement("h3"); h2.textContent = "🪐 Local Star System Planets (Launch Costs 10 Fuel)"; box.appendChild(h2);
-  if (!canLaunch) {
-    const p = document.createElement("p");
-    p.textContent = "Repair Launch Thrusters, Hull Plating & Orbital Pulse Engine to lift off to the other planets in this star system (Full 6DOF space flight unlocks in Phase 2!).";
-    box.appendChild(p);
-  } else if (curSystem && seasonSeed) {
-    for (let i = 0; i < curSystem.planetCount; i++) {
-      const pd = generatePlanetData(seasonSeed, profile.galaxy, curSystem.id, i);
-      const isHere = i === profile.planetIdx;
+function renderStationModal() {
+  if (!profile || !curSystem) return;
+  const fac = FACTIONS[curSystem.faction] || FACTIONS.horizon;
+  document.getElementById("stationTitle").textContent = `🛰 ${curSystem.name} — ${fac.name} Station`;
+  const box = document.getElementById("stationContent");
+  box.innerHTML = "";
+
+  const perkText = curSystem.faction === "deepcore"
+    ? "DeepCore Mining Perk: +20% Credits when selling Fe, Cu, Ti & Si!"
+    : curSystem.faction === "horizon"
+      ? "Horizon Exploration Perk: +25% Credits when selling Alien Bio-Products!"
+      : curSystem.faction === "aegis"
+        ? "Aegis Tech Perk: -20% Element cost on Hyperdrive & Fuel Tank upgrades!"
+        : "Outlaw Pirate Station.";
+
+  const pIntro = document.createElement("p");
+  pIntro.innerHTML = `Credits: <b style="color:#facc15;">${profile.credits} Cr</b> • <span style="color:${fac.color};font-weight:700;">${perkText}</span>`;
+  box.appendChild(pIntro);
+
+  // 1. Station Full Service
+  const tankSpec = SHIP_UPGRADES.fuelTank[profile.ship.fuelTankLevel || 0] || SHIP_UPGRADES.fuelTank[0];
+  const missFuel = Math.max(0, Math.ceil(tankSpec.maxFuel - (profile.ship.fuel || 0)));
+  const svcCost = Math.max(25, missFuel * 2);
+  const svcRow = document.createElement("div"); svcRow.className = "item-row"; svcRow.style.borderColor = "#38bdf8";
+  svcRow.innerHTML = `<div><strong>🛰 Full Dock Service (100% Fuel, Suit &amp; Battery)</strong><small>Current Fuel: ${Math.round(profile.ship.fuel || 0)}/${tankSpec.maxFuel}</small></div>
+    <button class="btn btn-cyan" ${profile.credits < svcCost ? "disabled" : ""}>Service (${svcCost} Cr)</button>`;
+  svcRow.querySelector("button").onclick = () => net.send({ type: "station_service" });
+  box.appendChild(svcRow);
+
+  // 2. Starship Upgrades (Hyperdrive & Fuel Tank)
+  const hUp = document.createElement("h3"); hUp.textContent = "🚀 Starship Propulsion & Fuel Upgrades"; box.appendChild(hUp);
+  const disc = curSystem.faction === "aegis" ? 0.8 : 1.0;
+
+  // Allow repairing Hyperdrive Core directly at the station if still damaged!
+  if (!profile.ship.repairs.hyperdrive) {
+    const hypRep = SHIP_REPAIRS.find((r) => r.id === "hyperdrive");
+    const cHtml = Object.entries(hypRep.cost).map(([sym, q]) => {
+      const hv = profile.inv[sym] || 0;
+      return `<span style="color:${hv >= q ? "#4ade80" : "#fca5a5"};font-weight:800;">${sym}: ${hv}/${q}</span>`;
+    }).join(" • ");
+    const rRow = document.createElement("div"); rRow.className = "item-row";
+    rRow.innerHTML = `<div><strong>🔧 Repair Base Hyperdrive Core</strong><small>${cHtml}</small></div><button class="btn btn-gold">Repair</button>`;
+    rRow.querySelector("button").onclick = () => net.send({ type: "repair_ship", partId: "hyperdrive" });
+    box.appendChild(rRow);
+  } else {
+    const curHLvl = profile.ship.hyperdriveLevel || 1;
+    const curH = SHIP_UPGRADES.hyperdrive[curHLvl], nextH = SHIP_UPGRADES.hyperdrive[curHLvl + 1];
+    const hRow = document.createElement("div"); hRow.className = "item-row";
+    if (!nextH) {
+      hRow.innerHTML = `<div><strong>✦ Hyperdrive: <span style="color:#a855f7;">${curH.name}</span> (${curH.warpRangeLy} ly • Intergalactic)</strong><small>Maximum propulsion tier installed!</small></div><button class="btn" disabled>MAX</button>`;
+    } else {
+      const cHtml = Object.entries(nextH.cost).map(([sym, q]) => {
+        const req = Math.max(1, Math.ceil(q * disc));
+        const hv = profile.inv[sym] || 0;
+        return `<span style="color:${hv >= req ? "#4ade80" : "#fca5a5"};font-weight:800;">${sym}: ${hv}/${req}</span>`;
+      }).join(" • ");
+      hRow.innerHTML = `<div><strong>✦ Hyperdrive → <span style="color:#a855f7;">${nextH.name}</span> (${nextH.warpRangeLy} ly${nextH.canJumpGalaxy ? " • Galaxy Jump!" : ""})</strong><small>${cHtml}</small></div>
+        <button class="btn btn-purple">Install</button>`;
+      hRow.querySelector("button").onclick = () => net.send({ type: "station_upgrade_ship", kind: "hyperdrive" });
+    }
+    box.appendChild(hRow);
+  }
+
+  const curTLvl = profile.ship.fuelTankLevel || 0;
+  const curT = SHIP_UPGRADES.fuelTank[curTLvl], nextT = SHIP_UPGRADES.fuelTank[curTLvl + 1];
+  const tRow = document.createElement("div"); tRow.className = "item-row";
+  if (!nextT) {
+    tRow.innerHTML = `<div><strong>⛽ Fuel Tank: <span style="color:#38bdf8;">${curT.name}</span></strong><small>Maximum capacity installed!</small></div><button class="btn" disabled>MAX</button>`;
+  } else {
+    const cHtml = Object.entries(nextT.cost).map(([sym, q]) => {
+      const req = Math.max(1, Math.ceil(q * disc));
+      const hv = profile.inv[sym] || 0;
+      return `<span style="color:${hv >= req ? "#4ade80" : "#fca5a5"};font-weight:800;">${sym}: ${hv}/${req}</span>`;
+    }).join(" • ");
+    tRow.innerHTML = `<div><strong>⛽ Fuel Tank → <span style="color:#38bdf8;">${nextT.name}</span></strong><small>${cHtml}</small></div>
+      <button class="btn btn-cyan">Install</button>`;
+    tRow.querySelector("button").onclick = () => net.send({ type: "station_upgrade_ship", kind: "fuelTank" });
+  }
+  box.appendChild(tRow);
+
+  // 3. Alien Bio-Products Market
+  const bioKeys = Object.keys(profile.bioGoods || {}).filter((k) => (profile.bioGoods[k]?.qty || 0) > 0);
+  if (bioKeys.length > 0) {
+    const hBio = document.createElement("h3"); hBio.textContent = "🧬 Sell Alien Bio-Products"; box.appendChild(hBio);
+    const bioMult = curSystem.faction === "horizon" ? 1.25 : 1.0;
+    for (const name of bioKeys) {
+      const g = profile.bioGoods[name];
+      const payout = Math.round(g.qty * g.unitValue * bioMult);
       const row = document.createElement("div"); row.className = "item-row";
-      row.innerHTML = `<div><strong>🪐 ${escapeHtml(pd.name)} — <span style="color:${pd.biome.skyDay}">${pd.biome.name}</span></strong><small>Hazard: ${pd.biome.hazard} • Common Ore: ${pd.biome.commonOre} • Rare: ${pd.biome.rareOre}</small></div>
-        <button class="btn ${isHere ? "btn-green" : "btn-cyan"}" ${isHere ? "disabled" : ""}>${isHere ? "Current" : "Launch (10 H)"}</button>`;
-      if (!isHere) row.querySelector("button").onclick = () => { net.send({ type: "hop_planet", planetIdx: i }); closeModals(); };
+      row.innerHTML = `<div><strong>🧬 ${escapeHtml(name)} x${g.qty}</strong><small>Total value: ${payout} Cr${bioMult > 1 ? " (+25% Horizon bonus)" : ""}</small></div>
+        <button class="btn btn-green">Sell All (+${payout} Cr)</button>`;
+      row.querySelector("button").onclick = () => net.send({ type: "station_sell_bio", name });
       box.appendChild(row);
     }
   }
+
+  // 4. Periodic Table Element Exchange (Buy & Sell)
+  const hEx = document.createElement("h3"); hEx.textContent = "⚛ Galactic Periodic Element Exchange"; box.appendChild(hEx);
+  for (const sym of ELEMENT_ORDER) {
+    const el = ELEMENTS[sym];
+    const have = profile.inv?.[sym] || 0;
+    const baseP = elementPrices[sym] || 15;
+    const isOre = sym === "Fe" || sym === "Cu" || sym === "Ti" || sym === "Si";
+    const sellP = Math.round(baseP * (curSystem.faction === "deepcore" && isOre ? 1.2 : 1.0));
+    const buyP = Math.ceil(baseP * 1.6);
+
+    const row = document.createElement("div"); row.className = "item-row";
+    row.innerHTML = `<div><strong style="color:${el.color}">${el.symbol} — ${el.name} <span style="color:#fff;">(Owned: ${have})</span></strong>
+      <small>Sell: ${sellP} Cr/ea • Buy: ${buyP} Cr/ea</small></div>
+      <div style="display:flex; gap:5px;">
+        <button class="btn btn-gold s5" ${have <= 0 ? "disabled" : ""}>Sell ${Math.min(have, 5) || 5}</button>
+        <button class="btn btn-cyan b5" ${profile.credits < buyP * 5 ? "disabled" : ""}>Buy 5 (${buyP * 5} Cr)</button>
+      </div>`;
+    row.querySelector(".s5").onclick = () => net.send({ type: "station_sell_element", symbol: sym, qty: 5 });
+    row.querySelector(".b5").onclick = () => net.send({ type: "station_buy_element", symbol: sym, qty: 5 });
+    box.appendChild(row);
+  }
 }
 
-// ==================== MULTI-TOOL & CONTEXT ACTIONS ====================
+// ==================== MULTI-TOOL, SPACE CANNONS & CONTEXT ACTIONS ====================
 function selectMode(mode) {
   activeMode = mode;
   document.querySelectorAll(".tool-slot").forEach((el) => {
     el.classList.toggle("active", el.dataset.mode === mode);
   });
   if (mode === "build") {
-    addFeed("🧱 Free-Snap Minecraft Fabricator activates in Phase 4! Use [1]-[4] to gather elements now.", "#38bdf8");
+    addFeed("🧱 Free-Snap Minecraft Fabricator activates in Phase 4!", "#38bdf8");
   }
 }
 
-document.querySelectorAll(".tool-slot").forEach((el) => {
-  el.onclick = () => selectMode(el.dataset.mode);
-});
+document.querySelectorAll(".tool-slot").forEach((el) => { el.onclick = () => selectMode(el.dataset.mode); });
 
 function toggleCamMode() {
   camMode = camMode === "third" ? "first" : "third";
@@ -408,15 +654,29 @@ function toggleCamMode() {
 document.getElementById("camModeBtn").onclick = toggleCamMode;
 document.getElementById("invBtn").onclick = () => openModal("invOverlay", renderInvModal);
 document.getElementById("questBtn").onclick = () => openModal("questOverlay", renderQuestModal);
-document.getElementById("rechargeBtn").onclick = () => net.send({ type: "recharge_tool" });
+document.getElementById("rechargeBtn").onclick = () => {
+  if (sceneMode === "space") net.send({ type: "refuel_ship" });
+  else net.send({ type: "recharge_tool" });
+};
 document.getElementById("muteBtn").onclick = () => {
   document.getElementById("muteBtn").textContent = SFX.toggleMute() ? "🔇 Muted" : "🔊 SFX";
 };
 
-function fireMultiTool(nowMs) {
-  if (!joined || isModalOpen() || !currentTarget) return;
-  if (activeMode === "build") return;
+function fireActiveWeapon(nowMs) {
+  if (!joined || isModalOpen() || transitionState) return;
 
+  if (sceneMode === "space") {
+    if (nowMs - lastToolFireMs < 200) return;
+    lastToolFireMs = nowMs;
+    SFX.play("cannon");
+    const hit = space.firePulseCannons();
+    if (hit && hit.asteroidId) {
+      net.send({ type: "space_mine_asteroid", asteroidId: hit.asteroidId });
+    }
+    return;
+  }
+
+  if (!currentTarget || activeMode === "build") return;
   const cooldown = activeMode === "blaster" ? 260 : 195;
   if (nowMs - lastToolFireMs < cooldown) return;
 
@@ -435,16 +695,35 @@ function fireMultiTool(nowMs) {
   }
 }
 
-function updateInspectorAndContext() {
-  if (!joined || isModalOpen()) return;
+function renderActionBar(actions) {
+  primaryContextFn = actions.length > 0 ? actions[0].fn : null;
+  const sig = actions.map((a) => `${a.id}:${a.label}`).join("|");
+  if (sig === lastActionSig) return;
+  lastActionSig = sig;
+  const bar = document.getElementById("actionBar");
+  bar.innerHTML = "";
+  for (const a of actions) {
+    const b = document.createElement("button");
+    b.className = `btn ${a.cls}`;
+    b.textContent = a.label;
+    b.onclick = a.fn;
+    bar.appendChild(b);
+  }
+}
+
+function updateSurfaceInspectorAndContext() {
+  if (!joined || isModalOpen() || transitionState) return;
   currentTarget = world.raycastCenter(58);
   const insp = document.getElementById("targetInspector");
   const actions = [];
-  primaryContextFn = null;
 
   const distShip = Math.hypot(pl.x, pl.z);
   if (distShip <= 24) {
-    actions.push({ id: "ship", label: "[E] 🚀 Starship 'Aether-9' Repairs", cls: "btn-gold", fn: () => openModal("shipOverlay", renderShipModal) });
+    const canLaunch = profile && profile.ship.repairs.thrusters && profile.ship.repairs.hull && profile.ship.repairs.pulse;
+    actions.push({ id: "ship", label: "[E] 🚀 Starship 'Aether-9'", cls: "btn-gold", fn: () => openModal("shipOverlay", renderShipModal) });
+    if (canLaunch) {
+      actions.push({ id: "launch_now", label: "[L] 🛫 Launch to Space (8 H)", cls: "btn-green", fn: beginLaunchToSpace });
+    }
   }
 
   if (currentTarget) {
@@ -467,7 +746,7 @@ function updateInspectorAndContext() {
         });
       }
     } else if (currentTarget.type === "ship") {
-      insp.textContent = "🚀 Starship 'Aether-9' — Walk closer & press [E] to repair/refuel";
+      insp.textContent = "🚀 Starship 'Aether-9' — Press [E] for Repairs/Systems or [L] to Launch";
       xhEl.style.setProperty("--xh-col", "#facc15");
     } else if (currentTarget.type === "terrain") {
       insp.textContent = activeMode === "dig"
@@ -482,50 +761,82 @@ function updateInspectorAndContext() {
     xhEl.style.setProperty("--xh-col", "rgba(224,242,254,0.88)");
   }
 
-  primaryContextFn = actions.length > 0 ? actions[0].fn : null;
-  const sig = actions.map((a) => `${a.id}:${a.label}`).join("|");
-  if (sig !== lastActionSig) {
-    lastActionSig = sig;
-    const bar = document.getElementById("actionBar");
-    bar.innerHTML = "";
-    for (const a of actions) {
-      const b = document.createElement("button");
-      b.className = `btn ${a.cls}`;
-      b.textContent = a.label;
-      b.onclick = a.fn;
-      bar.appendChild(b);
+  renderActionBar(actions);
+}
+
+function updateSpaceInspectorAndContext(info) {
+  if (!joined || isModalOpen() || !info) return;
+  const insp = document.getElementById("targetInspector");
+  const actions = [];
+
+  document.getElementById("spaceSpeedTag").textContent = `${info.boosting ? "🔥 PULSE BOOST" : "⚡ THRUST"}: ${info.speed} u/s`;
+  const npTxt = info.nearestPlanet ? `🪐 ${info.nearestPlanet.name}: ${info.nearestPlanet.dist} u` : "";
+  document.getElementById("spaceNavTag").textContent = `🛰 Station: ${info.distStation} u • ${npTxt}`;
+
+  if (info.nearStation) {
+    const isPirate = curSystem && curSystem.faction === "pirates" && !stationOwner;
+    if (isPirate) {
+      insp.textContent = "☠ Void Corsair Outlaw Station — Hostile (Takeover unlocks in Phase 3)";
+      xhEl.style.setProperty("--xh-col", "#ef4444");
+    } else {
+      insp.textContent = "🛰 Docking Clearance Granted — Press [E] to Dock at Space Station";
+      xhEl.style.setProperty("--xh-col", "#4ade80");
+      actions.push({
+        id: "dock_station",
+        label: "[E] 🛰 Dock at Space Station",
+        cls: "btn-cyan",
+        fn: () => { SFX.play("dock"); openModal("stationOverlay", renderStationModal); }
+      });
     }
+  } else if (info.nearestPlanet && info.nearestPlanet.dist <= 90) {
+    insp.textContent = `🪐 Approaching ${info.nearestPlanet.name} (${info.nearestPlanet.biome}) — Keep flying closer for smooth reentry!`;
+    xhEl.style.setProperty("--xh-col", "#facc15");
+  } else {
+    insp.textContent = "☄ Aim crosshair at floating asteroids & Left-Click to mine periodic elements";
+    xhEl.style.setProperty("--xh-col", "#38bdf8");
   }
+
+  renderActionBar(actions);
 }
 
 // ==================== INPUT EVENTS ====================
-window.addEventListener("resize", () => world.resize());
+window.addEventListener("resize", () => { world.resize(); space.resize(); });
 window.addEventListener("blur", () => {
   keys.up = keys.down = keys.left = keys.right = keys.sprint = mouseDown = rightDragging = false;
 });
-canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+for (const c of [planetCanvas, spaceCanvas]) {
+  c.addEventListener("contextmenu", (e) => e.preventDefault());
+  c.addEventListener("mousedown", (e) => {
+    if (!joined || isModalOpen() || transitionState) return;
+    SFX.unlock();
+    if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY; return; }
+    if (e.button === 0) {
+      if (!pointerLocked) { requestPointerLock(); return; }
+      mouseDown = true;
+      fireActiveWeapon(performance.now());
+    }
+  });
+}
 
 window.addEventListener("mousemove", (e) => {
-  if (!joined || isModalOpen()) return;
+  if (!joined || isModalOpen() || transitionState) return;
+  let dx = 0, dy = 0;
   if (pointerLocked) {
-    camAngle = wrapAngle(camAngle + e.movementX * 0.0026);
-    aimPitch = Math.max(-1.05, Math.min(0.95, aimPitch - e.movementY * 0.0024));
+    dx = e.movementX; dy = e.movementY;
   } else if (rightDragging) {
-    const dx = e.clientX - lastDragX, dy = e.clientY - lastDragY;
+    dx = (e.clientX - lastDragX) * 2.1;
+    dy = (e.clientY - lastDragY) * 2.1;
     lastDragX = e.clientX; lastDragY = e.clientY;
-    camAngle = wrapAngle(camAngle + dx * 0.006);
-    aimPitch = Math.max(-1.05, Math.min(0.95, aimPitch - dy * 0.0045));
+  } else {
+    return;
   }
-});
 
-canvas.addEventListener("mousedown", (e) => {
-  if (!joined || isModalOpen()) return;
-  SFX.unlock();
-  if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY; return; }
-  if (e.button === 0) {
-    if (!pointerLocked) { requestPointerLock(); return; }
-    mouseDown = true;
-    fireMultiTool(performance.now());
+  if (sceneMode === "space") {
+    space.applyMouseLook(dx, dy);
+  } else {
+    camAngle = wrapAngle(camAngle + dx * 0.0026);
+    aimPitch = Math.max(-1.05, Math.min(0.95, aimPitch - dy * 0.0024));
   }
 });
 
@@ -545,16 +856,20 @@ window.addEventListener("keydown", (e) => {
   if (!joined) return;
 
   if (k === "escape") { closeModals(); return; }
-  if (e.repeat) return;
+  if (e.repeat || transitionState) return;
 
-  if (k === "v" && !isModalOpen()) toggleCamMode();
-  else if (k === "1" && !isModalOpen()) selectMode("mine");
-  else if (k === "2" && !isModalOpen()) selectMode("dig");
-  else if (k === "3" && !isModalOpen()) selectMode("raise");
-  else if (k === "4" && !isModalOpen()) selectMode("blaster");
-  else if (k === "5" && !isModalOpen()) selectMode("build");
-  else if (k === "r" && !isModalOpen()) net.send({ type: "recharge_tool" });
-  else if (k === "o" && !isModalOpen()) net.send({ type: "recharge_shield" });
+  if (k === "v" && !isModalOpen() && sceneMode === "planet") toggleCamMode();
+  else if (k === "1" && !isModalOpen() && sceneMode === "planet") selectMode("mine");
+  else if (k === "2" && !isModalOpen() && sceneMode === "planet") selectMode("dig");
+  else if (k === "3" && !isModalOpen() && sceneMode === "planet") selectMode("raise");
+  else if (k === "4" && !isModalOpen() && sceneMode === "planet") selectMode("blaster");
+  else if (k === "5" && !isModalOpen() && sceneMode === "planet") selectMode("build");
+  else if (k === "l" && !isModalOpen() && sceneMode === "planet" && Math.hypot(pl.x, pl.z) <= 24) beginLaunchToSpace();
+  else if (k === "r" && !isModalOpen()) {
+    if (sceneMode === "space") net.send({ type: "refuel_ship" });
+    else net.send({ type: "recharge_tool" });
+  }
+  else if (k === "o" && !isModalOpen() && sceneMode === "planet") net.send({ type: "recharge_shield" });
   else if (k === "i") {
     if (!document.getElementById("invOverlay").classList.contains("hidden")) closeModals();
     else if (!isModalOpen()) openModal("invOverlay", renderInvModal);
@@ -564,7 +879,11 @@ window.addEventListener("keydown", (e) => {
     else if (!isModalOpen()) openModal("questOverlay", renderQuestModal);
   }
   else if (k === "m" && !isModalOpen()) {
-    addFeed("🌌 Galactic Star Map [M] can only be opened from Space (Phase 2 — repair your ship first!).", "#38bdf8");
+    if (sceneMode === "planet") {
+      addFeed("🌌 Galactic Star Map [M] can only be opened from Space!", "#38bdf8");
+    } else {
+      addFeed("🌌 Galactic Star Map [M], Pirates & System Takeover arrive in Phase 3!", "#a855f7");
+    }
   }
   else if (k === "e" && !isModalOpen()) {
     if (primaryContextFn) primaryContextFn();
@@ -581,17 +900,26 @@ window.addEventListener("keyup", (e) => {
 });
 
 setInterval(() => {
-  if (!joined) return;
+  if (!joined || transitionState) return;
   const blocked = isModalOpen();
-  net.send({
-    type: "input",
-    up: keys.up && !blocked,
-    down: keys.down && !blocked,
-    left: keys.left && !blocked,
-    right: keys.right && !blocked,
-    sprint: keys.sprint && !blocked,
-    camAngle
-  });
+  if (sceneMode === "space") {
+    const st = space.getNetworkState();
+    net.send({
+      type: "space_input",
+      ...st,
+      boosting: Boolean(keys.sprint && keys.up && !blocked && (profile?.ship?.fuel || 0) > 0)
+    });
+  } else {
+    net.send({
+      type: "input",
+      up: keys.up && !blocked,
+      down: keys.down && !blocked,
+      left: keys.left && !blocked,
+      right: keys.right && !blocked,
+      sprint: keys.sprint && !blocked,
+      camAngle
+    });
+  }
 }, 50);
 
 // ==================== MAIN ANIMATION LOOP ====================
@@ -600,6 +928,30 @@ function animate(nowMs) {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
+  if (sceneMode === "space" && joined) {
+    const blocked = isModalOpen() || Boolean(transitionState);
+    const hasFuel = (profile?.ship?.fuel || 0) > 0;
+    const ctrl = {
+      up: keys.up && !blocked,
+      down: keys.down && !blocked,
+      left: keys.left && !blocked,
+      right: keys.right && !blocked,
+      sprint: keys.sprint && !blocked
+    };
+
+    lastSpaceInfo = space.stepSpace(nowMs, dt, ctrl, hasFuel);
+    updateSpaceInspectorAndContext(lastSpaceInfo);
+
+    if (mouseDown && pointerLocked && !blocked) fireActiveWeapon(nowMs);
+
+    // Trigger seamless No Man's Sky style reentry when flying into a planet's atmosphere!
+    if (lastSpaceInfo.reentryPlanet && !transitionState && !isModalOpen()) {
+      beginAtmosphericReentry(lastSpaceInfo.reentryPlanet);
+    }
+    return;
+  }
+
+  // PLANET SURFACE RENDER LOOP
   timeOfDay = (timeOfDay + dt / 1200) % 1;
   if (nowMs - lastSkyMs > 220) {
     lastSkyMs = nowMs;
@@ -616,19 +968,27 @@ function animate(nowMs) {
   pl.z += (pl.tz - pl.z) * s;
   pl.a = lerpAngle(pl.a, pl.ta, s);
 
-  if (joined && pl.spd > 2) {
+  if (transitionState === "launching") {
+    launchCamLift += 46 * dt;
+  }
+
+  if (joined && pl.spd > 2 && !transitionState) {
     stepAccum += dt;
     if (stepAccum >= (keys.sprint ? 0.24 : 0.34)) { stepAccum = 0; SFX.play("step"); }
   } else {
     stepAccum = 0.22;
   }
 
-  updateInspectorAndContext();
-  if (mouseDown && pointerLocked && !isModalOpen()) fireMultiTool(nowMs);
+  updateSurfaceInspectorAndContext();
+  if (mouseDown && pointerLocked && !isModalOpen() && !transitionState) fireActiveWeapon(nowMs);
 
   const showTerrainRing = (activeMode === "dig" || activeMode === "raise") && currentTarget && currentTarget.type === "terrain" && currentTarget.distance <= 44;
+  const renderState = transitionState === "launching"
+    ? { ...pl, y: pl.y + launchCamLift }
+    : pl;
+
   world.renderStep(
-    nowMs, dt, pl, camMode, camAngle, aimPitch,
+    nowMs, dt, renderState, camMode, camAngle, aimPitch,
     showTerrainRing ? currentTarget.point : null,
     activeMode === "dig" ? 0xf97316 : 0x4ade80
   );
