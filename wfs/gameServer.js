@@ -1,6 +1,7 @@
 // =========================================================================
-// wfs/gameServer.js — Web Farmer Simulation Instanced Server (ES Module)
-// Isolated farm instance per farmer • Offline idle progress • 30-day wipe
+// wfs/gameServer.js — Web Farmer Simulation Server (ES Module)
+// Private Farm Instances + Global 3D Town Instances (Max 10/room)
+// Offline Idle Progress • 30-Day Inactivity Wipe (Preserves Paid Items)
 // =========================================================================
 
 import path from "path";
@@ -15,11 +16,11 @@ const WFS = globalThis.WFSWorld;
 
 const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
-const WALK_SPEED = 112;
+const WALK_SPEED = 114;
 const DAY_CYCLE_MS = 24 * 60 * 1000;
 const INACTIVITY_MS = WFS.WFS_CONFIG.inactivityWipeDays * 24 * 60 * 60 * 1000;
-const FEED_DURATION_MS = 15 * 60 * 1000;   // +15 min fed status per feed bag
-const FEED_MAX_BUFFER_MS = 2 * 60 * 60 * 1000; // Up to 2 hours fed buffer
+const FEED_DURATION_MS = 15 * 60 * 1000;
+const FEED_MAX_BUFFER_MS = 2 * 60 * 60 * 1000;
 const WFS_DB_KEY = "WFS_ACCOUNTS_V1";
 
 const HOUSE_INTERIOR = {
@@ -103,10 +104,10 @@ function createFreshFarmState(now = Date.now()) {
     feeds: { poultry_feed: 0, livestock_feed: 0, fish_feed: 0 },
     baits: { worm: 0, bread: 0, shrimp: 0, lure: 0 },
     produce: {},
-    tiles: {},          // "tx,tz" -> { tilled: 1, crop: id|null, progress: 0..1, watered: 0|1 }
-    flattened: {},      // "tx,tz" -> 1 (hills excavated by Tractor Dozer)
+    tiles: {},          // "tx,tz" -> { tilled: 1, crop: id|null, progress: 0..1, watered: 0|1, wateredCanLvl: 0..3 }
+    flattened: {},      // "tx,tz" -> 1
     stand: {
-      stock: {},        // produceId -> qty
+      stock: {},
       cashbox: 0,
       nextNpcAt: now + WFS.STAND_TIERS[0].npcIntervalSec * 1000
     },
@@ -115,7 +116,7 @@ function createFreshFarmState(now = Date.now()) {
       attachments: { excavator: false, plow: false, harvester: false },
       equipped: "none",
       bagLevel: 0,
-      bag: {},          // produceId -> qty
+      bag: {},
       x: trPos.x,
       z: trPos.z,
       angle: -Math.PI * 0.5
@@ -169,6 +170,18 @@ function getToolTargetTiles(tx, tz, area, angle) {
   return out;
 }
 
+// Rare 0..3 seed drop roll boosted by the Watering Can tier used on that crop
+function rollSeedDrops(canLevel) {
+  const table = WFS.SEED_DROP_TABLE || [{ p1: 0.16, p2: 0.04, p3: 0.01 }];
+  const idx = Math.max(0, Math.min(table.length - 1, parseInt(canLevel, 10) || 0));
+  const row = table[idx];
+  const r = Math.random();
+  if (r < row.p3) return 3;
+  if (r < row.p3 + row.p2) return 2;
+  if (r < row.p3 + row.p2 + row.p1) return 1;
+  return 0;
+}
+
 function countBagTotal(bag) {
   let sum = 0;
   for (const v of Object.values(bag || {})) sum += (v || 0);
@@ -207,12 +220,83 @@ function formatMissingMaterials(inv, req) {
 }
 
 export function attachWFS(app, server, db = null) {
-  const accounts = new Map(); // nameLower -> { name, nameLower, passHash, appearance, paidLedger, lastActiveAt, farm }
-  const sessions = new Map(); // sessionId -> runtime player session (isolated farm instance)
+  const accounts = new Map();
+  const sessions = new Map();
   let nextSessionId = 1;
   let saveDirty = false;
   let saveInFlight = false;
   let loopTimer = null;
+
+  // --- GLOBAL MULTIPLAYER 3D TOWN INSTANCES (MAX 10 PER INSTANCE, AUTO-PRUNE COPIES) ---
+  // townInstances: Map<zoneId, Map<instId, Set<sessionId>>>
+  const townInstances = new Map();
+  for (const zId of Object.keys(WFS.TOWN_ZONES)) {
+    const instMap = new Map();
+    instMap.set(1, new Set()); // Instance #1 is the permanent original room
+    townInstances.set(zId, instMap);
+  }
+
+  function leaveTownZone(s) {
+    if (s.location !== "town" || !s.townZone) return;
+    const zMap = townInstances.get(s.townZone);
+    if (zMap) {
+      const set = zMap.get(s.townInstanceId);
+      if (set) {
+        set.delete(s.id);
+        // Auto-delete copy instances (#2+) once empty, keeping only the original (#1)!
+        if (s.townInstanceId !== 1 && set.size === 0) {
+          zMap.delete(s.townInstanceId);
+        }
+      }
+    }
+    s.townZone = null;
+    s.townInstanceId = 0;
+  }
+
+  function joinTownZone(s, zoneId) {
+    const zSpec = WFS.TOWN_ZONES[zoneId];
+    if (!zSpec) return false;
+    leaveTownZone(s);
+
+    const zMap = townInstances.get(zoneId);
+    const maxCap = WFS.WFS_CONFIG.maxTownInstancePlayers || 10;
+    const sortedIds = Array.from(zMap.keys()).sort((a, b) => a - b);
+
+    let chosenId = null;
+    for (const id of sortedIds) {
+      if (zMap.get(id).size < maxCap) {
+        chosenId = id;
+        break;
+      }
+    }
+    if (chosenId === null) {
+      chosenId = 2;
+      while (zMap.has(chosenId)) chosenId++;
+      zMap.set(chosenId, new Set());
+    }
+
+    zMap.get(chosenId).add(s.id);
+    s.location = "town";
+    s.inHouse = false;
+    s.inTractor = false;
+    s.tractorSpeed = 0;
+    s.townZone = zoneId;
+    s.townInstanceId = chosenId;
+    s.tx = zSpec.spawnX + (Math.random() - 0.5) * 32;
+    s.tz = zSpec.spawnZ + (Math.random() - 0.5) * 14;
+    s.angle = -Math.PI * 0.5;
+    return true;
+  }
+
+  function getTownZoneCounts() {
+    const out = {};
+    for (const [zId, zMap] of townInstances.entries()) {
+      let total = 0;
+      for (const set of zMap.values()) total += set.size;
+      out[zId] = { players: total, instances: zMap.size };
+    }
+    return out;
+  }
 
   function markDirty() { saveDirty = true; }
 
@@ -238,7 +322,6 @@ export function attachWFS(app, server, db = null) {
   function checkInactivityWipe(acc, now = Date.now()) {
     if (!acc || !acc.lastActiveAt) return false;
     if ((now - acc.lastActiveAt) <= INACTIVITY_MS) return false;
-    // Inactive > 30 days: reset farm, preserve paid items & wardrobe!
     acc.farm = createFreshFarmState(now);
     reapplyPaidLedger(acc.farm, acc.paidLedger);
     acc.lastActiveAt = now;
@@ -298,10 +381,17 @@ export function attachWFS(app, server, db = null) {
   app.get("/wfs/", (req, res) => res.sendFile(path.join(__dirname, "index.html")));
   app.get("/wfs/worldGen.js", (req, res) => res.sendFile(path.join(__dirname, "worldGen.js")));
   app.get("/wfs/health", (req, res) => {
-    res.json({ status: "ok", game: "Web Farmer Simulation", online: sessions.size, totalFarms: accounts.size, tod: getTimeOfDay() });
+    res.json({
+      status: "ok",
+      game: "Web Farmer Simulation",
+      online: sessions.size,
+      totalFarms: accounts.size,
+      towns: getTownZoneCounts(),
+      tod: getTimeOfDay()
+    });
   });
 
-  // --- SAFE MULTI-PATH WEBSOCKET UPGRADE ROUTING (COEXISTS WITH /sc2d/ws!) ---
+  // --- SAFE MULTI-PATH WEBSOCKET UPGRADE ROUTING (COEXISTS WITH /sc2d/ws) ---
   const wss = new WebSocketServer({ noServer: true });
   setImmediate(() => {
     const existing = server.listeners("upgrade").slice();
@@ -318,7 +408,18 @@ export function attachWFS(app, server, db = null) {
 
   function sendJson(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
-  // --- IDLE FARM SIMULATION (WORKS ONLINE & CATCHES UP OFFLINE TIME!) ---
+  function requireInTownZone(s, expectedZone) {
+    if (s.location === "town" && s.townZone === expectedZone) return true;
+    const zName = WFS.TOWN_ZONES[expectedZone]?.name || expectedZone;
+    sendJson(s.ws, {
+      type: "toast",
+      text: `🚶 You must walk out your gate and visit ${zName} in 3D to do that!`,
+      color: "#f5b319"
+    });
+    return false;
+  }
+
+  // --- IDLE FARM SIMULATION (WORKS ONLINE & CATCHES UP OFFLINE TIME) ---
   function simulateFarmIdle(farm, now, liveSession = null) {
     const lastAt = farm.lastSimAt || now;
     const elapsedMs = Math.max(0, Math.min(7 * 24 * 3600 * 1000, now - lastAt));
@@ -327,7 +428,6 @@ export function attachWFS(app, server, db = null) {
     farm.lastSimAt = now;
     let changed = false;
 
-    // 1. Crop growth (watered grows 100% -> ripe; unwatered grows 40% speed & caps at 50% until watered!)
     for (const tile of Object.values(farm.tiles)) {
       if (!tile || !tile.crop || tile.progress >= 1) continue;
       const spec = WFS.CROPS[tile.crop];
@@ -343,7 +443,6 @@ export function attachWFS(app, server, db = null) {
       }
     }
 
-    // 2. Livestock & Pond Fish production & breeding (requires fedUntil > lastAt!)
     for (const [sid, stState] of Object.entries(farm.structures)) {
       if (!stState || stState.level <= 0 || stState.count <= 0) continue;
       const stSpec = WFS.STRUCTURES[sid];
@@ -355,7 +454,6 @@ export function attachWFS(app, server, db = null) {
       const fedSec = fedWindowMs / 1000;
       if (fedSec <= 0) continue;
 
-      // Produce generation (eggs, truffles, milk)
       if (animal.produceId && animal.produceSec > 0) {
         stState.produceAccum = (stState.produceAccum || 0) + fedSec * Math.max(1, stState.count * 0.75);
         const maxReady = tierSpec.capacity * 4;
@@ -367,7 +465,6 @@ export function attachWFS(app, server, db = null) {
         }
       }
 
-      // Natural breeding (requires >= 2 animals/fish AND space under structure capacity!)
       if (stState.count >= 2 && stState.count < tierSpec.capacity && animal.breedSec > 0) {
         const pairs = Math.floor(stState.count / 2);
         stState.breedAccum = (stState.breedAccum || 0) + fedSec * Math.sqrt(pairs);
@@ -390,7 +487,6 @@ export function attachWFS(app, server, db = null) {
       }
     }
 
-    // 3. Roadside Farm Stand NPC customers
     const standTier = WFS.STAND_TIERS[farm.standLevel || 0] || WFS.STAND_TIERS[0];
     const intervalMs = standTier.npcIntervalSec * 1000;
     if (!farm.stand.nextNpcAt) farm.stand.nextNpcAt = now + intervalMs;
@@ -446,7 +542,6 @@ export function attachWFS(app, server, db = null) {
     const f = acc.farm;
     const now = Date.now();
 
-    // Compact tile map for client
     const tilesOut = {};
     for (const [k, t] of Object.entries(f.tiles)) {
       tilesOut[k] = {
@@ -498,11 +593,12 @@ export function attachWFS(app, server, db = null) {
         workOn: Boolean(session.tractorWorkOn)
       },
       appearance: acc.appearance,
-      paidCount: (acc.paidLedger || []).length
+      paidCount: (acc.paidLedger || []).length,
+      townCounts: getTownZoneCounts()
     });
   }
 
-  // --- MOVEMENT BOUNDS & COLLISION INSIDE PLAYER'S OWN FARM ---
+  // --- MOVEMENT BOUNDS & COLLISION ---
   function clampFarmPosition(session, entity, radius, isTractor) {
     const f = session.acc.farm;
     const tier = WFS.LAND_TIERS[f.landLevel] || WFS.LAND_TIERS[0];
@@ -512,7 +608,6 @@ export function attachWFS(app, server, db = null) {
     const minZ = tier.minZ * ts + radius;
     const maxZFarm = (tier.maxZ + 1) * ts - radius;
 
-    // Gate opening onto South road (tiles 15..16 at z = 32)
     const gateMinX = 14.9 * ts + radius;
     const gateMaxX = 17.1 * ts - radius;
     const inGateX = entity.x >= gateMinX && entity.x <= gateMaxX;
@@ -521,7 +616,6 @@ export function attachWFS(app, server, db = null) {
       const roadMaxZ = WFS.FARM_LAYOUT.roadZMax * ts - radius;
       entity.z = Math.max(minZ, Math.min(roadMaxZ, entity.z));
       if (entity.z > (tier.maxZ + 1) * ts) {
-        // On the South road: can walk East-West along the road!
         entity.x = Math.max(minX, Math.min(maxX, entity.x));
       } else {
         entity.x = Math.max(gateMinX, Math.min(gateMaxX, entity.x));
@@ -531,7 +625,6 @@ export function attachWFS(app, server, db = null) {
       entity.z = Math.max(minZ, Math.min(maxZFarm, entity.z));
     }
 
-    // Solid obstacle pushout: House pad + built structures (except walkable pond rim check)
     const obstacles = [];
     const hr = WFS.FARM_LAYOUT.houseTiles;
     obstacles.push({ x: hr.x * ts, z: hr.z * ts, w: hr.w * ts, h: hr.h * ts });
@@ -559,6 +652,25 @@ export function attachWFS(app, server, db = null) {
     }
   }
 
+  function clampTownPosition(s, zSpec) {
+    const pad = 22;
+    s.tx = Math.max(pad, Math.min(zSpec.w - pad, s.tx));
+    s.tz = Math.max(pad, Math.min(zSpec.d - pad, s.tz));
+
+    // Solid NPC counter collision box
+    const ob = { x: zSpec.counterX - 66, z: zSpec.counterZ - 16, w: 132, h: 32 };
+    const cx = Math.max(ob.x, Math.min(s.tx, ob.x + ob.w));
+    const cz = Math.max(ob.z, Math.min(s.tz, ob.z + ob.h));
+    const dx = s.tx - cx, dz = s.tz - cz;
+    const d2 = dx * dx + dz * dz;
+    const rad = 12;
+    if (d2 < rad * rad) {
+      const d = Math.sqrt(d2);
+      if (d > 0.001) { s.tx += (dx / d) * (rad - d); s.tz += (dz / d) * (rad - d); }
+      else s.tz = ob.z + ob.h + rad;
+    }
+  }
+
   // --- TRACTOR FRONT IMPLEMENT WORK (EXCAVATOR / PLOW / HARVESTER) ---
   function runTractorAttachment(session) {
     const f = session.acc.farm;
@@ -571,11 +683,11 @@ export function attachWFS(app, server, db = null) {
     const ts = WFS.WFS_CONFIG.tileSize;
     const fx = tr.x + Math.cos(tr.angle) * 28;
     const fz = tr.z + Math.sin(tr.angle) * 28;
-    const rx = -Math.sin(tr.angle);
-    const rz = Math.cos(tr.angle);
-
+    const rx = -Math.sin(tr.angle), rz = Math.cos(tr.angle);
     const offsets = att.widthTiles === 2 ? [-0.5, 0.5] : [-1, 0, 1];
+
     let dirty = false;
+    let totalDroppedSeeds = 0;
 
     for (const off of offsets) {
       const wx = fx + rx * off * ts * 0.85;
@@ -589,13 +701,10 @@ export function attachWFS(app, server, db = null) {
       const h = WFS.getEffectiveTileHeight(session.baseHeights, f.flattened, tx, tz);
 
       if (tr.equipped === "excavator") {
-        if (h > 0.1) {
-          f.flattened[key] = 1;
-          dirty = true;
-        }
+        if (h > 0.1) { f.flattened[key] = 1; dirty = true; }
       } else if (tr.equipped === "plow") {
         if (h <= WFS.WFS_CONFIG.hillThreshold && !f.tiles[key]?.tilled) {
-          f.tiles[key] = { tilled: 1, crop: null, progress: 0, watered: 0 };
+          f.tiles[key] = { tilled: 1, crop: null, progress: 0, watered: 0, wateredCanLvl: 0 };
           dirty = true;
         }
       } else if (tr.equipped === "harvester") {
@@ -607,7 +716,13 @@ export function attachWFS(app, server, db = null) {
           if (cropSpec && curBag < bagSpec.capacity) {
             const take = Math.min(cropSpec.yieldQty, bagSpec.capacity - curBag);
             tr.bag[cropSpec.id] = (tr.bag[cropSpec.id] || 0) + take;
-            tile.crop = null; tile.progress = 0; tile.watered = 0;
+            const bonusSeeds = rollSeedDrops(tile.wateredCanLvl || 0);
+            if (bonusSeeds > 0) {
+              f.seeds[cropSpec.id] = (f.seeds[cropSpec.id] || 0) + bonusSeeds;
+              totalDroppedSeeds += bonusSeeds;
+            }
+            // Revert harvested tile back to grass!
+            delete f.tiles[key];
             dirty = true;
           } else if (curBag >= bagSpec.capacity && Date.now() - (session.lastBagWarnAt || 0) > 3500) {
             session.lastBagWarnAt = Date.now();
@@ -617,6 +732,9 @@ export function attachWFS(app, server, db = null) {
       }
     }
 
+    if (totalDroppedSeeds > 0) {
+      sendJson(session.ws, { type: "toast", text: `🌱 Bonus! Harvest dropped +${totalDroppedSeeds} seed(s)!`, color: "#a3e635" });
+    }
     if (dirty) markDirty();
     return dirty;
   }
@@ -631,26 +749,51 @@ export function attachWFS(app, server, db = null) {
     const now = Date.now();
     const dt = 1 / TICK_RATE;
 
+    // 1. Update movement & idle sim for every connected farmer
     for (const s of sessions.values()) {
       const f = s.acc.farm;
       s.acc.lastActiveAt = now;
       s.moveSpeed = 0;
 
-      // 1. Movement (Inside House vs. Driving Tractor vs. Walking Outdoors)
-      if (s.inHouse) {
-        const vx = (s.input.right ? 1 : 0) - (s.input.left ? 1 : 0);
-        const vz = (s.input.down ? 1 : 0) - (s.input.up ? 1 : 0);
-        if (vx !== 0 || vz !== 0) {
-          const len = Math.hypot(vx, vz);
-          s.hx = Math.max(28, Math.min(HOUSE_INTERIOR.w - 28, s.hx + (vx / len) * WALK_SPEED * dt));
-          s.hz = Math.max(28, Math.min(HOUSE_INTERIOR.h - 28, s.hz + (vz / len) * WALK_SPEED * dt));
+      const fwd = (s.input.up ? 1 : 0) - (s.input.down ? 1 : 0);
+      const strafe = (s.input.right ? 1 : 0) - (s.input.left ? 1 : 0);
+
+      if (s.location === "town" && s.townZone && WFS.TOWN_ZONES[s.townZone]) {
+        const zSpec = WFS.TOWN_ZONES[s.townZone];
+        if (fwd !== 0 || strafe !== 0) {
+          const len = Math.hypot(fwd, strafe);
+          const nf = fwd / len, ns = strafe / len;
+          const ca = s.input.camAngle;
+          const dx = Math.cos(ca) * nf - Math.sin(ca) * ns;
+          const dz = Math.sin(ca) * nf + Math.cos(ca) * ns;
+          s.tx += dx * WALK_SPEED * dt;
+          s.tz += dz * WALK_SPEED * dt;
+          s.angle = Math.atan2(dz, dx);
+          clampTownPosition(s, zSpec);
           s.moveSpeed = WALK_SPEED;
+        } else {
+          s.angle = s.input.camAngle;
+        }
+      } else if (s.location === "house") {
+        // Camera-relative GTA/Minecraft movement indoors too!
+        if (fwd !== 0 || strafe !== 0) {
+          const len = Math.hypot(fwd, strafe);
+          const nf = fwd / len, ns = strafe / len;
+          const ca = s.input.camAngle;
+          const dx = Math.cos(ca) * nf - Math.sin(ca) * ns;
+          const dz = Math.sin(ca) * nf + Math.cos(ca) * ns;
+          s.hx = Math.max(24, Math.min(HOUSE_INTERIOR.w - 24, s.hx + dx * WALK_SPEED * dt));
+          s.hz = Math.max(24, Math.min(HOUSE_INTERIOR.h - 24, s.hz + dz * WALK_SPEED * dt));
+          s.angle = Math.atan2(dz, dx);
+          s.moveSpeed = WALK_SPEED;
+        } else {
+          s.angle = s.input.camAngle;
         }
       } else if (s.inTractor && f.tractor.owned) {
         const tr = f.tractor;
         const spec = WFS.TRACTOR_CATALOG.chassis;
-        const throttle = (s.input.up ? 1 : 0) - (s.input.down ? 1 : 0);
-        const steer = (s.input.right ? 1 : 0) - (s.input.left ? 1 : 0);
+        const throttle = fwd;
+        const steer = strafe;
 
         if (throttle > 0) s.tractorSpeed = Math.min(spec.maxSpeed, s.tractorSpeed + 190 * dt);
         else if (throttle < 0) s.tractorSpeed = Math.max(-spec.maxSpeed * 0.45, s.tractorSpeed - 170 * dt);
@@ -676,45 +819,81 @@ export function attachWFS(app, server, db = null) {
           s.farmDirty = true;
         }
       } else {
-        const fwd = (s.input.up ? 1 : 0) - (s.input.down ? 1 : 0);
-        const strafe = (s.input.right ? 1 : 0) - (s.input.left ? 1 : 0);
         if (fwd !== 0 || strafe !== 0) {
           const len = Math.hypot(fwd, strafe);
           const nf = fwd / len, ns = strafe / len;
           const ca = s.input.camAngle;
-          s.x += (Math.cos(ca) * nf - Math.sin(ca) * ns) * WALK_SPEED * dt;
-          s.z += (Math.sin(ca) * nf + Math.cos(ca) * ns) * WALK_SPEED * dt;
-          s.angle = Math.atan2(Math.sin(ca) * nf + Math.cos(ca) * ns, Math.cos(ca) * nf - Math.sin(ca) * ns);
+          const dx = Math.cos(ca) * nf - Math.sin(ca) * ns;
+          const dz = Math.sin(ca) * nf + Math.cos(ca) * ns;
+          s.x += dx * WALK_SPEED * dt;
+          s.z += dz * WALK_SPEED * dt;
+          s.angle = Math.atan2(dz, dx);
           clampFarmPosition(s, s, 10, false);
           s.moveSpeed = WALK_SPEED;
           f.playerPos = { x: s.x, z: s.z, angle: s.angle };
+        } else {
+          s.angle = s.input.camAngle;
         }
       }
 
-      // 2. Idle simulation tick (once per second per farmer)
+      // Idle simulation tick (runs once/sec even while player is visiting Town!)
       s.tickMod = (s.tickMod || 0) + 1;
       if (s.tickMod % 20 === 0) {
         if (simulateFarmIdle(f, now, s)) s.farmDirty = true;
       }
+    }
 
-      // 3. Lightweight movement frame packet
-      const curY = s.inHouse ? 0 : WFS.getEffectiveTileHeight(s.baseHeights, f.flattened, Math.floor(s.x / WFS.WFS_CONFIG.tileSize), Math.floor(s.z / WFS.WFS_CONFIG.tileSize));
+    // 2. Send per-player frames (+ live multiplayer peers inside the same 3D Town instance!)
+    for (const s of sessions.values()) {
+      const f = s.acc.farm;
+      const curY = s.location === "farm"
+        ? WFS.getEffectiveTileHeight(s.baseHeights, f.flattened, Math.floor(s.x / WFS.WFS_CONFIG.tileSize), Math.floor(s.z / WFS.WFS_CONFIG.tileSize))
+        : 0;
+
+      let peers = [];
+      let instPop = 1;
+      if (s.location === "town" && s.townZone) {
+        const set = townInstances.get(s.townZone)?.get(s.townInstanceId);
+        if (set) {
+          instPop = set.size;
+          for (const otherId of set) {
+            if (otherId === s.id) continue;
+            const op = sessions.get(otherId);
+            if (!op) continue;
+            peers.push({
+              id: op.id,
+              n: op.acc.name,
+              x: Math.round(op.tx * 10) / 10,
+              z: Math.round(op.tz * 10) / 10,
+              a: Math.round(op.angle * 1000) / 1000,
+              spd: Math.round(op.moveSpeed),
+              app: op.acc.appearance
+            });
+          }
+        }
+      }
+
       sendJson(s.ws, {
         type: "frame",
         tod: getTimeOfDay(now),
-        x: Math.round(s.x * 10) / 10,
+        loc: s.location,
+        zone: s.townZone || "",
+        inst: s.townInstanceId || 0,
+        instPop,
+        x: Math.round((s.location === "town" ? s.tx : s.x) * 10) / 10,
         y: Math.round(curY * 10) / 10,
-        z: Math.round(s.z * 10) / 10,
+        z: Math.round((s.location === "town" ? s.tz : s.z) * 10) / 10,
         a: Math.round(s.angle * 1000) / 1000,
         spd: Math.round(s.moveSpeed),
-        inH: s.inHouse ? 1 : 0,
+        inH: s.location === "house" ? 1 : 0,
         hx: Math.round(s.hx * 10) / 10,
         hz: Math.round(s.hz * 10) / 10,
         inTr: s.inTractor ? 1 : 0,
         trx: Math.round(f.tractor.x * 10) / 10,
         trz: Math.round(f.tractor.z * 10) / 10,
         tra: Math.round(f.tractor.angle * 1000) / 1000,
-        trSpd: Math.round(s.tractorSpeed || 0)
+        trSpd: Math.round(s.tractorSpeed || 0),
+        peers
       });
 
       if (s.farmDirty) {
@@ -732,9 +911,9 @@ export function attachWFS(app, server, db = null) {
     const now = Date.now();
     const wiped = checkInactivityWipe(acc, now);
 
-    // Kick any existing tab for the same farmer account
     for (const [oldId, oldS] of sessions.entries()) {
       if (oldS.acc.nameLower === acc.nameLower) {
+        leaveTownZone(oldS);
         sessions.delete(oldId);
         try { oldS.ws.close(4001, "Signed in from another tab"); } catch (e) {}
       }
@@ -747,8 +926,13 @@ export function attachWFS(app, server, db = null) {
       ws,
       acc,
       baseHeights,
+      location: "farm", // "farm" | "house" | "town"
+      townZone: null,
+      townInstanceId: 0,
       x: acc.farm.playerPos?.x || WFS.tileToWorld(15, 29).x,
       z: acc.farm.playerPos?.z || WFS.tileToWorld(15, 29).z,
+      tx: 220,
+      tz: 280,
       angle: acc.farm.playerPos?.angle || -Math.PI * 0.5,
       moveSpeed: 0,
       inHouse: false,
@@ -766,7 +950,6 @@ export function attachWFS(app, server, db = null) {
     sessions.set(sid, session);
     ensureLoop();
 
-    // Catch up all offline crop growth, animal breeding & NPC sales!
     simulateFarmIdle(acc.farm, now, session);
     acc.lastActiveAt = now;
     markDirty();
@@ -789,7 +972,7 @@ export function attachWFS(app, server, db = null) {
     } else {
       sendJson(ws, {
         type: "toast",
-        text: `🌾 Welcome back to your farm, ${acc.name}! Walk out the wooden gate onto the road to open the Town Map.`,
+        text: `🌾 Welcome back, ${acc.name}! Walk out your wooden gate to travel to the 3D Town shops.`,
         color: "#4ade80"
       });
     }
@@ -815,7 +998,7 @@ export function attachWFS(app, server, db = null) {
       if (msg.type === "register") {
         const name = sanitizeText(msg.name, 18);
         const password = String(msg.password || "").trim();
-        if (name.length < 3) { sendJson(ws, { type: "auth_error", message: "Username must be at least 3 characters." }); return; }
+        if (name.length < 3) { sendJson(ws, { type: "auth_error", message: "Farmer name must be at least 3 characters." }); return; }
         if (password.length < 4 || password.length > 32) { sendJson(ws, { type: "auth_error", message: "Password must be 4–32 characters." }); return; }
         const key = name.toLowerCase();
         if (accounts.has(key)) { sendJson(ws, { type: "auth_error", message: "That farmer name is already registered. Switch to Sign In." }); return; }
@@ -841,7 +1024,7 @@ export function attachWFS(app, server, db = null) {
         const password = String(msg.password || "").trim();
         const key = name.toLowerCase();
         const acc = accounts.get(key);
-        if (!acc) { sendJson(ws, { type: "auth_error", message: "Farmer account not found. Click Register to start your farm." }); return; }
+        if (!acc) { sendJson(ws, { type: "auth_error", message: "Farmer account not found. Click New Farmer to register." }); return; }
         if (acc.passHash !== hashPassword(key, password)) { sendJson(ws, { type: "auth_error", message: "Incorrect password." }); return; }
         spawnSession(ws, acc);
         return;
@@ -859,10 +1042,55 @@ export function attachWFS(app, server, db = null) {
         return;
       }
 
+      // TRAVEL TO A 3D GLOBAL TOWN LOCATION (OR BACK TO YOUR PRIVATE FARM)
+      if (msg.type === "get_town_counts") {
+        sendJson(ws, { type: "town_counts", townCounts: getTownZoneCounts() });
+        return;
+      }
+
+      if (msg.type === "travel_town") {
+        const zoneId = String(msg.zoneId || "");
+        const zSpec = WFS.TOWN_ZONES[zoneId];
+        if (!zSpec) return;
+
+        // Must be standing on the South road (outside gate) or already visiting Town
+        const ts = WFS.WFS_CONFIG.tileSize;
+        const onRoad = s.location === "farm" && !s.inTractor && s.z >= (WFS.FARM_LAYOUT.roadZMin * ts - 18);
+        if (s.location !== "town" && !onRoad) {
+          sendJson(ws, { type: "toast", text: "🚶 Walk out your wooden gate onto the road to travel to Town!", color: "#f5b319" });
+          return;
+        }
+        if (joinTownZone(s, zoneId)) {
+          sendJson(ws, { type: "sfx", k: "door" });
+          sendJson(ws, {
+            type: "toast",
+            text: `🏛 Arrived at ${zSpec.name} (Instance #${s.townInstanceId})! Walk up to ${zSpec.npcName} [E] to shop.`,
+            color: "#38bdf8"
+          });
+          sendFullFarmSnapshot(s);
+        }
+        return;
+      }
+
+      if (msg.type === "travel_farm") {
+        if (s.location !== "town") return;
+        leaveTownZone(s);
+        s.location = "farm";
+        s.inHouse = false;
+        const gatePos = WFS.tileToWorld(15.5, 30.8);
+        s.x = gatePos.x; s.z = gatePos.z; s.angle = -Math.PI * 0.5;
+        f.playerPos = { x: s.x, z: s.z, angle: s.angle };
+        sendJson(ws, { type: "sfx", k: "door" });
+        sendJson(ws, { type: "toast", text: "🌾 Returned to your private farm!", color: "#4ade80" });
+        sendFullFarmSnapshot(s);
+        return;
+      }
+
       // ENTER / EXIT TRAILER OR HOUSE
       if (msg.type === "toggle_house") {
-        if (s.inTractor) return;
-        if (s.inHouse) {
+        if (s.inTractor || s.location === "town") return;
+        if (s.location === "house") {
+          s.location = "farm";
           s.inHouse = false;
           const doorOut = WFS.tileToWorld(12, 30.2);
           s.x = doorOut.x; s.z = doorOut.z;
@@ -875,6 +1103,7 @@ export function attachWFS(app, server, db = null) {
             sendJson(ws, { type: "toast", text: "Walk up to your front door to go inside.", color: "#f5b319" });
             return;
           }
+          s.location = "house";
           s.inHouse = true;
           s.hx = HOUSE_INTERIOR.doorX; s.hz = HOUSE_INTERIOR.doorY - 18;
           sendJson(ws, { type: "sfx", k: "door" });
@@ -884,7 +1113,7 @@ export function attachWFS(app, server, db = null) {
 
       // WARDROBE CUSTOMIZATION (INSIDE HOUSE/TRAILER)
       if (msg.type === "save_wardrobe") {
-        if (!s.inHouse) { sendJson(ws, { type: "toast", text: "Use the Wardrobe inside your trailer/house!", color: "#f5b319" }); return; }
+        if (s.location !== "house") { sendJson(ws, { type: "toast", text: "Use the Wardrobe inside your trailer/house!", color: "#f5b319" }); return; }
         s.acc.appearance = normalizeAppearance(msg.appearance);
         markDirty();
         sendJson(ws, { type: "sfx", k: "pop" });
@@ -893,11 +1122,12 @@ export function attachWFS(app, server, db = null) {
         return;
       }
 
-      // REFILL WATERING CAN (OUTDOOR TAP OR INDOOR SINK FAUCET!)
+      // REFILL WATERING CAN (OUTDOOR TAP OR INDOOR SINK FAUCET)
       if (msg.type === "refill_water") {
+        if (s.location === "town") return;
         const canSpec = WFS.TOOLS.can[f.tools.can] || WFS.TOOLS.can[0];
         let nearTap = false;
-        if (s.inHouse) {
+        if (s.location === "house") {
           nearTap = Math.hypot(s.hx - HOUSE_INTERIOR.sinkX, s.hz - HOUSE_INTERIOR.sinkY) <= 85;
         } else {
           const tapW = WFS.tileToWorld(WFS.FARM_LAYOUT.faucetTile.x, WFS.FARM_LAYOUT.faucetTile.z);
@@ -917,19 +1147,21 @@ export function attachWFS(app, server, db = null) {
 
       // FARMING TILE ACTIONS (TILL / PLANT / WATER / HARVEST)
       if (msg.type === "farm_action") {
-        if (s.inHouse || s.inTractor) return;
+        if (s.location !== "farm" || s.inTractor) return;
         const action = String(msg.action || "");
         const tx = parseInt(msg.tx, 10), tz = parseInt(msg.tz, 10);
         if (!Number.isFinite(tx) || !Number.isFinite(tz)) return;
         const tileW = WFS.tileToWorld(tx, tz);
-        if (Math.hypot(s.x - tileW.x, s.z - tileW.z) > 105) {
+        if (Math.hypot(s.x - tileW.x, s.z - tileW.z) > 115) {
           sendJson(ws, { type: "toast", text: "Walk closer to that plot!", color: "#f5b319" });
           return;
         }
 
+        const dirAngle = typeof msg.angle === "number" && Number.isFinite(msg.angle) ? msg.angle : s.input.camAngle;
+
         if (action === "till") {
           const hoeSpec = WFS.TOOLS.hoe[f.tools.hoe] || WFS.TOOLS.hoe[0];
-          const targets = getToolTargetTiles(tx, tz, hoeSpec.area, s.angle);
+          const targets = getToolTargetTiles(tx, tz, hoeSpec.area, dirAngle);
           let count = 0, hitHill = false;
           for (const [cx, cz] of targets) {
             if (!WFS.isTileInLandTier(cx, cz, f.landLevel)) continue;
@@ -938,7 +1170,7 @@ export function attachWFS(app, server, db = null) {
             if (h > WFS.WFS_CONFIG.hillThreshold) { hitHill = true; continue; }
             const k = `${cx},${cz}`;
             if (!f.tiles[k]?.tilled) {
-              f.tiles[k] = { tilled: 1, crop: null, progress: 0, watered: 0 };
+              f.tiles[k] = { tilled: 1, crop: null, progress: 0, watered: 0, wateredCanLvl: 0 };
               count++;
             }
           }
@@ -952,7 +1184,7 @@ export function attachWFS(app, server, db = null) {
           const seedId = String(msg.seedId || "");
           const cropSpec = WFS.CROPS[seedId];
           if (!cropSpec) return;
-          if ((f.seeds[seedId] || 0) <= 0) { sendJson(ws, { type: "toast", text: `Out of ${cropSpec.name} seeds! Buy more at the Town Supply Store.`, color: "#f87171" }); return; }
+          if ((f.seeds[seedId] || 0) <= 0) { sendJson(ws, { type: "toast", text: `Out of ${cropSpec.name} seeds! Visit Seed, Feed & Bait Co. in Town.`, color: "#f87171" }); return; }
           if (!WFS.isTileInLandTier(tx, tz, f.landLevel) || WFS.isTileReservedForStructure(tx, tz)) return;
           const k = `${tx},${tz}`;
           const tile = f.tiles[k];
@@ -960,41 +1192,59 @@ export function attachWFS(app, server, db = null) {
           if (tile.crop) { sendJson(ws, { type: "toast", text: "A crop is already growing on this tile.", color: "#f5b319" }); return; }
 
           f.seeds[seedId]--;
-          tile.crop = seedId; tile.progress = 0; tile.watered = 0;
+          tile.crop = seedId; tile.progress = 0;
           markDirty(); sendJson(ws, { type: "sfx", k: "plant" }); sendFullFarmSnapshot(s);
         }
         else if (action === "water") {
           const canSpec = WFS.TOOLS.can[f.tools.can] || WFS.TOOLS.can[0];
           if (f.water <= 0) { sendJson(ws, { type: "toast", text: "💧 Watering can is empty! Refill at the faucet beside your house or indoor sink.", color: "#38bdf8" }); return; }
-          const targets = getToolTargetTiles(tx, tz, canSpec.area, s.angle);
+          const targets = getToolTargetTiles(tx, tz, canSpec.area, dirAngle);
           let watered = 0;
           for (const [cx, cz] of targets) {
             if (f.water <= 0) break;
             const tile = f.tiles[`${cx},${cz}`];
             if (tile && tile.tilled && !tile.watered) {
-              tile.watered = 1; f.water--; watered++;
+              tile.watered = 1;
+              tile.wateredCanLvl = f.tools.can || 0;
+              f.water--;
+              watered++;
             }
           }
           if (watered > 0) { markDirty(); sendJson(ws, { type: "sfx", k: "water" }); sendFullFarmSnapshot(s); }
         }
         else if (action === "harvest") {
           const rakeSpec = WFS.TOOLS.rake[f.tools.rake] || WFS.TOOLS.rake[0];
-          const targets = getToolTargetTiles(tx, tz, rakeSpec.area, s.angle);
+          const targets = getToolTargetTiles(tx, tz, rakeSpec.area, dirAngle);
           let harvested = 0;
+          const droppedByCrop = {};
+
           for (const [cx, cz] of targets) {
-            const tile = f.tiles[`${cx},${cz}`];
+            const key = `${cx},${cz}`;
+            const tile = f.tiles[key];
             if (tile && tile.crop && tile.progress >= 1) {
               const spec = WFS.CROPS[tile.crop];
               if (spec) {
                 f.produce[spec.id] = (f.produce[spec.id] || 0) + spec.yieldQty;
                 harvested += spec.yieldQty;
+
+                const seedDrop = rollSeedDrops(tile.wateredCanLvl || 0);
+                if (seedDrop > 0) {
+                  f.seeds[spec.id] = (f.seeds[spec.id] || 0) + seedDrop;
+                  droppedByCrop[spec.name] = (droppedByCrop[spec.name] || 0) + seedDrop;
+                }
               }
-              tile.crop = null; tile.progress = 0; tile.watered = 0;
+              // Reverts tile back to grass after harvest — must till again!
+              delete f.tiles[key];
             }
           }
+
           if (harvested > 0) {
             markDirty(); sendJson(ws, { type: "sfx", k: "harvest" });
-            sendJson(ws, { type: "toast", text: `🌾 Harvested ${harvested} produce! Stock it on your Roadside Stand to sell.`, color: "#4ade80" });
+            const dropSummary = Object.entries(droppedByCrop).map(([n, q]) => `+${q} ${n} seed${q > 1 ? "s" : ""}`).join(", ");
+            const msgTxt = dropSummary
+              ? `🌾 Harvested ${harvested} produce & found ${dropSummary}!`
+              : `🌾 Harvested ${harvested} produce! Stock it on your Roadside Stand to sell.`;
+            sendJson(ws, { type: "toast", text: msgTxt, color: dropSummary ? "#a3e635" : "#4ade80" });
             sendFullFarmSnapshot(s);
           }
         }
@@ -1003,6 +1253,7 @@ export function attachWFS(app, server, db = null) {
 
       // ROADSIDE FARM STAND (STOCK / UNSTOCK / COLLECT CASHBOX)
       if (msg.type === "stand_stock") {
+        if (s.location !== "farm") return;
         const itemId = String(msg.itemId || "");
         const qty = Math.max(1, parseInt(msg.qty, 10) || 1);
         if (!WFS.ALL_PRODUCE[itemId]) return;
@@ -1012,11 +1263,11 @@ export function attachWFS(app, server, db = null) {
         const standTier = WFS.STAND_TIERS[f.standLevel || 0] || WFS.STAND_TIERS[0];
         const curStock = f.stand.stock[itemId] || 0;
         if (curStock === 0 && countStandStockSlots(f.stand.stock) >= standTier.slots) {
-          sendJson(ws, { type: "toast", text: `Stand display slots full (${standTier.slots}/${standTier.slots})! Upgrade your Roadside Stand.`, color: "#f5b319" });
+          sendJson(ws, { type: "toast", text: `Stand display slots full (${standTier.slots}/${standTier.slots})! Upgrade at City Hall.`, color: "#f5b319" });
           return;
         }
         const add = Math.min(have, qty, Math.max(0, standTier.maxStack - curStock));
-        if (add <= 0) { sendJson(ws, { type: "toast", text: `Max stack (${standTier.maxStack}) reached for this item on the stand.`, color: "#f5b319" }); return; }
+        if (add <= 0) { sendJson(ws, { type: "toast", text: `Max stack (${standTier.maxStack}) reached for this item.`, color: "#f5b319" }); return; }
 
         f.produce[itemId] -= add;
         if (f.produce[itemId] <= 0) delete f.produce[itemId];
@@ -1026,6 +1277,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "stand_unstock") {
+        if (s.location !== "farm") return;
         const itemId = String(msg.itemId || "");
         const qty = f.stand.stock[itemId] || 0;
         if (qty <= 0) return;
@@ -1036,6 +1288,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "stand_collect") {
+        if (s.location !== "farm") return;
         const amt = f.stand.cashbox || 0;
         if (amt <= 0) { sendJson(ws, { type: "toast", text: "Stand cashbox is empty.", color: "#94a3b8" }); return; }
         f.cash += amt; f.stand.cashbox = 0;
@@ -1047,14 +1300,15 @@ export function attachWFS(app, server, db = null) {
 
       // ANIMAL PENS & POND (FEED & COLLECT PRODUCE)
       if (msg.type === "feed_structure") {
+        if (s.location !== "farm") return;
         const sid = String(msg.structureId || "");
         const stSpec = WFS.STRUCTURES[sid], stState = f.structures[sid];
         if (!stSpec || !stState || stState.level <= 0) return;
-        if (stState.count <= 0) { sendJson(ws, { type: "toast", text: `Buy ${stSpec.animalType}s at the Town Animal Market first!`, color: "#f5b319" }); return; }
+        if (stState.count <= 0) { sendJson(ws, { type: "toast", text: `Buy ${stSpec.animalType}s at the Animal Market in Town first!`, color: "#f5b319" }); return; }
         const animal = WFS.ANIMALS[stSpec.animalType];
         if ((f.feeds[animal.feedType] || 0) <= 0) {
           const fName = WFS.FEEDS[animal.feedType]?.name || animal.feedType;
-          sendJson(ws, { type: "toast", text: `No ${fName}! Buy feed at the Livestock Supply Store.`, color: "#f87171" });
+          sendJson(ws, { type: "toast", text: `No ${fName}! Visit Seed, Feed & Bait Co. in Town.`, color: "#f87171" });
           return;
         }
         f.feeds[animal.feedType]--;
@@ -1067,6 +1321,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "collect_structure") {
+        if (s.location !== "farm") return;
         const sid = String(msg.structureId || "");
         const stSpec = WFS.STRUCTURES[sid], stState = f.structures[sid];
         if (!stSpec || !stState || stState.level <= 0) return;
@@ -1083,11 +1338,11 @@ export function attachWFS(app, server, db = null) {
 
       // FISHING MINIGAME (SERVER VALIDATED)
       if (msg.type === "fish_start") {
-        if (s.inHouse || s.inTractor) return;
+        if (s.location !== "farm" || s.inTractor) return;
         const pond = f.structures.pond;
-        if (!pond || pond.level <= 0) { sendJson(ws, { type: "toast", text: "Build a Fishing Pond first (Aquaculture Permit at City Hall)!", color: "#f87171" }); return; }
-        if (f.tools.rod <= 0) { sendJson(ws, { type: "toast", text: "Buy a Fishing Rod at the Tool Shop first!", color: "#f87171" }); return; }
-        if (pond.count <= 0) { sendJson(ws, { type: "toast", text: "🐟 Your pond has no fish! Buy Fish Fry at the Animal Market and feed them.", color: "#f5b319" }); return; }
+        if (!pond || pond.level <= 0) { sendJson(ws, { type: "toast", text: "Build a Fishing Pond first at City Hall!", color: "#f87171" }); return; }
+        if (f.tools.rod <= 0) { sendJson(ws, { type: "toast", text: "Buy a Fishing Rod at the Hardware Shop in Town first!", color: "#f87171" }); return; }
+        if (pond.count <= 0) { sendJson(ws, { type: "toast", text: "🐟 Your pond has no fish! Buy Fish Fry at the Animal Market.", color: "#f5b319" }); return; }
 
         const pr = WFS.STRUCTURES.pond.tileRect;
         const pcx = (pr.x + pr.w * 0.5) * WFS.WFS_CONFIG.tileSize;
@@ -1110,7 +1365,6 @@ export function attachWFS(app, server, db = null) {
         const maxS = baitSpec ? baitSpec.biteMaxSec : 11.5;
         const biteDelayMs = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
 
-        // Roll species weighted by rarity + bait rareBoost
         const rareBoost = baitSpec ? baitSpec.rareBoost : 0;
         const roll = Math.random();
         let speciesId = "tilapia";
@@ -1150,15 +1404,15 @@ export function attachWFS(app, server, db = null) {
         sendJson(ws, { type: "sfx", k: "cash" });
         sendJson(ws, { type: "toast", text: `🎣 Caught a ${sp.name} (worth $${sp.sellPrice})! Pond fish left: ${f.structures.pond.count}.`, color: "#4ade80" });
         if (f.structures.pond.count === 1) {
-          sendJson(ws, { type: "toast", text: "⚠ Careful! Only 1 fish left in your pond — buy fry or keep at least 2 so they can breed!", color: "#f5b319" });
+          sendJson(ws, { type: "toast", text: "⚠ Careful! Only 1 fish left — keep at least 2 fed so they breed!", color: "#f5b319" });
         }
         sendFullFarmSnapshot(s);
         return;
       }
 
-      // UNIVERSAL TRACTOR CONTROLS (ENTER / EXIT / ATTACH / TOGGLE WORK / UNLOAD BAG)
+      // UNIVERSAL TRACTOR CONTROLS
       if (msg.type === "toggle_tractor") {
-        if (s.inHouse || !f.tractor.owned) return;
+        if (s.location !== "farm" || !f.tractor.owned) return;
         if (s.inTractor) {
           s.inTractor = false; s.tractorSpeed = 0;
           s.x = f.tractor.x + Math.cos(f.tractor.angle - Math.PI * 0.5) * 32;
@@ -1197,7 +1451,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "unload_tractor") {
-        if (!f.tractor.owned) return;
+        if (!f.tractor.owned || s.location !== "farm") return;
         const tot = countBagTotal(f.tractor.bag);
         if (tot <= 0) { sendJson(ws, { type: "toast", text: "Tractor rear bag is empty.", color: "#94a3b8" }); return; }
         for (const [k, q] of Object.entries(f.tractor.bag)) {
@@ -1210,8 +1464,9 @@ export function attachWFS(app, server, db = null) {
         return;
       }
 
-      // ==================== TOWN STORES & CITY HALL ====================
+      // ==================== 3D TOWN STORES & CITY HALL (STRICT LOCATION CHECK!) ====================
       if (msg.type === "buy_material") {
+        if (!requireInTownZone(s, "materials")) return;
         const id = String(msg.itemId || ""), qty = Math.max(1, Math.min(50, parseInt(msg.qty, 10) || 1));
         const spec = WFS.MATERIALS[id]; if (!spec) return;
         const cost = spec.price * qty;
@@ -1222,6 +1477,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_seed") {
+        if (!requireInTownZone(s, "supplies")) return;
         const id = String(msg.itemId || ""), qty = Math.max(1, Math.min(50, parseInt(msg.qty, 10) || 1));
         const spec = WFS.CROPS[id]; if (!spec) return;
         const cost = spec.seedPrice * qty;
@@ -1232,6 +1488,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_feed") {
+        if (!requireInTownZone(s, "supplies")) return;
         const id = String(msg.itemId || ""), spec = WFS.FEEDS[id]; if (!spec) return;
         if (f.cash < spec.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${spec.price}).`, color: "#f87171" }); return; }
         f.cash -= spec.price; f.feeds[id] = (f.feeds[id] || 0) + spec.amount;
@@ -1240,6 +1497,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_bait") {
+        if (!requireInTownZone(s, "supplies")) return;
         const id = String(msg.itemId || ""), spec = WFS.BAITS[id]; if (!spec) return;
         if (f.cash < spec.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${spec.price}).`, color: "#f87171" }); return; }
         f.cash -= spec.price; f.baits[id] = (f.baits[id] || 0) + spec.amount;
@@ -1248,6 +1506,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_animal") {
+        if (!requireInTownZone(s, "animals")) return;
         const id = String(msg.animalId || ""), spec = WFS.ANIMALS[id]; if (!spec) return;
         const stSpec = WFS.STRUCTURES[spec.structure], stState = f.structures[spec.structure];
         if (!f.licenses[stSpec.license]) { sendJson(ws, { type: "toast", text: `You need the ${WFS.LICENSES[stSpec.license].name} from City Hall first!`, color: "#f87171" }); return; }
@@ -1266,6 +1525,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_tool") {
+        if (!requireInTownZone(s, "tools")) return;
         const kind = String(msg.kind || "");
         const list = WFS.TOOLS[kind]; if (!list) return;
         const nextLvl = (f.tools[kind] || 0) + 1;
@@ -1283,17 +1543,19 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "buy_tractor") {
+        if (!requireInTownZone(s, "tools")) return;
         if (f.tractor.owned) return;
         const price = WFS.TRACTOR_CATALOG.chassis.price;
         if (f.cash < price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${price}) for the Universal Tractor.`, color: "#f87171" }); return; }
         f.cash -= price; f.tractor.owned = true;
         markDirty(); sendJson(ws, { type: "sfx", k: "cash" });
-        sendJson(ws, { type: "toast", text: "🚜 Bought the GFN Universal Tractor! It is parked on your farm.", color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: "🚜 Bought the GFN Universal Tractor! It is parked back at your farm.", color: "#4ade80" });
         sendFullFarmSnapshot(s);
         return;
       }
 
       if (msg.type === "buy_attachment") {
+        if (!requireInTownZone(s, "tools")) return;
         if (!f.tractor.owned) { sendJson(ws, { type: "toast", text: "Buy the Universal Tractor first!", color: "#f87171" }); return; }
         const id = String(msg.attachmentId || ""), spec = WFS.TRACTOR_CATALOG.attachments[id];
         if (!spec || f.tractor.attachments[id]) return;
@@ -1306,6 +1568,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "upgrade_tractor_bag") {
+        if (!requireInTownZone(s, "tools")) return;
         if (!f.tractor.owned) return;
         const nextLvl = (f.tractor.bagLevel || 0) + 1;
         const spec = WFS.TRACTOR_CATALOG.bags[nextLvl];
@@ -1318,20 +1581,21 @@ export function attachWFS(app, server, db = null) {
         return;
       }
 
-      // CITY HALL: LICENSES & EXPANSIONS (WITH PREREQUISITE & MATERIAL CHECKS!)
       if (msg.type === "buy_license") {
+        if (!requireInTownZone(s, "cityhall")) return;
         const id = String(msg.licenseId || ""), spec = WFS.LICENSES[id];
         if (!spec || f.licenses[id]) return;
         if (f.landLevel < spec.reqLand) { sendJson(ws, { type: "toast", text: `Requires Land Tier ${spec.reqLand} (${WFS.LAND_TIERS[spec.reqLand].name}) first!`, color: "#f5b319" }); return; }
         if (f.cash < spec.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${spec.price}).`, color: "#f87171" }); return; }
         f.cash -= spec.price; f.licenses[id] = true;
         markDirty(); sendJson(ws, { type: "sfx", k: "cash" });
-        sendJson(ws, { type: "toast", text: `📜 Granted ${spec.name}! You can now build the structure.`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `📜 Granted ${spec.name}!`, color: "#4ade80" });
         sendFullFarmSnapshot(s);
         return;
       }
 
       if (msg.type === "upgrade_land") {
+        if (!requireInTownZone(s, "cityhall")) return;
         const nextLvl = (f.landLevel || 0) + 1, spec = WFS.LAND_TIERS[nextLvl];
         if (!spec) return;
         if (f.cash < spec.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${spec.price}).`, color: "#f87171" }); return; }
@@ -1346,6 +1610,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "upgrade_house") {
+        if (!requireInTownZone(s, "cityhall")) return;
         const nextLvl = (f.houseLevel || 0) + 1, spec = WFS.HOUSE_TIERS[nextLvl];
         if (!spec) return;
         if (f.landLevel < spec.reqLand) { sendJson(ws, { type: "toast", text: `Expand your Land to "${WFS.LAND_TIERS[spec.reqLand].name}" first!`, color: "#f5b319" }); return; }
@@ -1361,6 +1626,7 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "upgrade_stand") {
+        if (!requireInTownZone(s, "cityhall")) return;
         const nextLvl = (f.standLevel || 0) + 1, spec = WFS.STAND_TIERS[nextLvl];
         if (!spec) return;
         if (f.landLevel < spec.reqLand) { sendJson(ws, { type: "toast", text: `Expand your Land to "${WFS.LAND_TIERS[spec.reqLand].name}" first!`, color: "#f5b319" }); return; }
@@ -1376,11 +1642,12 @@ export function attachWFS(app, server, db = null) {
       }
 
       if (msg.type === "upgrade_structure") {
+        if (!requireInTownZone(s, "cityhall")) return;
         const sid = String(msg.structureId || "");
         const stSpec = WFS.STRUCTURES[sid], stState = f.structures[sid];
         if (!stSpec || !stState) return;
         if (!f.licenses[stSpec.license]) { sendJson(ws, { type: "toast", text: `Buy the ${WFS.LICENSES[stSpec.license].name} at City Hall first!`, color: "#f87171" }); return; }
-        const nextTier = stSpec.tiers[stState.level]; // tiers array is 0-indexed for level 1..3
+        const nextTier = stSpec.tiers[stState.level];
         if (!nextTier) { sendJson(ws, { type: "toast", text: `${stSpec.name} is already maxed out!`, color: "#f5b319" }); return; }
         if (f.landLevel < nextTier.reqLand) { sendJson(ws, { type: "toast", text: `Expand your Land to "${WFS.LAND_TIERS[nextTier.reqLand].name}" first!`, color: "#f5b319" }); return; }
         if (f.cash < nextTier.price) { sendJson(ws, { type: "toast", text: `Not enough cash ($${nextTier.price}).`, color: "#f87171" }); return; }
@@ -1399,6 +1666,7 @@ export function attachWFS(app, server, db = null) {
     ws.on("close", () => {
       const s = sessions.get(ws._wfsId);
       if (s) {
+        leaveTownZone(s);
         s.acc.lastActiveAt = Date.now();
         markDirty();
         sessions.delete(ws._wfsId);
@@ -1407,7 +1675,6 @@ export function attachWFS(app, server, db = null) {
     });
   });
 
-  // Periodic keepalive, DB save & 30-day inactivity sweep
   setInterval(async () => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
