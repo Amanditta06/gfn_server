@@ -716,8 +716,8 @@ export function attachODNR(app, server, db = null) {
     for (const bot of w.bots.values()) {
       if (!bot.alive) continue;
 
-      // Pick nearest player walker within 220 units as combat target
-      let targetW = null, bestD = 220;
+      // Pick nearest player walker within 155 units as combat target
+      let targetW = null, bestD = 155;
       for (const pw of w.walkers.values()) {
         const d = Math.hypot(pw.x - bot.x, pw.z - bot.z);
         if (d < bestD) { bestD = d; targetW = pw; }
@@ -727,9 +727,9 @@ export function attachODNR(app, server, db = null) {
       if (targetW && bestD > 55) {
         desiredX = targetW.x; desiredZ = targetW.z;
       } else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 18) {
-        bot.nextPatrolAt = now + 7000 + Math.random() * 6000;
+        bot.nextPatrolAt = now + 9000 + Math.random() * 7000;
         const ang = Math.random() * Math.PI * 2;
-        const rad = 120 + Math.random() * 290;
+        const rad = 280 + Math.random() * 240; // Patrol outer frontier only
         bot.patrolX = Math.cos(ang) * rad;
         bot.patrolZ = Math.sin(ang) * rad;
         desiredX = bot.patrolX; desiredZ = bot.patrolZ;
@@ -759,7 +759,7 @@ export function attachODNR(app, server, db = null) {
       bot.y = getDesertHeight(bot.x, bot.z, w.seed);
 
       // Bot Fortress Fires Cannon at nearby player Walker every ~4.2s!
-      if (targetW && bestD < 185 && now >= bot.nextFireAt) {
+      if (targetW && bestD < 145 && now >= bot.nextFireAt) {
         bot.nextFireAt = now + 4200 + Math.random() * 1400;
         const aimYaw = Math.atan2(-(targetW.x - bot.x), -(targetW.z - bot.z));
         broadcastToWorld(w, {
