@@ -816,6 +816,17 @@ export function attachSC2D(app, server, db = null) {
     syncAccountFromPlayer(p);
   }
 
+  function resolveAccountGang(accountKey) {
+    const acc = accounts.get(accountKey);
+    if (!acc || !acc.savedGang) return null;
+    const g = gangs.get(acc.savedGang.toLowerCase());
+    if (!g || !g.members.includes(accountKey)) {
+      acc.savedGang = null;
+      return null;
+    }
+    return g;
+  }
+
   function leavePoliceDuty(p, reasonToast = "") {
     if (p.role !== "police") return;
     if (p.carId) {
@@ -827,6 +838,10 @@ export function attachSC2D(app, server, db = null) {
     p.color = "#e2e8f0";
     p.policeJoinedAt = 0;
     p.demoteAt = 0;
+
+    // Restore gang membership (inactive while Citizen)
+    const savedG = resolveAccountGang(p.accountKey);
+    p.gang = savedG ? savedG.name : null;
 
     // Discard Police inventory & restore saved Civil/Bandit inventory
     if (p.civilInv) {
@@ -864,7 +879,7 @@ export function attachSC2D(app, server, db = null) {
     acc.rentedHouses = (p.rentedHouses || []).map((h) => ({ id: h.id, nextRentAt: h.nextRentAt }));
     acc.jailedUntil = p.jailedUntil || 0;
     acc.strikes = p.strikes || 0;
-    if (p.role === "bandit") acc.savedGang = p.gang;
+    if (p.role !== "police") acc.savedGang = p.gang;
     markDirty();
   }
 
@@ -896,6 +911,8 @@ export function attachSC2D(app, server, db = null) {
       p.policeJoinedAt = 0;
       p.demoteAt = 0;
       p.civilInv = null;
+      const savedG = resolveAccountGang(p.accountKey);
+      p.gang = savedG ? savedG.name : null;
     }
 
     clearCarriedInventory(p);
@@ -974,48 +991,128 @@ export function attachSC2D(app, server, db = null) {
     }
   }
 
-  function removeAccountFromAllGangs(accountKey, keepGangKey = null) {
-    for (const g of gangs.values()) {
-      if (keepGangKey && g.key === keepGangKey) continue;
-      const idx = g.members.indexOf(accountKey);
-      if (idx !== -1) {
-        g.members.splice(idx, 1);
-        if (g.leaderKey === accountKey) {
-          if (g.members.length > 0) {
-            const nextKey = g.members[0];
-            const nextAcc = accounts.get(nextKey);
-            g.leaderKey = nextKey; g.leaderName = nextAcc ? nextAcc.name : nextKey;
-            const liveNewLeader = findOnlinePlayerByAccount(nextKey);
-            if (liveNewLeader) sendJson(liveNewLeader.ws, { type: "toast", text: `👑 You are now the Leader of [${g.name}]!`, color: "#f5b319" });
-          } else { g.leaderKey = null; g.leaderName = ""; }
-        }
-        markDirty();
-      }
-    }
-  }
-
   function joinOrCreateGang(rawName, player) {
     const clean = sanitizeText(rawName, 24);
-    if (clean.length < 2) { removeAccountFromAllGangs(player.accountKey, null); return { ok: true, gang: null }; }
+    if (clean.length < 2) {
+      return { ok: false, error: "Gang name must be at least 2 characters." };
+    }
+
+    // Cannot join or create another gang while already in one!
+    const currentG = player.gang ? gangs.get(player.gang.toLowerCase()) : null;
+    if (currentG && currentG.members.includes(player.accountKey)) {
+      if (currentG.leaderKey === player.accountKey) {
+        return {
+          ok: false,
+          error: `You are the Leader of [${currentG.name}]! Delete your gang first before joining or creating another.`
+        };
+      }
+      return {
+        ok: false,
+        error: `You are already in [${currentG.name}]! Leave your current gang first before joining or creating another.`
+      };
+    }
+
     const key = clean.toLowerCase();
     let g = gangs.get(key);
     if (g) {
-      const alreadyMember = g.members.includes(player.accountKey);
-      if (!alreadyMember && g.members.length >= MAX_GANG_MEMBERS) {
+      if (g.members.length >= MAX_GANG_MEMBERS) {
         return { ok: false, error: `Gang [${g.name}] is full (${MAX_GANG_MEMBERS}/${MAX_GANG_MEMBERS} members max)!` };
       }
-      removeAccountFromAllGangs(player.accountKey, g.key);
-      if (!alreadyMember) g.members.push(player.accountKey);
+      g.members.push(player.accountKey);
       if (!g.leaderKey) { g.leaderKey = player.accountKey; g.leaderName = player.name; }
       markDirty();
-      return { ok: true, gang: g };
+      return { ok: true, gang: g, created: false };
     }
-    removeAccountFromAllGangs(player.accountKey, null);
+
     const color = GANG_COLORS[gangs.size % GANG_COLORS.length];
-    g = { key, name: clean, color, leaderKey: player.accountKey, leaderName: player.name, allyKey: null, members: [player.accountKey] };
+    g = {
+      key, name: clean, color,
+      leaderKey: player.accountKey, leaderName: player.name,
+      allyKey: null, members: [player.accountKey]
+    };
     gangs.set(key, g);
     markDirty();
-    return { ok: true, gang: g };
+    return { ok: true, gang: g, created: true };
+  }
+
+  function leaveCurrentGang(player) {
+    const g = player.gang ? gangs.get(player.gang.toLowerCase()) : null;
+    if (!g || !g.members.includes(player.accountKey)) {
+      player.gang = null;
+      syncAccountFromPlayer(player);
+      return { ok: false, error: "You are not in a gang." };
+    }
+    if (g.leaderKey === player.accountKey) {
+      return {
+        ok: false,
+        error: `Leaders cannot leave [${g.name}]! Use "Delete Gang" to disband it first.`
+      };
+    }
+
+    g.members = g.members.filter((mk) => mk !== player.accountKey);
+    player.gang = null;
+    if (player.role === "bandit") player.color = "#ef4444";
+    syncAccountFromPlayer(player);
+    markDirty();
+    return { ok: true, gangName: g.name };
+  }
+
+  function deleteCurrentGang(player) {
+    const g = player.gang ? gangs.get(player.gang.toLowerCase()) : null;
+    if (!g) return { ok: false, error: "You are not in a gang." };
+    if (g.leaderKey !== player.accountKey) {
+      return { ok: false, error: `Only the Leader (${g.leaderName}) can delete [${g.name}]!` };
+    }
+
+    const deletedName = g.name;
+    const deletedKey = g.key;
+
+    // 1. Break any active alliance & remove pending invites
+    if (g.allyKey) {
+      const other = gangs.get(g.allyKey);
+      if (other) other.allyKey = null;
+    }
+    allianceInvites = allianceInvites.filter((inv) => inv.fromKey !== deletedKey && inv.toKey !== deletedKey);
+
+    // 2. Neutralize all territories owned or being captured by this gang
+    for (const ts of territoryStates) {
+      if (ts.ownerGang && ts.ownerGang.toLowerCase() === deletedKey) {
+        ts.ownerGang = null;
+        ts.color = null;
+        terrDirty = true;
+      }
+      if (ts.capturingGang && ts.capturingGang.toLowerCase() === deletedKey) {
+        ts.capturingGang = null;
+        ts.progress = 0;
+        terrDirty = true;
+      }
+    }
+
+    // 3. Clear gang from all accounts (including offline members)
+    for (const acc of accounts.values()) {
+      if (g.members.includes(acc.nameLower) || (acc.savedGang && acc.savedGang.toLowerCase() === deletedKey)) {
+        acc.savedGang = null;
+      }
+    }
+
+    // 4. Clear gang from all online members and notify them
+    for (const op of players.values()) {
+      if (op.gang && op.gang.toLowerCase() === deletedKey) {
+        op.gang = null;
+        if (op.role === "bandit") op.color = "#ef4444";
+        if (op.id !== player.id) {
+          sendJson(op.ws, {
+            type: "toast",
+            text: `💥 Leader ${player.name} deleted [${deletedName}]! You are no longer in a gang.`,
+            color: "#f87171"
+          });
+        }
+      }
+    }
+
+    gangs.delete(deletedKey);
+    markDirty();
+    return { ok: true, gangName: deletedName };
   }
 
   function areAllied(gangA, gangB) {
@@ -2380,10 +2477,11 @@ export function attachSC2D(app, server, db = null) {
     const ownedWpns = [...acc.ownedWeapons];
     const defaultWpn = ownedWpns.length > 0 ? ownedWpns[0] : "none";
     const mags = makeFullMags(ownedWpns);
+    const savedG = resolveAccountGang(acc.nameLower);
 
     const p = {
       id, ws, loggedOut: false, accountKey: acc.nameLower, name: acc.name,
-      role: "citizen", gang: null, color: "#e2e8f0",
+      role: "citizen", gang: savedG ? savedG.name : null, color: "#e2e8f0",
       x: spawn.x, y: spawn.y, z: 0, angle: -Math.PI * 0.5, pitch: 0,
       hp: 100, maxHp: 100,
       armor: Math.max(0, Math.min(100, parseInt(acc.armor, 10) || 0)), maxArmor: 100,
@@ -3132,20 +3230,34 @@ export function attachSC2D(app, server, db = null) {
       }
 
       else if (msg.type === "gang") {
-        if (p.role !== "bandit") { sendJson(ws, { type: "toast", text: "Only Bandits can manage gangs! Hold [F] for 5s as a Citizen.", color: "#f87171" }); return; }
+        if (p.role === "police") {
+          sendJson(ws, { type: "toast", text: "Go off Police duty before managing gangs.", color: "#60a5fa" });
+          return;
+        }
         if (msg.action === "set") {
           const res = joinOrCreateGang(msg.name, p);
           if (!res.ok) { sendJson(ws, { type: "toast", text: res.error, color: "#f87171" }); return; }
-          if (!res.gang) {
-            p.gang = null; p.color = "#ef4444";
-            sendJson(ws, { type: "toast", text: "You left your gang (Solo Bandit).", color: "#cbd5e1" });
-          } else {
-            p.gang = res.gang.name; p.color = res.gang.color;
-            const roleStr = res.gang.leaderKey === p.accountKey ? "Leader" : "Member (50% income share)";
-            broadcastFeed(`${p.name} joined [${res.gang.name}] (${res.gang.members.length}/${MAX_GANG_MEMBERS})!`, res.gang.color);
-            sendJson(ws, { type: "toast", text: `Representing [${res.gang.name}] as ${roleStr}.`, color: res.gang.color });
-          }
+          p.gang = res.gang.name;
+          if (p.role === "bandit") p.color = res.gang.color;
+          const roleStr = res.gang.leaderKey === p.accountKey ? "Leader" : "Member (50% income share)";
+          const inactiveNote = p.role === "citizen" ? " (Inactive as Citizen — hold [F] 5s to act as Bandit)" : "";
+          broadcastFeed(`${p.name} ${res.created ? "created" : "joined"} [${res.gang.name}] (${res.gang.members.length}/${MAX_GANG_MEMBERS})!`, res.gang.color);
+          sendJson(ws, { type: "toast", text: `In [${res.gang.name}] as ${roleStr}${inactiveNote}.`, color: res.gang.color });
           syncAccountFromPlayer(p); broadcastGangsAndInvites();
+        }
+        else if (msg.action === "leave") {
+          const res = leaveCurrentGang(p);
+          if (!res.ok) { sendJson(ws, { type: "toast", text: res.error, color: "#f87171" }); return; }
+          broadcastFeed(`${p.name} left [${res.gangName}].`, "#94a3b8");
+          sendJson(ws, { type: "toast", text: `You left [${res.gangName}]. You can now join or create another gang.`, color: "#cbd5e1" });
+          broadcastGangsAndInvites();
+        }
+        else if (msg.action === "delete") {
+          const res = deleteCurrentGang(p);
+          if (!res.ok) { sendJson(ws, { type: "toast", text: res.error, color: "#f87171" }); return; }
+          broadcastFeed(`💥 ${p.name} disbanded gang [${res.gangName}]!`, "#f87171");
+          sendJson(ws, { type: "toast", text: `💥 Gang [${res.gangName}] deleted. You can now join or create another gang.`, color: "#f87171" });
+          broadcastGangsAndInvites();
         }
         else if (msg.action === "ally_request") {
           if (!p.gang) { sendJson(ws, { type: "toast", text: "Join a gang first to propose an alliance.", color: "#f87171" }); return; }
