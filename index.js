@@ -15,6 +15,7 @@ import http from "http";
 import { attachSC2D } from "./sc2d/gameServer.js";
 import { attachWFS } from "./wfs/gameServer.js";
 import { attachFSKIES } from "./fskies/gameServer.js";
+import { attachODNR } from "./odnr/gameServer.js";
 
 const { Pool } = pkg;
 
@@ -5615,4 +5616,5 @@ const server = http.createServer(app);
 attachSC2D(app, server, db);
 attachWFS(app, server, db);
 attachFSKIES(app, server, db);
+attachODNR(app, server, db);
 server.listen(PORT, () => console.log("API + SC2D + WFS running on port", PORT));
