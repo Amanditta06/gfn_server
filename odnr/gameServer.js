@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// 10-Min Procedural World Rotation + 5-Min Lethal Sandstorm (Max 2 Worlds)
-// 2-Min Extraction (Keep Loot) • 1-Min Emergency Retreat (Lose Loot)
-// Ladder Climbing (Deck <-> Ground <-> Roof) • Armored Fortress Bot Walkers
+// Real Part Inventory Quantities • Per-Part HP & Wrench Repair
+// Real Projectile Collision (Rocks, Buildings, Own Walker, Bots)
+// Engine+Generator 0 HP Destruction -> Loot Dropped in World • 70° Cannon Arc
 // =========================================================================
 
 import path from "path";
@@ -14,10 +14,14 @@ import {
   PARTS,
   RARITIES,
   SCRAP_ORDER,
-  ARCHITECTURAL_STARTER_IDS,
   createStarterBlueprint,
+  createStarterPartInventory,
   computeWalkerStats,
+  countBlueprintParts,
   getModulePos,
+  getModuleRotRad,
+  getPartLocalBox,
+  clampCannonRelativeYaw,
   getWalkerFootprint,
   isPointOnWalkableSurface,
   getDesertHeight,
@@ -65,21 +69,26 @@ function emptyScraps() {
   return s;
 }
 
-function starterUnlockedParts() {
-  const bp = createStarterBlueprint();
-  const set = new Set([bp.legsId, ...ARCHITECTURAL_STARTER_IDS]);
-  for (const m of bp.modules) set.add(m.partId);
-  return Array.from(set);
-}
-
 function createFreshProfile() {
   return {
     credits: 250,
-    scraps: { metal: 60, wood: 50, plastic: 20, brass: 22, cores: 4 },
-    unlockedParts: starterUnlockedParts(),
+    scraps: { metal: 65, wood: 55, plastic: 22, brass: 24, cores: 4 },
+    partInventory: createStarterPartInventory(),
     blueprint: createStarterBlueprint(),
     stats: { expeditions: 0, extracted: 0, botsDestroyed: 0 }
   };
+}
+
+function ensureInventoryCoversBlueprint(inv, blueprint, legacyUnlocked = []) {
+  const clean = { ...createStarterPartInventory(), ...(inv || {}) };
+  for (const pid of (legacyUnlocked || [])) {
+    if (PARTS[pid] && (clean[pid] || 0) < 1) clean[pid] = 1;
+  }
+  const used = countBlueprintParts(blueprint);
+  for (const [pid, qty] of Object.entries(used)) {
+    if (PARTS[pid] && (clean[pid] || 0) < qty) clean[pid] = qty;
+  }
+  return clean;
 }
 
 function reapplyPaidLedger(acc) {
@@ -89,7 +98,9 @@ function reapplyPaidLedger(acc) {
     if (!item || !item.paid) continue;
     if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
     else if (item.kind === "scrap" && p.scraps[item.key] !== undefined) p.scraps[item.key] += Math.max(0, Number(item.qty) || 0);
-    else if (item.kind === "part" && PARTS[item.partId] && !p.unlockedParts.includes(item.partId)) p.unlockedParts.push(item.partId);
+    else if (item.kind === "part" && PARTS[item.partId]) {
+      p.partInventory[item.partId] = (p.partInventory[item.partId] || 0) + Math.max(1, Number(item.qty) || 1);
+    }
   }
 }
 
@@ -115,23 +126,41 @@ function formatMissingScraps(scraps, cost) {
   return miss.join(", ");
 }
 
-function sanitizeBlueprint(incoming, currentBp, unlockedParts) {
+function sanitizeBlueprint(incoming, currentBp, partInventory) {
   if (!incoming || typeof incoming !== "object") return currentBp;
-  const legsId = (PARTS[incoming.legsId] && PARTS[incoming.legsId].slot === "legs") ? incoming.legsId : "legs_common";
-  if (!unlockedParts.includes(legsId)) return currentBp;
+  const legsId = (PARTS[incoming.legsId] && PARTS[incoming.legsId].slot === "legs" && (partInventory[incoming.legsId] || 0) >= 1)
+    ? incoming.legsId
+    : currentBp.legsId || "legs_common";
 
   const maxR = ODNR_CONFIG.maxBuildRadius;
   const cleanMods = [];
+  const usedCounts = { [legsId]: 1 };
+  let engineCount = 0, genCount = 0;
+
   const rawMods = Array.isArray(incoming.modules) ? incoming.modules : [];
   for (let i = 0; i < rawMods.length && i < 160; i++) {
     const m = rawMods[i];
     const spec = PARTS[m?.partId];
-    if (!spec || spec.slot !== "deck" || !unlockedParts.includes(m.partId)) continue;
+    if (!spec || spec.slot !== "deck") continue;
+
+    // Enforce real inventory quantity limit!
+    const owned = partInventory[m.partId] || 0;
+    const used = usedCounts[m.partId] || 0;
+    if (used >= owned) continue;
+
+    // Enforce max 1 Engine & max 1 Generator!
+    if (spec.category === "engine") { if (engineCount >= 1) continue; engineCount++; }
+    if (spec.category === "generator") { if (genCount >= 1) continue; genCount++; }
+
+    usedCounts[m.partId] = used + 1;
+
     const p = getModulePos(m);
     const lx = Math.max(-maxR, Math.min(maxR, Math.round(p.lx * 100) / 100));
     const ly = spec.category === "panel" ? 0 : Math.max(0, Math.min(9.6, Math.round(p.ly * 100) / 100));
     const lz = Math.max(-maxR, Math.min(maxR, Math.round(p.lz * 100) / 100));
-    const rotRad = typeof m.rotRad === "number" && Number.isFinite(m.rotRad) ? Math.round(wrapAngle(m.rotRad) * 1000) / 1000 : 0;
+    const rotRad = typeof m.rotRad === "number" && Number.isFinite(m.rotRad)
+      ? Math.round(wrapAngle(m.rotRad) * 1000) / 1000
+      : 0;
 
     cleanMods.push({
       uid: sanitizeText(m.uid || `mod_${i}`, 28) || `mod_${i}`,
@@ -147,9 +176,8 @@ function sanitizeBlueprint(incoming, currentBp, unlockedParts) {
   };
 }
 
-// Loot Generator (Dune, Village, Village High, and Fortress Bot Wreckage -> Purple/Golden parts!)
 const DROP_PARTS_BY_RARITY = {
-  rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && p.category !== "panel" && p.category !== "wall" && p.category !== "door" && p.category !== "roof").map((p) => p.id),
+  rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && !["panel", "wall", "door", "roof"].includes(p.category)).map((p) => p.id),
   epic: Object.values(PARTS).filter((p) => p.rarity === "epic").map((p) => p.id),
   legendary: Object.values(PARTS).filter((p) => p.rarity === "legendary").map((p) => p.id)
 };
@@ -163,7 +191,6 @@ function rollLootForCrate(tier) {
     scraps.brass = 12 + Math.floor(Math.random() * 12);
     scraps.plastic = 8 + Math.floor(Math.random() * 10);
     scraps.cores = 4 + Math.floor(Math.random() * 6);
-    // Guaranteed Epic (Purple) OR Rare Golden (Legendary) ready-made Walker Part!
     const isGolden = Math.random() < 0.28;
     const pool = isGolden ? DROP_PARTS_BY_RARITY.legendary : DROP_PARTS_BY_RARITY.epic;
     if (pool.length > 0) parts.push(pool[Math.floor(Math.random() * pool.length)]);
@@ -188,26 +215,28 @@ function rollLootForCrate(tier) {
     scraps.plastic = 2 + Math.floor(Math.random() * 4);
     scraps.brass = Math.random() < 0.5 ? 2 : 0;
   }
-
   return { scraps, parts };
 }
 
-function emptyLootBag() {
-  return { scraps: emptyScraps(), parts: [] };
+function emptyLootBag() { return { scraps: emptyScraps(), parts: [] }; }
+
+function hasAnyLoot(bag) {
+  if (!bag) return false;
+  if (bag.parts && bag.parts.length > 0) return true;
+  return SCRAP_ORDER.some((k) => (bag.scraps?.[k] || 0) > 0);
 }
 
 function mergeLootIntoBag(bag, loot) {
-  for (const k of SCRAP_ORDER) bag.scraps[k] = (bag.scraps[k] || 0) + (loot.scraps[k] || 0);
+  for (const k of SCRAP_ORDER) bag.scraps[k] = (bag.scraps[k] || 0) + (loot.scraps?.[k] || 0);
   for (const pid of (loot.parts || [])) bag.parts.push(pid);
 }
 
 function commitBagToAccount(acc, bag) {
   if (!acc || !bag) return;
   const p = acc.profile;
-  for (const k of SCRAP_ORDER) p.scraps[k] = (p.scraps[k] || 0) + (bag.scraps[k] || 0);
+  for (const k of SCRAP_ORDER) p.scraps[k] = (p.scraps[k] || 0) + (bag.scraps?.[k] || 0);
   for (const pid of (bag.parts || [])) {
-    if (PARTS[pid] && !p.unlockedParts.includes(pid)) p.unlockedParts.push(pid);
-    else p.credits += 180; // Duplicate part converts to credits
+    if (PARTS[pid]) p.partInventory[pid] = (p.partInventory[pid] || 0) + 1;
   }
 }
 
@@ -220,7 +249,6 @@ export function attachODNR(app, server, db = null) {
   const sessions = new Map();
   const parties = new Map();
 
-  // PROCEDURAL DESERT WORLD ROTATION (STRICT MAX 2 WORLDS SIMULTANEOUSLY!)
   let activeWorld = null;
   let closingWorld = null;
   let worldSeq = 1;
@@ -239,51 +267,32 @@ export function attachODNR(app, server, db = null) {
     const gen = generateProceduralDesertWorld(seed);
 
     const crates = new Map();
-    for (const c of gen.initialCrates) {
-      crates.set(c.id, { ...c, looted: false });
-    }
+    for (const c of gen.initialCrates) crates.set(c.id, { ...c, looted: false, customLoot: null });
 
     const bots = new Map();
     for (const bs of gen.botSpawns) {
       bots.set(bs.id, {
-        id: bs.id,
-        name: bs.name,
-        rarity: bs.rarity,
+        id: bs.id, name: bs.name, rarity: bs.rarity,
         smokeColor: RARITIES[bs.rarity]?.color || "#a855f7",
-        x: bs.x,
-        y: getDesertHeight(bs.x, bs.z, seed),
-        z: bs.z,
-        yaw: Math.random() * Math.PI * 2,
-        vFwd: 0,
-        hp: bs.maxHp,
-        maxHp: bs.maxHp,
-        radius: 13.5,
-        alive: true,
-        patrolX: bs.x,
-        patrolZ: bs.z,
-        nextFireAt: now + 3000,
-        nextPatrolAt: now + 4000
+        x: bs.x, y: getDesertHeight(bs.x, bs.z, seed), z: bs.z,
+        yaw: Math.random() * Math.PI * 2, vFwd: 0,
+        hp: bs.maxHp, maxHp: bs.maxHp, radius: 13.5, alive: true,
+        patrolX: bs.x, patrolZ: bs.z,
+        nextFireAt: now + 3500, nextPatrolAt: now + 4500
       });
     }
 
     return {
-      id,
-      seed,
-      createdAt: now,
+      id, seed, createdAt: now,
       nextRotateAt: now + ODNR_CONFIG.worldRotateMs,
-      closing: false,
-      stormAt: 0,
-      stormActive: false,
-      stormStartedAt: 0,
-      extractions: gen.extractions,
-      villages: gen.villages,
-      buildings: gen.buildings,
-      obstacles: gen.obstacles,
-      crates,
-      crateSeq: gen.initialCrates.length + 10,
+      closing: false, stormAt: 0, stormActive: false,
+      extractions: gen.extractions, villages: gen.villages,
+      buildings: gen.buildings, obstacles: gen.obstacles,
+      crates, crateSeq: gen.initialCrates.length + 10,
       bots,
-      walkers: new Map(), // walkerId -> squad walker object
-      players: new Map()  // sessionId -> live player in this world
+      projectiles: [], // Authoritative physical cannonballs colliding with rocks, buildings, walkers & bots!
+      walkers: new Map(),
+      players: new Map()
     };
   }
 
@@ -296,20 +305,13 @@ export function attachODNR(app, server, db = null) {
         exitPlayerToHangar(ms, false);
       }
     }
-    w.players.clear();
-    w.walkers.clear();
+    w.players.clear(); w.walkers.clear();
   }
 
   function rotateWorlds(now = Date.now()) {
-    // NEVER allow 3 worlds simultaneously: delete any existing closingWorld immediately!
-    if (closingWorld) {
-      destroyWorldForcefully(closingWorld);
-      closingWorld = null;
-    }
-
+    if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
     if (activeWorld) {
       if (activeWorld.players.size === 0) {
-        // Nobody in old world? Drop cleanly right away.
         activeWorld = null;
       } else {
         closingWorld = activeWorld;
@@ -317,17 +319,15 @@ export function attachODNR(app, server, db = null) {
         closingWorld.stormAt = now + ODNR_CONFIG.worldStormDelayMs;
         broadcastToWorld(closingWorld, {
           type: "toast",
-          text: "🌪 WARNING: A new desert world opened! A LETHAL SANDSTORM hits this map in 5:00 — reach an Extraction Point NOW!",
+          text: "🌪 WARNING: New desert world opened! A LETHAL SANDSTORM hits in 5:00 — reach an Extraction Point!",
           color: "#f97316"
         });
       }
     }
-
     activeWorld = createWorldInstance(now);
-    console.log(`[ODNR] Generated procedural world ${activeWorld.id} (${activeWorld.seed}). Closing: ${closingWorld ? closingWorld.id : "none"}`);
+    console.log(`[ODNR] Generated procedural world ${activeWorld.id} (${activeWorld.seed}).`);
   }
 
-  // Initialize first desert world immediately
   rotateWorlds(Date.now());
 
   function getWorldById(wid) {
@@ -345,7 +345,6 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
-  // --- MONTHLY WIPE & POSTGRESQL PERSISTENCE ---
   function performMonthlyWipe(now = Date.now()) {
     seasonId++;
     seasonSeed = `ODNR-S${seasonId}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -353,7 +352,6 @@ export function attachODNR(app, server, db = null) {
     if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
     if (activeWorld) { destroyWorldForcefully(activeWorld); activeWorld = null; }
     rotateWorlds(now);
-
     for (const acc of accounts.values()) {
       acc.profile = createFreshProfile();
       reapplyPaidLedger(acc);
@@ -370,7 +368,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 4, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 5, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -399,10 +397,11 @@ export function attachODNR(app, server, db = null) {
         const base = createFreshProfile();
         const pr = Object.assign(base, a.profile || {});
         pr.scraps = Object.assign(emptyScraps(), a.profile?.scraps || {});
-        pr.unlockedParts = Array.from(new Set([...(a.profile?.unlockedParts || []), ...starterUnlockedParts()]));
         const loadedBp = a.profile?.blueprint;
         const hasPanels = Array.isArray(loadedBp?.modules) && loadedBp.modules.some((m) => PARTS[m.partId]?.category === "panel");
         pr.blueprint = (loadedBp?.legsId && hasPanels) ? loadedBp : createStarterBlueprint();
+        pr.partInventory = ensureInventoryCoversBlueprint(a.profile?.partInventory, pr.blueprint, a.profile?.unlockedParts);
+        pr.blueprint = sanitizeBlueprint(pr.blueprint, pr.blueprint, pr.partInventory);
         pr.stats = Object.assign(base.stats, a.profile?.stats || {});
         accounts.set(a.nameLower, {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
@@ -452,7 +451,7 @@ export function attachODNR(app, server, db = null) {
     });
   });
 
-  // --- PARTY / SQUAD MANAGEMENT ---
+  // --- PARTY / SQUAD ---
   function getOrCreatePartyForSession(session) {
     if (session.partyCode && parties.has(session.partyCode)) return parties.get(session.partyCode);
     const code = crypto.randomBytes(3).toString("hex").toUpperCase();
@@ -468,17 +467,13 @@ export function attachODNR(app, server, db = null) {
     const members = [];
     for (const mid of party.members) {
       const ms = sessions.get(mid);
-      if (!ms) continue;
-      members.push({ id: ms.id, name: ms.acc.name, isLeader: party.leaderId === ms.id });
+      if (ms) members.push({ id: ms.id, name: ms.acc.name, isLeader: party.leaderId === ms.id });
     }
     const payload = {
       type: "party_sync", code: party.code, leaderId: party.leaderId,
       isLeader: party.leaderId === session.id, maxSize: ODNR_CONFIG.maxSquadSize, members
     };
-    for (const mid of party.members) {
-      const ms = sessions.get(mid);
-      if (ms) sendJson(ms.ws, payload);
-    }
+    for (const mid of party.members) { const ms = sessions.get(mid); if (ms) sendJson(ms.ws, payload); }
   }
 
   function leaveParty(session) {
@@ -498,42 +493,32 @@ export function attachODNR(app, server, db = null) {
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
-      credits: p.credits, scraps: p.scraps, unlockedParts: p.unlockedParts,
-      blueprint: p.blueprint, walkerStats: computeWalkerStats(p.blueprint), stats: p.stats
+      credits: p.credits, scraps: p.scraps,
+      partInventory: p.partInventory,
+      blueprint: p.blueprint,
+      walkerStats: computeWalkerStats(p.blueprint, null, p.partInventory),
+      stats: p.stats
     });
   }
 
   function findClearSpawnInWorld(w, walkerRadius) {
-    let bestFallback = { x: 25, z: 35 };
-    let bestFallbackBotDist = -1;
-
+    let bestFallback = { x: 25, z: 35 }, bestBotDist = -1;
     for (let tries = 0; tries < 70; tries++) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 70 + Math.random() * 140;
-      const x = Math.cos(ang) * dist;
-      const z = Math.sin(ang) * dist;
+      const ang = Math.random() * Math.PI * 2, dist = 70 + Math.random() * 140;
+      const x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
       let blocked = false;
       for (const o of w.obstacles) { if (Math.hypot(x - o.x, z - o.z) < walkerRadius + o.radius + 10) { blocked = true; break; } }
-      if (!blocked) {
-        for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < walkerRadius + b.radius + 14) { blocked = true; break; } }
-      }
-      if (!blocked) {
-        for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 16) { blocked = true; break; } }
-      }
+      if (!blocked) { for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < walkerRadius + b.radius + 14) { blocked = true; break; } } }
+      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 16) { blocked = true; break; } } }
       if (blocked) continue;
 
-      // Guarantee no living Fortress Bot is anywhere near the player's spawn!
       let minBotDist = Infinity;
       for (const bot of w.bots.values()) {
         if (!bot.alive) continue;
         const bd = Math.hypot(x - bot.x, z - bot.z);
         if (bd < minBotDist) minBotDist = bd;
       }
-
-      if (minBotDist > bestFallbackBotDist) {
-        bestFallbackBotDist = minBotDist;
-        bestFallback = { x, z };
-      }
+      if (minBotDist > bestBotDist) { bestBotDist = minBotDist; bestFallback = { x, z }; }
       if (minBotDist >= 260) return { x, z };
     }
     return bestFallback;
@@ -546,7 +531,23 @@ export function attachODNR(app, server, db = null) {
     pState.stationType = null;
   }
 
-  function exitPlayerToHangar(session, keepLoot) {
+  function dropLootBagInWorld(w, x, z, bag, label = "player_wreck") {
+    if (!w || !hasAnyLoot(bag)) return;
+    const cid = `cr_drop_${w.crateSeq++}`;
+    const crate = {
+      id: cid,
+      tier: label,
+      x: Math.round(x),
+      z: Math.round(z),
+      y: getDesertHeight(x, z, w.seed),
+      looted: false,
+      customLoot: JSON.parse(JSON.stringify(bag))
+    };
+    w.crates.set(cid, crate);
+    broadcastToWorld(w, { type: "crate_spawned", crate: { id: crate.id, tier: crate.tier, x: crate.x, y: crate.y, z: crate.z } });
+  }
+
+  function exitPlayerToHangar(session, keepLoot, dropLootPos = null) {
     const w = getWorldById(session.worldId);
     if (w) {
       const pState = w.players.get(session.id);
@@ -557,18 +558,16 @@ export function attachODNR(app, server, db = null) {
           commitBagToAccount(session.acc, pState.lootBag);
           session.acc.profile.stats.extracted = (session.acc.profile.stats.extracted || 0) + 1;
           markDirty();
+        } else if (dropLootPos && hasAnyLoot(pState.lootBag)) {
+          dropLootBagInWorld(w, dropLootPos.x, dropLootPos.z, pState.lootBag, "player_wreck");
         }
         w.players.delete(session.id);
-
-        // Remove squad Walker if no squad members remain in this world
         if (myW) {
           myW.crewIds.delete(session.id);
           if (myW.crewIds.size === 0) w.walkers.delete(myW.id);
         }
       }
-      if (closingWorld && closingWorld.id === w.id && w.players.size === 0) {
-        closingWorld = null;
-      }
+      if (closingWorld && closingWorld.id === w.id && w.players.size === 0) closingWorld = null;
     }
 
     session.worldId = null;
@@ -578,6 +577,102 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
+  // ==================== DAMAGE SPECIFIC WALKER MODULE + VITAL DESTRUCTION ====================
+  function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "") {
+    const mod = (wk.blueprint.modules || []).find((m) => m.uid === modUid);
+    if (!mod) return;
+    const spec = PARTS[mod.partId];
+    if (!spec) return;
+
+    const prevHp = wk.moduleHps[modUid] ?? spec.hp;
+    if (prevHp <= 0) return;
+
+    const nextHp = Math.max(0, Math.round(prevHp - dmg));
+    wk.moduleHps[modUid] = nextHp;
+
+    for (const cid of wk.crewIds) {
+      const ms = sessions.get(cid);
+      if (!ms) continue;
+      if (nextHp <= 0) {
+        sendJson(ms.ws, { type: "sfx", k: "explode" });
+        sendJson(ms.ws, {
+          type: "toast",
+          text: `💥 ${spec.name} DESTROYED (0 HP)${causeLabel}! Repair it with Wrench [3]!`,
+          color: "#ef4444"
+        });
+      } else {
+        sendJson(ms.ws, { type: "sfx", k: "bump" });
+        sendJson(ms.ws, {
+          type: "toast",
+          text: `⚠ ${spec.name} hit${causeLabel}! (${nextHp}/${spec.hp} HP)`,
+          color: "#f97316"
+        });
+      }
+    }
+
+    // If a manned Helm or Cannon breaks, kick player off that broken station
+    if (nextHp <= 0 && wk.stationUsers.has(modUid)) {
+      const uidPlayer = wk.stationUsers.get(modUid);
+      const ps = w.players.get(uidPlayer);
+      if (ps) releasePlayerStation(wk, ps);
+    }
+
+    // VITAL CHECK: If BOTH Engine AND Generator are at 0 HP -> WALKER DESTROYED!
+    // Crew returns to Hangar with their Walker blueprint, while ALL expedition loot drops on the desert floor!
+    const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
+    if (st.aliveEngineCount <= 0 && st.aliveGenCount <= 0) {
+      const combinedLoot = emptyLootBag();
+      for (const cid of wk.crewIds) {
+        const ps = w.players.get(cid);
+        if (ps && ps.lootBag) mergeLootIntoBag(combinedLoot, ps.lootBag);
+      }
+      if (hasAnyLoot(combinedLoot)) {
+        dropLootBagInWorld(w, wk.x, wk.z, combinedLoot, "player_wreck");
+      }
+      broadcastToWorld(w, { type: "explosion", x: wk.x, y: wk.y + ODNR_CONFIG.deckHeight, z: wk.z, scale: 12 });
+      broadcastToWorld(w, { type: "sfx", k: "explode" });
+
+      for (const cid of Array.from(wk.crewIds)) {
+        const ms = sessions.get(cid);
+        if (ms) {
+          // Prevent double-dropping per player since we dropped the combined squad crate above
+          const ps = w.players.get(cid);
+          if (ps) ps.lootBag = emptyLootBag();
+          sendJson(ms.ws, {
+            type: "toast",
+            text: "💥 ENGINE & GENERATOR BOTH DESTROYED! Returned to Hangar with your Walker — your loot was dropped on the desert!",
+            color: "#ef4444"
+          });
+          exitPlayerToHangar(ms, false, null);
+        }
+      }
+    }
+  }
+
+  function damageBot(w, botId, dmg, attackerSession) {
+    const bot = w.bots.get(botId);
+    if (!bot || !bot.alive) return;
+    bot.hp = Math.max(0, bot.hp - dmg);
+    if (bot.hp <= 0) {
+      bot.alive = false;
+      if (attackerSession) {
+        attackerSession.acc.profile.stats.botsDestroyed = (attackerSession.acc.profile.stats.botsDestroyed || 0) + 1;
+        markDirty();
+      }
+      const cid = `cr_bot_${w.crateSeq++}`;
+      const crate = { id: cid, tier: "bot_wreck", x: Math.round(bot.x), z: Math.round(bot.z), y: getDesertHeight(bot.x, bot.z, w.seed), looted: false, customLoot: null };
+      w.crates.set(cid, crate);
+      broadcastToWorld(w, { type: "crate_spawned", crate: { id: crate.id, tier: crate.tier, x: crate.x, y: crate.y, z: crate.z } });
+      broadcastToWorld(w, { type: "explosion", x: bot.x, y: bot.y + ODNR_CONFIG.deckHeight, z: bot.z, scale: 12 });
+      broadcastToWorld(w, { type: "sfx", k: "explode" });
+      broadcastToWorld(w, {
+        type: "toast",
+        text: `💥 FORTRESS BOT "${bot.name}" DESTROYED! Loot its Wreckage Crate (Purple/Golden Part)!`,
+        color: "#c084fc"
+      });
+    }
+  }
+
   function deployPartyToActiveWorld(leaderSession, incomingBp = null) {
     const party = getOrCreatePartyForSession(leaderSession);
     if (party.leaderId !== leaderSession.id) {
@@ -585,17 +680,16 @@ export function attachODNR(app, server, db = null) {
       return;
     }
 
+    const inv = leaderSession.acc.profile.partInventory;
     if (incomingBp) {
-      leaderSession.acc.profile.blueprint = sanitizeBlueprint(
-        incomingBp, leaderSession.acc.profile.blueprint, leaderSession.acc.profile.unlockedParts
-      );
+      leaderSession.acc.profile.blueprint = sanitizeBlueprint(incomingBp, leaderSession.acc.profile.blueprint, inv);
       markDirty();
     }
 
     const bp = leaderSession.acc.profile.blueprint;
-    const wStats = computeWalkerStats(bp);
+    const wStats = computeWalkerStats(bp, null, inv);
     if (!wStats.canDeploy) {
-      sendJson(leaderSession.ws, { type: "toast", text: `⚙ Walker not ready: ${wStats.issues[0]}`, color: "#ef4444" });
+      sendJson(leaderSession.ws, { type: "toast", text: `⚙ Cannot deploy: ${wStats.issues[0]}`, color: "#ef4444" });
       return;
     }
 
@@ -612,65 +706,37 @@ export function attachODNR(app, server, db = null) {
     }
 
     const walkerObj = {
-      id: walkerId,
-      ownerName: leaderSession.acc.name,
+      id: walkerId, ownerName: leaderSession.acc.name,
       blueprint: JSON.parse(JSON.stringify(bp)),
-      footprint,
-      moduleHps,
-      stationUsers: new Map(),
-      crewIds: new Set(),
-      x: sp.x,
-      y: getDesertHeight(sp.x, sp.z, w.seed),
-      z: sp.z,
-      yaw: 0,
-      throttle: 0,
-      helmTurn: 0,
-      helmStrafe: 0,
-      vFwd: 0,
-      vStrafe: 0,
-      lastBumpAt: 0,
-      // Extraction (2 min) or Emergency Retreat (1 min) timer state on the Walker!
-      exitTimer: null // { mode: "extract" | "retreat", startedAt, durationSec, endsAt }
+      footprint, moduleHps, stationUsers: new Map(), crewIds: new Set(),
+      x: sp.x, y: getDesertHeight(sp.x, sp.z, w.seed), z: sp.z,
+      yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0,
+      lastBumpAt: 0, exitTimer: null
     };
     w.walkers.set(walkerId, walkerObj);
 
     const worldLayoutPayload = {
-      worldId: w.id,
-      worldSeed: w.seed,
-      extractions: w.extractions,
-      villages: w.villages,
-      buildings: w.buildings,
-      obstacles: w.obstacles,
-      crates: Array.from(w.crates.values()).filter((c) => !c.looted)
+      worldId: w.id, worldSeed: w.seed,
+      extractions: w.extractions, villages: w.villages,
+      buildings: w.buildings, obstacles: w.obstacles,
+      crates: Array.from(w.crates.values()).filter((c) => !c.looted).map((c) => ({ id: c.id, tier: c.tier, x: c.x, y: c.y, z: c.z }))
     };
 
     let idx = 0;
     for (const mid of party.members) {
       const ms = sessions.get(mid);
       if (!ms) continue;
-      ms.worldId = w.id;
-      ms.walkerId = walkerId;
+      ms.worldId = w.id; ms.walkerId = walkerId;
       ms.acc.profile.stats.expeditions = (ms.acc.profile.stats.expeditions || 0) + 1;
       walkerObj.crewIds.add(ms.id);
 
       w.players.set(ms.id, {
-        id: ms.id,
-        name: ms.acc.name,
-        homeWalkerId: walkerId,
-        onWalkerId: walkerId, // null when walking on desert ground!
-        lx: (idx - 0.5) * 1.4,
-        ly: 0,
-        lz: 0.4,
-        wx: sp.x,
-        wy: walkerObj.y,
-        wz: sp.z,
-        yaw: 0,
-        spd: 0,
-        hp: 100,
-        weapon: "sniper",
-        stationUid: null,
-        stationType: null,
-        lastFireAt: 0,
+        id: ms.id, name: ms.acc.name,
+        homeWalkerId: walkerId, onWalkerId: walkerId,
+        lx: (idx - 0.5) * 1.4, ly: 0, lz: 0.4,
+        wx: sp.x, wy: walkerObj.y, wz: sp.z,
+        yaw: 0, spd: 0, hp: 100, weapon: "sniper",
+        stationUid: null, stationType: null, lastFireAt: 0,
         lootBag: emptyLootBag()
       });
       idx++;
@@ -681,42 +747,146 @@ export function attachODNR(app, server, db = null) {
       const ms = sessions.get(mid);
       if (!ms) continue;
       sendProfileSync(ms);
-      sendJson(ms.ws, {
-        type: "expedition_enter",
-        walkerId,
-        blueprint: walkerObj.blueprint,
-        world: worldLayoutPayload
-      });
+      sendJson(ms.ws, { type: "expedition_enter", walkerId, blueprint: walkerObj.blueprint, world: worldLayoutPayload });
       sendJson(ms.ws, {
         type: "toast",
-        text: `🏜 Entered Desert ${w.id}! Loot villages & destroy Fortress Bots — extract at green beacons (2:00 stopped) to keep loot!`,
+        text: `🏜 Deployed in Desert ${w.id}! Protect your Engine & Generator — repair damaged parts with Wrench [3]!`,
         color: "#facc15"
       });
     }
     ensureLoop();
   }
 
-  // --- WORLD SIMULATION TICK (RUNS FOR ACTIVE + CLOSING WORLD) ---
+  // ==================== AUTHORITATIVE BALLISTICS (ROCKS, BUILDINGS, WALKERS, BOTS) ====================
+  function stepWorldProjectiles(w, dt) {
+    const subSteps = 3;
+    const sdt = dt / subSteps;
+
+    for (let i = w.projectiles.length - 1; i >= 0; i--) {
+      const pr = w.projectiles[i];
+      let hit = false;
+
+      for (let step = 0; step < subSteps && !hit; step++) {
+        pr.age += sdt;
+        pr.vy -= 26 * sdt;
+        pr.x += pr.vx * sdt;
+        pr.y += pr.vy * sdt;
+        pr.z += pr.vz * sdt;
+
+        // 1. Desert Ground Impact
+        const gy = getDesertHeight(pr.x, pr.z, w.seed);
+        if (pr.y <= gy + 0.25 || pr.age > 4.2) {
+          broadcastToWorld(w, { type: "explosion", x: pr.x, y: Math.max(gy + 0.3, pr.y), z: pr.z, scale: 5.0 });
+          hit = true;
+          break;
+        }
+
+        // 2. Solid Rocks & Scrap Towers Collision
+        for (let k = 0; k < w.obstacles.length; k++) {
+          const o = w.obstacles[k];
+          const maxH = o.kind === "scrap_tower" ? o.scale * 1.65 : o.scale * 1.05;
+          if (pr.y <= o.y + maxH && Math.hypot(pr.x - o.x, pr.z - o.z) <= o.radius) {
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: 5.5 });
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+
+        // 3. Village Buildings & Houses Collision
+        for (let k = 0; k < w.buildings.length; k++) {
+          const b = w.buildings[k];
+          if (pr.y <= b.y + b.h + 1.2 && Math.hypot(pr.x - b.x, pr.z - b.z) <= b.radius * 0.92) {
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: 5.8 });
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+
+        // 4. Player Walkers Module-Exact Collision (INCLUDING OWN WALKER IF CANNON IS BLOCKED!)
+        for (const wk of w.walkers.values()) {
+          const distCenter = Math.hypot(pr.x - wk.x, pr.z - wk.z);
+          if (distCenter > wk.footprint.collisionRadius + 3.0) continue;
+
+          // Transform projectile world coordinates into Walker-local coordinates!
+          const relX = pr.x - wk.x;
+          const relZ = pr.z - wk.z;
+          const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+          const lx = relX * c - relZ * sn;
+          const lz = relX * sn + relZ * c;
+          const ly = pr.y - (wk.y + ODNR_CONFIG.deckHeight);
+
+          // Test exact bounding box of every alive module on this Walker!
+          let hitMod = null;
+          for (const mod of (wk.blueprint.modules || [])) {
+            if (pr.shooterWalkerId === wk.id && pr.shooterModUid === mod.uid && pr.age < 0.14) continue;
+            const hp = wk.moduleHps[mod.uid] ?? (PARTS[mod.partId]?.hp || 100);
+            if (hp <= 0) continue;
+            const box = getPartLocalBox(mod);
+            if (!box) continue;
+            const pad = 0.35;
+            if (
+              lx >= box.minX - pad && lx <= box.maxX + pad &&
+              ly >= box.minY - pad && ly <= box.maxY + pad &&
+              lz >= box.minZ - pad && lz <= box.maxZ + pad
+            ) {
+              hitMod = mod;
+              break;
+            }
+          }
+
+          if (hitMod) {
+            const selfFlag = pr.shooterWalkerId === wk.id ? " (OWN CANNON BLOCKED!)" : "";
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: 5.2 });
+            damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag);
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+
+        // 5. Fortress Bots Collision (only from player shots)
+        if (!pr.isBot) {
+          for (const bot of w.bots.values()) {
+            if (!bot.alive) continue;
+            if (
+              pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 &&
+              Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius
+            ) {
+              broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: 6.5 });
+              const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
+              damageBot(w, bot.id, pr.damage, attacker);
+              if (attacker && bot.alive) {
+                sendJson(attacker.ws, { type: "toast", text: `🎯 Direct Cannon Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
+              }
+              hit = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (hit) w.projectiles.splice(i, 1);
+    }
+  }
+
+  // --- WORLD SIMULATION TICK ---
   function tickSingleWorld(w, now, dt) {
     if (!w) return;
     const halfWorld = ODNR_CONFIG.worldHalfSize - 32;
 
-    // 1. Check 5-Minute Closing Sandstorm Trigger
     if (w.closing && !w.stormActive && now >= w.stormAt) {
       w.stormActive = true;
-      w.stormStartedAt = now;
-      broadcastToWorld(w, {
-        type: "toast",
-        text: "🌪 LETHAL SANDSTORM HAS ARRIVED! Taking heavy storm damage — extract immediately!",
-        color: "#ef4444"
-      });
+      broadcastToWorld(w, { type: "toast", text: "🌪 LETHAL SANDSTORM HAS ARRIVED! Taking damage — extract immediately!", color: "#ef4444" });
     }
 
-    // 2. Step Armored Fortress Bot Walkers (Patrol, Solid Collision, Cannon Combat!)
+    // 1. Step Physical Projectiles
+    stepWorldProjectiles(w, dt);
+
+    // 2. Step Sparse Armored Fortress Bots
     for (const bot of w.bots.values()) {
       if (!bot.alive) continue;
-
-      // Pick nearest player walker within 155 units as combat target
       let targetW = null, bestD = 155;
       for (const pw of w.walkers.values()) {
         const d = Math.hypot(pw.x - bot.x, pw.z - bot.z);
@@ -728,92 +898,76 @@ export function attachODNR(app, server, db = null) {
         desiredX = targetW.x; desiredZ = targetW.z;
       } else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 18) {
         bot.nextPatrolAt = now + 9000 + Math.random() * 7000;
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 280 + Math.random() * 240; // Patrol outer frontier only
-        bot.patrolX = Math.cos(ang) * rad;
-        bot.patrolZ = Math.sin(ang) * rad;
+        const ang = Math.random() * Math.PI * 2, rad = 280 + Math.random() * 240;
+        bot.patrolX = Math.cos(ang) * rad; bot.patrolZ = Math.sin(ang) * rad;
         desiredX = bot.patrolX; desiredZ = bot.patrolZ;
       }
 
-      const dx = desiredX - bot.x, dz = desiredZ - bot.z;
-      const dist = Math.hypot(dx, dz);
-      const targetYaw = Math.atan2(-dx, -dz); // Forward = -Z
-      const yawDiff = wrapAngle(targetYaw - bot.yaw);
-      bot.yaw = wrapAngle(bot.yaw + Math.max(-0.55 * dt, Math.min(0.55 * dt, yawDiff)));
+      const dx = desiredX - bot.x, dz = desiredZ - bot.z, dist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(-dx, -dz);
+      bot.yaw = wrapAngle(bot.yaw + Math.max(-0.55 * dt, Math.min(0.55 * dt, wrapAngle(targetYaw - bot.yaw))));
       bot.vFwd = (targetW && bestD < 62) ? 0 : Math.min(11.5, dist * 0.35);
-
       bot.x += (-Math.sin(bot.yaw)) * bot.vFwd * dt;
       bot.z += (-Math.cos(bot.yaw)) * bot.vFwd * dt;
 
-      // Bot solid collision with rocks & village buildings
       for (const o of w.obstacles) {
         const ox = bot.x - o.x, oz = bot.z - o.z, md = bot.radius + o.radius;
-        const d2 = ox * ox + oz * oz;
-        if (d2 < md * md) { const d = Math.sqrt(d2) || 0.01; bot.x = o.x + (ox / d) * md; bot.z = o.z + (oz / d) * md; }
+        if (ox * ox + oz * oz < md * md) { const d = Math.hypot(ox, oz) || 0.01; bot.x = o.x + (ox / d) * md; bot.z = o.z + (oz / d) * md; }
       }
       for (const b of w.buildings) {
         const bx = bot.x - b.x, bz = bot.z - b.z, md = bot.radius + b.radius;
-        const d2 = bx * bx + bz * bz;
-        if (d2 < md * md) { const d = Math.sqrt(d2) || 0.01; bot.x = b.x + (bx / d) * md; bot.z = b.z + (bz / d) * md; }
+        if (bx * bx + bz * bz < md * md) { const d = Math.hypot(bx, bz) || 0.01; bot.x = b.x + (bx / d) * md; bot.z = b.z + (bz / d) * md; }
       }
       bot.y = getDesertHeight(bot.x, bot.z, w.seed);
 
-      // Bot Fortress Fires Cannon at nearby player Walker every ~4.2s!
+      // Bot shoots real physical cannonball aimed at target Walker's deck modules!
       if (targetW && bestD < 145 && now >= bot.nextFireAt) {
-        bot.nextFireAt = now + 4200 + Math.random() * 1400;
-        const aimYaw = Math.atan2(-(targetW.x - bot.x), -(targetW.z - bot.z));
-        broadcastToWorld(w, {
-          type: "cannon_fired",
-          wx: bot.x, wy: bot.y + ODNR_CONFIG.deckHeight + 3.2, wz: bot.z,
-          aimYaw, aimPitch: 0.08, isBot: true
+        bot.nextFireAt = now + 4500 + Math.random() * 1400;
+        const startX = bot.x, startY = bot.y + ODNR_CONFIG.deckHeight + 3.2, startZ = bot.z;
+        const aimYaw = Math.atan2(-(targetW.x - startX), -(targetW.z - startZ)) + (Math.random() - 0.5) * 0.08;
+        const horizDist = Math.max(10, Math.hypot(targetW.x - startX, targetW.z - startZ));
+        const speed = 135;
+        const flightT = horizDist / speed;
+        const targetY = targetW.y + ODNR_CONFIG.deckHeight + 1.2;
+        const aimPitch = Math.max(-0.25, Math.min(0.45, Math.atan2((targetY - startY) + 0.5 * 26 * flightT * flightT, horizDist)));
+
+        const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
+        w.projectiles.push({
+          x: startX, y: startY, z: startZ,
+          vx: -Math.sin(aimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(aimYaw) * cp * speed,
+          damage: 55, age: 0, isBot: true, shooterWalkerId: null, shooterModUid: null, shooterSessionId: null
         });
-        // Splash damage to crew on that walker if close
-        if (bestD < 145) {
-          for (const cid of targetW.crewIds) {
-            const ps = w.players.get(cid);
-            if (ps) ps.hp = Math.max(0, ps.hp - 12);
-          }
-        }
+        broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, isBot: true });
       }
     }
 
-    // 3. Step Player Walkers (Autonomous Helm, Solid Collisions, Extraction/Retreat Timers!)
+    // 3. Step Player Walkers
     for (const wk of w.walkers.values()) {
       const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
-
       const targetFwd = st.maxSpeed > 0 ? (wk.throttle / 3.0) * st.maxSpeed : 0;
       const targetStrafe = st.maxSpeed > 0 ? wk.helmStrafe * st.maxSpeed * 0.62 : 0;
       const accel = 16 * dt;
       wk.vFwd += Math.max(-accel, Math.min(accel, targetFwd - wk.vFwd));
       wk.vStrafe += Math.max(-accel, Math.min(accel, targetStrafe - wk.vStrafe));
-
-      if (st.maxSpeed > 0 && Math.abs(wk.helmTurn) > 0.01) {
-        wk.yaw = wrapAngle(wk.yaw - wk.helmTurn * st.turnRate * dt);
-      }
+      if (st.maxSpeed > 0 && Math.abs(wk.helmTurn) > 0.01) wk.yaw = wrapAngle(wk.yaw - wk.helmTurn * st.turnRate * dt);
 
       const vx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
       const vz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
-      wk.x += vx * dt;
-      wk.z += vz * dt;
+      wk.x += vx * dt; wk.z += vz * dt;
 
-      // Solid Collisions: Desert Rocks, Village Buildings & Fortress Bots!
       const wRad = wk.footprint.collisionRadius;
       let collided = false;
       const resolveCircle = (cx, cz, cr) => {
         const dx = wk.x - cx, dz = wk.z - cz, md = wRad + cr;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < md * md) {
-          const d = Math.sqrt(d2) || 0.001;
-          const nx = dx / d, nz = dz / d;
-          wk.x = cx + nx * md;
-          wk.z = cz + nz * md;
+        if (dx * dx + dz * dz < md * md) {
+          const d = Math.hypot(dx, dz) || 0.001, nx = dx / d, nz = dz / d;
+          wk.x = cx + nx * md; wk.z = cz + nz * md;
           if (vx * nx + vz * nz < 0) { wk.vFwd *= 0.62; wk.vStrafe *= 0.62; }
           collided = true;
         }
       };
-
-      for (let i = 0; i < w.obstacles.length; i++) resolveCircle(w.obstacles[i].x, w.obstacles[i].z, w.obstacles[i].radius);
-      for (let i = 0; i < w.buildings.length; i++) resolveCircle(w.buildings[i].x, w.buildings[i].z, w.buildings[i].radius);
+      for (const o of w.obstacles) resolveCircle(o.x, o.z, o.radius);
+      for (const b of w.buildings) resolveCircle(b.x, b.z, b.radius);
       for (const bot of w.bots.values()) { if (bot.alive) resolveCircle(bot.x, bot.z, bot.radius); }
 
       if (collided && (now - wk.lastBumpAt) > 650 && Math.hypot(wk.vFwd, wk.vStrafe) > 2.5) {
@@ -825,23 +979,14 @@ export function attachODNR(app, server, db = null) {
       if (rDist > halfWorld) { wk.x = (wk.x / rDist) * halfWorld; wk.z = (wk.z / rDist) * halfWorld; }
       wk.y = getDesertHeight(wk.x, wk.z, w.seed);
 
-      // Check Extraction (2 min) or Emergency Retreat (1 min) Timer: MUST STAY STOPPED!
       if (wk.exitTimer) {
         const moving = Math.hypot(wk.vFwd, wk.vStrafe) > 0.75 || Math.abs(wk.throttle) > 0.08 || Math.abs(wk.helmStrafe) > 0.08 || Math.abs(wk.helmTurn) > 0.08;
         const stillInZone = wk.exitTimer.mode !== "extract" || w.extractions.some((ex) => Math.hypot(wk.x - ex.x, wk.z - ex.z) <= ex.radius + 4);
-
         if (moving || !stillInZone) {
-          const cancelledMode = wk.exitTimer.mode;
-          wk.exitTimer = null;
+          const cm = wk.exitTimer.mode; wk.exitTimer = null;
           for (const cid of wk.crewIds) {
             const ms = sessions.get(cid);
-            if (ms) sendJson(ms.ws, {
-              type: "toast",
-              text: cancelledMode === "extract"
-                ? "⚠ Extraction CANCELLED — the Walker moved! Keep it completely stopped for 2:00."
-                : "⚠ Hangar return CANCELLED — the Walker moved! Keep it completely stopped for 1:00.",
-              color: "#ef4444"
-            });
+            if (ms) sendJson(ms.ws, { type: "toast", text: cm === "extract" ? "⚠ Extraction CANCELLED — Walker moved!" : "⚠ Hangar return CANCELLED — Walker moved!", color: "#ef4444" });
           }
         } else if (now >= wk.exitTimer.endsAt) {
           const keepLoot = wk.exitTimer.mode === "extract";
@@ -851,34 +996,27 @@ export function attachODNR(app, server, db = null) {
             if (ms) {
               sendJson(ms.ws, {
                 type: "toast",
-                text: keepLoot
-                  ? "✅ EXTRACTION COMPLETE! All scavenged scrap & rare parts secured in your Hangar!"
-                  : "🏁 Emergency return complete. Expedition loot was left behind in the desert.",
+                text: keepLoot ? "✅ EXTRACTION COMPLETE! All loot secured in your Hangar!" : "🏁 Emergency return complete (loot lost).",
                 color: keepLoot ? "#4ade80" : "#f59e0b"
               });
-              exitPlayerToHangar(ms, keepLoot);
+              exitPlayerToHangar(ms, keepLoot, null);
             }
           }
         }
       }
     }
 
-    // 4. Step Players (On Walker Deck/Roof OR On Desert Floor + Sandstorm Damage!)
+    // 4. Step Players
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms) continue;
       const inp = ms.input || {};
       const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
 
-      // Lethal Sandstorm Damage if world storm is active!
-      if (w.stormActive) {
-        pState.hp = Math.max(0, pState.hp - 9.0 * dt);
-      }
-
-      // Death check -> Return to Hangar losing ALL expedition loot!
+      if (w.stormActive) pState.hp = Math.max(0, pState.hp - 9.0 * dt);
       if (pState.hp <= 0) {
-        sendJson(ms.ws, { type: "toast", text: "☠ You died in the desert! Returned to Hangar — all expedition loot was lost.", color: "#ef4444" });
-        exitPlayerToHangar(ms, false);
+        sendJson(ms.ws, { type: "toast", text: "☠ You died! Returned to Hangar — your loot was dropped on the desert!", color: "#ef4444" });
+        exitPlayerToHangar(ms, false, { x: pState.wx, z: pState.wz });
         continue;
       }
 
@@ -896,58 +1034,40 @@ export function attachODNR(app, server, db = null) {
         pState.spd = 0;
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
       } else if (curW) {
-        // Walking freely on Deck Panels OR Roofs (local coordinates)
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
         const lyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
         pState.spd = 0;
         if (fwd !== 0 || str !== 0) {
-          const len = Math.hypot(fwd, str);
-          const nf = fwd / len, ns = str / len;
+          const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
           const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
           const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
           const panels = curW.footprint.panels;
-          if (isPointOnWalkableSurface(pState.lx + dlx, pState.ly, pState.lz + dlz, panels)) {
-            pState.lx += dlx; pState.lz += dlz;
-          } else if (isPointOnWalkableSurface(pState.lx + dlx, pState.ly, pState.lz, panels)) {
-            pState.lx += dlx;
-          } else if (isPointOnWalkableSurface(pState.lx, pState.ly, pState.lz + dlz, panels)) {
-            pState.lz += dlz;
-          }
+          if (isPointOnWalkableSurface(pState.lx + dlx, pState.ly, pState.lz + dlz, panels)) { pState.lx += dlx; pState.lz += dlz; }
+          else if (isPointOnWalkableSurface(pState.lx + dlx, pState.ly, pState.lz, panels)) { pState.lx += dlx; }
+          else if (isPointOnWalkableSurface(pState.lx, pState.ly, pState.lz + dlz, panels)) { pState.lz += dlz; }
           pState.spd = spd;
         }
         pState.yaw = lyaw;
         pState.weapon = inp.weapon || pState.weapon;
-
-        // Keep world position mirrored for proximity/damage checks
         const c = Math.cos(curW.yaw), sn = Math.sin(curW.yaw);
         pState.wx = curW.x + pState.lx * c + pState.lz * sn;
         pState.wz = curW.z - pState.lx * sn + pState.lz * c;
         pState.wy = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
       } else {
-        // WALKING ON FOOT ON THE DESERT FLOOR (after descending a Boarding Ladder!)
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
         const wyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
         pState.spd = 0;
         if (fwd !== 0 || str !== 0) {
-          const len = Math.hypot(fwd, str);
-          const nf = fwd / len, ns = str / len;
+          const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
           pState.wx += (-Math.sin(wyaw) * nf + Math.cos(wyaw) * ns) * spd * dt;
           pState.wz += (-Math.cos(wyaw) * nf - Math.sin(wyaw) * ns) * spd * dt;
           pState.spd = spd;
-
-          // Keep on-foot player out of solid rock/building centers
-          for (const o of w.obstacles) {
-            const dx = pState.wx - o.x, dz = pState.wz - o.z, md = o.radius + 0.8;
-            if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = o.x + (dx / d) * md; pState.wz = o.z + (dz / d) * md; }
-          }
-          for (const b of w.buildings) {
-            const dx = pState.wx - b.x, dz = pState.wz - b.z, md = b.radius * 0.72;
-            if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = b.x + (dx / d) * md; pState.wz = b.z + (dz / d) * md; }
-          }
+          for (const o of w.obstacles) { const dx = pState.wx - o.x, dz = pState.wz - o.z, md = o.radius + 0.8; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = o.x + (dx / d) * md; pState.wz = o.z + (dz / d) * md; } }
+          for (const b of w.buildings) { const dx = pState.wx - b.x, dz = pState.wz - b.z, md = b.radius * 0.72; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = b.x + (dx / d) * md; pState.wz = b.z + (dz / d) * md; } }
           const r = Math.hypot(pState.wx, pState.wz);
           if (r > halfWorld) { pState.wx = (pState.wx / r) * halfWorld; pState.wz = (pState.wz / r) * halfWorld; }
         }
@@ -957,7 +1077,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 5. Stream Live Frame to Every Player in this World
+    // 5. Stream Live Frame (including per-module HP map!)
     const botsOut = [];
     for (const b of w.bots.values()) {
       botsOut.push({
@@ -969,15 +1089,14 @@ export function attachODNR(app, server, db = null) {
     }
 
     const playersOut = [];
-    for (const pState of w.players.values()) {
+    for (const ps of w.players.values()) {
       playersOut.push({
-        id: pState.id, name: pState.name,
-        onWalkerId: pState.onWalkerId,
-        lx: Math.round(pState.lx * 100) / 100, ly: Math.round(pState.ly * 100) / 100, lz: Math.round(pState.lz * 100) / 100,
-        wx: Math.round(pState.wx * 100) / 100, wy: Math.round(pState.wy * 100) / 100, wz: Math.round(pState.wz * 100) / 100,
-        yaw: Math.round(pState.yaw * 1000) / 1000, spd: Math.round(pState.spd),
-        hp: Math.round(pState.hp), weapon: pState.weapon,
-        stationUid: pState.stationUid, stationType: pState.stationType
+        id: ps.id, name: ps.name, onWalkerId: ps.onWalkerId,
+        lx: Math.round(ps.lx * 100) / 100, ly: Math.round(ps.ly * 100) / 100, lz: Math.round(ps.lz * 100) / 100,
+        wx: Math.round(ps.wx * 100) / 100, wy: Math.round(ps.wy * 100) / 100, wz: Math.round(ps.wz * 100) / 100,
+        yaw: Math.round(ps.yaw * 1000) / 1000, spd: Math.round(ps.spd),
+        hp: Math.round(ps.hp), weapon: ps.weapon,
+        stationUid: ps.stationUid, stationType: ps.stationType
       });
     }
 
@@ -999,10 +1118,7 @@ export function attachODNR(app, server, db = null) {
 
       sendJson(ms.ws, {
         type: "exp_frame",
-        worldId: w.id,
-        worldClosing: w.closing,
-        stormActive: w.stormActive,
-        worldTimerSec,
+        worldId: w.id, worldClosing: w.closing, stormActive: w.stormActive, worldTimerSec,
         walker: {
           id: myWk.id,
           x: Math.round(myWk.x * 100) / 100, y: Math.round(myWk.y * 100) / 100, z: Math.round(myWk.z * 100) / 100,
@@ -1012,67 +1128,34 @@ export function attachODNR(app, server, db = null) {
           helmStrafe: Math.round(myWk.helmStrafe * 100) / 100,
           vFwd: Math.round(myWk.vFwd * 10) / 10, vStrafe: Math.round(myWk.vStrafe * 10) / 10
         },
+        moduleHps: myWk.moduleHps,
         smokeColor: st.smokeColor,
         maxSpeed: st.maxSpeed,
-        canDeploy: st.canDeploy,
-        inExtractZone,
-        exitStatus,
+        aliveEngineCount: st.aliveEngineCount,
+        aliveGenCount: st.aliveGenCount,
+        inExtractZone, exitStatus,
         lootBag: pState.lootBag,
-        bots: botsOut,
-        players: playersOut
+        bots: botsOut, players: playersOut
       });
     }
   }
 
   function serverTick() {
     const now = Date.now();
-    // 10-minute procedural world rotation check
-    if (activeWorld && now >= activeWorld.nextRotateAt) {
-      rotateWorlds(now);
-    }
-
+    if (activeWorld && now >= activeWorld.nextRotateAt) rotateWorlds(now);
     const totalPlayers = (activeWorld ? activeWorld.players.size : 0) + (closingWorld ? closingWorld.players.size : 0);
-    if (totalPlayers === 0) {
-      if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
-      return;
-    }
-
+    if (totalPlayers === 0) { if (loopTimer) { clearInterval(loopTimer); loopTimer = null; } return; }
     const dt = 1 / TICK_RATE;
     tickSingleWorld(activeWorld, now, dt);
     tickSingleWorld(closingWorld, now, dt);
   }
 
-  function ensureLoop() {
-    if (!loopTimer) loopTimer = setInterval(serverTick, TICK_MS);
-  }
-
-  function damageBot(w, botId, dmg, attackerSession) {
-    const bot = w.bots.get(botId);
-    if (!bot || !bot.alive) return;
-    bot.hp = Math.max(0, bot.hp - dmg);
-    if (bot.hp <= 0) {
-      bot.alive = false;
-      attackerSession.acc.profile.stats.botsDestroyed = (attackerSession.acc.profile.stats.botsDestroyed || 0) + 1;
-      markDirty();
-
-      // Spawn High-Tier Bot Wreckage Loot Crate with Epic (Purple) / Golden (Legendary) Walker Part!
-      const cid = `cr_bot_${w.crateSeq++}`;
-      const crate = { id: cid, tier: "bot_wreck", x: Math.round(bot.x), z: Math.round(bot.z), y: getDesertHeight(bot.x, bot.z, w.seed), looted: false };
-      w.crates.set(cid, crate);
-      broadcastToWorld(w, { type: "crate_spawned", crate });
-      broadcastToWorld(w, { type: "sfx", k: "explode" });
-      broadcastToWorld(w, {
-        type: "toast",
-        text: `💥 FORTRESS BOT "${bot.name}" DESTROYED! Descend your ladder to loot its Wreckage Crate (Purple/Golden parts)!`,
-        color: "#c084fc"
-      });
-    }
-  }
+  function ensureLoop() { if (!loopTimer) loopTimer = setInterval(serverTick, TICK_MS); }
 
   function spawnSession(ws, acc) {
     for (const [oldId, oldS] of sessions.entries()) {
       if (oldS.acc.nameLower === acc.nameLower) {
-        if (oldS.worldId) exitPlayerToHangar(oldS, false);
+        if (oldS.worldId) exitPlayerToHangar(oldS, false, null);
         leaveParty(oldS); sessions.delete(oldId);
         try { oldS.ws.close(4001, "Signed in elsewhere"); } catch (e) {}
       }
@@ -1083,7 +1166,6 @@ export function attachODNR(app, server, db = null) {
       id: sid, ws, acc, partyCode: null, worldId: null, walkerId: null,
       input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, allStop: false, localYaw: 0, weapon: "sniper" }
     };
-
     ws._odnrId = sid;
     sessions.set(sid, session);
     getOrCreatePartyForSession(session);
@@ -1131,7 +1213,7 @@ export function attachODNR(app, server, db = null) {
         const code = String(msg.code || "").trim().toUpperCase();
         const targetParty = parties.get(code);
         if (!targetParty) { sendJson(ws, { type: "toast", text: "❌ Squad code not found.", color: "#ef4444" }); return; }
-        if (targetParty.members.size >= ODNR_CONFIG.maxSquadSize) { sendJson(ws, { type: "toast", text: "❌ Squad is full (max 4).", color: "#ef4444" }); return; }
+        if (targetParty.members.size >= ODNR_CONFIG.maxSquadSize) { sendJson(ws, { type: "toast", text: "❌ Squad full (max 4).", color: "#ef4444" }); return; }
         leaveParty(s); targetParty.members.add(s.id); s.partyCode = code;
         for (const mid of targetParty.members) { const ms = sessions.get(mid); if (ms) sendPartySync(ms); }
         sendJson(ws, { type: "toast", text: `🤝 Joined squad [${code}]!`, color: "#4ade80" });
@@ -1144,24 +1226,26 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
+      // CRAFT ADDITIVE PART QUANTITY (+craftQty into partInventory!)
       if (msg.type === "craft_part") {
         const partId = String(msg.partId || "");
         const spec = PARTS[partId];
-        if (!spec || p.unlockedParts.includes(partId)) return;
+        if (!spec) return;
         if (!hasScrapCost(p.scraps, spec.craft)) {
           sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.scraps, spec.craft)}`, color: "#f87171" }); return;
         }
         spendScrapCost(p.scraps, spec.craft);
-        p.unlockedParts.push(partId);
+        const addQty = spec.craftQty || 1;
+        p.partInventory[partId] = (p.partInventory[partId] || 0) + addQty;
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
-        sendJson(ws, { type: "toast", text: `🔨 Crafted ${spec.name}!`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `🔨 Crafted +${addQty} ${spec.name} (Stock: ${p.partInventory[partId]})!`, color: "#4ade80" });
         sendProfileSync(s);
         return;
       }
 
       if (msg.type === "save_blueprint") {
-        p.blueprint = sanitizeBlueprint(msg.blueprint, p.blueprint, p.unlockedParts);
+        p.blueprint = sanitizeBlueprint(msg.blueprint, p.blueprint, p.partInventory);
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
         sendJson(ws, { type: "toast", text: "⚙ Walker saved!", color: "#facc15" });
@@ -1174,7 +1258,7 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // --- IN-EXPEDITION ACTIONS ---
+      // --- IN-EXPEDITION HANDLERS ---
       const w = getWorldById(s.worldId);
       if (!w) return;
       const pState = w.players.get(s.id);
@@ -1192,84 +1276,89 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // CLIMB UP / DOWN LADDERS (DECK <-> DESERT FLOOR & DECK <-> ROOF!)
+      // REPAIR DAMAGED WALKER MODULE WITH WRENCH [3]!
+      if (msg.type === "repair_module") {
+        if (!homeWk || !pState.onWalkerId) return;
+        const now = Date.now();
+        if (now - pState.lastFireAt < 380) return;
+        const modUid = String(msg.modUid || "");
+        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        const spec = mod ? PARTS[mod.partId] : null;
+        if (!spec) return;
+        const mp = getModulePos(mod);
+        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 7.5 || Math.abs(pState.ly - mp.ly) > 3.5) {
+          sendJson(ws, { type: "toast", text: "Walk closer to repair that part!", color: "#f59e0b" }); return;
+        }
+        const curHp = homeWk.moduleHps[modUid] ?? spec.hp;
+        if (curHp >= spec.hp) {
+          sendJson(ws, { type: "toast", text: `✔ ${spec.name} is already at 100% integrity.`, color: "#94a3b8" }); return;
+        }
+        pState.lastFireAt = now;
+        const nextHp = Math.min(spec.hp, curHp + 28);
+        homeWk.moduleHps[modUid] = nextHp;
+        sendJson(ws, { type: "sfx", k: "repair" });
+        sendJson(ws, { type: "toast", text: `🔧 Repaired ${spec.name}: ${nextHp}/${spec.hp} HP`, color: "#4ade80" });
+        return;
+      }
+
       if (msg.type === "use_ladder") {
         if (!homeWk) return;
         const modUid = String(msg.modUid || "");
         const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
-        if (!mod) return;
-        const spec = PARTS[mod.partId];
+        const spec = mod ? PARTS[mod.partId] : null;
         if (!spec || spec.category !== "ladder") return;
         const mp = getModulePos(mod);
 
         if (spec.ladderType === "interior") {
-          // Climb between Deck (y=0) and Roof/2nd floor (y=wallHeight)
-          if (!pState.onWalkerId) return;
-          if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 5.5) return;
-          pState.ly = pState.ly < 1.6 ? ODNR_CONFIG.wallHeight : 0;
+          if (!pState.onWalkerId || Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 5.5) return;
+          const roofWalkY = ODNR_CONFIG.wallHeight + ODNR_CONFIG.roofThickness;
+          pState.ly = pState.ly < 1.6 ? roofWalkY : 0;
           sendJson(ws, { type: "sfx", k: "ladder" });
-          sendJson(ws, { type: "toast", text: pState.ly > 1 ? "🪜 Climbed up to the Roof Deck!" : "🪜 Climbed down to the Main Deck!", color: "#facc15" });
           return;
         }
 
-        // BOARDING LADDER: Descend to Desert Ground OR Climb back up onto Walker Deck!
         const c = Math.cos(homeWk.yaw), sn = Math.sin(homeWk.yaw);
         const ladWx = homeWk.x + mp.lx * c + mp.lz * sn;
         const ladWz = homeWk.z - mp.lx * sn + mp.lz * c;
 
         if (pState.onWalkerId) {
-          if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.5) {
-            sendJson(ws, { type: "toast", text: "Walk closer to the Boarding Ladder to descend!", color: "#f59e0b" }); return;
-          }
+          if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.5) return;
           releasePlayerStation(homeWk, pState);
           pState.onWalkerId = null;
-          // Drop safely slightly outside the ladder edge on the sand
           const outDirX = Math.cos(homeWk.yaw) * (mp.lx >= 0 ? 1 : -1);
           const outDirZ = -Math.sin(homeWk.yaw) * (mp.lx >= 0 ? 1 : -1);
           pState.wx = ladWx + outDirX * 2.2;
           pState.wz = ladWz + outDirZ * 2.2;
           pState.wy = getDesertHeight(pState.wx, pState.wz, w.seed);
           sendJson(ws, { type: "sfx", k: "ladder" });
-          sendJson(ws, { type: "toast", text: "🪜 Descended to the desert floor! Explore villages & loot crates with [F].", color: "#4ade80" });
         } else {
-          if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 10.5) {
-            sendJson(ws, { type: "toast", text: "Walk closer to your Boarding Ladder to climb back up!", color: "#f59e0b" }); return;
-          }
+          if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 10.5) return;
           pState.onWalkerId = homeWk.id;
-          pState.lx = mp.lx * 0.78;
-          pState.ly = 0;
-          pState.lz = mp.lz;
+          pState.lx = mp.lx * 0.78; pState.ly = 0; pState.lz = mp.lz;
           sendJson(ws, { type: "sfx", k: "ladder" });
-          sendJson(ws, { type: "toast", text: "🪜 Climbed back aboard your Walker!", color: "#facc15" });
         }
         return;
       }
 
-      // LOOT DESERT CRATES (VILLAGES, DUNES & BOT WRECKAGES!)
       if (msg.type === "loot_crate") {
         const cid = String(msg.crateId || "");
         const crate = w.crates.get(cid);
         if (!crate || crate.looted) return;
         if (Math.hypot(pState.wx - crate.x, pState.wz - crate.z) > 11.0) {
-          sendJson(ws, { type: "toast", text: "Descend your ladder and walk closer to loot that crate!", color: "#f59e0b" }); return;
+          sendJson(ws, { type: "toast", text: "Descend your ladder & walk closer to loot that crate!", color: "#f59e0b" }); return;
         }
         crate.looted = true;
-        const loot = rollLootForCrate(crate.tier);
+        const loot = crate.customLoot ? crate.customLoot : rollLootForCrate(crate.tier);
         mergeLootIntoBag(pState.lootBag, loot);
         broadcastToWorld(w, { type: "crate_looted", crateId: cid });
         sendJson(ws, { type: "sfx", k: "loot" });
 
-        const scrapSummary = Object.entries(loot.scraps).filter(([, q]) => q > 0).map(([k, q]) => `+${q} ${k}`).join(", ");
-        const partSummary = loot.parts.map((pid) => `★ ${PARTS[pid]?.name} [${RARITIES[PARTS[pid]?.rarity]?.name}]`).join(" ");
-        sendJson(ws, {
-          type: "toast",
-          text: `📦 Looted: ${scrapSummary}${partSummary ? " | " + partSummary : ""} (Extract to keep!)`,
-          color: partSummary ? "#facc15" : "#4ade80"
-        });
+        const scTxt = Object.entries(loot.scraps || {}).filter(([, q]) => q > 0).map(([k, q]) => `+${q} ${k}`).join(", ");
+        const ptTxt = (loot.parts || []).map((pid) => `★ ${PARTS[pid]?.name} [${RARITIES[PARTS[pid]?.rarity]?.name}]`).join(" ");
+        sendJson(ws, { type: "toast", text: `📦 Looted: ${scTxt}${ptTxt ? " | " + ptTxt : ""} (Extract to keep!)`, color: ptTxt ? "#facc15" : "#4ade80" });
         return;
       }
 
-      // TAKE / RELEASE HELM OR CANNON ([F] WHEN CLOSE & LOOKING!)
       if (msg.type === "toggle_station") {
         if (!homeWk || !pState.onWalkerId) return;
         if (pState.stationUid) {
@@ -1281,9 +1370,12 @@ export function attachODNR(app, server, db = null) {
         }
         const modUid = String(msg.modUid || "");
         const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
-        if (!mod) return;
-        const spec = PARTS[mod.partId];
+        const spec = mod ? PARTS[mod.partId] : null;
         if (!spec || (spec.category !== "helm" && spec.category !== "cannon")) return;
+        if ((homeWk.moduleHps[modUid] ?? spec.hp) <= 0) {
+          sendJson(ws, { type: "toast", text: `💥 ${spec.name} is DESTROYED (0 HP)! Repair it with Wrench [3] first!`, color: "#ef4444" });
+          return;
+        }
         const mp = getModulePos(mod);
         if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.8 || Math.abs(pState.ly - mp.ly) > 2.2) return;
         const occ = homeWk.stationUsers.get(modUid);
@@ -1292,7 +1384,7 @@ export function attachODNR(app, server, db = null) {
         homeWk.stationUsers.set(modUid, s.id);
         pState.stationUid = modUid;
         pState.stationType = spec.category;
-        const rot = mod.rotRad || 0;
+        const rot = getModuleRotRad(mod);
         pState.lx = mp.lx + Math.sin(rot) * 1.15;
         pState.ly = mp.ly;
         pState.lz = mp.lz + Math.cos(rot) * 1.15;
@@ -1301,49 +1393,54 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // FIRE MANNED CANNON (CAN HIT & DESTROY FORTRESS BOTS!)
+      // FIRE MANNED CANNON (ENFORCES ±70° ROTATION ARC + REAL PHYSICAL COLLISION!)
       if (msg.type === "fire_cannon") {
         if (!homeWk || pState.stationType !== "cannon") return;
         const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
         const spec = mod ? PARTS[mod.partId] : null;
         if (!spec) return;
+        if ((homeWk.moduleHps[mod.uid] ?? spec.hp) <= 0) {
+          sendJson(ws, { type: "toast", text: "💥 This cannon is destroyed (0 HP)! Repair it with Wrench [3].", color: "#ef4444" });
+          return;
+        }
+        const st = computeWalkerStats(homeWk.blueprint, homeWk.moduleHps);
+        if (st.powerOut < st.powerUse) {
+          sendJson(ws, { type: "toast", text: "⚡ No power! Repair your Generator with Wrench [3]!", color: "#ef4444" });
+          return;
+        }
         const now = Date.now();
         if (now - pState.lastFireAt < (spec.reloadSec || 2.2) * 1000) return;
         pState.lastFireAt = now;
+
+        // Enforce exact ±70° yaw cone relative to cannon's installed mount angle!
+        const baseRot = getModuleRotRad(mod);
+        const reqLocalYaw = Number(msg.localYaw) || baseRot;
+        const clampedLocalYaw = baseRot + clampCannonRelativeYaw(reqLocalYaw - baseRot);
+        const worldAimYaw = wrapAngle(homeWk.yaw + clampedLocalYaw);
+        const aimPitch = Math.max(-0.35, Math.min(0.68, Number(msg.aimPitch) || 0));
 
         const mp = getModulePos(mod);
         const c = Math.cos(homeWk.yaw), sn = Math.sin(homeWk.yaw);
         const wx = homeWk.x + mp.lx * c + mp.lz * sn;
         const wz = homeWk.z - mp.lx * sn + mp.lz * c;
-        const wy = homeWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.4;
+        const wy = homeWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.35;
 
-        broadcastToWorld(w, {
-          type: "cannon_fired",
-          wx, wy, wz,
-          aimYaw: Number(msg.aimYaw) || 0,
-          aimPitch: Number(msg.aimPitch) || 0,
-          isBot: false
+        const speed = 150;
+        const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
+        const vx = -Math.sin(worldAimYaw) * cp * speed;
+        const vy = sp * speed;
+        const vz = -Math.cos(worldAimYaw) * cp * speed;
+
+        w.projectiles.push({
+          x: wx, y: wy, z: wz, vx, vy, vz,
+          damage: spec.damage || 65, age: 0, isBot: false,
+          shooterWalkerId: homeWk.id, shooterModUid: mod.uid, shooterSessionId: s.id
         });
 
-        // Ray-sphere hit check against Fortress Bots along player's aim vector
-        const aimY = Number(msg.aimYaw) || 0;
-        const dx = -Math.sin(aimY), dz = -Math.cos(aimY);
-        for (const bot of w.bots.values()) {
-          if (!bot.alive) continue;
-          const bx = bot.x - wx, bz = bot.z - wz;
-          const proj = bx * dx + bz * dz;
-          if (proj < 5 || proj > (spec.range || 240)) continue;
-          const perp = Math.abs(bx * (-dz) + bz * dx);
-          if (perp <= bot.radius + 4.5) {
-            damageBot(w, bot.id, spec.damage || 65, s);
-            sendJson(ws, { type: "toast", text: `🎯 Direct Cannon Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
-            break;
-          }
-        }
+        broadcastToWorld(w, { type: "cannon_fired", wx, wy, wz, aimYaw: worldAimYaw, aimPitch, speed, isBot: false });
         return;
       }
 
-      // ON-FOOT / DECK SNIPER OR PISTOL SHOT AGAINST FORTRESS BOTS
       if (msg.type === "fire_gun") {
         const now = Date.now();
         const isSniper = pState.weapon === "sniper";
@@ -1361,54 +1458,27 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // START 2-MINUTE EXTRACTION (ONLY INSIDE EXTRACTION POINT, WALKER MUST BE STOPPED!)
       if (msg.type === "start_extract") {
         if (!homeWk) return;
         const inZone = w.extractions.some((ex) => Math.hypot(homeWk.x - ex.x, homeWk.z - ex.z) <= ex.radius);
-        if (!inZone) {
-          sendJson(ws, { type: "toast", text: "📍 Drive your Walker inside a green Extraction Point to extract with your loot!", color: "#f59e0b" });
-          return;
-        }
+        if (!inZone) { sendJson(ws, { type: "toast", text: "📍 Drive inside a green Extraction Point first!", color: "#f59e0b" }); return; }
         const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
-        if (moving) {
-          sendJson(ws, { type: "toast", text: "⚠ Bring your Walker to a FULL STOP at the Helm [X] before starting Extraction!", color: "#ef4444" });
-          return;
-        }
+        if (moving) { sendJson(ws, { type: "toast", text: "⚠ Bring Walker to FULL STOP at Helm [X] before extracting!", color: "#ef4444" }); return; }
         const now = Date.now();
-        homeWk.exitTimer = {
-          mode: "extract",
-          startedAt: now,
-          durationSec: ODNR_CONFIG.extractDurationSec,
-          endsAt: now + ODNR_CONFIG.extractDurationSec * 1000
-        };
+        homeWk.exitTimer = { mode: "extract", startedAt: now, durationSec: ODNR_CONFIG.extractDurationSec, endsAt: now + ODNR_CONFIG.extractDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "extract" });
-        for (const cid of homeWk.crewIds) {
-          const ms = sessions.get(cid);
-          if (ms) sendJson(ms.ws, { type: "toast", text: "🟢 EXTRACTION STARTED (2:00)! Keep the Walker completely stopped to secure all loot!", color: "#4ade80" });
-        }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "🟢 EXTRACTION STARTED (2:00)! Keep Walker stopped!", color: "#4ade80" }); }
         return;
       }
 
-      // START 1-MINUTE EMERGENCY RETURN (OUTSIDE EXTRACTION POINT — LOSES ALL LOOT, MUST STAY STOPPED!)
       if (msg.type === "start_emergency_retreat") {
         if (!homeWk) return;
         const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
-        if (moving) {
-          sendJson(ws, { type: "toast", text: "⚠ Stop the Walker completely at the Helm [X] before initiating Hangar return!", color: "#ef4444" });
-          return;
-        }
+        if (moving) { sendJson(ws, { type: "toast", text: "⚠ Stop Walker completely at Helm [X] first!", color: "#ef4444" }); return; }
         const now = Date.now();
-        homeWk.exitTimer = {
-          mode: "retreat",
-          startedAt: now,
-          durationSec: ODNR_CONFIG.retreatDurationSec,
-          endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000
-        };
+        homeWk.exitTimer = { mode: "retreat", startedAt: now, durationSec: ODNR_CONFIG.retreatDurationSec, endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "helm" });
-        for (const cid of homeWk.crewIds) {
-          const ms = sessions.get(cid);
-          if (ms) sendJson(ms.ws, { type: "toast", text: "⏳ Emergency Hangar return started (1:00). Do NOT move the Walker! Expedition loot will NOT be kept.", color: "#f59e0b" });
-        }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "⏳ Emergency Return started (1:00). Stay stopped (loot will be lost).", color: "#f59e0b" }); }
         return;
       }
     });
@@ -1416,14 +1486,13 @@ export function attachODNR(app, server, db = null) {
     ws.on("close", () => {
       const s = sessions.get(ws._odnrId);
       if (s) {
-        if (s.worldId) exitPlayerToHangar(s, false);
+        if (s.worldId) exitPlayerToHangar(s, false, null);
         leaveParty(s); sessions.delete(ws._odnrId); markDirty();
         if (sessions.size === 0) saveAllToDb();
       }
     });
   });
 
-  // Periodic world rotation check, keepalive & DB persistence
   setInterval(async () => {
     const now = Date.now();
     if (activeWorld && now >= activeWorld.nextRotateAt) rotateWorlds(now);
