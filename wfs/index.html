@@ -2814,12 +2814,15 @@
     fishGame.speciesName = msg.speciesName || "Fish";
     fishGame.fishColor = msg.fishColor || "#38bdf8";
     fishGame.fishSpeed = msg.fishSpeed || 1.0;
-    fishGame.circleRadius = Math.round(35 * (msg.circleScale || 1.0));
+    fishGame.circleRadius = Math.round(42 * (msg.circleScale || 1.0));
     fishGame.drainMult = msg.drainMult || 1.0;
     fishGame.biteAt = performance.now() + (msg.biteDelayMs || 3500);
     fishGame.catchPct = 0; fishGame.stamina = 100;
     fishGame.fx = fishCanvas.width * 0.5; fishGame.fy = fishCanvas.height * 0.5;
-    fishGame.vx = 0; fishGame.vy = 0; fishGame.nextTurnAt = 0;
+    fishGame.vx = 0; fishGame.vy = 0;
+    fishGame.tvx = 0; fishGame.tvy = 0;
+    fishGame.facing = 1;
+    fishGame.nextTurnAt = 0;
   }
 
   function cancelFishing() {
@@ -2870,33 +2873,45 @@
     }
 
     if (fishGame.phase === "biting") {
+      const pad = 34;
       if (nowMs >= fishGame.nextTurnAt) {
-        fishGame.nextTurnAt = nowMs + 360 + Math.random() * 680;
-        const speed = (105 + Math.random() * 115) * fishGame.fishSpeed;
-        const ang = Math.random() * Math.PI * 2;
-        fishGame.vx = Math.cos(ang) * speed;
-        fishGame.vy = Math.sin(ang) * speed * 0.72;
+        fishGame.nextTurnAt = nowMs + 1200 + Math.random() * 1100;
+        // Escolhe um ponto alvo dentro da água para nadar em arco suave
+        const tx = pad + 26 + Math.random() * (W - (pad + 26) * 2);
+        const ty = pad + 20 + Math.random() * (H - (pad + 20) * 2);
+        const ang = Math.atan2(ty - fishGame.fy, tx - fishGame.fx);
+        const spdMult = 0.75 + Math.max(0, fishGame.fishSpeed - 1) * 0.42;
+        const speed = (48 + Math.random() * 38) * spdMult;
+        fishGame.tvx = Math.cos(ang) * speed;
+        fishGame.tvy = Math.sin(ang) * speed * 0.82;
       }
 
-      fishGame.fx += fishGame.vx * dt;
-      fishGame.fy += fishGame.vy * dt;
-      const pad = 28;
-      if (fishGame.fx < pad) { fishGame.fx = pad; fishGame.vx = Math.abs(fishGame.vx); }
-      if (fishGame.fx > W - pad) { fishGame.fx = W - pad; fishGame.vx = -Math.abs(fishGame.vx); }
-      if (fishGame.fy < pad) { fishGame.fy = pad; fishGame.vy = Math.abs(fishGame.vy); }
-      if (fishGame.fy > H - pad) { fishGame.fy = H - pad; fishGame.vy = -Math.abs(fishGame.vy); }
+      // Curva suave (inércia) em direção à velocidade alvo
+      const steer = 1 - Math.exp(-2.4 * dt);
+      fishGame.vx += (fishGame.tvx - fishGame.vx) * steer;
+      fishGame.vy += (fishGame.tvy - fishGame.vy) * steer;
+
+      // Empurrão suave para longe das bordas antes de bater
+      if (fishGame.fx < pad + 18) fishGame.tvx = Math.abs(fishGame.tvx) + 18;
+      if (fishGame.fx > W - pad - 18) fishGame.tvx = -Math.abs(fishGame.tvx) - 18;
+      if (fishGame.fy < pad + 14) fishGame.tvy = Math.abs(fishGame.tvy) + 14;
+      if (fishGame.fy > H - pad - 14) fishGame.tvy = -Math.abs(fishGame.tvy) - 14;
+
+      fishGame.fx = Math.max(pad, Math.min(W - pad, fishGame.fx + fishGame.vx * dt));
+      fishGame.fy = Math.max(pad, Math.min(H - pad, fishGame.fy + fishGame.vy * dt));
 
       const dist = Math.hypot(fishGame.fx - fishGame.mx, fishGame.fy - fishGame.my);
       const inside = dist <= fishGame.circleRadius;
 
       if (inside) {
-        fishGame.catchPct = Math.min(100, fishGame.catchPct + 25 * dt);
-        fishGame.stamina = Math.min(100, fishGame.stamina + 6 * dt);
+        fishGame.catchPct = Math.min(100, fishGame.catchPct + 24 * dt);
+        fishGame.stamina = Math.min(100, fishGame.stamina + 10 * dt);
       } else {
-        fishGame.stamina = Math.max(0, fishGame.stamina - 30 * fishGame.drainMult * dt);
+        fishGame.stamina = Math.max(0, fishGame.stamina - 16 * fishGame.drainMult * dt);
       }
 
-      const dir = fishGame.vx >= 0 ? 1 : -1;
+      if (Math.abs(fishGame.vx) > 6) fishGame.facing = fishGame.vx >= 0 ? 1 : -1;
+      const dir = fishGame.facing || 1;
       g.save();
       g.translate(fishGame.fx, fishGame.fy);
       g.scale(dir, 1);
