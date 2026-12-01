@@ -506,20 +506,23 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 4. Patrol waypoints for 3 Armored Fortress Bot Walkers
+  // 4. Sparse Armored Fortress Bot Walkers (1 guaranteed, 40% chance for a 2nd far away)
   const botSpawns = [];
   const botNames = ["Ironclad Warden", "Brass Citadel", "Dreadnought Marauder"];
-  for (let i = 0; i < 3; i++) {
-    const ang = (i / 3) * Math.PI * 2 + 0.6;
-    const rad = 210 + rng() * 140;
+  const botCount = rng() < 0.40 ? 2 : 1;
+  const baseAng = rng() * Math.PI * 2;
+  for (let i = 0; i < botCount; i++) {
+    const ang = baseAng + i * Math.PI + (rng() - 0.5) * 0.5;
+    const rad = 380 + rng() * 140; // Outer desert frontier — far from player spawn!
     const x = Math.round(Math.cos(ang) * rad);
     const z = Math.round(Math.sin(ang) * rad);
+    const isGolden = i === 1 || rng() < 0.35;
     botSpawns.push({
       id: `bot_${i + 1}`,
-      name: botNames[i],
-      rarity: i === 2 ? "legendary" : "epic", // Purple or Golden engine smoke!
+      name: botNames[(i + Math.floor(rng() * botNames.length)) % botNames.length],
+      rarity: isGolden ? "legendary" : "epic", // Purple or Golden engine smoke!
       x, z,
-      maxHp: i === 2 ? 750 : 520
+      maxHp: isGolden ? 720 : 520
     });
   }
 
