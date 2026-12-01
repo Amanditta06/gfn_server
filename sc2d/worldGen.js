@@ -1,7 +1,7 @@
 // =========================================================================
 // sc2d/worldGen.js — 3-Island Tokyo Night City Generator (Node + Browser)
 // Main Island + North Bank Island + South Airport & Speedway Island
-// + Robbable Stores (Jewelry / Electronics) & Smugglers
+// + Police HQ Jail Cell & Armory + Robbable Stores & Smugglers
 // =========================================================================
 
 const WORLD_CONFIG = {
@@ -657,8 +657,9 @@ function generateWorld(seedString) {
     };
   });
 
-  const HQ_W = 186, HQ_H = 128, HQ_LOT_W = 172, HQ_LOT_H = 70, HQ_GAP = 26;
-  const HQ_TOTAL_H = HQ_H + HQ_GAP + HQ_LOT_H;
+  // Expanded Police HQ to house the Jail Cell (NW corner) + Armory Locker (NE wall) + Patrol Lot
+  const HQ_W = 240, HQ_H = 156, HQ_LOT_W = 172, HQ_LOT_H = 70, HQ_GAP = 24;
+  const HQ_TOTAL_H = HQ_H + HQ_GAP + HQ_LOT_H; // 250
   let policeCellIdx = 0;
   let bestPoliceScore = Infinity;
 
@@ -686,8 +687,8 @@ function generateWorld(seedString) {
   const parkings = [];
   const houses = [];
   const helipads = [];
-  const robStores = [];    // Robbable Jewelry & Electronics stores
-  const smugglers = [];    // Black-market contrabandists to sell stolen loot
+  const robStores = [];
+  const smugglers = [];
   const streetlights = [];
   let policeStation = null;
   let nextGroupId = 1;
@@ -793,31 +794,52 @@ function generateWorld(seedString) {
     };
 
     if (isPoliceDistrict) {
-      const wt = 14, doorW = 64, sideWallW = Math.floor((HQ_W - doorW) * 0.5);
+      const wt = 14, doorW = 68, sideWallW = Math.floor((HQ_W - doorW) * 0.5); // 86
       let sx = Math.round(center.x - HQ_W * 0.5);
       let sy = Math.round(center.y - HQ_TOTAL_H * 0.5);
       if (!rectInsidePoly({ x: sx, y: sy, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
         outerSearch:
-        for (let dy = -120; dy <= 120; dy += 24) {
-          for (let dx = -120; dx <= 120; dx += 24) {
+        for (let dy = -140; dy <= 140; dy += 20) {
+          for (let dx = -140; dx <= 140; dx += 20) {
             if (rectInsidePoly({ x: sx + dx, y: sy + dy, w: HQ_W, h: HQ_TOTAL_H }, innerPoly, 8)) {
               sx += dx; sy += dy; break outerSearch;
             }
           }
         }
       }
+
+      // Outer HQ walls + Interior Jail Cell Bar Walls (NW corner: 82x62 inner cell)
+      const cellW = 82, cellH = 62, barT = 8;
       buildings.push(
-        { x: sx, y: sy, w: HQ_W, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
-        { x: sx, y: sy, w: wt, h: HQ_H, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
-        { x: sx + HQ_W - wt, y: sy, w: wt, h: HQ_H, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
-        { x: sx, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId },
-        { x: sx + HQ_W - sideWallW, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 44, totalHeight: 44, kind: "police_wall", territoryId: terrId }
+        { x: sx, y: sy, w: HQ_W, h: wt, height: 48, totalHeight: 48, kind: "police_wall", territoryId: terrId },
+        { x: sx, y: sy, w: wt, h: HQ_H, height: 48, totalHeight: 48, kind: "police_wall", territoryId: terrId },
+        { x: sx + HQ_W - wt, y: sy, w: wt, h: HQ_H, height: 48, totalHeight: 48, kind: "police_wall", territoryId: terrId },
+        { x: sx, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 48, totalHeight: 48, kind: "police_wall", territoryId: terrId },
+        { x: sx + HQ_W - sideWallW, y: sy + HQ_H - wt, w: sideWallW, h: wt, height: 48, totalHeight: 48, kind: "police_wall", territoryId: terrId },
+        // Solid jail bars enclosing the NW Jail Cell (blocks escape & bullets!)
+        { x: sx + wt + cellW, y: sy + wt, w: barT, h: cellH + barT, height: 44, totalHeight: 44, kind: "jail_bars", territoryId: terrId },
+        { x: sx + wt, y: sy + wt + cellH, w: cellW + barT, h: barT, height: 44, totalHeight: 44, kind: "jail_bars", territoryId: terrId }
       );
+
       policeStation = {
-        territoryId: terrId, name: "Central Police HQ",
-        x: sx, y: sy, w: HQ_W, h: HQ_H, doorX: sx + sideWallW, doorY: sy + HQ_H - wt, doorW,
-        interior: { x: sx + wt, y: sy + wt, w: HQ_W - wt * 2, h: HQ_H - wt * 2 }
+        territoryId: terrId,
+        name: "Central Police HQ",
+        x: sx, y: sy, w: HQ_W, h: HQ_H,
+        doorX: sx + sideWallW, doorY: sy + HQ_H - wt, doorW,
+        interior: { x: sx + wt, y: sy + wt, w: HQ_W - wt * 2, h: HQ_H - wt * 2 },
+        jailCell: {
+          x: sx + wt, y: sy + wt, w: cellW, h: cellH,
+          cx: sx + wt + Math.round(cellW * 0.5),
+          cy: sy + wt + Math.round(cellH * 0.5),
+          releaseX: sx + 150,
+          releaseY: sy + 114
+        },
+        armory: {
+          x: sx + 186,
+          y: sy + 30
+        }
       };
+
       const px = Math.round(sx + (HQ_W - HQ_LOT_W) * 0.5), py = sy + HQ_H + HQ_GAP;
       parkings.push({
         id: parkings.length, territoryId: terrId, name: "Police HQ Parking",
@@ -831,7 +853,6 @@ function generateWorld(seedString) {
         gasStations.push({ id: gasStations.length, territoryId: terrId, districtName: name, name: "Metro Fuel (" + name + ")", x: civicGas.padRect.cx, y: civicGas.padRect.cy, bldg: civicGas.bRect, pad: civicGas.padRect });
       }
     } else {
-      // Main Island Helipads
       if (mainIslandHelipads < 2 && ((mainIslandHelipads === 0 && isDowntown) || (mainIslandHelipads === 1 && zone === "industrial"))) {
         for (let ha = 0; ha < 22; ha++) {
           const hwSize = 112;
@@ -850,7 +871,6 @@ function generateWorld(seedString) {
         }
       }
 
-      // Main Island Smugglers (3 black-market dealers tucked into industrial/outer districts)
       if (mainIslandSmugglers < 3 && (zone === "industrial" || (zone === "residential" && terrId % 5 === 2))) {
         for (let sa = 0; sa < 20; sa++) {
           const sw = 54, sh = 54;
@@ -860,12 +880,9 @@ function generateWorld(seedString) {
           if (!canPlace(sRect, 14, false)) continue;
           localBlocked.push(sRect);
           smugglers.push({
-            id: smugglers.length,
-            name: "Smuggler (" + name + ")",
-            x: Math.round(sx + sw * 0.5),
-            y: Math.round(sy + sh * 0.5),
-            territoryId: terrId,
-            island: "main"
+            id: smugglers.length, name: "Smuggler (" + name + ")",
+            x: Math.round(sx + sw * 0.5), y: Math.round(sy + sh * 0.5),
+            territoryId: terrId, island: "main"
           });
           mainIslandSmugglers++;
           break;
@@ -1009,7 +1026,6 @@ function generateWorld(seedString) {
 
       if (kind === "house") {
         const houseId = "h_" + houses.length;
-        // Rebalanced higher daily rent ($220 - $520 / day)
         const dailyRent = Math.max(220, Math.min(520, 140 + Math.round((w * h) / 380) * 20));
         rect.houseId = houseId; rect.rentPrice = dailyRent; rect.dailyRent = dailyRent;
         houses.push({ id: houseId, territoryId: terrId, districtName: name, x, y, w, h, cx: x + w * 0.5, cy: y + h * 0.5, rentPrice: dailyRent, dailyRent });
@@ -1021,15 +1037,10 @@ function generateWorld(seedString) {
         const storeId = robStores.length;
         rect.robStoreId = storeId;
         robStores.push({
-          id: storeId,
-          kind,
-          lootType: kind === "jewelry" ? "jewelry" : "electronics",
-          territoryId: terrId,
-          districtName: name,
+          id: storeId, kind, lootType: kind === "jewelry" ? "jewelry" : "electronics",
+          territoryId: terrId, districtName: name,
           name: (kind === "jewelry" ? "Diamond Jewelry" : "Cyber Electronics") + " (" + name + ")",
-          x: Math.round(x + w * 0.5),
-          y: Math.round(y + h * 0.5),
-          w, h
+          x: Math.round(x + w * 0.5), y: Math.round(y + h * 0.5), w, h
         });
       }
 
@@ -1068,13 +1079,10 @@ function generateWorld(seedString) {
     }
   );
 
-  // City Bank (4 Vaults: Gold, Bonds, Cash, Diamonds — Gold/Bonds/Diamonds must be fenced to Smugglers!)
   const bkW = 340, bkH = 240, bkT = 16, bkDoorW = 84;
-  const bkX = 1900 - bkW * 0.5;
-  const bkY = -1580;
+  const bkX = 1900 - bkW * 0.5, bkY = -1580;
   const bkSideW = Math.floor((bkW - bkDoorW) * 0.5);
-  const bkDivY = bkY + 126;
-  const bkDivDoorW = 72;
+  const bkDivY = bkY + 126, bkDivDoorW = 72;
   const bkDivSideW = Math.floor((bkW - bkT * 2 - bkDivDoorW) * 0.5);
 
   buildings.push(
@@ -1106,7 +1114,6 @@ function generateWorld(seedString) {
     x: 2450, y: -1460, r: 50, territoryId: nEastId, island: "north"
   });
 
-  // North Island High-End Jewelry Store + Back-Alley Smuggler
   const nJewelId = robStores.length;
   const nJewelB = {
     x: 1460, y: -1490, w: 92, h: 70, height: 58, totalHeight: 58,
@@ -1220,7 +1227,6 @@ function generateWorld(seedString) {
   };
   buildings.push(airport.terminal, airport.tower, airport.hangars[0], airport.hangars[1]);
 
-  // South Island Airport Duty-Free Electronics Store + Dockside Smuggler
   const sElecId = robStores.length;
   const sElecB = {
     x: 1688, y: 4745, w: 94, h: 72, height: 56, totalHeight: 56,
