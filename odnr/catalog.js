@@ -302,7 +302,7 @@ export const PARTS = {
 
   autocannon_common: {
     id: "autocannon_common", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "common",
-    name: "Rusty 40mm Autocannon", damage: 35.2., range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
+    name: "Rusty 40mm Autocannon", damage: 35.2, range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
     weight: 38, powerUse: 12, hp: 145, craft: { metal: 44, brass: 22, plastic: 8 }, craftQty: 1, repairMat: "metal"
   },
   autocannon_rare: {
