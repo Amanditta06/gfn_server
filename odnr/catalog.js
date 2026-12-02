@@ -302,27 +302,27 @@ export const PARTS = {
 
   autocannon_common: {
     id: "autocannon_common", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "common",
-    name: "Rusty 40mm Autocannon", damage: 16, range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
+    name: "Rusty 40mm Autocannon", damage: 25.6, range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
     weight: 38, powerUse: 12, hp: 145, craft: { metal: 44, brass: 22, plastic: 8 }, craftQty: 1, repairMat: "metal"
   },
   autocannon_rare: {
     id: "autocannon_rare", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "rare",
-    name: "Naval 57mm Autocannon", damage: 16, range: 315, magSize: 15, fireIntervalSec: 0.40, reloadSec: 2.0, projSpeed: 270,
+    name: "Naval 57mm Autocannon", damage: 25.6, range: 315, magSize: 15, fireIntervalSec: 0.40, reloadSec: 2.0, projSpeed: 270,
     weight: 54, powerUse: 18, hp: 200, craft: { metal: 80, brass: 48, plastic: 22 }, craftQty: 1, repairMat: "metal"
   },
   autocannon_epic: {
     id: "autocannon_epic", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "epic",
-    name: "OTO-76 Rapid Autocannon", damage: 16, range: 370, magSize: 15, fireIntervalSec: 0.38, reloadSec: 2.0, projSpeed: 305,
+    name: "OTO-76 Rapid Autocannon", damage: 25.6, range: 370, magSize: 15, fireIntervalSec: 0.38, reloadSec: 2.0, projSpeed: 305,
     weight: 74, powerUse: 26, hp: 275, craft: { metal: 132, brass: 84, plastic: 38, cores: 22 }, craftQty: 1, repairMat: "metal"
   },
   autocannon_legendary: {
     id: "autocannon_legendary", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "legendary",
-    name: "Gilded Super-Rapid 76mm", damage: 16, range: 430, magSize: 15, fireIntervalSec: 0.36, reloadSec: 2.0, projSpeed: 345,
+    name: "Gilded Super-Rapid 76mm", damage: 25.6, range: 430, magSize: 15, fireIntervalSec: 0.36, reloadSec: 2.0, projSpeed: 345,
     weight: 96, powerUse: 36, hp: 365, craft: null, lootOnly: true, repairMat: "brass"
   },
   autocannon_mythic: {
     id: "autocannon_mythic", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "mythic",
-    name: "Crimson Flak-Melara Mk V", damage: 16, range: 495, magSize: 15, fireIntervalSec: 0.34, reloadSec: 2.0, projSpeed: 390,
+    name: "Crimson Flak-Melara Mk V", damage: 25.6, range: 495, magSize: 15, fireIntervalSec: 0.34, reloadSec: 2.0, projSpeed: 390,
     weight: 124, powerUse: 50, hp: 480, craft: null, lootOnly: true, repairMat: "brass"
   },
 
