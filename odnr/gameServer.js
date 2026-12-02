@@ -1458,7 +1458,12 @@ export function attachODNR(app, server, db = null) {
           pState.fallPeakY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
         }
         pState.vy -= GRAVITY * dt;
-        pState.ly += pState.vy * dt;
+        const nextLy = pState.ly + pState.vy * dt;
+        if (pState.vy > 0 && isPlayerBlockedByModules(pState.lx, nextLy, pState.lz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+          pState.vy = 0;
+        } else {
+          pState.ly = nextLy;
+        }
         const curWorldY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
         if (!pState.grounded) pState.fallPeakY = Math.max(pState.fallPeakY, curWorldY);
 
