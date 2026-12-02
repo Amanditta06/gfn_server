@@ -21,7 +21,7 @@
   }
   #gameCanvas { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; z-index: 5; }
 
-  /* ALWAYS-VISIBLE SMOOTH CUSTOM SCROLLBARS FOR INVENTORY, CHESTS, CRATES & HANGAR */
+  /* ALWAYS-VISIBLE SMOOTH CUSTOM SCROLLBARS */
   .scroll-list, #hangarLeftCol, #hangarRightCol, #cannonSupplyList {
     scrollbar-width: thin;
     scrollbar-color: #d97706 rgba(255, 255, 255, 0.08);
@@ -64,6 +64,50 @@
   }
   @keyframes stormPulse { from { opacity: 0.75; } to { opacity: 1.0; } }
 
+  /* BINOCULARS ELLIPTICAL ZOOM OVERLAY */
+  #binoOverlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(ellipse 46% 38% at center, rgba(0,0,0,0) 64%, rgba(0,0,0,0.82) 78%, rgba(0,0,0,0.98) 92%);
+  }
+  #binoOverlay::before {
+    content: ""; position: absolute; top: 50%; left: 50%;
+    width: 58vw; height: 1px; transform: translate(-50%, -50%);
+    background: linear-gradient(90deg, transparent, rgba(250, 204, 21, 0.35) 35%, transparent 48%, transparent 52%, rgba(250, 204, 21, 0.35) 65%, transparent);
+  }
+  #binoOverlay::after {
+    content: ""; position: absolute; top: 50%; left: 50%;
+    width: 1px; height: 42vh; transform: translate(-50%, -50%);
+    background: linear-gradient(180deg, transparent, rgba(250, 204, 21, 0.35) 35%, transparent 47%, transparent 53%, rgba(250, 204, 21, 0.35) 65%, transparent);
+  }
+  .opt-tag {
+    position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 11, 8, 0.82); border: 1px solid rgba(250, 204, 21, 0.45);
+    color: #fde047; padding: 3px 11px; border-radius: 999px;
+    font-size: 0.68rem; font-weight: 800; letter-spacing: 0.8px;
+  }
+
+  /* SNIPER CIRCULAR SCOPE OVERLAY WITH RED CENTER DOT */
+  #sniperOverlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle min(34vw, 34vh) at center, rgba(0,0,0,0) 86%, rgba(0,0,0,0.88) 92%, #000 98%);
+  }
+  #sniperOverlay::before {
+    content: ""; position: absolute; top: 50%; left: 50%;
+    width: min(68vw, 68vh); height: 1.5px; transform: translate(-50%, -50%);
+    background: rgba(0, 0, 0, 0.72);
+  }
+  #sniperOverlay::after {
+    content: ""; position: absolute; top: 50%; left: 50%;
+    width: 1.5px; height: min(68vw, 68vh); transform: translate(-50%, -50%);
+    background: rgba(0, 0, 0, 0.72);
+  }
+  #sniperDot {
+    position: absolute; top: 50%; left: 50%;
+    width: 7px; height: 7px; transform: translate(-50%, -50%);
+    border-radius: 50%; background: #ef4444;
+    box-shadow: 0 0 8px #ef4444, 0 0 2px #fff;
+  }
+
   /* UNOBSTRUCTED CENTER CROSSHAIR */
   #crosshair {
     position: fixed; top: 50%; left: 50%; width: 22px; height: 22px;
@@ -105,15 +149,32 @@
   .claim-track { height: 6px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 4px; }
   #bedClaimFill { height: 100%; width: 0%; background: #38bdf8; }
 
-  /* CORNER HUD CARDS */
+  /* TOP-LEFT STACK: HUD CARD + PERSONAL MINIMAP (NEVER OVERLAPS!) */
+  #hudLeftStack {
+    position: fixed; top: 10px; left: 10px;
+    display: flex; flex-direction: column; gap: 8px;
+    z-index: 12; pointer-events: none;
+  }
   .hud-card {
-    position: fixed; background: rgba(22, 15, 10, 0.82);
+    background: rgba(22, 15, 10, 0.82);
     backdrop-filter: blur(9px);
     border: 1px solid rgba(217, 169, 92, 0.28);
-    border-radius: 11px; padding: 10px 12px; z-index: 12;
+    border-radius: 11px; padding: 10px 12px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
   }
-  #hudTopLeft { top: 10px; left: 10px; width: 274px; }
+  #hudTopLeft { width: 274px; }
+  #minimapBox { width: 170px; padding: 7px 8px; }
+  #minimapCanvas {
+    display: block; width: 152px; height: 152px;
+    border-radius: 7px; border: 1px solid rgba(234, 179, 8, 0.35);
+    background: #1b130c;
+  }
+  #minimapLegend {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 4px; font-size: 0.61rem; font-weight: 800; color: #cbb696;
+  }
+
   .hud-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
   .hud-title { font-weight: 900; font-size: 0.84rem; color: #facc15; letter-spacing: 0.4px; }
   #smokeBadge {
@@ -143,14 +204,14 @@
   /* TOP-RIGHT CORNER */
   #hudTopRight {
     top: 10px; right: 10px; display: flex; flex-direction: column; gap: 5px; align-items: flex-end;
-    position: fixed; z-index: 12; max-width: 350px;
+    position: fixed; z-index: 12; max-width: 360px;
   }
   .top-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
   #deckInspector {
     background: rgba(22, 15, 10, 0.84); backdrop-filter: blur(9px);
     border: 1px solid rgba(217, 169, 92, 0.26);
     border-radius: 8px; padding: 5px 10px; font-size: 0.7rem; font-weight: 700;
-    color: #fef3c7; text-align: right; max-width: 310px;
+    color: #fef3c7; text-align: right; max-width: 320px;
   }
   #exitTimerBanner {
     width: 270px; background: rgba(15, 23, 18, 0.92);
@@ -177,7 +238,7 @@
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); max-width: 100%;
   }
 
-  /* BOTTOM-RIGHT CORNER: HELM & CANNON TELEMETRY + AMMO PRIORITY PICKER */
+  /* BOTTOM-RIGHT CORNER: HELM & CANNON TELEMETRY */
   #helmGaugeHud, #cannonHud {
     position: fixed; bottom: 12px; right: 10px; width: 305px;
     background: rgba(22, 15, 10, 0.9); backdrop-filter: blur(10px);
@@ -216,7 +277,7 @@
   }
   .prio-pill.active { box-shadow: 0 0 8px rgba(250, 204, 21, 0.6); background: rgba(255,255,255,0.18); }
 
-  /* COMPACT BOTTOM-CENTER WEAPON STRIP */
+  /* COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP (4 SLOTS) */
   #weaponBar {
     position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 5px;
@@ -225,9 +286,9 @@
     border-radius: 11px; padding: 5px 7px; z-index: 16;
   }
   .w-slot {
-    min-width: 96px; padding: 5px 8px; border-radius: 7px;
+    min-width: 92px; padding: 5px 8px; border-radius: 7px;
     background: rgba(255, 255, 255, 0.05); border: 1.5px solid transparent;
-    color: #d6c7b2; text-align: center; cursor: pointer; font-size: 0.69rem; font-weight: 800;
+    color: #d6c7b2; text-align: center; cursor: pointer; font-size: 0.68rem; font-weight: 800;
   }
   .w-slot.active { background: #b45309; color: #fff; border-color: #facc15; }
 
@@ -349,7 +410,7 @@
     white-space: nowrap;
   }
 
-  /* IN-EXPEDITION INVENTORY / CHEST / CRATE MODAL (PROPER FLEX SCROLLING!) */
+  /* IN-EXPEDITION INVENTORY / CHEST / CRATE MODAL */
   .inv-cols {
     display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
     flex: 1; min-height: 0; overflow: hidden;
@@ -360,7 +421,7 @@
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
   }
 
-  /* CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD (BOTTOM-LEFT SO IT NEVER COVERS RIGHT MENU BUTTONS!) */
+  /* CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD (BOTTOM-LEFT SO IT NEVER COVERS RIGHT MENU!) */
   #itemPreviewCard {
     position: fixed; bottom: 14px; left: 14px; width: 234px;
     background: rgba(18, 13, 9, 0.96); border: 2px solid #22c55e;
@@ -386,8 +447,17 @@
 <canvas id="gameCanvas" class="hidden"></canvas>
 <div id="stormVignette" class="hidden"></div>
 
+<!-- BINOCULARS & SNIPER ZOOM OVERLAYS -->
+<div id="binoOverlay" class="hidden">
+  <div class="opt-tag">BINOCULARS 3.2× • RIGHT-CLICK TO EXIT</div>
+</div>
+<div id="sniperOverlay" class="hidden">
+  <div id="sniperDot"></div>
+  <div class="opt-tag">SNIPER SCOPE 2.0× • RIGHT-CLICK TO EXIT</div>
+</div>
+
 <!-- BLACK FADE LOADING SCREEN -->
-<div id="fadeOverlay"><div id="fadeText">LOADING DESERT...</div></div>
+<div id="fadeOverlay"><div id="fadeText">LOADING WORLD...</div></div>
 
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • ESC to unlock</div>
@@ -399,31 +469,42 @@
   <div class="claim-track"><div id="bedClaimFill"></div></div>
 </div>
 
-<!-- TOP-LEFT EXPEDITION HUD -->
-<div id="hudTopLeft" class="hud-card hidden">
-  <div class="hud-header">
-    <span class="hud-title">OUTLAW DESERT</span>
-    <span id="smokeBadge">● SMOKE</span>
+<!-- TOP-LEFT STACK: EXPEDITION STATUS + PERSONAL MINIMAP -->
+<div id="hudLeftStack">
+  <div id="hudTopLeft" class="hud-card hidden">
+    <div class="hud-header">
+      <span class="hud-title">OUTLAW DESERT</span>
+      <span id="smokeBadge">● SMOKE</span>
+    </div>
+    <div class="stat-line">
+      <span>HP:<span id="regenBadge" class="hidden">+REGEN</span></span>
+      <span id="hpText">100/100</span>
+    </div>
+    <div class="hp-track"><div id="hpFill"></div></div>
+    <div id="vitalsRow">
+      <div id="vitalEngine" class="vital-pill">Engine: OK</div>
+      <div id="vitalGen" class="vital-pill">Gen: OK</div>
+    </div>
+    <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • On Deck</div>
+    <div class="stat-line"><span>Helm:</span><span id="hudHelmLockTag">Thr 0% • Turn 0° • Str 0%</span></div>
+    <div class="stat-line"><span>Pos:</span><span id="hudPosTag">(0, 0)</span></div>
+    <div id="worldStatusLine">W1 • Storm in 20:00</div>
   </div>
-  <div class="stat-line">
-    <span>HP:<span id="regenBadge" class="hidden">+REGEN</span></span>
-    <span id="hpText">100/100</span>
+
+  <div id="minimapBox" class="hud-card hidden">
+    <canvas id="minimapCanvas" width="152" height="152"></canvas>
+    <div id="minimapLegend">
+      <span style="color:#4ade80;">● Extract</span>
+      <span style="color:#ef4444;">■ Castle</span>
+      <span style="color:#facc15;">▲ You</span>
+    </div>
   </div>
-  <div class="hp-track"><div id="hpFill"></div></div>
-  <div id="vitalsRow">
-    <div id="vitalEngine" class="vital-pill">Engine: OK</div>
-    <div id="vitalGen" class="vital-pill">Gen: OK</div>
-  </div>
-  <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • On Deck</div>
-  <div class="stat-line"><span>Helm:</span><span id="hudHelmLockTag">Thr 0% • Turn 0° • Str 0%</span></div>
-  <div class="stat-line"><span>Pos:</span><span id="hudPosTag">(0, 0)</span></div>
-  <div id="worldStatusLine">DESERT W1 • Storm in 20:00</div>
 </div>
 
 <!-- TOP-RIGHT EXPEDITION HUD -->
 <div id="hudTopRight" class="hidden">
   <div class="top-actions">
-    <button id="extractBtn" class="btn btn-green hidden">Extract (2:00)</button>
+    <button id="extractBtn" class="btn btn-green hidden">[G] Extract (2:00)</button>
     <button id="returnWalkerBtn" class="btn btn-orange hidden">Return to Walker</button>
     <button id="openInvBtn" class="btn btn-blue">[Tab] Bag</button>
     <button id="hangarReturnBtn" class="btn btn-red">Hangar</button>
@@ -468,14 +549,15 @@
   <div class="gauge-hint" id="cannonHintTxt">[L-Click] Fire • [R] Reload • [V] Supply Ammo • [B] Priority • [F] Release</div>
 </div>
 
-<!-- COMPACT BOTTOM-CENTER WEAPON STRIP -->
+<!-- COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP -->
 <div id="weaponBar" class="hidden">
   <div class="w-slot active" data-w="sniper">[1] Sniper</div>
   <div class="w-slot" data-w="pistol">[2] Pistol</div>
   <div class="w-slot" data-w="wrench">[3] Wrench</div>
+  <div class="w-slot" data-w="binoculars">[4] Binoculars</div>
 </div>
 
-<!-- IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL (WITH SCROLLBAR + SPLIT) -->
+<!-- IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL -->
 <div id="invOverlay" class="overlay hidden">
   <div class="modal modal-wide">
     <div class="modal-head">
@@ -501,7 +583,7 @@
   </div>
 </div>
 
-<!-- IN-GAME SPLIT / PARTIAL QUANTITY MODAL (ITEMS, AMMO & TRANSFERS) -->
+<!-- IN-GAME SPLIT / PARTIAL QUANTITY MODAL -->
 <div id="splitOverlay" class="overlay overlay-top hidden">
   <div class="modal" style="max-width:360px;">
     <div class="modal-head">
@@ -518,7 +600,7 @@
   </div>
 </div>
 
-<!-- IN-GAME CANNON AMMO SUPPLY MODAL ([V] — CHOOSE RARITY & SPLIT QUANTITY TO LOAD!) -->
+<!-- IN-GAME CANNON AMMO SUPPLY MODAL ([V]) -->
 <div id="cannonSupplyOverlay" class="overlay hidden">
   <div class="modal" style="max-width:500px; max-height:76vh; display:flex; flex-direction:column;">
     <div class="modal-head">
@@ -530,13 +612,13 @@
   </div>
 </div>
 
-<!-- IN-GAME RETURN TO WALKER WARNING MODAL (NO BROWSER ALERT!) -->
+<!-- IN-GAME RETURN TO WALKER WARNING MODAL -->
 <div id="returnWalkerOverlay" class="overlay hidden">
   <div class="modal" style="border-color:#f97316;">
     <h2 style="color:#fb923c;">RETURN TO YOUR WALKER?</h2>
     <p style="margin-top:10px;">
       You are far from your Walker. Teleporting back aboard will
-      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> into a loot crate right here on the desert sand!
+      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> into a loot crate right here on the ground!
     </p>
     <p>You will appear at your Walker bed (if intact) or on a safe unobstructed deck tile.</p>
     <div style="display:flex; gap:10px; margin-top:14px;">
@@ -550,7 +632,7 @@
 <div id="deathOverlay" class="overlay hidden">
   <div class="modal" style="border-color:#ef4444; text-align:center;">
     <h2 style="color:#f87171; font-size:1.35rem;">YOU WERE ELIMINATED</h2>
-    <p id="deathReasonTxt" style="margin:12px 0 16px;">Your expedition loot was dropped on the desert floor.</p>
+    <p id="deathReasonTxt" style="margin:12px 0 16px;">Your expedition loot was dropped on the ground.</p>
     <div style="display:flex; gap:10px; justify-content:center;">
       <button id="respawnBedBtn" class="btn btn-green hidden" style="flex:1; padding:11px;">Respawn at Walker Bed</button>
       <button id="deathHangarBtn" class="btn btn-red" style="flex:1; padding:11px;">Return to Hangar</button>
@@ -567,7 +649,7 @@
     </p>
     <p>
       Only <b style="color:#fde047;">50% of your loot</b> will be extracted (prioritizing <b>common / non-rare items</b>).
-      The remaining rare items will be dropped in a loot box on the desert sand!
+      The remaining rare items will be dropped in a loot box on the ground!
     </p>
     <div style="display:flex; gap:10px; margin-top:14px;">
       <button id="cancelRetreatBtn" class="btn btn-green" style="flex:1; padding:10px;">Stay &amp; Find Beacon</button>
@@ -576,7 +658,7 @@
   </div>
 </div>
 
-<!-- SHARED CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD -->
+<!-- SHARED CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD (BOTTOM-LEFT) -->
 <div id="itemPreviewCard" class="hidden">
   <canvas id="itemPreviewCanvas" width="212" height="142"></canvas>
   <div id="itemPreviewName">Item Name</div>
@@ -602,7 +684,7 @@
   </div>
 </div>
 
-<!-- HANGAR HUD (MAIN LOADOUT AREA + 3D WALKER FORGE AREA) -->
+<!-- HANGAR HUD -->
 <div id="hangarHud" class="hidden">
   <div id="hangarTopBar" class="hangar-float">
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -638,7 +720,7 @@
 
       <h3>Guide</h3>
       <p style="font-size:0.71rem; color:#cbb696;">
-        Hover any item to inspect its 3D miniature and purpose. Golden and Legendary gear cannot be crafted — scavenge villages, downed Walkers, and Fortress Bots to claim them!
+        Hover any item to inspect its 3D miniature and purpose. Golden and Legendary gear cannot be crafted — scavenge kingdoms, villages, wrecks, and Fortress Bots!
       </p>
     </div>
 
