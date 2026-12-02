@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// 3 Biomes • Cliff Castle Kingdom & Hostile Medieval NPCs (Food Drops)
-// Open-Interior Building Collision • Red/White Towers • Empty World Cleanup
+// 2700x2700 Biomes • True NPC Line-of-Sight & Ramp Physics • Gradual Bot Respawn
+// Hardcore Crafting • Stack Split • Ammo Priority • Instant Empty World Cleanup
 // =========================================================================
 
 import path from "path";
@@ -36,6 +36,8 @@ import {
   getWalkerFloorHeightAt,
   resolveOnFootBuildingCollision,
   resolveKingdomWallCollision,
+  resolveKingdomRampCollision,
+  hasWorldLineOfSight,
   clampCannonRelativeYaw,
   getWalkerFootprint,
   getDesertHeight,
@@ -61,6 +63,14 @@ const ALLOWED_CLIENT_FILES = new Set([
   "clientWorld.js",
   "clientMain.js"
 ]);
+
+const BOT_NAMES = [
+  "Ironclad Warden",
+  "Brass Citadel",
+  "Dreadnought Marauder",
+  "Aether Juggernaut",
+  "Rustfang Titan"
+];
 
 function sanitizeText(str, maxLen) {
   return String(str || "").replace(/[<>&"'|]/g, "").trim().slice(0, maxLen);
@@ -220,7 +230,7 @@ function sanitizeBlueprint(incoming, currentBp, partInventory) {
   };
 }
 
-// ==================== RANDOMIZED LOOT CRATE GENERATOR (INCL. KINGDOM & NPC DROPS) ====================
+// ==================== RANDOMIZED LOOT CRATE GENERATOR ====================
 const DROP_PARTS_BY_RARITY = {
   rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
   epic: Object.values(PARTS).filter((p) => p.rarity === "epic").map((p) => `part_${p.id}`),
@@ -235,7 +245,6 @@ function rollCrateItems(tier) {
   const add = (id, qty) => { if (qty > 0 && ITEMS[id]) addItemToSlots(slots, id, qty, 30); };
 
   if (tier === "npc_drop") {
-    // Small loot dropped by killed Kingdom NPCs — mostly food, occasional bandages or small scrap!
     const foodRoll = Math.random();
     if (foodRoll < 0.12) add("food_epic", 1);
     else if (foodRoll < 0.48) add("food_rare", 1);
@@ -248,7 +257,6 @@ function rollCrateItems(tier) {
   }
 
   if (tier === "kingdom_keep") {
-    // Central Castle Keep: better than normal world, modest boost to Legendary (red) without being OP!
     add("scrap_metal", 10 + Math.floor(Math.random() * 10));
     add("scrap_brass", 7 + Math.floor(Math.random() * 8));
     if (Math.random() < 0.65) add("scrap_cores", 2 + Math.floor(Math.random() * 4));
@@ -266,7 +274,6 @@ function rollCrateItems(tier) {
   }
 
   if (tier === "kingdom_house") {
-    // Medieval Kingdom Row-Houses: noticeably better than villages, slightly higher Red chance, balanced!
     add("scrap_metal", 7 + Math.floor(Math.random() * 9));
     add("scrap_wood", 6 + Math.floor(Math.random() * 7));
     add("scrap_brass", 4 + Math.floor(Math.random() * 6));
@@ -576,6 +583,8 @@ export function attachODNR(app, server, db = null) {
       crates,
       crateSeq: gen.initialCrates.length + 10,
       bots,
+      botSeq: gen.botSpawns.length + 1,
+      nextBotRespawnAt: now + 45000 + Math.random() * 20000,
       npcs,
       projectiles: [],
       walkers: new Map(),
@@ -612,7 +621,6 @@ export function attachODNR(app, server, db = null) {
     w.walkers.clear();
   }
 
-  // Delete empty worlds immediately regardless of age!
   function cleanupEmptyWorlds() {
     if (closingWorld && closingWorld.players.size === 0) {
       console.log(`[ODNR] Deleted empty closing world ${closingWorld.id}.`);
@@ -686,7 +694,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 9, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 10, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -755,7 +763,7 @@ export function attachODNR(app, server, db = null) {
     res.json({
       status: "ok", game: "Outlaw Desert: No Return",
       seasonId, online: sessions.size,
-      activeWorld: activeWorld ? { id: activeWorld.id, biome: activeWorld.biome.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined } : null,
+      activeWorld: activeWorld ? { id: activeWorld.id, biome: activeWorld.biome.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined, bots: activeWorld.bots.size } : null,
       closingWorld: closingWorld ? { id: closingWorld.id, biome: closingWorld.biome.id, players: closingWorld.players.size, storm: closingWorld.stormActive } : null
     });
   });
@@ -837,7 +845,7 @@ export function attachODNR(app, server, db = null) {
     });
   }
 
-  // ==================== CRATES & SPAWN HELPERS ====================
+  // ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -869,16 +877,16 @@ export function attachODNR(app, server, db = null) {
   function findClearSpawnInWorld(w, walkerRadius) {
     let bestFallback = { x: 25, z: 35 }, bestBotDist = -1;
     const k = w.kingdom;
-    for (let tries = 0; tries < 80; tries++) {
-      const ang = Math.random() * Math.PI * 2, dist = 80 + Math.random() * 240;
+    for (let tries = 0; tries < 90; tries++) {
+      const ang = Math.random() * Math.PI * 2, dist = 120 + Math.random() * 440;
       const x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
-      if (k && Math.hypot(x - k.cx, z - k.cz) < k.rampEndR + 18) continue;
+      if (k && Math.hypot(x - k.cx, z - k.cz) < k.rampEndR + 28) continue;
       let blocked = false;
       for (const o of w.obstacles) { if (Math.hypot(x - o.x, z - o.z) < walkerRadius + o.radius + 10) { blocked = true; break; } }
       if (!blocked) { for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < walkerRadius + b.radius + 14) { blocked = true; break; } } }
       if (!blocked) { for (const rt of w.radioTowers) { if (Math.hypot(x - rt.x, z - rt.z) < walkerRadius + rt.radius + 12) { blocked = true; break; } } }
       if (!blocked) { for (const wk of w.wrecks) { if (Math.hypot(x - wk.x, z - wk.z) < walkerRadius + wk.radius + 14) { blocked = true; break; } } }
-      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 24) { blocked = true; break; } } }
+      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 28) { blocked = true; break; } } }
       if (blocked) continue;
 
       let minBotDist = Infinity;
@@ -888,9 +896,64 @@ export function attachODNR(app, server, db = null) {
         if (bd < minBotDist) minBotDist = bd;
       }
       if (minBotDist > bestBotDist) { bestBotDist = minBotDist; bestFallback = { x, z }; }
-      if (minBotDist >= 290) return { x, z };
+      if (minBotDist >= 360) return { x, z };
     }
     return bestFallback;
+  }
+
+  // Gradually respawn a Fortress Bot FAR AWAY from all players & Walkers when below maxWorldBots!
+  function trySpawnDistantBot(w, now) {
+    const k = w.kingdom;
+    const minPlayerDist = 420;
+    const botRadius = 15.0;
+
+    for (let tries = 0; tries < 60; tries++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 520 + Math.random() * 640;
+      const x = Math.round(Math.cos(ang) * rad);
+      const z = Math.round(Math.sin(ang) * rad);
+
+      if (k && Math.hypot(x - k.cx, z - k.cz) < k.rampEndR + 40) continue;
+
+      let tooClose = false;
+      for (const ps of w.players.values()) {
+        if (Math.hypot(x - ps.wx, z - ps.wz) < minPlayerDist) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      for (const wk of w.walkers.values()) {
+        if (Math.hypot(x - wk.x, z - wk.z) < minPlayerDist) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      for (const ob of w.bots.values()) {
+        if (ob.alive && Math.hypot(x - ob.x, z - ob.z) < 260) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+
+      let blocked = false;
+      for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < botRadius + b.radius + 14) { blocked = true; break; } }
+      if (!blocked) { for (const o of w.obstacles) { if (Math.hypot(x - o.x, z - o.z) < botRadius + o.radius + 10) { blocked = true; break; } } }
+      if (!blocked) { for (const rt of w.radioTowers) { if (Math.hypot(x - rt.x, z - rt.z) < botRadius + rt.radius + 10) { blocked = true; break; } } }
+      if (!blocked) { for (const wr of w.wrecks) { if (Math.hypot(x - wr.x, z - wr.z) < botRadius + wr.radius + 10) { blocked = true; break; } } }
+      if (blocked) continue;
+
+      const isGolden = Math.random() < 0.35;
+      const rarity = isGolden ? "legendary" : "epic";
+      const maxHp = isGolden ? 740 : 540;
+      const id = `bot_${w.botSeq++}`;
+      const name = BOT_NAMES[w.botSeq % BOT_NAMES.length];
+
+      w.bots.set(id, {
+        id, name, rarity,
+        smokeColor: RARITIES[rarity]?.color || "#a855f7",
+        x, y: getDesertHeight(x, z, w.seed), z,
+        yaw: Math.random() * Math.PI * 2, vFwd: 0,
+        hp: maxHp, maxHp, radius: 13.5, alive: true,
+        patrolX: x, patrolZ: z,
+        nextFireAt: now + 4000, nextPatrolAt: now + 5000
+      });
+      return true;
+    }
+    return false;
   }
 
   function releasePlayerStation(wObj, pState) {
@@ -1063,6 +1126,7 @@ export function attachODNR(app, server, db = null) {
     bot.hp = Math.max(0, bot.hp - dmg);
     if (bot.hp <= 0) {
       bot.alive = false;
+      w.bots.delete(botId);
       if (attackerSession) {
         attackerSession.acc.profile.stats.botsDestroyed = (attackerSession.acc.profile.stats.botsDestroyed || 0) + 1;
         markDirty();
@@ -1218,14 +1282,14 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "expedition_enter", walkerId, walkers: allWalkersMeta, world: worldLayoutPayload });
       sendJson(ms.ws, {
         type: "toast",
-        text: `Entered ${w.biome.name} (${w.id})! Explore furnished houses & storm ${w.kingdom.name} on the high cliff!`,
+        text: `Entered ${w.biome.name} (${w.id})! [4] Binoculars (R-Click Zoom) • [G] Extract in Beacon.`,
         color: "#facc15"
       });
     }
     ensureLoop();
   }
 
-  // ==================== AUTHORITATIVE BALLISTICS (INCL. KINGDOM WALL, TOWERS & NPCS) ====================
+  // ==================== AUTHORITATIVE BALLISTICS ====================
   function stepWorldProjectiles(w, dt) {
     const subSteps = 4;
     const sdt = dt / subSteps;
@@ -1245,13 +1309,11 @@ export function attachODNR(app, server, db = null) {
           hit = true; break;
         }
 
-        // Kingdom stone curtain wall
         if (w.kingdom && resolveKingdomWallCollision(pr.x, pr.z, pr.y, w.kingdom, 0.3).hit) {
           broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.2 });
           hit = true; break;
         }
 
-        // Solid Rocks, Trees & Scrap Towers
         for (let k = 0; k < w.obstacles.length; k++) {
           const o = w.obstacles[k];
           const maxH = o.kind === "tree" ? o.scale * 1.9 : o.kind === "scrap_tower" ? o.scale * 1.65 : o.scale * 1.05;
@@ -1262,7 +1324,6 @@ export function attachODNR(app, server, db = null) {
         }
         if (hit) break;
 
-        // Red-and-White Iron Lattice Towers
         for (let k = 0; k < w.radioTowers.length; k++) {
           const rt = w.radioTowers[k];
           if (pr.y <= rt.y + rt.height && Math.hypot(pr.x - rt.x, pr.z - rt.z) <= rt.radius) {
@@ -1272,7 +1333,6 @@ export function attachODNR(app, server, db = null) {
         }
         if (hit) break;
 
-        // Village & Kingdom Buildings
         for (let k = 0; k < w.buildings.length; k++) {
           const b = w.buildings[k];
           if (pr.y <= b.y + b.h + 1.2 && Math.hypot(pr.x - b.x, pr.z - b.z) <= b.radius * 0.90) {
@@ -1282,7 +1342,6 @@ export function attachODNR(app, server, db = null) {
         }
         if (hit) break;
 
-        // Fallen Walker Wreckages
         for (let k = 0; k < w.wrecks.length; k++) {
           const wr = w.wrecks[k];
           if (pr.y <= wr.y + 8.5 && Math.hypot(pr.x - wr.x, pr.z - wr.z) <= wr.radius * 0.85) {
@@ -1292,7 +1351,6 @@ export function attachODNR(app, server, db = null) {
         }
         if (hit) break;
 
-        // Player Walkers Module-Exact OBB Collision
         for (const wk of w.walkers.values()) {
           if (Math.hypot(pr.x - wk.x, pr.z - wk.z) > wk.footprint.collisionRadius + 3.0) continue;
           const relX = pr.x - wk.x, relZ = pr.z - wk.z;
@@ -1319,7 +1377,6 @@ export function attachODNR(app, server, db = null) {
         if (hit) break;
 
         if (!pr.isBot) {
-          // Fortress Bots
           for (const bot of w.bots.values()) {
             if (!bot.alive) continue;
             if (pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius) {
@@ -1334,7 +1391,6 @@ export function attachODNR(app, server, db = null) {
           }
           if (hit) break;
 
-          // Kingdom Medieval NPCs
           for (const npc of w.npcs.values()) {
             if (!npc.alive) continue;
             if (pr.y >= npc.y - 0.5 && pr.y <= npc.y + 3.2 && Math.hypot(pr.x - npc.x, pr.z - npc.z) <= 2.4) {
@@ -1366,12 +1422,22 @@ export function attachODNR(app, server, db = null) {
 
   function tickSingleWorld(w, now, dt) {
     if (!w) return;
-    const halfWorld = ODNR_CONFIG.worldHalfSize - 36;
+    const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
 
     if (!w.stormActive && now >= w.stormAt) {
       w.stormActive = true;
       w.closing = true;
       broadcastToWorld(w, { type: "toast", text: `LETHAL ${w.biome.stormName} HAS ARRIVED! Taking heavy damage — extract now!`, color: "#ef4444" });
+    }
+
+    // GRADUAL FORTRESS BOT RESPAWN (Spawn far away from all players when below maxWorldBots!)
+    if (!w.stormActive && now >= w.nextBotRespawnAt) {
+      let aliveBots = 0;
+      for (const b of w.bots.values()) if (b.alive) aliveBots++;
+      if (aliveBots < ODNR_CONFIG.maxWorldBots) {
+        trySpawnDistantBot(w, now);
+      }
+      w.nextBotRespawnAt = now + 45000 + Math.random() * 25000;
     }
 
     stepWorldProjectiles(w, dt);
@@ -1391,16 +1457,22 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 1. Step Hostile Medieval Kingdom NPCs (Patrol cobbled streets, chase & attack intruders!)
+    // 1. Step Hostile Medieval Kingdom NPCs (STRICT LINE-OF-SIGHT + ELEVATION CHECK!)
     const k = w.kingdom;
     for (const npc of w.npcs.values()) {
       if (!npc.alive) continue;
 
-      let targetP = null, bestD = 46;
+      let targetP = null, bestD = 38;
       for (const ps of w.players.values()) {
         if (ps.dead) continue;
+        // Player must be near the Kingdom plateau height (cannot be aggroed/hit from down on the cliff ramp!)
+        if (Math.abs(ps.wy - npc.y) > 4.2) continue;
         const d = Math.hypot(ps.wx - npc.x, ps.wz - npc.z);
-        if (d < bestD && Math.abs(ps.wy - npc.y) < 16) { bestD = d; targetP = ps; }
+        if (d >= bestD) continue;
+        // Must have unobstructed 3D Line of Sight (never through house walls, roofs, or stone ramparts!)
+        if (!hasWorldLineOfSight(npc.x, npc.y + 1.65, npc.z, ps.wx, ps.wy + 1.35, ps.wz, w)) continue;
+        bestD = d;
+        targetP = ps;
       }
 
       let goalX = npc.patrolX, goalZ = npc.patrolZ;
@@ -1421,13 +1493,12 @@ export function attachODNR(app, server, db = null) {
       const dist = Math.hypot(dx, dz);
       npc.spd = 0;
 
-      if (dist > (targetP ? 3.2 : 1.0)) {
+      if (dist > (targetP ? 3.0 : 1.0)) {
         npc.yaw = Math.atan2(-dx, -dz);
-        const stepX = (dx / dist) * moveSpd * dt;
-        const stepZ = (dz / dist) * moveSpd * dt;
-        let nx = npc.x + stepX, nz = npc.z + stepZ;
+        let nx = npc.x + (dx / dist) * moveSpd * dt;
+        let nz = npc.z + (dz / dist) * moveSpd * dt;
 
-        // Keep Kingdom NPCs on the cliff citadel plateau
+        // Keep Kingdom NPCs strictly inside the fortified plateau
         if (k && Math.hypot(nx - k.cx, nz - k.cz) > k.wallR - 2.5) {
           nx = npc.x; nz = npc.z;
         } else {
@@ -1442,10 +1513,14 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
-      // Attack intruder (melee strike up close, crossbow/musket shot at mid-range)
+      // Attack ONLY with verified Line of Sight & valid height!
       if (targetP && now >= npc.nextAttackAt) {
-        if (bestD <= 4.0) {
-          npc.nextAttackAt = now + 1150;
+        const canHit =
+          Math.abs(targetP.wy - npc.y) <= 3.5 &&
+          hasWorldLineOfSight(npc.x, npc.y + 1.65, npc.z, targetP.wx, targetP.wy + 1.35, targetP.wz, w);
+
+        if (canHit && bestD <= 3.6) {
+          npc.nextAttackAt = now + 1200;
           const dmg = npc.role === "Knight" ? 16 : npc.role === "Guard" ? 12 : 9;
           targetP.hp = Math.max(0, targetP.hp - dmg);
           const tms = sessions.get(targetP.id);
@@ -1454,9 +1529,9 @@ export function attachODNR(app, server, db = null) {
             sendJson(tms.ws, { type: "toast", text: `${npc.name} struck you (-${dmg} HP)!`, color: "#ef4444" });
           }
           if (targetP.hp <= 0) killPlayer(w, targetP, `Slain by ${npc.name} inside ${k.name}!`);
-        } else if (bestD <= 26 && npc.role !== "Townsfolk") {
-          npc.nextAttackAt = now + 2200 + Math.random() * 600;
-          if (Math.random() < 0.65) {
+        } else if (canHit && bestD <= 24 && npc.role !== "Townsfolk") {
+          npc.nextAttackAt = now + 2300 + Math.random() * 600;
+          if (Math.random() < 0.62) {
             const dmg = npc.role === "Knight" ? 12 : 9;
             targetP.hp = Math.max(0, targetP.hp - dmg);
             const tms = sessions.get(targetP.id);
@@ -1470,19 +1545,19 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 2. Step Sparse Fortress Bots
+    // 2. Step Sparse Fortress Bots across the Expanded 2700x2700 World
     for (const bot of w.bots.values()) {
       if (!bot.alive) continue;
-      let targetW = null, bestD = 165;
+      let targetW = null, bestD = 185;
       for (const pw of w.walkers.values()) {
         const d = Math.hypot(pw.x - bot.x, pw.z - bot.z);
         if (d < bestD) { bestD = d; targetW = pw; }
       }
       let desiredX = bot.patrolX, desiredZ = bot.patrolZ;
       if (targetW && bestD > 58) { desiredX = targetW.x; desiredZ = targetW.z; }
-      else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 20) {
+      else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 25) {
         bot.nextPatrolAt = now + 9000 + Math.random() * 7000;
-        const ang = Math.random() * Math.PI * 2, rad = 340 + Math.random() * 340;
+        const ang = Math.random() * Math.PI * 2, rad = 420 + Math.random() * 680;
         bot.patrolX = Math.cos(ang) * rad; bot.patrolZ = Math.sin(ang) * rad;
         desiredX = bot.patrolX; desiredZ = bot.patrolZ;
       }
@@ -1496,7 +1571,7 @@ export function attachODNR(app, server, db = null) {
 
       if (k) {
         const kd = Math.hypot(bot.x - k.cx, bot.z - k.cz);
-        const minK = k.cliffSlopeR + bot.radius;
+        const minK = k.cliffSlopeR + bot.radius + 8;
         if (kd < minK) { const nx = (bot.x - k.cx) / (kd || 0.01), nz = (bot.z - k.cz) / (kd || 0.01); bot.x = k.cx + nx * minK; bot.z = k.cz + nz * minK; }
       }
       for (const o of w.obstacles) { const ox = bot.x - o.x, oz = bot.z - o.z, md = bot.radius + o.radius; if (ox * ox + oz * oz < md * md) { const d = Math.hypot(ox, oz) || 0.01; bot.x = o.x + (ox / d) * md; bot.z = o.z + (oz / d) * md; } }
@@ -1505,7 +1580,7 @@ export function attachODNR(app, server, db = null) {
       for (const wr of w.wrecks) { const wx = bot.x - wr.x, wz = bot.z - wr.z, md = bot.radius + wr.radius; if (wx * wx + wz * wz < md * md) { const d = Math.hypot(wx, wz) || 0.01; bot.x = wr.x + (wx / d) * md; bot.z = wr.z + (wz / d) * md; } }
       bot.y = getDesertHeight(bot.x, bot.z, w.seed);
 
-      if (targetW && bestD < 150 && now >= bot.nextFireAt) {
+      if (targetW && bestD < 165 && now >= bot.nextFireAt) {
         bot.nextFireAt = now + 4600 + Math.random() * 1400;
         const startX = bot.x, startY = bot.y + ODNR_CONFIG.deckHeight + 3.2, startZ = bot.z;
         const aimYaw = Math.atan2(-(targetW.x - startX), -(targetW.z - startZ)) + (Math.random() - 0.5) * 0.08;
@@ -1519,14 +1594,14 @@ export function attachODNR(app, server, db = null) {
         w.projectiles.push({
           x: startX, y: startY, z: startZ,
           vx: -Math.sin(aimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(aimYaw) * cp * speed,
-          gravity: 26, damage: 55, age: 0, maxAge: 4.0, isBot: true, isAuto: false,
+          gravity: 26, damage: 55, age: 0, maxAge: 4.2, isBot: true, isAuto: false,
           shooterWalkerId: null, shooterModUid: null, shooterSessionId: null
         });
         broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false });
       }
     }
 
-    // 3. Step Player Walkers (Respects Kingdom stone walls, towers, buildings & rocks!)
+    // 3. Step Player Walkers (Respects Kingdom walls, ramp parapets, towers & buildings!)
     for (const wk of w.walkers.values()) {
       const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
       const engineOk = st.aliveEngineCount > 0 && st.maxSpeed > 0;
@@ -1553,10 +1628,11 @@ export function attachODNR(app, server, db = null) {
         }
       };
 
-      // Walkers can climb the stone ramp up to the castle gates, but cannot smash through the stone walls!
       if (k) {
         const kr = resolveKingdomWallCollision(wk.x, wk.z, wk.y, k, wRad);
         if (kr.hit) { wk.x = kr.x; wk.z = kr.z; wk.vFwd *= 0.62; wk.vStrafe *= 0.62; collided = true; }
+        const rr = resolveKingdomRampCollision(wk.x, wk.z, wk.y, k, Math.min(wRad, 4.5));
+        if (rr.hit) { wk.x = rr.x; wk.z = rr.z; collided = true; }
       }
 
       for (const o of w.obstacles) resolveCircle(o.x, o.z, o.radius);
@@ -1603,7 +1679,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (Walking Inside Open-Interior Houses, Climbing Kingdom Ramp & Walker Physics!)
+    // 4. Step Players
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -1763,15 +1839,15 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (!landedOnWalker) {
-          // Open-interior building wall collision (walk right through the open doorways into furnished rooms!)
           for (const b of w.buildings) {
             const res = resolveOnFootBuildingCollision(pState.wx, pState.wz, pState.wy, b, 0.45);
             pState.wx = res.x; pState.wz = res.z;
           }
-          // Kingdom stone perimeter wall (open at the main castle gate!)
           if (k) {
             const kr = resolveKingdomWallCollision(pState.wx, pState.wz, pState.wy, k, 0.55);
             if (kr.hit) { pState.wx = kr.x; pState.wz = kr.z; }
+            const rr = resolveKingdomRampCollision(pState.wx, pState.wz, pState.wy, k, 0.50);
+            if (rr.hit) { pState.wx = rr.x; pState.wz = rr.z; }
           }
           for (const o of w.obstacles) { const dx = pState.wx - o.x, dz = pState.wz - o.z, md = o.radius + 0.7; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = o.x + (dx / d) * md; pState.wz = o.z + (dz / d) * md; } }
           for (const rt of w.radioTowers) { const dx = pState.wx - rt.x, dz = pState.wz - rt.z, md = rt.radius * 0.65; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = rt.x + (dx / d) * md; pState.wz = rt.z + (dz / d) * md; } }
@@ -1780,7 +1856,8 @@ export function attachODNR(app, server, db = null) {
           if (r > halfWorld) { pState.wx = (pState.wx / r) * halfWorld; pState.wz = (pState.wz / r) * halfWorld; }
 
           const gy = getDesertHeight(pState.wx, pState.wz, w.seed);
-          if (pState.wy <= gy) {
+          // Snap smoothly onto ramp/slopes while grounded, or land from a jump!
+          if (pState.wy <= gy || (pState.grounded && pState.wy - gy <= 1.25)) {
             if (!pState.grounded) applyFallDamage(w, pState, pState.fallPeakY - gy);
             pState.wy = gy; pState.vy = 0; pState.grounded = true; pState.fallPeakY = gy;
           }
@@ -1795,6 +1872,7 @@ export function attachODNR(app, server, db = null) {
 
     const botsOut = [];
     for (const b of w.bots.values()) {
+      if (!b.alive) continue;
       botsOut.push({
         id: b.id, name: b.name, rarity: b.rarity, smokeColor: b.smokeColor,
         x: Math.round(b.x * 100) / 100, y: Math.round(b.y * 100) / 100, z: Math.round(b.z * 100) / 100,
@@ -1805,6 +1883,7 @@ export function attachODNR(app, server, db = null) {
 
     const npcsOut = [];
     for (const n of w.npcs.values()) {
+      if (!n.alive) continue;
       npcsOut.push({
         id: n.id, name: n.name, role: n.role,
         x: Math.round(n.x * 100) / 100, y: Math.round(n.y * 100) / 100, z: Math.round(n.z * 100) / 100,
@@ -2573,15 +2652,15 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // ON-FOOT / DECK SNIPER OR PISTOL FIRE (HITS BOTS, KINGDOM NPCS & ENEMY PLAYERS!)
       if (msg.type === "fire_gun") {
+        if (pState.weapon !== "sniper" && pState.weapon !== "pistol") return;
         const now = Date.now();
         const isSniper = pState.weapon === "sniper";
         if (now - pState.lastFireAt < (isSniper ? 950 : 320)) return;
         pState.lastFireAt = now;
         sendJson(ws, { type: "sfx", k: isSniper ? "sniper" : "pistol" });
 
-        const range = isSniper ? 320 : 120;
+        const range = isSniper ? 460 : 120;
         const dmg = isSniper ? 48 : 20;
 
         if (msg.botId && w.bots.has(msg.botId)) {
