@@ -1,13 +1,14 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// 3 Biomes (Desert / Grassland / Snow) • Cliff Castle Kingdom & Ramp
-// Open-Interior Buildings • Red/White Iron Towers • Hostile Kingdom NPCs
+// Expanded 2700x2700 Biomes • Exact Cliff Ramp Physics • True Line-of-Sight
+// Hardcore Crafting (Yellow/Red Loot-Only) • Stack Splitting • Bed & Stairs
 // =========================================================================
 
 export const ODNR_CONFIG = {
-  worldHalfSize: 860,
+  worldHalfSize: 1350, // Expanded 2700x2700 world!
   maxSquadSize: 4,
   maxWorldGroups: 10,
+  maxWorldBots: 3,     // Gradual Fortress Bot respawns up to 3 far from players
   deckTileSize: 3.4,
   wallHeight: 3.2,
   roofThickness: 0.32,
@@ -21,7 +22,7 @@ export const ODNR_CONFIG = {
   cannonMaxReserveAmmo: 50,
   playerInvSlots: 10,
   chestInvSlots: 30,
-  extractionRadius: 42,
+  extractionRadius: 44,
   worldDurationMs: 20 * 60 * 1000,
   worldHalfMs: 10 * 60 * 1000,
   extractDurationSec: 120,
@@ -35,7 +36,7 @@ export const BIOMES = {
   desert: {
     id: "desert",
     name: "Outlaw Desert",
-    weight: 56, // Most frequent map!
+    weight: 56,
     skyHex: 0xc99c63,
     stormSkyHex: 0x9a4a1a,
     stormParticleHex: 0xf97316,
@@ -46,6 +47,7 @@ export const BIOMES = {
     stoneCol: "#c99b6a",
     roadCol: "#8c653e",
     roofCol: "#6d3f25",
+    mapBg: "#7a5632",
     treeType: "cactus"
   },
   grassland: {
@@ -62,6 +64,7 @@ export const BIOMES = {
     stoneCol: "#858984",
     roadCol: "#7c6548",
     roofCol: "#7c2d23",
+    mapBg: "#315229",
     treeType: "pine"
   },
   snow: {
@@ -78,6 +81,7 @@ export const BIOMES = {
     stoneCol: "#8fa3b8",
     roadCol: "#728294",
     roofCol: "#34495e",
+    mapBg: "#6a7f96",
     treeType: "snow_pine"
   }
 };
@@ -552,7 +556,7 @@ export function clampCannonRelativeYaw(relYaw) {
   return Math.max(-ODNR_CONFIG.cannonMaxYawRad, Math.min(ODNR_CONFIG.cannonMaxYawRad, a));
 }
 
-// ==================== WALKER MODULE COLLISION (WITH TRUE STAIRS RAMP & BED HEADROOM) ====================
+// ==================== WALKER MODULE COLLISION ====================
 export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen = false, forProjectile = false, isAlive = true) {
   if (!isAlive) return false;
   const spec = PARTS[mod.partId];
@@ -688,7 +692,7 @@ export function getWalkerFloorHeightAt(lx, curLy, lz, blueprint, moduleHps = nul
   return bestY;
 }
 
-// ==================== WALKABLE WORLD BUILDING & KINGDOM WALL COLLISION ====================
+// ==================== WALKABLE WORLD BUILDING, KINGDOM WALL, RAMP & LINE-OF-SIGHT ====================
 function pushOutOfRect2D(px, pz, cx, cz, hx, hz) {
   const dx = px - cx, dz = pz - cz;
   const ox = hx - Math.abs(dx);
@@ -698,7 +702,6 @@ function pushOutOfRect2D(px, pz, cx, cz, hx, hz) {
   return { x: px, z: pz + (dz >= 0 ? oz : -oz), hit: true };
 }
 
-// On-foot player collision with open-interior buildings: walks freely through the doorway into furnished rooms!
 export function resolveOnFootBuildingCollision(wx, wz, wy, b, playerRadius = 0.45) {
   if (wy > b.y + b.h + 0.5) return { x: wx, z: wz };
   const dx = wx - b.x, dz = wz - b.z;
@@ -715,19 +718,13 @@ export function resolveOnFootBuildingCollision(wx, wz, wy, b, playerRadius = 0.4
     const res = pushOutOfRect2D(mx, mz, 0, 0, hw + playerRadius, hd + playerRadius);
     mx = res.x; mz = res.z;
   } else {
-    // 4 walls around the interior room; Front wall (+hd) has an open doorway of width `doorW` centered at mx = 0!
     const doorHalf = (b.doorW || 2.8) * 0.5;
     const leftSideLen = Math.max(0.2, hw - doorHalf);
 
-    // Back wall (-hd)
     let r = pushOutOfRect2D(mx, mz, 0, -hd, hw + wt * 0.4, wt); mx = r.x; mz = r.z;
-    // Left wall (-hw)
     r = pushOutOfRect2D(mx, mz, -hw, 0, wt, hd + wt * 0.4); mx = r.x; mz = r.z;
-    // Right wall (+hw)
-    r = pushOutOfRect2D(mx, mz, hw, 0, wt, hd + wt * 0.4); mx = r.x; mz = r.z;
-    // Front-Left wall segment (+hd)
+    r = pushOutOfRect2D(mx, mz,  hw, 0, wt, hd + wt * 0.4); mx = r.x; mz = r.z;
     r = pushOutOfRect2D(mx, mz, -(doorHalf + leftSideLen * 0.5), hd, leftSideLen * 0.5, wt); mx = r.x; mz = r.z;
-    // Front-Right wall segment (+hd)
     r = pushOutOfRect2D(mx, mz,  (doorHalf + leftSideLen * 0.5), hd, leftSideLen * 0.5, wt); mx = r.x; mz = r.z;
   }
 
@@ -737,26 +734,106 @@ export function resolveOnFootBuildingCollision(wx, wz, wy, b, playerRadius = 0.4
   };
 }
 
-// Solid stone curtain wall encircling the Cliff Castle Kingdom (with open gate at `rampAngle`!)
 export function resolveKingdomWallCollision(wx, wz, wy, kingdom, radius = 0.6) {
-  if (!kingdom || wy > kingdom.topY + 8.5 || wy < kingdom.topY - 3.5) return { x: wx, z: wz, hit: false };
+  if (!kingdom || wy > kingdom.topY + 8.5 || wy < kingdom.topY - 6.0) return { x: wx, z: wz, hit: false };
   const dx = wx - kingdom.cx, dz = wz - kingdom.cz;
   const dist = Math.hypot(dx, dz);
   const wallR = kingdom.wallR;
-  const halfThick = 1.4 + radius;
+  const halfThick = 1.45 + radius;
 
   if (Math.abs(dist - wallR) >= halfThick) return { x: wx, z: wz, hit: false };
 
-  // Open main castle gate aligned with the ramp!
   let angDiff = Math.atan2(dz, dx) - kingdom.rampAngle;
   while (angDiff > Math.PI) angDiff -= Math.PI * 2;
   while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-  const gateHalfArc = radius > 3 ? 0.14 : 0.21; // Walkers blocked at narrow medieval gate; players walk right in!
+  const gateHalfArc = radius > 3 ? 0.14 : 0.21;
   if (Math.abs(angDiff) < gateHalfArc) return { x: wx, z: wz, hit: false };
 
   const nx = dx / (dist || 0.001), nz = dz / (dist || 0.001);
   const targetR = dist >= wallR ? (wallR + halfThick) : (wallR - halfThick);
   return { x: kingdom.cx + nx * targetR, z: kingdom.cz + nz * targetR, hit: true };
+}
+
+// Solid collision for the two stone parapet side walls flanking the Cliff Kingdom Access Ramp!
+export function resolveKingdomRampCollision(wx, wz, wy, kingdom, radius = 0.55) {
+  if (!kingdom) return { x: wx, z: wz, hit: false };
+  const dx = wx - kingdom.cx, dz = wz - kingdom.cz;
+  const dirX = Math.cos(kingdom.rampAngle), dirZ = Math.sin(kingdom.rampAngle);
+  const pX = -dirZ, pZ = dirX;
+  const along = dx * dirX + dz * dirZ;
+  if (along < kingdom.rampStartR - 1.0 || along > kingdom.rampEndR + 1.0) return { x: wx, z: wz, hit: false };
+
+  const perp = dx * pX + dz * pZ;
+  const wallCenterPerp = kingdom.rampHalfW * 0.88;
+  const halfWallW = 0.65 + radius;
+  const absP = Math.abs(perp);
+  if (Math.abs(absP - wallCenterPerp) >= halfWallW) return { x: wx, z: wz, hit: false };
+
+  const sign = perp >= 0 ? 1 : -1;
+  const newPerp = absP < wallCenterPerp
+    ? sign * (wallCenterPerp - halfWallW)
+    : sign * (wallCenterPerp + halfWallW);
+  return {
+    x: kingdom.cx + dirX * along + pX * newPerp,
+    z: kingdom.cz + dirZ * along + pZ * newPerp,
+    hit: true
+  };
+}
+
+// Exact 3D Line-of-Sight check (stops Kingdom NPCs from hitting players through walls, roofs, or cliffs!)
+export function hasWorldLineOfSight(x1, y1, z1, x2, y2, z2, world) {
+  const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.8) return true;
+
+  const steps = Math.max(2, Math.min(28, Math.ceil(dist / 1.45)));
+  const k = world.kingdom;
+  const buildings = world.buildings || [];
+
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const px = x1 + dx * t;
+    const py = y1 + dy * t;
+    const pz = z1 + dz * t;
+
+    // 1. Blocked by terrain / cliff / ramp mound
+    if (py < getDesertHeight(px, pz, world.seed) + 0.18) return false;
+
+    // 2. Blocked by Kingdom stone perimeter wall
+    if (k && resolveKingdomWallCollision(px, pz, py, k, 0.25).hit) return false;
+
+    // 3. Blocked by building exterior walls or roofs (open doorways remain clear!)
+    for (let j = 0; j < buildings.length; j++) {
+      const b = buildings[j];
+      const bdx = px - b.x, bdz = pz - b.z;
+      const maxR = b.radius + 1.2;
+      if (bdx * bdx + bdz * bdz > maxR * maxR) continue;
+      if (py < b.y - 0.5 || py > b.y + b.h + 0.6) continue;
+
+      const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0);
+      const mx = bdx * c - bdz * s;
+      const mz = bdx * s + bdz * c;
+      const hw = b.w * 0.5, hd = b.d * 0.5;
+      const localY = py - b.y;
+
+      if (Math.abs(mx) > hw + 0.25 || Math.abs(mz) > hd + 0.25) continue;
+
+      // Roof slab
+      if (localY >= b.h - 0.35) return false;
+
+      if (!b.hasInterior) return false;
+
+      // Back, Left, Right walls
+      if (mz <= -hd + 0.32 || Math.abs(mx) >= hw - 0.32) return false;
+      // Front wall (+hd) except open doorway
+      if (mz >= hd - 0.32) {
+        const doorHalf = (b.doorW || 2.6) * 0.5;
+        const doorH = b.kind === "castle_keep" ? 4.4 : 3.2;
+        if (Math.abs(mx) >= doorHalf || localY >= doorH) return false;
+      }
+    }
+  }
+  return true;
 }
 
 // ==================== 3D MODULE AABB, ANTI-CLIP, ANTI-FLOAT & BED CHECK ====================
@@ -1062,7 +1139,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
   };
 }
 
-// ==================== DETERMINISTIC 3-BIOME TERRAIN + CLIFF CASTLE PLATEAU ====================
+// ==================== DETERMINISTIC 2700x2700 3-BIOME TERRAIN + EXACT CLIFF RAMP ====================
 export function hashSeed(str) {
   let h = 2166136261 >>> 0;
   const s = String(str || "ODNR");
@@ -1093,53 +1170,59 @@ function getRawTerrainHeight(x, z, hSeed) {
   const p2 = ((hSeed >>> 8) % 628) * 0.01;
   const p3 = ((hSeed >>> 16) % 628) * 0.01;
   const raw =
-    Math.sin(x * 0.0095 + p1) * Math.cos(z * 0.0090 + p2) * 9.5 +
-    Math.sin((x + z) * 0.019 + p3) * 3.0 +
-    Math.cos((x - z) * 0.014 - p1) * 1.9;
+    Math.sin(x * 0.0075 + p1) * Math.cos(z * 0.0072 + p2) * 10.2 +
+    Math.sin((x + z) * 0.015 + p3) * 3.1 +
+    Math.cos((x - z) * 0.011 - p1) * 1.9;
   const dCenter = Math.hypot(x, z);
-  const flatBlend = Math.max(0, Math.min(1, (dCenter - 52) / 58));
+  const flatBlend = Math.max(0, Math.min(1, (dCenter - 60) / 70));
   return raw * flatBlend;
 }
 
-// Cached terrain features per worldSeed (Cliff Castle Kingdom plateau + flattened Village pads!)
 const TERRAIN_CACHE = new Map();
 
 function getTerrainFeatures(worldSeed = "DEFAULT") {
   if (TERRAIN_CACHE.has(worldSeed)) return TERRAIN_CACHE.get(worldSeed);
   const hSeed = hashSeed(worldSeed);
-  const rng = mulberry32(hashSeed(worldSeed + "|TERRAIN_FEAT_V3"));
+  const rng = mulberry32(hashSeed(worldSeed + "|TERRAIN_FEAT_V4"));
 
-  // High Stone Cliff Kingdom (like a Sea of Thieves rock citadel with a wide stone access ramp!)
+  // High Stone Cliff Kingdom spread nicely on the larger 2700x2700 map
   const kAng = rng() * Math.PI * 2;
-  const kRad = 310 + rng() * 115;
+  const kRad = 450 + rng() * 210;
   const cx = Math.round(Math.cos(kAng) * kRad);
   const cz = Math.round(Math.sin(kAng) * kRad);
   const baseH = getRawTerrainHeight(cx, cz, hSeed);
   const topY = Math.round((Math.max(4, baseH) + 22) * 100) / 100;
-  const rampAngle = Math.atan2(-cz, -cx); // Access ramp faces inward toward map center!
+  const rampAngle = Math.atan2(-cz, -cx);
+
+  const rampStartR = 66;
+  const rampEndR = 140;
+  const endGroundY = Math.round(
+    getRawTerrainHeight(cx + Math.cos(rampAngle) * rampEndR, cz + Math.sin(rampAngle) * rampEndR, hSeed) * 100
+  ) / 100;
 
   const kingdom = {
     cx, cz,
     topY,
+    endGroundY,
     plateauR: 66,
     wallR: 61,
-    cliffSlopeR: 88,
+    cliffSlopeR: 92,
     rampAngle,
-    rampStartR: 61,
-    rampEndR: 126,
-    rampHalfW: 13.0
+    rampStartR,
+    rampEndR,
+    rampHalfW: 15.0
   };
 
-  // 6 Village pads gently leveled so village houses & roads NEVER float!
+  // 8 Flattened Village Pads well spaced across the expanded map (zero floating buildings!)
   const villagePads = [];
-  for (let v = 0; v < 6; v++) {
-    const ang = (v / 6) * Math.PI * 2 + (rng() - 0.5) * 0.35;
-    const rad = 200 + rng() * 340;
+  for (let v = 0; v < 8; v++) {
+    const ang = (v / 8) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+    const rad = 280 + rng() * 640;
     const vx = Math.round(Math.cos(ang) * rad);
     const vz = Math.round(Math.sin(ang) * rad);
-    if (Math.hypot(vx - cx, vz - cz) < 168) continue;
+    if (Math.hypot(vx - cx, vz - cz) < 210) continue;
     const vy = Math.round(getRawTerrainHeight(vx, vz, hSeed) * 100) / 100;
-    villagePads.push({ x: vx, z: vz, y: vy, flatR: 38, blendR: 64 });
+    villagePads.push({ x: vx, z: vz, y: vy, flatR: 39, blendR: 66 });
   }
 
   const data = { hSeed, kingdom, villagePads };
@@ -1153,12 +1236,12 @@ function smoothstep(t) {
   return c * c * (3 - 2 * c);
 }
 
-// Unified Biome Terrain Height (keeps exact export name `getDesertHeight` for 100% compatibility!)
+// Unified Biome Terrain Height — exact planar ramp seamlessly carved into the cliff!
 export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
   const feat = getTerrainFeatures(worldSeed);
   let y = getRawTerrainHeight(x, z, feat.hSeed);
 
-  // 1. Gently level village pads so roads & houses sit dead-flush with the ground!
+  // 1. Gently level village pads
   for (let i = 0; i < feat.villagePads.length; i++) {
     const vp = feat.villagePads[i];
     const d = Math.hypot(x - vp.x, z - vp.z);
@@ -1168,12 +1251,12 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
     }
   }
 
-  // 2. Sculpt High Rocky Cliff Plateau + Smooth Access Ramp for the Medieval Kingdom!
+  // 2. High Cliff Kingdom Plateau + Exact Planar Stone Access Ramp
   const k = feat.kingdom;
   const dx = x - k.cx, dz = z - k.cz;
   const dist = Math.hypot(dx, dz);
 
-  if (dist <= k.rampEndR + 12) {
+  if (dist <= k.rampEndR + 18) {
     let cliffY = y;
     if (dist <= k.plateauR) {
       cliffY = k.topY;
@@ -1182,17 +1265,21 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
       cliffY = y * (1 - t) + k.topY * t;
     }
 
-    // Wide stone access ramp descending from the main kingdom gate out to the biome floor
     const dirX = Math.cos(k.rampAngle), dirZ = Math.sin(k.rampAngle);
     const along = dx * dirX + dz * dirZ;
     const perp = Math.abs(-dx * dirZ + dz * dirX);
 
-    if (along >= k.rampStartR - 4 && along <= k.rampEndR && perp <= k.rampHalfW + 8) {
-      const endGroundY = getRawTerrainHeight(k.cx + dirX * k.rampEndR, k.cz + dirZ * k.rampEndR, feat.hSeed);
+    if (along >= k.rampStartR - 4 && along <= k.rampEndR + 10 && perp <= k.rampHalfW + 10) {
       const frac = Math.max(0, Math.min(1, (along - k.rampStartR) / (k.rampEndR - k.rampStartR)));
-      const rampTargetY = k.topY * (1 - frac) + endGroundY * frac;
-      const latBlend = perp <= k.rampHalfW ? 1 : (1 - smoothstep((perp - k.rampHalfW) / 8));
-      cliffY = Math.max(cliffY, cliffY * (1 - latBlend) + rampTargetY * latBlend);
+      const rampTargetY = k.topY * (1 - frac) + k.endGroundY * frac;
+
+      const latBlend = perp <= k.rampHalfW ? 1 : (1 - smoothstep((perp - k.rampHalfW) / 10));
+      const startBlend = along >= k.rampStartR ? 1 : smoothstep((along - (k.rampStartR - 4)) / 4);
+      const endBlend = along <= k.rampEndR ? 1 : (1 - smoothstep((along - k.rampEndR) / 10));
+      const w = latBlend * startBlend * endBlend;
+
+      // Blend cleanly to exact planar rampTargetY so physics & stone ramp mesh match 100%!
+      cliffY = cliffY * (1 - w) + rampTargetY * w;
     }
     y = cliffY;
   }
@@ -1200,14 +1287,14 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
   return Math.round(y * 100) / 100;
 }
 
-// ==================== PROCEDURAL WORLD LAYOUT GENERATOR ====================
+// ==================== EXPANDED 2700x2700 WORLD GENERATOR ====================
 export function generateProceduralDesertWorld(worldSeed) {
   const biome = getWorldBiome(worldSeed);
   const feat = getTerrainFeatures(worldSeed);
   const k = feat.kingdom;
-  const rng = mulberry32(hashSeed(worldSeed + "|WORLD_LAYOUT_V3"));
+  const rng = mulberry32(hashSeed(worldSeed + "|WORLD_LAYOUT_V4"));
 
-  // 1. 4 Extraction Beacons (Center + 3 Outer Beacons clear of the Cliff Kingdom)
+  // 1. 4 Extraction Beacons (Center + 3 Outer spread across 680-960m)
   const extractions = [
     { id: "ext_center", name: "Central Spire Beacon", x: 0, z: 0, y: getDesertHeight(0, 0, worldSeed), radius: ODNR_CONFIG.extractionRadius }
   ];
@@ -1216,10 +1303,10 @@ export function generateProceduralDesertWorld(worldSeed) {
     let x = 0, z = 0;
     for (let tries = 0; tries < 25; tries++) {
       const ang = (i / 3) * Math.PI * 2 + rng() * 0.65;
-      const rad = 430 + rng() * 170;
+      const rad = 680 + rng() * 260;
       x = Math.round(Math.cos(ang) * rad);
       z = Math.round(Math.sin(ang) * rad);
-      if (Math.hypot(x - k.cx, z - k.cz) > 160) break;
+      if (Math.hypot(x - k.cx, z - k.cz) > 200) break;
     }
     extractions.push({
       id: `ext_${i + 1}`, name: extNames[i],
@@ -1229,15 +1316,15 @@ export function generateProceduralDesertWorld(worldSeed) {
 
   const villages = [];
   const buildings = [];
-  const roads = [];          // Visual cobblestone / dirt road segments in villages & kingdom!
-  const cranes = [];         // Decorative harbor/fortress cranes perched on the Kingdom cliff!
-  const radioTowers = [];    // Red-and-white painted steel lattice towers (intact & broken)!
+  const roads = [];
+  const cranes = [];
+  const radioTowers = [];
   const initialCrates = [];
-  const npcSpawns = [];      // Hostile medieval guards & townsfolk inside the Kingdom!
+  const npcSpawns = [];
   let crateSeq = 1;
   let bldSeq = 1;
 
-  // 2. HIGH CLIFF MEDIEVAL CASTLE KINGDOM (Sea of Thieves stone outpost + European row-houses!)
+  // 2. HIGH CLIFF MEDIEVAL CASTLE KINGDOM
   const kingdomNames = {
     desert: "Citadel of Sunspire",
     grassland: "Highstone Crown Keep",
@@ -1245,14 +1332,13 @@ export function generateProceduralDesertWorld(worldSeed) {
   };
   const kingdomName = kingdomNames[biome.id] || "Ironcrest Citadel";
   const rCos = Math.cos(k.rampAngle), rSin = Math.sin(k.rampAngle);
-  const pCos = -rSin, pSin = rCos; // Perpendicular axis across the kingdom main street
+  const pCos = -rSin, pSin = rCos;
 
   const toKWorld = (along, perp) => ({
     x: Math.round((k.cx + along * rCos + perp * pCos) * 10) / 10,
     z: Math.round((k.cz + along * rSin + perp * pSin) * 10) / 10
   });
 
-  // Main cobblestone avenue from castle gate (along = +56) straight up to the Castle Keep (along = -18)
   const gatePt = toKWorld(56, 0);
   const plazaPt = toKWorld(-14, 0);
   const sideL = toKWorld(14, -40);
@@ -1262,24 +1348,20 @@ export function generateProceduralDesertWorld(worldSeed) {
     { x1: sideL.x,  z1: sideL.z,  x2: sideR.x,   z2: sideR.z,   y: k.topY + 0.08, width: 6.8, style: "cobble" }
   );
 
-  // Grand Central Castle Keep (Open interior hall with throne/tables & kingdom high-tier loot!)
   const keepPos = toKWorld(-28, 0);
-  const keepRot = Math.atan2(rCos, rSin); // Front doorway (+Z in local) faces straight down the main street!
+  const keepRot = Math.atan2(rCos, rSin);
   buildings.push({
     id: `bld_${bldSeq++}`, kind: "castle_keep", inKingdom: true,
     x: keepPos.x, z: keepPos.z, y: k.topY,
     w: 22, d: 18, h: 16.5, doorW: 4.2, hasInterior: true,
     radius: 15.2, rotY: keepRot
   });
-  // 2 rich Castle Keep interior loot crates!
-  const kLoot1 = toKWorld(-31, -5.5);
-  const kLoot2 = toKWorld(-31,  5.5);
+  const kLoot1 = toKWorld(-31, -5.5), kLoot2 = toKWorld(-31, 5.5);
   initialCrates.push(
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot1.x, z: kLoot1.z, y: k.topY },
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot2.x, z: kLoot2.z, y: k.topY }
   );
 
-  // Tightly-packed European medieval row-houses lining BOTH sides of the main cobblestone street!
   const rowAlongSpots = [38, 28, -2, -12];
   for (const side of [-1, 1]) {
     const faceStreetRot = Math.atan2(-side * pCos, -side * pSin);
@@ -1287,57 +1369,46 @@ export function generateProceduralDesertWorld(worldSeed) {
       const along = rowAlongSpots[rIdx];
       const hPos = toKWorld(along, side * 14.5);
       const kind = rIdx === 0 ? "kingdom_tavern" : "kingdom_house";
-      const w = 9.4, d = 9.0, h = rIdx % 2 === 0 ? 8.6 : 7.2;
       buildings.push({
         id: `bld_${bldSeq++}`, kind, inKingdom: true,
         x: hPos.x, z: hPos.z, y: k.topY,
-        w, d, h, doorW: 2.6, hasInterior: true,
+        w: 9.4, d: 9.0, h: rIdx % 2 === 0 ? 8.6 : 7.2, doorW: 2.6, hasInterior: true,
         radius: 6.8, rotY: faceStreetRot
       });
-      // Place Kingdom loot crate INSIDE each row-house!
       const inLoot = toKWorld(along, side * 16.2);
-      initialCrates.push({
-        id: `cr_${crateSeq++}`, tier: "kingdom_house",
-        x: inLoot.x, z: inLoot.z, y: k.topY
-      });
+      initialCrates.push({ id: `cr_${crateSeq++}`, tier: "kingdom_house", x: inLoot.x, z: inLoot.z, y: k.topY });
     }
   }
 
-  // Secondary medieval townhouses along the cross-street!
   for (const side of [-1, 1]) {
     const p1 = toKWorld(24, side * 31);
     const p2 = toKWorld(4, side * 31);
-    const rot1 = Math.atan2(-rCos, -rSin);
-    const rot2 = Math.atan2(rCos, rSin);
     buildings.push(
-      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p1.x, z: p1.z, y: k.topY, w: 9.2, d: 8.6, h: 7.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: rot1 },
-      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p2.x, z: p2.z, y: k.topY, w: 9.2, d: 8.6, h: 8.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: rot2 }
+      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p1.x, z: p1.z, y: k.topY, w: 9.2, d: 8.6, h: 7.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: Math.atan2(-rCos, -rSin) },
+      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p2.x, z: p2.z, y: k.topY, w: 9.2, d: 8.6, h: 8.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: Math.atan2(rCos, rSin) }
     );
     initialCrates.push({ id: `cr_${crateSeq++}`, tier: "kingdom_house", x: p1.x, z: p1.z, y: k.topY });
   }
 
-  // 3 Decorative Cliffside Harbor / Siege Cranes overhanging the stone ramparts!
   for (const angOff of [1.2, -1.2, Math.PI]) {
     const ca = k.rampAngle + angOff;
     cranes.push({
       id: `crane_${cranes.length + 1}`,
       x: Math.round((k.cx + Math.cos(ca) * (k.wallR - 2.5)) * 10) / 10,
       z: Math.round((k.cz + Math.sin(ca) * (k.wallR - 2.5)) * 10) / 10,
-      y: k.topY,
-      rotY: -ca + Math.PI * 0.5
+      y: k.topY, rotY: -ca + Math.PI * 0.5
     });
   }
 
-  // 8 Hostile Medieval Kingdom NPCs (Guards & Armed Townsfolk patrolling the cobbled streets!)
   const npcSpecs = [
-    { role: "Guard",  along: 46, perp: -5 },
-    { role: "Guard",  along: 46, perp:  5 },
+    { role: "Guard",     along: 46, perp: -5 },
+    { role: "Guard",     along: 46, perp:  5 },
     { role: "Townsfolk", along: 24, perp: -3 },
     { role: "Townsfolk", along: 22, perp:  4 },
-    { role: "Guard",  along: 14, perp: -24 },
-    { role: "Guard",  along: 14, perp:  24 },
-    { role: "Knight", along: -8, perp: -4 },
-    { role: "Knight", along: -8, perp:  4 }
+    { role: "Guard",     along: 14, perp: -24 },
+    { role: "Guard",     along: 14, perp:  24 },
+    { role: "Knight",    along: -8, perp: -4 },
+    { role: "Knight",    along: -8, perp:  4 }
   ];
   for (let i = 0; i < npcSpecs.length; i++) {
     const ns = npcSpecs[i];
@@ -1345,17 +1416,16 @@ export function generateProceduralDesertWorld(worldSeed) {
     npcSpawns.push({
       id: `npc_${i + 1}`,
       name: ns.role === "Knight" ? "Citadel Knight" : ns.role === "Guard" ? "Kingdom Guard" : "Armed Villager",
-      role: ns.role,
-      x: pos.x, z: pos.z, y: k.topY,
+      role: ns.role, x: pos.x, z: pos.z, y: k.topY,
       hp: ns.role === "Knight" ? 130 : ns.role === "Guard" ? 95 : 70
     });
   }
 
-  // 3. BIOME VILLAGES WITH FLAT PADS, ROADS & WALKABLE FURNISHED INTERIORS (ZERO FLOATING!)
+  // 3. 8 BIOME VILLAGES SPREAD ACROSS THE 2700x2700 WORLD
   const villageNamesByBiome = {
-    desert:    ["Rusthollow", "Brasswell", "Cinderwatch", "Gearford", "Iron Mesa", "Dusthaven"],
-    grassland: ["Oakridge", "Millbrook", "Briarhold", "Greenford", "Meadowrest", "Stonehaven"],
-    snow:      ["Frostwick", "Icepine", "Winterfall", "Glacierpost", "Snowdrift", "Rimegate"]
+    desert:    ["Rusthollow", "Brasswell", "Cinderwatch", "Gearford", "Iron Mesa", "Dusthaven", "Sunreach", "Boiler Gorge"],
+    grassland: ["Oakridge", "Millbrook", "Briarhold", "Greenford", "Meadowrest", "Stonehaven", "Ashvale", "Timbercreek"],
+    snow:      ["Frostwick", "Icepine", "Winterfall", "Glacierpost", "Snowdrift", "Rimegate", "Coldspire", "Whitewatch"]
   };
   const vNames = villageNamesByBiome[biome.id] || villageNamesByBiome.desert;
 
@@ -1363,18 +1433,16 @@ export function generateProceduralDesertWorld(worldSeed) {
     const vp = feat.villagePads[v];
     villages.push({ id: `vil_${v}`, name: vNames[v % vNames.length], x: vp.x, z: vp.z, y: vp.y });
 
-    // Crossroad dirt/stone village streets
     roads.push(
       { x1: vp.x - 32, z1: vp.z, x2: vp.x + 32, z2: vp.z, y: vp.y + 0.08, width: 5.5, style: "dirt" },
       { x1: vp.x, z1: vp.z - 32, x2: vp.x, z2: vp.z + 32, y: vp.y + 0.08, width: 5.5, style: "dirt" }
     );
 
-    // 4 Open-Interior Buildings cleanly placed along the village roads at exact flat pad height `vp.y`!
     const vLayout = [
-      { ox: -15, oz: -13, rotY: 0,               kind: "house",    w: 10.4, d: 9.2, h: 6.4 },
-      { ox:  15, oz: -14, rotY: 0,               kind: "workshop", w: 12.6, d: 10.4, h: 7.6 },
-      { ox: -15, oz:  14, rotY: Math.PI,         kind: "house",    w: 10.4, d: 9.2, h: 6.4 },
-      { ox:  14, oz:  14, rotY: Math.PI,         kind: "tower",    w: 8.4,  d: 8.4, h: 15.5 }
+      { ox: -15, oz: -13, rotY: 0,       kind: "house",    w: 10.4, d: 9.2,  h: 6.4 },
+      { ox:  15, oz: -14, rotY: 0,       kind: "workshop", w: 12.6, d: 10.4, h: 7.6 },
+      { ox: -15, oz:  14, rotY: Math.PI, kind: "house",    w: 10.4, d: 9.2,  h: 6.4 },
+      { ox:  14, oz:  14, rotY: Math.PI, kind: "tower",    w: 8.4,  d: 8.4,  h: 15.5 }
     ];
     for (const vl of vLayout) {
       const bx = Math.round(vp.x + vl.ox), bz = Math.round(vp.z + vl.oz);
@@ -1386,7 +1454,6 @@ export function generateProceduralDesertWorld(worldSeed) {
         radius: Math.round(Math.hypot(vl.w, vl.d) * 0.52 * 10) / 10,
         rotY: vl.rotY
       });
-      // Loot crate placed RIGHT INSIDE the building's furnished room!
       initialCrates.push({
         id: `cr_${crateSeq++}`,
         tier: vl.kind === "tower" || vl.kind === "workshop" ? "village_high" : "village",
@@ -1395,31 +1462,28 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 4. RED-AND-WHITE IRON RADIO / LATTICE TOWERS (SOME INTACT, SOME BROKEN/COLLAPSED!)
-  for (let t = 0; t < 10; t++) {
+  // 4. 14 RED-AND-WHITE IRON LATTICE TOWERS (INTACT & BROKEN)
+  for (let t = 0; t < 14; t++) {
     let tx = 0, tz = 0, ok = false;
     for (let tries = 0; tries < 25; tries++) {
-      const ang = (t / 10) * Math.PI * 2 + rng() * 0.5;
-      const rad = 140 + rng() * 540;
+      const ang = (t / 14) * Math.PI * 2 + rng() * 0.45;
+      const rad = 200 + rng() * 880;
       tx = Math.round(Math.cos(ang) * rad);
       tz = Math.round(Math.sin(ang) * rad);
-      if (Math.hypot(tx - k.cx, tz - k.cz) < 128) continue;
-      if (extractions.some((e) => Math.hypot(tx - e.x, tz - e.z) < 62)) continue;
-      if (feat.villagePads.some((vp) => Math.hypot(tx - vp.x, tz - vp.z) < 60)) continue;
+      if (Math.hypot(tx - k.cx, tz - k.cz) < 155) continue;
+      if (extractions.some((e) => Math.hypot(tx - e.x, tz - e.z) < 68)) continue;
+      if (feat.villagePads.some((vp) => Math.hypot(tx - vp.x, tz - vp.z) < 68)) continue;
       ok = true; break;
     }
     if (!ok) continue;
-    const broken = t % 2 === 1; // Half intact, half broken/snapped!
+    const broken = t % 2 === 1;
     const ty = getDesertHeight(tx, tz, worldSeed);
     radioTowers.push({
-      id: `rtow_${t + 1}`,
-      x: tx, y: ty, z: tz,
+      id: `rtow_${t + 1}`, x: tx, y: ty, z: tz,
       height: broken ? 20 : 38 + Math.round(rng() * 10),
-      broken,
-      radius: 4.5,
-      rotY: rng() * Math.PI * 2
+      broken, radius: 4.5, rotY: rng() * Math.PI * 2
     });
-    if (rng() < 0.7) {
+    if (rng() < 0.72) {
       initialCrates.push({
         id: `cr_${crateSeq++}`, tier: "village",
         x: Math.round(tx + 6.5), z: Math.round(tz + 3.0),
@@ -1428,15 +1492,15 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 5. FALLEN ANCIENT WALKER WRECKAGES
+  // 5. 12 FALLEN ANCIENT WALKER WRECKAGES SPREAD OUT
   const wrecks = [];
-  for (let wk = 0; wk < 8; wk++) {
-    const ang = (wk / 8) * Math.PI * 2 + rng() * 0.55;
-    const rad = 160 + rng() * 510;
+  for (let wk = 0; wk < 12; wk++) {
+    const ang = (wk / 12) * Math.PI * 2 + rng() * 0.45;
+    const rad = 220 + rng() * 840;
     const wx = Math.round(Math.cos(ang) * rad), wz = Math.round(Math.sin(ang) * rad);
-    if (Math.hypot(wx - k.cx, wz - k.cz) < 130) continue;
-    if (extractions.some((e) => Math.hypot(wx - e.x, wz - e.z) < 75)) continue;
-    if (feat.villagePads.some((vp) => Math.hypot(wx - vp.x, wz - vp.z) < 65)) continue;
+    if (Math.hypot(wx - k.cx, wz - k.cz) < 160) continue;
+    if (extractions.some((e) => Math.hypot(wx - e.x, wz - e.z) < 78)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(wx - vp.x, wz - vp.z) < 70)) continue;
     const wy = getDesertHeight(wx, wz, worldSeed);
     wrecks.push({ id: `wrk_${wk}`, x: wx, y: wy, z: wz, radius: 11.5, rotY: rng() * Math.PI * 2, tiltZ: (rng() - 0.5) * 0.36 });
     for (let c = 0; c < (wk % 2 === 0 ? 2 : 1); c++) {
@@ -1446,16 +1510,16 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 6. SOLID ROCKS, BIOME TREES & SCRAP PILLARS
+  // 6. 118 ROCKS, BIOME TREES & SCRAP PILLARS SPREAD ACROSS THE BIGGER MAP
   const obstacles = [];
-  for (let i = 0; i < 86; i++) {
-    const ang = rng() * Math.PI * 2, rad = 76 + rng() * 680;
+  for (let i = 0; i < 118; i++) {
+    const ang = rng() * Math.PI * 2, rad = 110 + rng() * 1080;
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
-    if (Math.hypot(x - k.cx, z - k.cz) < 132) continue;
-    if (extractions.some((e) => Math.hypot(x - e.x, z - e.z) < 62)) continue;
-    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, tz_check(z, vp.z)) < 58)) continue;
-    if (wrecks.some((wk) => Math.hypot(x - wk.x, z - wk.z) < wk.radius + 15)) continue;
-    if (radioTowers.some((rt) => Math.hypot(x - rt.x, z - rt.z) < 16)) continue;
+    if (Math.hypot(x - k.cx, z - k.cz) < 160) continue;
+    if (extractions.some((e) => Math.hypot(x - e.x, z - e.z) < 68)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, z - vp.z) < 66)) continue;
+    if (wrecks.some((wk) => Math.hypot(x - wk.x, z - wk.z) < wk.radius + 16)) continue;
+    if (radioTowers.some((rt) => Math.hypot(x - rt.x, z - rt.z) < 18)) continue;
 
     const kind = i % 5 === 0 ? "scrap_tower" : (i % 3 === 0 ? "tree" : "rock");
     const scale = kind === "tree" ? (4.5 + rng() * 4.5) : (5.5 + rng() * 9.5);
@@ -1465,21 +1529,20 @@ export function generateProceduralDesertWorld(worldSeed) {
       scale: Math.round(scale * 10) / 10, radius: Math.round(radius * 10) / 10, rotY: rng() * Math.PI * 2
     });
 
-    if (i % 5 === 0) {
+    if (i % 6 === 0) {
       const lx = Math.round(x + Math.cos(ang + 1.5) * (radius + 3.5));
       const lz = Math.round(z + Math.sin(ang + 1.5) * (radius + 3.5));
       initialCrates.push({ id: `cr_${crateSeq++}`, tier: "dune", x: lx, z: lz, y: getDesertHeight(lx, lz, worldSeed) });
     }
   }
 
-  // 7. SPARSE ARMORED FORTRESS BOTS
+  // 7. INITIAL FORTRESS BOTS (Starts with 2, gradually respawns up to maxWorldBots = 3!)
   const botSpawns = [];
   const botNames = ["Ironclad Warden", "Brass Citadel", "Dreadnought Marauder"];
-  const botCount = rng() < 0.45 ? 2 : 1;
   const baseAng = rng() * Math.PI * 2;
-  for (let i = 0; i < botCount; i++) {
+  for (let i = 0; i < 2; i++) {
     const ang = baseAng + i * Math.PI + (rng() - 0.5) * 0.5;
-    const rad = 480 + rng() * 190;
+    const rad = 640 + rng() * 320;
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
     const isGolden = i === 1 || rng() < 0.35;
     botSpawns.push({
@@ -1507,5 +1570,3 @@ export function generateProceduralDesertWorld(worldSeed) {
     botSpawns
   };
 }
-
-function tz_check(z, vz) { return z - vz; }
