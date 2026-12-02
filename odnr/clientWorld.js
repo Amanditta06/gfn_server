@@ -912,23 +912,41 @@ export function createWorld3D(canvas, callbacks = {}) {
   let currentMode = "hangar";
   let gizmoMode = "translate";
 
-  // 360° FREE ROTATION + CLAMPED MOVE IN HANGAR FORGE!
+  // 360° FREE ROTATION + EXACT 5x5 RIM & STORY SNAP IN HANGAR FORGE!
   transformControls.addEventListener("objectChange", () => {
     if (!selectedUid) return;
     const entry = hangarModuleGroups.get(selectedUid);
     if (!entry) return;
     const mg = entry.group;
     const isPanel = entry.spec.category === "panel";
-    const maxEdge = (ODNR_CONFIG.maxDeckTilesHalf + 0.5) * ODNR_CONFIG.deckTileSize + 0.55;
-    const maxY = (ODNR_CONFIG.maxStories - 1) * ODNR_CONFIG.storyHeight + 0.35;
-
-    mg.position.x = Math.max(-maxEdge, Math.min(maxEdge, mg.position.x));
-    mg.position.z = Math.max(-maxEdge, Math.min(maxEdge, mg.position.z));
-    mg.position.y = isPanel ? deckH : Math.max(deckH, Math.min(deckH + maxY, mg.position.y));
 
     // Because rotation.order === "YXZ", yaw rotates freely 0..360° with zero Euler gimbal lock!
     mg.rotation.x = 0;
     mg.rotation.z = 0;
+
+    // Keep piece cleanly flush inside the 5x5 outer boundary using its actual rotated footprint!
+    const tmpBox = getPartLocalBox({ partId: entry.mod.partId, lx: 0, ly: 0, lz: 0, rotRad: mg.rotation.y });
+    const hx = tmpBox ? (tmpBox.maxX - tmpBox.minX) * 0.5 : 0.5;
+    const hz = tmpBox ? (tmpBox.maxZ - tmpBox.minZ) * 0.5 : 0.5;
+    const rim = (ODNR_CONFIG.maxDeckTilesHalf + 0.5) * ODNR_CONFIG.deckTileSize; // 8.50
+    const allowOver = entry.spec.category === "ladder" ? 0.32 : 0.02;
+    const maxCenterX = Math.max(0, rim - hx + allowOver);
+    const maxCenterZ = Math.max(0, rim - hz + allowOver);
+
+    mg.position.x = Math.max(-maxCenterX, Math.min(maxCenterX, mg.position.x));
+    mg.position.z = Math.max(-maxCenterZ, Math.min(maxCenterZ, mg.position.z));
+
+    const maxY = (ODNR_CONFIG.maxStories - 1) * ODNR_CONFIG.storyHeight;
+    if (isPanel) {
+      mg.position.y = deckH;
+    } else if (snapEnabled && gizmoMode === "translate") {
+      // Snap Y cleanly onto exact story heights (0, 3.52, 7.04) so upper floors sit flush without clipping!
+      const relY = Math.max(0, Math.min(maxY, mg.position.y - deckH));
+      const snappedY = Math.round(relY / ODNR_CONFIG.storyHeight) * ODNR_CONFIG.storyHeight;
+      mg.position.y = deckH + Math.max(0, Math.min(maxY, snappedY));
+    } else {
+      mg.position.y = Math.max(deckH, Math.min(deckH + maxY + 0.35, mg.position.y));
+    }
 
     const lx = Math.round(mg.position.x * 100) / 100;
     const ly = isPanel ? 0 : Math.round((mg.position.y - deckH) * 100) / 100;
