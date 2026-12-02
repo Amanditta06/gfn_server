@@ -750,7 +750,7 @@ function renderEngineeringSpecs() {
   iss.style.color = st.canDeploy ? "#4ade80" : "#f87171";
   iss.textContent = st.canDeploy ? "Balanced, attached & ready to deploy!" : st.issues.join(" • ");
 
-  world.setInvalidModules(st.overlappingUids, st.floatingUids, st.outOfBoundsUids);
+  world.setInvalidModules([...st.overlappingUids, ...(st.obstructedBedUids || [])], st.floatingUids, st.outOfBoundsUids);
 }
 
 function canAddAnotherPart(partId) {
