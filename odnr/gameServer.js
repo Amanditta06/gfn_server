@@ -542,6 +542,7 @@ export function attachODNR(app, server, db = null) {
   }
 
   function getOrCreateDeployWorld(now = Date.now()) {
+    cleanupEmptyWorlds();
     const needsNew =
       !activeWorld ||
       activeWorld.groupsJoined >= ODNR_CONFIG.maxWorldGroups ||
@@ -571,8 +572,22 @@ export function attachODNR(app, server, db = null) {
   }
 
   function cleanupEmptyWorlds() {
-    if (closingWorld && closingWorld.players.size === 0) closingWorld = null;
-    if (activeWorld && activeWorld.players.size === 0 && Date.now() >= activeWorld.halfAt) activeWorld = null;
+    if (closingWorld && closingWorld.players.size === 0) {
+      console.log(`[ODNR] Deleted empty closing world ${closingWorld.id}.`);
+      closingWorld.walkers.clear();
+      closingWorld.projectiles.length = 0;
+      closingWorld = null;
+    }
+    if (activeWorld && activeWorld.players.size === 0) {
+      console.log(`[ODNR] Deleted empty active world ${activeWorld.id}.`);
+      activeWorld.walkers.clear();
+      activeWorld.projectiles.length = 0;
+      activeWorld = null;
+    }
+    if (!activeWorld && !closingWorld && loopTimer) {
+      clearInterval(loopTimer);
+      loopTimer = null;
+    }
   }
 
   // --- MONTHLY WIPE & POSTGRESQL PERSISTENCE ---
