@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Full Player & Shot OBB Collision on Walker • Interactive Doors [F]
-// OTO Melara Autocannons (15 Mag, 2s Reload, Fast Shells) • 30-Min Worlds
+// Lazy 20-Min Worlds (10 Groups) • Jump/Fall/Boarding • Beds & 10s Claim
+// Interactive Chests/Crates (10/30 Slots) • Caliber Ammo • 0-HP Ghosts
 // =========================================================================
 
 import path from "path";
@@ -11,19 +11,28 @@ import { WebSocketServer } from "ws";
 import {
   ODNR_CONFIG,
   PARTS,
+  ITEMS,
   RARITIES,
+  RARITY_ORDER,
+  SCRAPS,
   SCRAP_ORDER,
+  getItemDef,
+  getHighestRarityOfItems,
+  addItemToSlots,
+  removeSlotQty,
+  splitEmergencyRetreatLoot,
   createStarterBlueprint,
   createStarterPartInventory,
+  createStarterHangarStash,
   computeWalkerStats,
   countBlueprintParts,
   getModulePos,
   getModuleRotRad,
   testModuleCollision,
   isPlayerBlockedByModules,
+  getWalkerFloorHeightAt,
   clampCannonRelativeYaw,
   getWalkerFootprint,
-  isPointOnWalkableSurface,
   getDesertHeight,
   generateProceduralDesertWorld
 } from "./catalog.js";
@@ -35,7 +44,9 @@ const DB_KEY = "ODNR_SEASON_V1";
 const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
-const SPRINT_SPEED = 18.0;
+const SPRINT_SPEED = 17.5;
+const JUMP_VEL = 10.6;
+const GRAVITY = 26.0;
 const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 
 const ALLOWED_CLIENT_FILES = new Set([
@@ -63,20 +74,70 @@ function wrapAngle(a) {
   return a;
 }
 
-function emptyScraps() {
-  const s = {};
-  for (const k of SCRAP_ORDER) s[k] = 0;
-  return s;
+function createStarterLoadout() {
+  return [
+    { itemId: "ammo_heavy_common", qty: 15 },
+    { itemId: "ammo_auto_common", qty: 30 },
+    { itemId: "food_common", qty: 2 },
+    { itemId: "med_common", qty: 2 },
+    { itemId: "scrap_metal", qty: 10 },
+    { itemId: "scrap_wood", qty: 10 }
+  ];
 }
 
 function createFreshProfile() {
   return {
     credits: 250,
-    scraps: { metal: 65, wood: 55, plastic: 22, brass: 24, cores: 4 },
+    hangarStash: createStarterHangarStash(),
+    playerLoadout: createStarterLoadout(),
+    chestLoadout: [
+      { itemId: "scrap_metal", qty: 15 },
+      { itemId: "scrap_wood", qty: 15 },
+      { itemId: "ammo_heavy_common", qty: 20 },
+      { itemId: "ammo_auto_common", qty: 40 }
+    ],
     partInventory: createStarterPartInventory(),
     blueprint: createStarterBlueprint(),
     stats: { expeditions: 0, extracted: 0, botsDestroyed: 0 }
   };
+}
+
+function getScrapCountsFromStash(stash) {
+  const out = {};
+  for (const k of SCRAP_ORDER) {
+    out[k] = Math.max(0, Number(stash?.[SCRAPS[k].itemId]) || 0);
+  }
+  return out;
+}
+
+function hasScrapCost(stash, cost) {
+  for (const [k, qty] of Object.entries(cost || {})) {
+    if (!qty) continue;
+    const itemId = SCRAPS[k]?.itemId;
+    if (!itemId || (stash[itemId] || 0) < qty) return false;
+  }
+  return true;
+}
+
+function spendScrapCost(stash, cost) {
+  for (const [k, qty] of Object.entries(cost || {})) {
+    if (!qty) continue;
+    const itemId = SCRAPS[k]?.itemId;
+    if (!itemId) continue;
+    stash[itemId] = Math.max(0, (stash[itemId] || 0) - qty);
+    if (stash[itemId] <= 0) delete stash[itemId];
+  }
+}
+
+function formatMissingScraps(stash, cost) {
+  const miss = [];
+  for (const [k, qty] of Object.entries(cost || {})) {
+    if (!qty) continue;
+    const itemId = SCRAPS[k]?.itemId;
+    const have = stash[itemId] || 0;
+    if (have < qty) miss.push(`${SCRAPS[k]?.name || k} (${have}/${qty})`);
+  }
+  return miss.join(", ");
 }
 
 function ensureInventoryCoversBlueprint(inv, blueprint, legacyUnlocked = []) {
@@ -97,33 +158,13 @@ function reapplyPaidLedger(acc) {
   for (const item of acc.paidLedger) {
     if (!item || !item.paid) continue;
     if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
-    else if (item.kind === "scrap" && p.scraps[item.key] !== undefined) p.scraps[item.key] += Math.max(0, Number(item.qty) || 0);
-    else if (item.kind === "part" && PARTS[item.partId]) {
+    else if (item.kind === "scrap" && SCRAPS[item.key]) {
+      const iid = SCRAPS[item.key].itemId;
+      p.hangarStash[iid] = (p.hangarStash[iid] || 0) + Math.max(0, Number(item.qty) || 0);
+    } else if (item.kind === "part" && PARTS[item.partId]) {
       p.partInventory[item.partId] = (p.partInventory[item.partId] || 0) + Math.max(1, Number(item.qty) || 1);
     }
   }
-}
-
-function hasScrapCost(scraps, cost) {
-  for (const [k, qty] of Object.entries(cost || {})) {
-    if ((scraps[k] || 0) < qty) return false;
-  }
-  return true;
-}
-
-function spendScrapCost(scraps, cost) {
-  for (const [k, qty] of Object.entries(cost || {})) {
-    scraps[k] = Math.max(0, (scraps[k] || 0) - qty);
-  }
-}
-
-function formatMissingScraps(scraps, cost) {
-  const miss = [];
-  for (const [k, qty] of Object.entries(cost || {})) {
-    const have = scraps[k] || 0;
-    if (have < qty) miss.push(`${k} (${have}/${qty})`);
-  }
-  return miss.join(", ");
 }
 
 function sanitizeBlueprint(incoming, currentBp, partInventory) {
@@ -132,7 +173,8 @@ function sanitizeBlueprint(incoming, currentBp, partInventory) {
     ? incoming.legsId
     : currentBp.legsId || "legs_common";
 
-  const maxR = ODNR_CONFIG.maxBuildRadius;
+  const maxEdge = (ODNR_CONFIG.maxDeckTilesHalf + 0.5) * ODNR_CONFIG.deckTileSize + 0.6;
+  const maxY = (ODNR_CONFIG.maxStories - 1) * ODNR_CONFIG.storyHeight + 0.35;
   const cleanMods = [];
   const usedCounts = { [legsId]: 1 };
   let engineCount = 0, genCount = 0;
@@ -151,11 +193,10 @@ function sanitizeBlueprint(incoming, currentBp, partInventory) {
     if (spec.category === "generator") { if (genCount >= 1) continue; genCount++; }
 
     usedCounts[m.partId] = used + 1;
-
     const p = getModulePos(m);
-    const lx = Math.max(-maxR, Math.min(maxR, Math.round(p.lx * 100) / 100));
-    const ly = spec.category === "panel" ? 0 : Math.max(0, Math.min(9.6, Math.round(p.ly * 100) / 100));
-    const lz = Math.max(-maxR, Math.min(maxR, Math.round(p.lz * 100) / 100));
+    const lx = Math.max(-maxEdge, Math.min(maxEdge, Math.round(p.lx * 100) / 100));
+    const ly = spec.category === "panel" ? 0 : Math.max(0, Math.min(maxY, Math.round(p.ly * 100) / 100));
+    const lz = Math.max(-maxEdge, Math.min(maxEdge, Math.round(p.lz * 100) / 100));
     const rotRad = typeof m.rotRad === "number" && Number.isFinite(m.rotRad)
       ? Math.round(wrapAngle(m.rotRad) * 1000) / 1000
       : 0;
@@ -174,91 +215,183 @@ function sanitizeBlueprint(incoming, currentBp, partInventory) {
   };
 }
 
+// ==================== RANDOMIZED LOOT CRATE GENERATOR ====================
 const DROP_PARTS_BY_RARITY = {
-  rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && !["panel", "wall", "door", "roof"].includes(p.category)).map((p) => p.id),
-  epic: Object.values(PARTS).filter((p) => p.rarity === "epic").map((p) => p.id),
-  legendary: Object.values(PARTS).filter((p) => p.rarity === "legendary").map((p) => p.id)
+  rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
+  epic: Object.values(PARTS).filter((p) => p.rarity === "epic").map((p) => `part_${p.id}`),
+  legendary: Object.values(PARTS).filter((p) => p.rarity === "legendary").map((p) => `part_${p.id}`),
+  mythic: Object.values(PARTS).filter((p) => p.rarity === "mythic").map((p) => `part_${p.id}`)
 };
 
-function rollLootForCrate(tier) {
-  const scraps = { metal: 0, wood: 0, plastic: 0, brass: 0, cores: 0 };
-  const parts = [];
+function pickRandom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function rollCrateItems(tier) {
+  const slots = [];
+  const add = (id, qty) => { if (qty > 0 && ITEMS[id]) addItemToSlots(slots, id, qty, 30); };
 
   if (tier === "bot_wreck") {
-    scraps.metal = 18 + Math.floor(Math.random() * 16);
-    scraps.brass = 12 + Math.floor(Math.random() * 12);
-    scraps.plastic = 8 + Math.floor(Math.random() * 10);
-    scraps.cores = 4 + Math.floor(Math.random() * 6);
-    const isGolden = Math.random() < 0.28;
-    const pool = isGolden ? DROP_PARTS_BY_RARITY.legendary : DROP_PARTS_BY_RARITY.epic;
-    if (pool.length > 0) parts.push(pool[Math.floor(Math.random() * pool.length)]);
-  } else if (tier === "village_high") {
-    scraps.metal = 10 + Math.floor(Math.random() * 10);
-    scraps.wood = 8 + Math.floor(Math.random() * 8);
-    scraps.brass = 6 + Math.floor(Math.random() * 7);
-    scraps.plastic = 5 + Math.floor(Math.random() * 6);
-    scraps.cores = Math.random() < 0.45 ? 2 : 0;
+    add("scrap_metal", 16 + Math.floor(Math.random() * 14));
+    add("scrap_brass", 10 + Math.floor(Math.random() * 12));
+    add("scrap_cores", 4 + Math.floor(Math.random() * 6));
+    add(Math.random() < 0.5 ? "ammo_heavy_epic" : "ammo_auto_epic", 15 + Math.floor(Math.random() * 15));
+    add(Math.random() < 0.4 ? "med_legendary" : "med_epic", 1 + Math.floor(Math.random() * 2));
+    add(Math.random() < 0.4 ? "food_legendary" : "food_epic", 1);
     const r = Math.random();
-    if (r < 0.14 && DROP_PARTS_BY_RARITY.epic.length) parts.push(DROP_PARTS_BY_RARITY.epic[Math.floor(Math.random() * DROP_PARTS_BY_RARITY.epic.length)]);
-    else if (r < 0.42 && DROP_PARTS_BY_RARITY.rare.length) parts.push(DROP_PARTS_BY_RARITY.rare[Math.floor(Math.random() * DROP_PARTS_BY_RARITY.rare.length)]);
+    if (r < 0.08 && DROP_PARTS_BY_RARITY.mythic.length) add(pickRandom(DROP_PARTS_BY_RARITY.mythic), 1);
+    else if (r < 0.36 && DROP_PARTS_BY_RARITY.legendary.length) add(pickRandom(DROP_PARTS_BY_RARITY.legendary), 1);
+    else if (DROP_PARTS_BY_RARITY.epic.length) add(pickRandom(DROP_PARTS_BY_RARITY.epic), 1);
+  } else if (tier === "walker_wreck" || tier === "village_high") {
+    add("scrap_metal", 8 + Math.floor(Math.random() * 10));
+    add("scrap_wood", 6 + Math.floor(Math.random() * 8));
+    add("scrap_brass", 4 + Math.floor(Math.random() * 7));
+    add("scrap_plastic", 4 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.45) add("scrap_cores", 1 + Math.floor(Math.random() * 3));
+    const ammoRar = Math.random() < 0.25 ? "epic" : Math.random() < 0.6 ? "rare" : "common";
+    add(Math.random() < 0.5 ? `ammo_heavy_${ammoRar}` : `ammo_auto_${ammoRar}`, 10 + Math.floor(Math.random() * 14));
+    if (Math.random() < 0.6) add(Math.random() < 0.3 ? "med_epic" : "med_rare", 1);
+    if (Math.random() < 0.6) add(Math.random() < 0.3 ? "food_epic" : "food_rare", 1);
+    const pr = Math.random();
+    if (pr < 0.06 && DROP_PARTS_BY_RARITY.legendary.length) add(pickRandom(DROP_PARTS_BY_RARITY.legendary), 1);
+    else if (pr < 0.22 && DROP_PARTS_BY_RARITY.epic.length) add(pickRandom(DROP_PARTS_BY_RARITY.epic), 1);
+    else if (pr < 0.50 && DROP_PARTS_BY_RARITY.rare.length) add(pickRandom(DROP_PARTS_BY_RARITY.rare), 1);
   } else if (tier === "village") {
-    scraps.metal = 7 + Math.floor(Math.random() * 7);
-    scraps.wood = 7 + Math.floor(Math.random() * 7);
-    scraps.brass = 3 + Math.floor(Math.random() * 5);
-    scraps.plastic = 3 + Math.floor(Math.random() * 5);
-    if (Math.random() < 0.22 && DROP_PARTS_BY_RARITY.rare.length) parts.push(DROP_PARTS_BY_RARITY.rare[Math.floor(Math.random() * DROP_PARTS_BY_RARITY.rare.length)]);
+    add("scrap_metal", 5 + Math.floor(Math.random() * 7));
+    add("scrap_wood", 5 + Math.floor(Math.random() * 7));
+    add("scrap_plastic", 2 + Math.floor(Math.random() * 5));
+    if (Math.random() < 0.5) add("scrap_brass", 2 + Math.floor(Math.random() * 4));
+    add(Math.random() < 0.5 ? "ammo_heavy_common" : "ammo_auto_common", 8 + Math.floor(Math.random() * 12));
+    if (Math.random() < 0.55) add(Math.random() < 0.35 ? "food_rare" : "food_common", 1 + Math.floor(Math.random() * 2));
+    if (Math.random() < 0.45) add(Math.random() < 0.35 ? "med_rare" : "med_common", 1);
+    if (Math.random() < 0.22 && DROP_PARTS_BY_RARITY.rare.length) add(pickRandom(DROP_PARTS_BY_RARITY.rare), 1);
   } else {
-    scraps.metal = 4 + Math.floor(Math.random() * 6);
-    scraps.wood = 4 + Math.floor(Math.random() * 6);
-    scraps.plastic = 2 + Math.floor(Math.random() * 4);
-    scraps.brass = Math.random() < 0.5 ? 2 : 0;
+    add("scrap_metal", 3 + Math.floor(Math.random() * 6));
+    add("scrap_wood", 3 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.55) add("scrap_plastic", 2 + Math.floor(Math.random() * 4));
+    if (Math.random() < 0.5) add(Math.random() < 0.5 ? "ammo_heavy_common" : "ammo_auto_common", 6 + Math.floor(Math.random() * 10));
+    if (Math.random() < 0.5) add(Math.random() < 0.5 ? "food_common" : "med_common", 1);
   }
-  return { scraps, parts };
+  return slots;
 }
 
-function emptyLootBag() { return { scraps: emptyScraps(), parts: [] }; }
-
-function hasAnyLoot(bag) {
-  if (!bag) return false;
-  if (bag.parts && bag.parts.length > 0) return true;
-  return SCRAP_ORDER.some((k) => (bag.scraps?.[k] || 0) > 0);
-}
-
-function mergeLootIntoBag(bag, loot) {
-  for (const k of SCRAP_ORDER) bag.scraps[k] = (bag.scraps[k] || 0) + (loot.scraps?.[k] || 0);
-  for (const pid of (loot.parts || [])) bag.parts.push(pid);
-}
-
-function commitBagToAccount(acc, bag) {
-  if (!acc || !bag) return;
+function commitItemsToAccount(acc, items) {
+  if (!acc || !Array.isArray(items)) return;
   const p = acc.profile;
-  for (const k of SCRAP_ORDER) p.scraps[k] = (p.scraps[k] || 0) + (bag.scraps?.[k] || 0);
-  for (const pid of (bag.parts || [])) {
-    if (PARTS[pid]) p.partInventory[pid] = (p.partInventory[pid] || 0) + 1;
-  }
-}
-
-function findSafeDeckSpawn(blueprint, footprint, doorStates, slotIdx = 0) {
-  const candidates = [
-    { lx: (slotIdx - 0.5) * 1.2, lz: 0.2 },
-    { lx: 0, lz: 0 },
-    { lx: 0, lz: 2.2 },
-    { lx: -2.0, lz: 0 },
-    { lx: 2.0, lz: 0 }
-  ];
-  for (const c of candidates) {
-    if (
-      isPointOnWalkableSurface(c.lx, 0, c.lz, footprint.panels) &&
-      !isPlayerBlockedByModules(c.lx, 0, c.lz, blueprint, null, doorStates)
-    ) return c;
-  }
-  for (const p of footprint.panels) {
-    if (p.ly !== 0) continue;
-    if (!isPlayerBlockedByModules(p.lx, 0, p.lz, blueprint, null, doorStates)) {
-      return { lx: p.lx, lz: p.lz };
+  for (const it of items) {
+    if (!it || it.qty <= 0) continue;
+    const def = getItemDef(it.itemId);
+    if (!def) continue;
+    if (def.kind === "part" && def.partId && PARTS[def.partId]) {
+      p.partInventory[def.partId] = (p.partInventory[def.partId] || 0) + it.qty;
+    } else {
+      p.hangarStash[it.itemId] = (p.hangarStash[it.itemId] || 0) + it.qty;
     }
   }
-  return { lx: 0, lz: 0 };
+}
+
+function findSafeDeckPoint(wk, preferredUid = null) {
+  if (preferredUid) {
+    const bm = (wk.blueprint.modules || []).find((m) => m.uid === preferredUid);
+    if (bm) {
+      const bp = getModulePos(bm);
+      const offsets = [[0, 0], [1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4]];
+      for (const [ox, oz] of offsets) {
+        const tx = bp.lx + ox, tz = bp.lz + oz;
+        const fy = getWalkerFloorHeightAt(tx, bp.ly, tz, wk.blueprint, wk.moduleHps);
+        if (fy !== null && !isPlayerBlockedByModules(tx, fy, tz, wk.blueprint, wk.moduleHps, wk.doorStates)) {
+          return { lx: tx, ly: fy, lz: tz };
+        }
+      }
+      return { lx: bp.lx, ly: bp.ly + 0.9, lz: bp.lz };
+    }
+  }
+
+  for (const m of (wk.blueprint.modules || [])) {
+    if (PARTS[m.partId]?.category !== "panel") continue;
+    const hp = wk.moduleHps[m.uid] ?? PARTS[m.partId].hp;
+    if (hp <= 0) continue;
+    const p = getModulePos(m);
+    if (!isPlayerBlockedByModules(p.lx, 0, p.lz, wk.blueprint, wk.moduleHps, wk.doorStates)) {
+      return { lx: p.lx, ly: 0, lz: p.lz };
+    }
+  }
+  return { lx: 0, ly: 0, lz: 0 };
+}
+
+function compactDamageMap(wk) {
+  const out = {};
+  for (const m of (wk.blueprint.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec) continue;
+    const hp = wk.moduleHps[m.uid] ?? spec.hp;
+    if (hp < spec.hp) out[m.uid] = hp;
+  }
+  return out;
+}
+
+function compactOpenDoors(wk) {
+  const out = {};
+  for (const [uid, isOpen] of Object.entries(wk.doorStates || {})) {
+    if (isOpen) out[uid] = true;
+  }
+  return out;
+}
+
+function buildWalkerSummary(wk) {
+  const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
+  return {
+    id: wk.id,
+    ownerName: wk.ownerName,
+    x: Math.round(wk.x * 100) / 100,
+    y: Math.round(wk.y * 100) / 100,
+    z: Math.round(wk.z * 100) / 100,
+    yaw: Math.round(wk.yaw * 1000) / 1000,
+    throttle: Math.round(wk.throttle * 100) / 100,
+    helmTurn: Math.round(wk.helmTurn * 100) / 100,
+    helmStrafe: Math.round(wk.helmStrafe * 100) / 100,
+    vFwd: Math.round(wk.vFwd * 10) / 10,
+    vStrafe: Math.round(wk.vStrafe * 10) / 10,
+    smokeColor: st.smokeColor,
+    maxSpeed: st.maxSpeed,
+    aliveEngineCount: st.aliveEngineCount,
+    aliveGenCount: st.aliveGenCount,
+    moduleHps: compactDamageMap(wk),
+    doorStates: compactOpenDoors(wk),
+    bedOwners: wk.bedOwners
+  };
+}
+
+function serializeCratePublic(c) {
+  return {
+    id: c.id,
+    tier: c.tier,
+    x: c.x, y: c.y, z: c.z,
+    topRarity: c.topRarity || getHighestRarityOfItems(c.items)
+  };
+}
+
+// Helper: Total reserve shells in cannon's { rarity: qty } map
+function countReserveShells(resMap) {
+  let n = 0;
+  for (const r of RARITY_ORDER) n += (resMap[r] || 0);
+  return n;
+}
+
+// Pop highest-or-first available shell rarity from cannon reserve
+function popNextReserveShell(resMap) {
+  for (const r of RARITY_ORDER) {
+    if ((resMap[r] || 0) > 0) {
+      resMap[r]--;
+      return r;
+    }
+  }
+  return null;
+}
+
+function peekNextReserveShell(resMap) {
+  for (const r of RARITY_ORDER) {
+    if ((resMap[r] || 0) > 0) return r;
+  }
+  return null;
 }
 
 export function attachODNR(app, server, db = null) {
@@ -270,6 +403,7 @@ export function attachODNR(app, server, db = null) {
   const sessions = new Map();
   const parties = new Map();
 
+  // LAZY WORLD POOL (Zero worlds created while idle! Max 2 active simultaneously!)
   let activeWorld = null;
   let closingWorld = null;
   let worldSeq = 1;
@@ -288,7 +422,14 @@ export function attachODNR(app, server, db = null) {
     const gen = generateProceduralDesertWorld(seed);
 
     const crates = new Map();
-    for (const c of gen.initialCrates) crates.set(c.id, { ...c, looted: false, customLoot: null });
+    for (const c of gen.initialCrates) {
+      const items = rollCrateItems(c.tier);
+      crates.set(c.id, {
+        ...c,
+        items,
+        topRarity: getHighestRarityOfItems(items)
+      });
+    }
 
     const bots = new Map();
     for (const bs of gen.botSpawns) {
@@ -304,12 +445,20 @@ export function attachODNR(app, server, db = null) {
     }
 
     return {
-      id, seed, createdAt: now,
-      nextRotateAt: now + ODNR_CONFIG.worldRotateMs,
-      closing: false, stormAt: 0, stormActive: false,
-      extractions: gen.extractions, villages: gen.villages,
-      buildings: gen.buildings, obstacles: gen.obstacles,
-      crates, crateSeq: gen.initialCrates.length + 10,
+      id, seed,
+      createdAt: now,
+      halfAt: now + ODNR_CONFIG.worldHalfMs,       // 10m halfway mark
+      stormAt: now + ODNR_CONFIG.worldDurationMs,  // 20m sandstorm arrival
+      closing: false,
+      stormActive: false,
+      groupsJoined: 0,
+      extractions: gen.extractions,
+      villages: gen.villages,
+      buildings: gen.buildings,
+      wrecks: gen.wrecks,
+      obstacles: gen.obstacles,
+      crates,
+      crateSeq: gen.initialCrates.length + 10,
       bots,
       projectiles: [],
       walkers: new Map(),
@@ -317,41 +466,8 @@ export function attachODNR(app, server, db = null) {
     };
   }
 
-  function destroyWorldForcefully(w) {
-    if (!w) return;
-    for (const sid of Array.from(w.players.keys())) {
-      const ms = sessions.get(sid);
-      if (ms) {
-        sendJson(ms.ws, { type: "toast", text: "🌪 The sandstorm consumed the desert! Returned to Hangar (loot lost).", color: "#ef4444" });
-        exitPlayerToHangar(ms, false, null);
-      }
-    }
-    w.players.clear(); w.walkers.clear();
-  }
-
-  function rotateWorlds(now = Date.now()) {
-    if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
-    if (activeWorld) {
-      if (activeWorld.players.size === 0) {
-        activeWorld = null;
-      } else {
-        closingWorld = activeWorld;
-        closingWorld.closing = true;
-        closingWorld.stormAt = now + ODNR_CONFIG.worldStormDelayMs;
-        broadcastToWorld(closingWorld, {
-          type: "toast",
-          text: "🌪 WARNING: New desert world opened! A LETHAL SANDSTORM hits in 5:00 — reach an Extraction Point!",
-          color: "#f97316"
-        });
-      }
-    }
-    activeWorld = createWorldInstance(now);
-    console.log(`[ODNR] Generated procedural world ${activeWorld.id} (${activeWorld.seed}). Next rotation in 30m.`);
-  }
-
-  rotateWorlds(Date.now());
-
   function getWorldById(wid) {
+    if (!wid) return null;
     if (activeWorld && activeWorld.id === wid) return activeWorld;
     if (closingWorld && closingWorld.id === wid) return closingWorld;
     return null;
@@ -366,20 +482,73 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  function destroyWorldForcefully(w) {
+    if (!w) return;
+    for (const sid of Array.from(w.players.keys())) {
+      const ms = sessions.get(sid);
+      if (ms) {
+        sendJson(ms.ws, { type: "toast", text: "The sandstorm consumed the desert! Returned to Hangar.", color: "#ef4444" });
+        exitPlayerToHangar(ms, false, null, false);
+      }
+    }
+    w.players.clear();
+    w.walkers.clear();
+  }
+
+  // LAZY WORLD SELECTION ON DEPLOY:
+  // Only creates a new world when a player deploys AND (no world exists OR active world hit 10 groups OR passed 10m halfway!)
+  function getOrCreateDeployWorld(now = Date.now()) {
+    const needsNew =
+      !activeWorld ||
+      activeWorld.groupsJoined >= ODNR_CONFIG.maxWorldGroups ||
+      now >= activeWorld.halfAt;
+
+    if (!needsNew) return activeWorld;
+
+    if (activeWorld) {
+      if (activeWorld.players.size === 0) {
+        activeWorld = null;
+      } else {
+        if (closingWorld) {
+          destroyWorldForcefully(closingWorld);
+          closingWorld = null;
+        }
+        closingWorld = activeWorld;
+        closingWorld.closing = true;
+        const minsLeft = Math.max(1, Math.ceil((closingWorld.stormAt - now) / 60000));
+        broadcastToWorld(closingWorld, {
+          type: "toast",
+          text: `WARNING: A new desert world opened! Sandstorm strikes this map in ~${minsLeft} min — head to an Extraction Beacon!`,
+          color: "#f97316"
+        });
+      }
+    }
+
+    activeWorld = createWorldInstance(now);
+    console.log(`[ODNR] Lazily generated world ${activeWorld.id} (${activeWorld.seed}).`);
+    return activeWorld;
+  }
+
+  function cleanupEmptyWorlds() {
+    if (closingWorld && closingWorld.players.size === 0) closingWorld = null;
+    if (activeWorld && activeWorld.players.size === 0 && Date.now() >= activeWorld.halfAt) activeWorld = null;
+  }
+
+  // --- MONTHLY WIPE & POSTGRESQL PERSISTENCE ---
   function performMonthlyWipe(now = Date.now()) {
     seasonId++;
     seasonSeed = `ODNR-S${seasonId}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     seasonStartedAt = now;
     if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
     if (activeWorld) { destroyWorldForcefully(activeWorld); activeWorld = null; }
-    rotateWorlds(now);
+
     for (const acc of accounts.values()) {
       acc.profile = createFreshProfile();
       reapplyPaidLedger(acc);
       acc.wasWiped = true;
     }
     for (const s of sessions.values()) {
-      sendJson(s.ws, { type: "toast", text: "🏜 Monthly Season Reset — all paid items preserved!", color: "#facc15" });
+      sendJson(s.ws, { type: "toast", text: "Monthly Desert Season Reset — all paid items preserved!", color: "#facc15" });
       sendProfileSync(s); sendPartySync(s);
     }
     markDirty();
@@ -389,7 +558,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 6, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 7, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -417,13 +586,27 @@ export function attachODNR(app, server, db = null) {
         if (!a || !a.nameLower || !a.passHash) continue;
         const base = createFreshProfile();
         const pr = Object.assign(base, a.profile || {});
-        pr.scraps = Object.assign(emptyScraps(), a.profile?.scraps || {});
+
+        // Migrate legacy `scraps` into unified `hangarStash` seamlessly
+        if (!a.profile?.hangarStash) {
+          pr.hangarStash = createStarterHangarStash();
+          if (a.profile?.scraps) {
+            for (const k of SCRAP_ORDER) {
+              const q = Number(a.profile.scraps[k]) || 0;
+              if (q > 0) pr.hangarStash[SCRAPS[k].itemId] = Math.max(pr.hangarStash[SCRAPS[k].itemId] || 0, q);
+            }
+          }
+        }
+        pr.playerLoadout = Array.isArray(a.profile?.playerLoadout) ? a.profile.playerLoadout.slice(0, ODNR_CONFIG.playerInvSlots) : base.playerLoadout;
+        pr.chestLoadout = Array.isArray(a.profile?.chestLoadout) ? a.profile.chestLoadout : base.chestLoadout;
+
         const loadedBp = a.profile?.blueprint;
         const hasPanels = Array.isArray(loadedBp?.modules) && loadedBp.modules.some((m) => PARTS[m.partId]?.category === "panel");
         pr.blueprint = (loadedBp?.legsId && hasPanels) ? loadedBp : createStarterBlueprint();
         pr.partInventory = ensureInventoryCoversBlueprint(a.profile?.partInventory, pr.blueprint, a.profile?.unlockedParts);
         pr.blueprint = sanitizeBlueprint(pr.blueprint, pr.blueprint, pr.partInventory);
         pr.stats = Object.assign(base.stats, a.profile?.stats || {});
+
         accounts.set(a.nameLower, {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
           paidLedger: Array.isArray(a.paidLedger) ? a.paidLedger : [],
@@ -446,7 +629,7 @@ export function attachODNR(app, server, db = null) {
     res.json({
       status: "ok", game: "Outlaw Desert: No Return",
       seasonId, online: sessions.size,
-      activeWorld: activeWorld ? { id: activeWorld.id, players: activeWorld.players.size } : null,
+      activeWorld: activeWorld ? { id: activeWorld.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined } : null,
       closingWorld: closingWorld ? { id: closingWorld.id, players: closingWorld.players.size, storm: closingWorld.stormActive } : null
     });
   });
@@ -511,26 +694,64 @@ export function attachODNR(app, server, db = null) {
   function sendProfileSync(session) {
     const p = session.acc.profile;
     const daysLeft = Math.max(0, Math.ceil((seasonStartedAt + SEASON_MS - Date.now()) / 86400000));
+    const st = computeWalkerStats(p.blueprint, null, p.partInventory);
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
-      credits: p.credits, scraps: p.scraps,
+      credits: p.credits,
+      scraps: getScrapCountsFromStash(p.hangarStash),
+      hangarStash: p.hangarStash,
+      playerLoadout: p.playerLoadout,
+      chestLoadout: p.chestLoadout,
+      maxChestSlots: Math.max(1, st.chestCount) * ODNR_CONFIG.chestInvSlots,
       partInventory: p.partInventory,
       blueprint: p.blueprint,
-      walkerStats: computeWalkerStats(p.blueprint, null, p.partInventory),
+      walkerStats: st,
       stats: p.stats
     });
   }
 
+  // ==================== WORLD CRATE SPAWN / UPDATE / DROP HELPERS ====================
+  function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
+    if (!w || !Array.isArray(items) || items.length === 0) return null;
+    const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
+    if (clean.length === 0) return null;
+
+    const cid = `cr_drop_${w.crateSeq++}`;
+    const crate = {
+      id: cid,
+      tier,
+      x: Math.round(x * 10) / 10,
+      z: Math.round(z * 10) / 10,
+      y: getDesertHeight(x, z, w.seed),
+      items: clean,
+      topRarity: getHighestRarityOfItems(clean)
+    };
+    w.crates.set(cid, crate);
+    broadcastToWorld(w, { type: "crate_spawned", crate: serializeCratePublic(crate) });
+    return crate;
+  }
+
+  function syncCrateState(w, crate) {
+    if (!crate.items || crate.items.length === 0) {
+      w.crates.delete(crate.id);
+      broadcastToWorld(w, { type: "crate_looted", crateId: crate.id });
+    } else {
+      crate.topRarity = getHighestRarityOfItems(crate.items);
+      broadcastToWorld(w, { type: "crate_updated", crate: serializeCratePublic(crate) });
+    }
+  }
+
   function findClearSpawnInWorld(w, walkerRadius) {
     let bestFallback = { x: 25, z: 35 }, bestBotDist = -1;
-    for (let tries = 0; tries < 70; tries++) {
-      const ang = Math.random() * Math.PI * 2, dist = 70 + Math.random() * 140;
+    for (let tries = 0; tries < 80; tries++) {
+      const ang = Math.random() * Math.PI * 2, dist = 80 + Math.random() * 240;
       const x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
       let blocked = false;
       for (const o of w.obstacles) { if (Math.hypot(x - o.x, z - o.z) < walkerRadius + o.radius + 10) { blocked = true; break; } }
       if (!blocked) { for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < walkerRadius + b.radius + 14) { blocked = true; break; } } }
-      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 16) { blocked = true; break; } } }
+      if (!blocked) { for (const wk of w.wrecks) { if (Math.hypot(x - wk.x, z - wk.z) < walkerRadius + wk.radius + 14) { blocked = true; break; } } }
+      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 24) { blocked = true; break; } } }
       if (blocked) continue;
 
       let minBotDist = Infinity;
@@ -540,7 +761,7 @@ export function attachODNR(app, server, db = null) {
         if (bd < minBotDist) minBotDist = bd;
       }
       if (minBotDist > bestBotDist) { bestBotDist = minBotDist; bestFallback = { x, z }; }
-      if (minBotDist >= 260) return { x, z };
+      if (minBotDist >= 290) return { x, z };
     }
     return bestFallback;
   }
@@ -552,39 +773,107 @@ export function attachODNR(app, server, db = null) {
     pState.stationType = null;
   }
 
-  function dropLootBagInWorld(w, x, z, bag, label = "player_wreck") {
-    if (!w || !hasAnyLoot(bag)) return;
-    const cid = `cr_drop_${w.crateSeq++}`;
-    const crate = {
-      id: cid, tier: label, x: Math.round(x), z: Math.round(z),
-      y: getDesertHeight(x, z, w.seed), looted: false,
-      customLoot: JSON.parse(JSON.stringify(bag))
-    };
-    w.crates.set(cid, crate);
-    broadcastToWorld(w, { type: "crate_spawned", crate: { id: crate.id, tier: crate.tier, x: crate.x, y: crate.y, z: crate.z } });
+  // Find player's intact, non-stolen respawn bed across their home Walker (or any Walker in world!)
+  function findValidRespawnBed(w, accNameLower) {
+    for (const wk of w.walkers.values()) {
+      for (const m of (wk.blueprint.modules || [])) {
+        if (PARTS[m.partId]?.category !== "bed") continue;
+        const hp = wk.moduleHps[m.uid] ?? PARTS[m.partId].hp;
+        if (hp <= 0) continue;
+        if (wk.bedOwners[m.uid] === accNameLower) {
+          return { walker: wk, bedUid: m.uid };
+        }
+      }
+    }
+    return null;
   }
 
-  function exitPlayerToHangar(session, keepLoot, dropLootPos = null) {
+  function collectWalkerChestItems(wk) {
+    const all = [];
+    for (const slots of Object.values(wk.chestInventories || {})) {
+      for (const it of slots) addItemToSlots(all, it.itemId, it.qty, 999);
+    }
+    return all;
+  }
+
+  function clearWalkerChests(wk) {
+    for (const uid of Object.keys(wk.chestInventories || {})) wk.chestInventories[uid] = [];
+  }
+
+  function killPlayer(w, pState, reasonText = "You died in the desert!") {
+    if (pState.dead) return;
+    const ms = sessions.get(pState.id);
+    const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
+    if (curW) releasePlayerStation(curW, pState);
+
+    pState.hp = 0;
+    pState.dead = true;
+    pState.regenHpLeft = 0;
+    pState.bedClaim = null;
+    pState.openContainer = null;
+
+    // Drop ALL items carried by the player onto the desert sand colored by highest rarity!
+    if (pState.inventory.length > 0) {
+      spawnDroppedLootCrate(w, pState.wx, pState.wz, pState.inventory, "player_wreck");
+      pState.inventory = [];
+    }
+
+    if (ms) {
+      const bedInfo = findValidRespawnBed(w, ms.acc.nameLower);
+      sendJson(ms.ws, {
+        type: "player_died",
+        reason: reasonText,
+        canRespawn: Boolean(bedInfo)
+      });
+    }
+  }
+
+  function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false) {
+    // exitMode: "extract" (100% kept) | "retreat" (50% non-rare kept, rest dropped) | "lose" (0% kept, drop if dropPos)
     const w = getWorldById(session.worldId);
     if (w) {
       const pState = w.players.get(session.id);
       if (pState) {
-        const myW = w.walkers.get(pState.homeWalkerId);
-        if (myW) releasePlayerStation(myW, pState);
-        if (keepLoot && pState.lootBag) {
-          commitBagToAccount(session.acc, pState.lootBag);
+        const homeW = w.walkers.get(pState.homeWalkerId);
+        const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
+        if (curW) releasePlayerStation(curW, pState);
+
+        const isWalkerOwner = homeW && homeW.ownerNameLower === session.acc.nameLower;
+        let combined = [...pState.inventory];
+        if (isWalkerOwner && homeW && (exitMode === "extract" || exitMode === "retreat" || clearChestsToo)) {
+          const chestAll = collectWalkerChestItems(homeW);
+          for (const it of chestAll) addItemToSlots(combined, it.itemId, it.qty, 999);
+          clearWalkerChests(homeW);
+        }
+
+        if (exitMode === "extract") {
+          commitItemsToAccount(session.acc, combined);
           session.acc.profile.stats.extracted = (session.acc.profile.stats.extracted || 0) + 1;
           markDirty();
-        } else if (dropLootPos && hasAnyLoot(pState.lootBag)) {
-          dropLootBagInWorld(w, dropLootPos.x, dropLootPos.z, pState.lootBag, "player_wreck");
+        } else if (exitMode === "retreat") {
+          const { saved, dropped } = splitEmergencyRetreatLoot(combined);
+          commitItemsToAccount(session.acc, saved);
+          if (dropped.length > 0 && homeW) {
+            spawnDroppedLootCrate(w, homeW.x, homeW.z, dropped, "player_wreck");
+          }
+          markDirty();
+        } else if (dropPos && combined.length > 0) {
+          spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
         }
+
         w.players.delete(session.id);
-        if (myW) {
-          myW.crewIds.delete(session.id);
-          if (myW.crewIds.size === 0) w.walkers.delete(myW.id);
+        if (homeW) {
+          homeW.crewIds.delete(session.id);
+          if (homeW.crewIds.size === 0) {
+            // If any chest loot remained when the final crew member left/disconnected, drop it in the sand!
+            const leftover = collectWalkerChestItems(homeW);
+            if (leftover.length > 0) spawnDroppedLootCrate(w, homeW.x, homeW.z, leftover, "player_wreck");
+            w.walkers.delete(homeW.id);
+            broadcastToWorld(w, { type: "walker_removed", walkerId: homeW.id });
+          }
         }
       }
-      if (closingWorld && closingWorld.id === w.id && w.players.size === 0) closingWorld = null;
+      cleanupEmptyWorlds();
     }
 
     session.worldId = null;
@@ -594,6 +883,7 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
+  // ==================== DAMAGE SPECIFIC WALKER MODULE + 0-HP GHOST + VITAL DESTRUCTION ====================
   function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "") {
     const mod = (wk.blueprint.modules || []).find((m) => m.uid === modUid);
     if (!mod) return;
@@ -611,10 +901,10 @@ export function attachODNR(app, server, db = null) {
       if (!ms) continue;
       if (nextHp <= 0) {
         sendJson(ms.ws, { type: "sfx", k: "explode" });
-        sendJson(ms.ws, { type: "toast", text: `💥 ${spec.name} DESTROYED (0 HP)${causeLabel}! Repair with Wrench [3]!`, color: "#ef4444" });
+        sendJson(ms.ws, { type: "toast", text: `${spec.name} DESTROYED (Ghost 0 HP)${causeLabel}! Repair with scrap!`, color: "#ef4444" });
       } else {
         sendJson(ms.ws, { type: "sfx", k: "bump" });
-        sendJson(ms.ws, { type: "toast", text: `⚠ ${spec.name} hit${causeLabel}! (${nextHp}/${spec.hp} HP)`, color: "#f97316" });
+        sendJson(ms.ws, { type: "toast", text: `${spec.name} hit${causeLabel} (${nextHp}/${spec.hp} HP)`, color: "#f97316" });
       }
     }
 
@@ -624,30 +914,38 @@ export function attachODNR(app, server, db = null) {
       if (ps) releasePlayerStation(wk, ps);
     }
 
+    // VITAL CHECK: If BOTH Engine AND Generator are at 0 HP -> WALKER DESTROYED!
     const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
     if (st.aliveEngineCount <= 0 && st.aliveGenCount <= 0) {
-      const combinedLoot = emptyLootBag();
+      const droppedAll = collectWalkerChestItems(wk);
+      clearWalkerChests(wk);
       for (const cid of wk.crewIds) {
         const ps = w.players.get(cid);
-        if (ps && ps.lootBag) mergeLootIntoBag(combinedLoot, ps.lootBag);
+        if (ps && ps.inventory.length > 0) {
+          for (const it of ps.inventory) addItemToSlots(droppedAll, it.itemId, it.qty, 999);
+          ps.inventory = [];
+        }
       }
-      if (hasAnyLoot(combinedLoot)) dropLootBagInWorld(w, wk.x, wk.z, combinedLoot, "player_wreck");
-      broadcastToWorld(w, { type: "explosion", x: wk.x, y: wk.y + ODNR_CONFIG.deckHeight, z: wk.z, scale: 12 });
+      if (droppedAll.length > 0) {
+        spawnDroppedLootCrate(w, wk.x, wk.z, droppedAll, "player_wreck");
+      }
+      broadcastToWorld(w, { type: "explosion", x: wk.x, y: wk.y + ODNR_CONFIG.deckHeight, z: wk.z, scale: 13 });
       broadcastToWorld(w, { type: "sfx", k: "explode" });
 
       for (const cid of Array.from(wk.crewIds)) {
         const ms = sessions.get(cid);
+        const ps = w.players.get(cid);
+        if (ps) { ps.dead = true; ps.hp = 0; }
         if (ms) {
-          const ps = w.players.get(cid);
-          if (ps) ps.lootBag = emptyLootBag();
           sendJson(ms.ws, {
-            type: "toast",
-            text: "💥 ENGINE & GENERATOR BOTH DESTROYED! Returned to Hangar with your Walker — loot dropped in the desert!",
-            color: "#ef4444"
+            type: "player_died",
+            reason: "DEFEAT! Both Engine and Generator were destroyed. All loot dropped in the desert!",
+            canRespawn: false
           });
-          exitPlayerToHangar(ms, false, null);
         }
       }
+      w.walkers.delete(wk.id);
+      broadcastToWorld(w, { type: "walker_removed", walkerId: wk.id });
     }
   }
 
@@ -661,17 +959,16 @@ export function attachODNR(app, server, db = null) {
         attackerSession.acc.profile.stats.botsDestroyed = (attackerSession.acc.profile.stats.botsDestroyed || 0) + 1;
         markDirty();
       }
-      const cid = `cr_bot_${w.crateSeq++}`;
-      const crate = { id: cid, tier: "bot_wreck", x: Math.round(bot.x), z: Math.round(bot.z), y: getDesertHeight(bot.x, bot.z, w.seed), looted: false, customLoot: null };
-      w.crates.set(cid, crate);
-      broadcastToWorld(w, { type: "crate_spawned", crate: { id: crate.id, tier: crate.tier, x: crate.x, y: crate.y, z: crate.z } });
+      const items = rollCrateItems("bot_wreck");
+      spawnDroppedLootCrate(w, bot.x, bot.z, items, "bot_wreck");
       broadcastToWorld(w, { type: "explosion", x: bot.x, y: bot.y + ODNR_CONFIG.deckHeight, z: bot.z, scale: 12 });
       broadcastToWorld(w, { type: "sfx", k: "explode" });
-      broadcastToWorld(w, { type: "toast", text: `💥 FORTRESS BOT "${bot.name}" DESTROYED! Loot its Wreckage Crate!`, color: "#c084fc" });
+      broadcastToWorld(w, { type: "toast", text: `FORTRESS BOT "${bot.name}" DESTROYED! Loot its Wreckage Crate!`, color: "#c084fc" });
     }
   }
 
-  function deployPartyToActiveWorld(leaderSession, incomingBp = null) {
+  // ==================== DEPLOY SQUAD INTO LAZY PROCEDURAL WORLD ====================
+  function deployPartyToWorld(leaderSession, incomingBp = null) {
     const party = getOrCreatePartyForSession(leaderSession);
     if (party.leaderId !== leaderSession.id) {
       sendJson(leaderSession.ws, { type: "toast", text: "Only the squad leader can deploy!", color: "#f59e0b" });
@@ -687,33 +984,78 @@ export function attachODNR(app, server, db = null) {
     const bp = leaderSession.acc.profile.blueprint;
     const wStats = computeWalkerStats(bp, null, inv);
     if (!wStats.canDeploy) {
-      sendJson(leaderSession.ws, { type: "toast", text: `⚙ Cannot deploy: ${wStats.issues[0]}`, color: "#ef4444" });
+      sendJson(leaderSession.ws, { type: "toast", text: `Cannot deploy: ${wStats.issues[0]}`, color: "#ef4444" });
       return;
     }
 
-    if (!activeWorld) rotateWorlds(Date.now());
-    const w = activeWorld;
+    const w = getOrCreateDeployWorld(Date.now());
+    w.groupsJoined++;
+
     const footprint = getWalkerFootprint(bp);
     const sp = findClearSpawnInWorld(w, footprint.collisionRadius);
     const walkerId = `wk_${nextWalkerSeq++}`;
 
     const moduleHps = {};
     const doorStates = {};
+    const bedOwners = {};
+    const chestInventories = {};
     const cannonState = {};
+
+    const squadSessions = [];
+    for (const mid of party.members) {
+      const ms = sessions.get(mid);
+      if (ms) squadSessions.push(ms);
+    }
+
+    let bedIdx = 0;
+    const chestUids = [];
     for (const m of (bp.modules || [])) {
       const spec = PARTS[m.partId];
       if (!spec) continue;
       moduleHps[m.uid] = spec.hp;
-      if (spec.category === "door") doorStates[m.uid] = false; // Starts closed!
-      if (spec.category === "cannon" && spec.cannonType === "auto") {
-        cannonState[m.uid] = { ammo: spec.magSize || 15, maxAmmo: spec.magSize || 15, reloadEndAt: 0, lastShotAt: 0 };
+      if (spec.category === "door") doorStates[m.uid] = false;
+      if (spec.category === "cargo") {
+        chestInventories[m.uid] = [];
+        chestUids.push(m.uid);
+      }
+      if (spec.category === "bed") {
+        const ownerS = squadSessions[bedIdx % squadSessions.length] || leaderSession;
+        bedOwners[m.uid] = ownerS.acc.nameLower;
+        bedIdx++;
+      }
+      if (spec.category === "cannon") {
+        cannonState[m.uid] = {
+          caliber: spec.caliber || (spec.cannonType === "auto" ? "auto" : "heavy"),
+          isAuto: spec.cannonType === "auto",
+          reserve: { common: 0, rare: 0, epic: 0, legendary: 0, mythic: 0 },
+          mag: [], // Array of rarity strings currently loaded in autocannon mag (max 15)
+          reloadEndAt: 0,
+          lastShotAt: 0
+        };
       }
     }
 
+    // Transfer Leader's prepared `chestLoadout` into the Walker's Chests (each chest holds up to 30 slots!)
+    const leaderChestItems = JSON.parse(JSON.stringify(leaderSession.acc.profile.chestLoadout || []));
+    leaderSession.acc.profile.chestLoadout = [];
+    let ci = 0;
+    for (const it of leaderChestItems) {
+      if (!it || it.qty <= 0 || !ITEMS[it.itemId]) continue;
+      let rem = it.qty;
+      for (let tries = 0; tries < chestUids.length && rem > 0; tries++) {
+        const uid = chestUids[(ci + tries) % chestUids.length];
+        rem = addItemToSlots(chestInventories[uid], it.itemId, rem, ODNR_CONFIG.chestInvSlots);
+      }
+      if (rem > 0) commitItemsToAccount(leaderSession.acc, [{ itemId: it.itemId, qty: rem }]);
+      ci++;
+    }
+
     const walkerObj = {
-      id: walkerId, ownerName: leaderSession.acc.name,
+      id: walkerId,
+      ownerName: leaderSession.acc.name,
+      ownerNameLower: leaderSession.acc.nameLower,
       blueprint: JSON.parse(JSON.stringify(bp)),
-      footprint, moduleHps, doorStates, cannonState,
+      footprint, moduleHps, doorStates, bedOwners, chestInventories, cannonState,
       stationUsers: new Map(), crewIds: new Set(),
       x: sp.x, y: getDesertHeight(sp.x, sp.z, w.seed), z: sp.z,
       yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0,
@@ -721,50 +1063,73 @@ export function attachODNR(app, server, db = null) {
     };
     w.walkers.set(walkerId, walkerObj);
 
+    // Notify existing players in this world about the newly arrived Walker!
+    broadcastToWorld(w, {
+      type: "walker_joined",
+      walker: { id: walkerObj.id, ownerName: walkerObj.ownerName, blueprint: walkerObj.blueprint }
+    });
+
+    const allWalkersMeta = [];
+    for (const ow of w.walkers.values()) {
+      allWalkersMeta.push({ id: ow.id, ownerName: ow.ownerName, blueprint: ow.blueprint });
+    }
+
     const worldLayoutPayload = {
       worldId: w.id, worldSeed: w.seed,
       extractions: w.extractions, villages: w.villages,
-      buildings: w.buildings, obstacles: w.obstacles,
-      crates: Array.from(w.crates.values()).filter((c) => !c.looted).map((c) => ({ id: c.id, tier: c.tier, x: c.x, y: c.y, z: c.z }))
+      buildings: w.buildings, wrecks: w.wrecks, obstacles: w.obstacles,
+      crates: Array.from(w.crates.values()).map(serializeCratePublic)
     };
 
-    let idx = 0;
-    for (const mid of party.members) {
-      const ms = sessions.get(mid);
-      if (!ms) continue;
-      ms.worldId = w.id; ms.walkerId = walkerId;
+    for (const ms of squadSessions) {
+      ms.worldId = w.id;
+      ms.walkerId = walkerId;
       ms.acc.profile.stats.expeditions = (ms.acc.profile.stats.expeditions || 0) + 1;
       walkerObj.crewIds.add(ms.id);
 
-      const safeDeck = findSafeDeckSpawn(walkerObj.blueprint, footprint, doorStates, idx);
+      // Each squad member brings their OWN personal 10-slot playerLoadout!
+      const pInv = JSON.parse(JSON.stringify(ms.acc.profile.playerLoadout || [])).slice(0, ODNR_CONFIG.playerInvSlots);
+      ms.acc.profile.playerLoadout = [];
+
+      const ownedBed = Object.keys(bedOwners).find((u) => bedOwners[u] === ms.acc.nameLower) || null;
+      const safeDeck = findSafeDeckPoint(walkerObj, ownedBed);
+
       w.players.set(ms.id, {
-        id: ms.id, name: ms.acc.name,
+        id: ms.id, name: ms.acc.name, nameLower: ms.acc.nameLower,
         homeWalkerId: walkerId, onWalkerId: walkerId,
-        lx: safeDeck.lx, ly: 0, lz: safeDeck.lz,
-        wx: sp.x, wy: walkerObj.y, wz: sp.z,
-        yaw: 0, spd: 0, hp: 100, weapon: "sniper",
+        lx: safeDeck.lx, ly: safeDeck.ly, lz: safeDeck.lz,
+        wx: sp.x, wy: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly, wz: sp.z,
+        wvx: 0, wvz: 0, vy: 0, grounded: true,
+        fallPeakY: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly,
+        yaw: 0, spd: 0, hp: 100, dead: false,
+        regenHpLeft: 0, regenRate: 0,
+        weapon: "sniper",
         stationUid: null, stationType: null, lastFireAt: 0,
-        lootBag: emptyLootBag()
+        inventory: pInv,
+        openContainer: null, // { kind: "crate"|"chest", id, walkerId }
+        bedClaim: null       // { walkerId, modUid, startedAt }
       });
-      idx++;
     }
 
     markDirty();
-    for (const mid of party.members) {
-      const ms = sessions.get(mid);
-      if (!ms) continue;
+    for (const ms of squadSessions) {
       sendProfileSync(ms);
-      sendJson(ms.ws, { type: "expedition_enter", walkerId, blueprint: walkerObj.blueprint, world: worldLayoutPayload });
+      sendJson(ms.ws, {
+        type: "expedition_enter",
+        walkerId,
+        walkers: allWalkersMeta,
+        world: worldLayoutPayload
+      });
       sendJson(ms.ws, {
         type: "toast",
-        text: `🏜 Deployed in Desert ${w.id} (30-min world)! Open/close doors with [F] • Protect Engine & Generator!`,
+        text: `Deployed in Desert ${w.id}! Press [Tab] for Inventory, [Space] to Jump, [F] to interact.`,
         color: "#facc15"
       });
     }
     ensureLoop();
   }
 
-  // ==================== AUTHORITATIVE SHELL BALLISTICS (EXACT OBB COLLISION) ====================
+  // ==================== AUTHORITATIVE BALLISTICS (0-HP GHOSTS LET SHELLS THROUGH!) ====================
   function stepWorldProjectiles(w, dt) {
     const subSteps = 4;
     const sdt = dt / subSteps;
@@ -781,33 +1146,40 @@ export function attachODNR(app, server, db = null) {
         pr.z += pr.vz * sdt;
 
         const gy = getDesertHeight(pr.x, pr.z, w.seed);
-        if (pr.y <= gy + 0.25 || pr.age > 4.2) {
-          broadcastToWorld(w, { type: "explosion", x: pr.x, y: Math.max(gy + 0.3, pr.y), z: pr.z, scale: pr.isAuto ? 2.8 : 5.0 });
+        if (pr.y <= gy + 0.25 || pr.age > pr.maxAge) {
+          broadcastToWorld(w, { type: "explosion", x: pr.x, y: Math.max(gy + 0.3, pr.y), z: pr.z, scale: pr.isAuto ? 2.6 : 4.8 });
           hit = true; break;
         }
 
-        // Solid Rocks & Scrap Towers
         for (let k = 0; k < w.obstacles.length; k++) {
           const o = w.obstacles[k];
           const maxH = o.kind === "scrap_tower" ? o.scale * 1.65 : o.scale * 1.05;
           if (pr.y <= o.y + maxH && Math.hypot(pr.x - o.x, pr.z - o.z) <= o.radius) {
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.2 });
+            hit = true; break;
+          }
+        }
+        if (hit) break;
+
+        for (let k = 0; k < w.buildings.length; k++) {
+          const b = w.buildings[k];
+          if (pr.y <= b.y + b.h + 1.2 && Math.hypot(pr.x - b.x, pr.z - b.z) <= b.radius * 0.92) {
             broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.0 : 5.5 });
             hit = true; break;
           }
         }
         if (hit) break;
 
-        // Village Buildings & Houses
-        for (let k = 0; k < w.buildings.length; k++) {
-          const b = w.buildings[k];
-          if (pr.y <= b.y + b.h + 1.2 && Math.hypot(pr.x - b.x, pr.z - b.z) <= b.radius * 0.92) {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 5.8 });
+        for (let k = 0; k < w.wrecks.length; k++) {
+          const wr = w.wrecks[k];
+          if (pr.y <= wr.y + 8.5 && Math.hypot(pr.x - wr.x, pr.z - wr.z) <= wr.radius * 0.85) {
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.0 });
             hit = true; break;
           }
         }
         if (hit) break;
 
-        // Exact Rotated OBB Collision against EVERY Alive Module on Player Walkers (including own Walker!)
+        // Player Walkers Module-Exact OBB Collision (0-HP ghost walls let shells pass right through to vitals behind!)
         for (const wk of w.walkers.values()) {
           if (Math.hypot(pr.x - wk.x, pr.z - wk.z) > wk.footprint.collisionRadius + 3.0) continue;
 
@@ -821,36 +1193,32 @@ export function attachODNR(app, server, db = null) {
           for (const mod of (wk.blueprint.modules || [])) {
             if (pr.shooterWalkerId === wk.id && pr.shooterModUid === mod.uid && pr.age < 0.14) continue;
             const hp = wk.moduleHps[mod.uid] ?? (PARTS[mod.partId]?.hp || 100);
-            if (hp <= 0) continue;
+            if (hp <= 0) continue; // Ghost module! Shell passes straight through!
             const isOpen = Boolean(wk.doorStates[mod.uid]);
-            if (testModuleCollision(lx, ly, lz, mod, 0.22, 0.22, isOpen, true)) {
+            if (testModuleCollision(lx, ly, lz, mod, 0.22, 0.22, isOpen, true, true)) {
               hitMod = mod;
               break;
             }
           }
 
           if (hitMod) {
-            const selfFlag = pr.shooterWalkerId === wk.id ? " (OWN CANNON BLOCKED!)" : "";
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.2 });
+            const selfFlag = pr.shooterWalkerId === wk.id ? " (OWN CANNON BLOCKED)" : "";
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.6 : 5.0 });
             damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag);
             hit = true; break;
           }
         }
         if (hit) break;
 
-        // Fortress Bots Collision
         if (!pr.isBot) {
           for (const bot of w.bots.values()) {
             if (!bot.alive) continue;
-            if (
-              pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 &&
-              Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius
-            ) {
-              broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.5 : 6.5 });
+            if (pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius) {
+              broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 6.2 });
               const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
               damageBot(w, bot.id, pr.damage, attacker);
               if (attacker && bot.alive && !pr.isAuto) {
-                sendJson(attacker.ws, { type: "toast", text: `🎯 Direct Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
+                sendJson(attacker.ws, { type: "toast", text: `Direct Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
               }
               hit = true; break;
             }
@@ -862,23 +1230,44 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  function applyFallDamage(w, pState, dropDist) {
+    if (dropDist <= 5.0) return;
+    // Max fall damage equals HALF of max HP (50 HP)! If already at <= 50 HP, player dies!
+    const dmg = Math.min(50, Math.round((dropDist - 5.0) * 3.8));
+    if (dmg <= 0) return;
+    pState.hp = Math.max(0, pState.hp - dmg);
+    const ms = sessions.get(pState.id);
+    if (ms) {
+      sendJson(ms.ws, { type: "sfx", k: "bump" });
+      sendJson(ms.ws, { type: "toast", text: `Fall impact: -${dmg} HP!`, color: "#f97316" });
+    }
+    if (pState.hp <= 0) killPlayer(w, pState, "Fell to your death in the desert!");
+  }
+
   function tickSingleWorld(w, now, dt) {
     if (!w) return;
-    const halfWorld = ODNR_CONFIG.worldHalfSize - 32;
+    const halfWorld = ODNR_CONFIG.worldHalfSize - 36;
 
-    if (w.closing && !w.stormActive && now >= w.stormAt) {
+    // Trigger Sandstorm at exactly 20 minutes!
+    if (!w.stormActive && now >= w.stormAt) {
       w.stormActive = true;
-      broadcastToWorld(w, { type: "toast", text: "🌪 LETHAL SANDSTORM HAS ARRIVED! Taking damage — extract immediately!", color: "#ef4444" });
+      w.closing = true;
+      broadcastToWorld(w, { type: "toast", text: "LETHAL SANDSTORM HAS ARRIVED! Taking heavy damage — extract now!", color: "#ef4444" });
     }
 
     stepWorldProjectiles(w, dt);
 
-    // Finish any completed autocannon 2.0s reloads
+    // Finish Autocannon 2.0s reloads (drawing up to 15 shells from cannon reserve!)
     for (const wk of w.walkers.values()) {
       for (const cs of Object.values(wk.cannonState)) {
-        if (cs.reloadEndAt > 0 && now >= cs.reloadEndAt) {
-          cs.ammo = cs.maxAmmo;
+        if (cs.isAuto && cs.reloadEndAt > 0 && now >= cs.reloadEndAt) {
           cs.reloadEndAt = 0;
+          const maxMag = 15;
+          while (cs.mag.length < maxMag) {
+            const nextRar = popNextReserveShell(cs.reserve);
+            if (!nextRar) break;
+            cs.mag.push(nextRar);
+          }
         }
       }
     }
@@ -886,16 +1275,16 @@ export function attachODNR(app, server, db = null) {
     // Step Sparse Fortress Bots
     for (const bot of w.bots.values()) {
       if (!bot.alive) continue;
-      let targetW = null, bestD = 155;
+      let targetW = null, bestD = 165;
       for (const pw of w.walkers.values()) {
         const d = Math.hypot(pw.x - bot.x, pw.z - bot.z);
         if (d < bestD) { bestD = d; targetW = pw; }
       }
       let desiredX = bot.patrolX, desiredZ = bot.patrolZ;
-      if (targetW && bestD > 55) { desiredX = targetW.x; desiredZ = targetW.z; }
-      else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 18) {
+      if (targetW && bestD > 58) { desiredX = targetW.x; desiredZ = targetW.z; }
+      else if (now >= bot.nextPatrolAt || Math.hypot(bot.patrolX - bot.x, bot.patrolZ - bot.z) < 20) {
         bot.nextPatrolAt = now + 9000 + Math.random() * 7000;
-        const ang = Math.random() * Math.PI * 2, rad = 280 + Math.random() * 240;
+        const ang = Math.random() * Math.PI * 2, rad = 340 + Math.random() * 340;
         bot.patrolX = Math.cos(ang) * rad; bot.patrolZ = Math.sin(ang) * rad;
         desiredX = bot.patrolX; desiredZ = bot.patrolZ;
       }
@@ -903,20 +1292,21 @@ export function attachODNR(app, server, db = null) {
       const dx = desiredX - bot.x, dz = desiredZ - bot.z, dist = Math.hypot(dx, dz);
       const targetYaw = Math.atan2(-dx, -dz);
       bot.yaw = wrapAngle(bot.yaw + Math.max(-0.55 * dt, Math.min(0.55 * dt, wrapAngle(targetYaw - bot.yaw))));
-      bot.vFwd = (targetW && bestD < 62) ? 0 : Math.min(11.5, dist * 0.35);
+      bot.vFwd = (targetW && bestD < 64) ? 0 : Math.min(11.5, dist * 0.35);
       bot.x += (-Math.sin(bot.yaw)) * bot.vFwd * dt;
       bot.z += (-Math.cos(bot.yaw)) * bot.vFwd * dt;
 
       for (const o of w.obstacles) { const ox = bot.x - o.x, oz = bot.z - o.z, md = bot.radius + o.radius; if (ox * ox + oz * oz < md * md) { const d = Math.hypot(ox, oz) || 0.01; bot.x = o.x + (ox / d) * md; bot.z = o.z + (oz / d) * md; } }
       for (const b of w.buildings) { const bx = bot.x - b.x, bz = bot.z - b.z, md = bot.radius + b.radius; if (bx * bx + bz * bz < md * md) { const d = Math.hypot(bx, bz) || 0.01; bot.x = b.x + (bx / d) * md; bot.z = b.z + (bz / d) * md; } }
+      for (const wr of w.wrecks) { const wx = bot.x - wr.x, wz = bot.z - wr.z, md = bot.radius + wr.radius; if (wx * wx + wz * wz < md * md) { const d = Math.hypot(wx, wz) || 0.01; bot.x = wr.x + (wx / d) * md; bot.z = wr.z + (wz / d) * md; } }
       bot.y = getDesertHeight(bot.x, bot.z, w.seed);
 
-      if (targetW && bestD < 145 && now >= bot.nextFireAt) {
-        bot.nextFireAt = now + 4500 + Math.random() * 1400;
+      if (targetW && bestD < 150 && now >= bot.nextFireAt) {
+        bot.nextFireAt = now + 4600 + Math.random() * 1400;
         const startX = bot.x, startY = bot.y + ODNR_CONFIG.deckHeight + 3.2, startZ = bot.z;
         const aimYaw = Math.atan2(-(targetW.x - startX), -(targetW.z - startZ)) + (Math.random() - 0.5) * 0.08;
         const horizDist = Math.max(10, Math.hypot(targetW.x - startX, targetW.z - startZ));
-        const speed = 145;
+        const speed = 155;
         const flightT = horizDist / speed;
         const targetY = targetW.y + ODNR_CONFIG.deckHeight + 1.2;
         const aimPitch = Math.max(-0.25, Math.min(0.45, Math.atan2((targetY - startY) + 0.5 * 26 * flightT * flightT, horizDist)));
@@ -925,22 +1315,23 @@ export function attachODNR(app, server, db = null) {
         w.projectiles.push({
           x: startX, y: startY, z: startZ,
           vx: -Math.sin(aimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(aimYaw) * cp * speed,
-          gravity: 26, damage: 55, age: 0, isBot: true, isAuto: false,
+          gravity: 26, damage: 55, age: 0, maxAge: 4.0, isBot: true, isAuto: false,
           shooterWalkerId: null, shooterModUid: null, shooterSessionId: null
         });
         broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false });
       }
     }
 
-    // Step Player Walkers
+    // Step Player Walkers (Stops automatically if Engine is 0 HP!)
     for (const wk of w.walkers.values()) {
       const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
-      const targetFwd = st.maxSpeed > 0 ? (wk.throttle / 3.0) * st.maxSpeed : 0;
-      const targetStrafe = st.maxSpeed > 0 ? wk.helmStrafe * st.maxSpeed * 0.62 : 0;
+      const engineOk = st.aliveEngineCount > 0 && st.maxSpeed > 0;
+      const targetFwd = engineOk ? (wk.throttle / 3.0) * st.maxSpeed : 0;
+      const targetStrafe = engineOk ? wk.helmStrafe * st.maxSpeed * 0.62 : 0;
       const accel = 16 * dt;
       wk.vFwd += Math.max(-accel, Math.min(accel, targetFwd - wk.vFwd));
       wk.vStrafe += Math.max(-accel, Math.min(accel, targetStrafe - wk.vStrafe));
-      if (st.maxSpeed > 0 && Math.abs(wk.helmTurn) > 0.01) wk.yaw = wrapAngle(wk.yaw - wk.helmTurn * st.turnRate * dt);
+      if (engineOk && Math.abs(wk.helmTurn) > 0.01) wk.yaw = wrapAngle(wk.yaw - wk.helmTurn * st.turnRate * dt);
 
       const vx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
       const vz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
@@ -959,7 +1350,11 @@ export function attachODNR(app, server, db = null) {
       };
       for (const o of w.obstacles) resolveCircle(o.x, o.z, o.radius);
       for (const b of w.buildings) resolveCircle(b.x, b.z, b.radius);
+      for (const wr of w.wrecks) resolveCircle(wr.x, wr.z, wr.radius);
       for (const bot of w.bots.values()) { if (bot.alive) resolveCircle(bot.x, bot.z, bot.radius); }
+      for (const other of w.walkers.values()) {
+        if (other.id !== wk.id) resolveCircle(other.x, other.z, other.footprint.collisionRadius * 0.92);
+      }
 
       if (collided && (now - wk.lastBumpAt) > 650 && Math.hypot(wk.vFwd, wk.vStrafe) > 2.5) {
         wk.lastBumpAt = now;
@@ -970,6 +1365,7 @@ export function attachODNR(app, server, db = null) {
       if (rDist > halfWorld) { wk.x = (wk.x / rDist) * halfWorld; wk.z = (wk.z / rDist) * halfWorld; }
       wk.y = getDesertHeight(wk.x, wk.z, w.seed);
 
+      // Extraction (2:00, 100% loot) or Emergency Retreat (1:00, 50% non-rare loot)
       if (wk.exitTimer) {
         const moving = Math.hypot(wk.vFwd, wk.vStrafe) > 0.75 || Math.abs(wk.throttle) > 0.08 || Math.abs(wk.helmStrafe) > 0.08 || Math.abs(wk.helmTurn) > 0.08;
         const stillInZone = wk.exitTimer.mode !== "extract" || w.extractions.some((ex) => Math.hypot(wk.x - ex.x, wk.z - ex.z) <= ex.radius + 4);
@@ -977,38 +1373,78 @@ export function attachODNR(app, server, db = null) {
           const cm = wk.exitTimer.mode; wk.exitTimer = null;
           for (const cid of wk.crewIds) {
             const ms = sessions.get(cid);
-            if (ms) sendJson(ms.ws, { type: "toast", text: cm === "extract" ? "⚠ Extraction CANCELLED — Walker moved!" : "⚠ Hangar return CANCELLED — Walker moved!", color: "#ef4444" });
+            if (ms) sendJson(ms.ws, { type: "toast", text: cm === "extract" ? "Extraction CANCELLED — Walker moved!" : "Hangar Return CANCELLED — Walker moved!", color: "#ef4444" });
           }
         } else if (now >= wk.exitTimer.endsAt) {
-          const keepLoot = wk.exitTimer.mode === "extract";
+          const mode = wk.exitTimer.mode;
           wk.exitTimer = null;
           for (const cid of Array.from(wk.crewIds)) {
             const ms = sessions.get(cid);
             if (ms) {
-              sendJson(ms.ws, { type: "toast", text: keepLoot ? "✅ EXTRACTION COMPLETE! All loot secured!" : "🏁 Emergency return complete (loot lost).", color: keepLoot ? "#4ade80" : "#f59e0b" });
-              exitPlayerToHangar(ms, keepLoot, null);
+              sendJson(ms.ws, {
+                type: "toast",
+                text: mode === "extract"
+                  ? "EXTRACTION COMPLETE! All loot secured in your Hangar Stash!"
+                  : "Emergency Return complete! 50% of loot (common priority) saved; rare items dropped in the desert.",
+                color: mode === "extract" ? "#4ade80" : "#f59e0b"
+              });
+              exitPlayerToHangar(ms, mode, null, false);
             }
           }
         }
       }
     }
 
-    // Step Players (WITH SOLID COLLISION AGAINST ALL WALKER MODULES & CLOSED DOORS!)
+    // Step Players (Jumping, Falling, Fall Damage, Boarding Enemy Walkers, Food Regen, 10s Bed Claim)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
-      if (!ms) continue;
+      if (!ms || pState.dead) continue;
       const inp = ms.input || {};
       const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
 
-      if (w.stormActive) pState.hp = Math.max(0, pState.hp - 9.0 * dt);
-      if (pState.hp <= 0) {
-        sendJson(ms.ws, { type: "toast", text: "☠ You died! Returned to Hangar — loot dropped in the desert!", color: "#ef4444" });
-        exitPlayerToHangar(ms, false, { x: pState.wx, z: pState.wz });
-        continue;
+      // Food Heal-Over-Time Regeneration
+      if (pState.regenHpLeft > 0) {
+        const heal = Math.min(pState.regenHpLeft, pState.regenRate * dt);
+        pState.hp = Math.min(100, pState.hp + heal);
+        pState.regenHpLeft -= heal;
+      }
+
+      // Lethal Sandstorm Damage
+      if (w.stormActive) {
+        pState.hp = Math.max(0, pState.hp - 9.0 * dt);
+        if (pState.hp <= 0) {
+          killPlayer(w, pState, "Consumed by the lethal desert sandstorm!");
+          continue;
+        }
+      }
+
+      // 10-Second Bed Claiming Progress
+      if (pState.bedClaim) {
+        const targetWk = w.walkers.get(pState.bedClaim.walkerId);
+        const mod = targetWk ? (targetWk.blueprint.modules || []).find((m) => m.uid === pState.bedClaim.modUid) : null;
+        const alive = targetWk && mod && (targetWk.moduleHps[mod.uid] ?? PARTS[mod.partId]?.hp) > 0;
+        const mp = mod ? getModulePos(mod) : null;
+        const close = targetWk && mp && pState.onWalkerId === targetWk.id && Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) <= 5.5;
+        if (!alive || !close || !inp.holdingF) {
+          pState.bedClaim = null;
+        } else if ((now - pState.bedClaim.startedAt) >= ODNR_CONFIG.bedClaimHoldSec * 1000) {
+          const prevOwner = targetWk.bedOwners[mod.uid];
+          targetWk.bedOwners[mod.uid] = pState.nameLower;
+          pState.bedClaim = null;
+          sendJson(ms.ws, { type: "sfx", k: "extract" });
+          sendJson(ms.ws, { type: "toast", text: "Bed claimed! You will now respawn here if you die.", color: "#4ade80" });
+          if (prevOwner && prevOwner !== pState.nameLower) {
+            for (const os of sessions.values()) {
+              if (os.acc.nameLower === prevOwner) {
+                sendJson(os.ws, { type: "toast", text: `WARNING: ${pState.name} claimed your respawn bed!`, color: "#ef4444" });
+              }
+            }
+          }
+        }
       }
 
       if (curW && pState.stationType === "helm") {
-        pState.spd = 0;
+        pState.spd = 0; pState.vy = 0; pState.grounded = true;
         const thrD = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const turnD = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const strD = (inp.strafeRight ? 1 : 0) - (inp.strafeLeft ? 1 : 0);
@@ -1018,55 +1454,168 @@ export function attachODNR(app, server, db = null) {
         if (inp.allStop) { curW.throttle = 0; curW.helmTurn = 0; curW.helmStrafe = 0; }
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
       } else if (curW && pState.stationType === "cannon") {
-        pState.spd = 0;
+        pState.spd = 0; pState.vy = 0; pState.grounded = true;
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
       } else if (curW) {
+        // ON ANY WALKER (OWN OR ENEMY): WALK, RAMP STAIRS, JUMP OVER FENCES & FALL OFF EDGES!
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
         const lyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
-        pState.spd = 0;
 
+        if (inp.jump && pState.grounded) {
+          pState.vy = JUMP_VEL;
+          pState.grounded = false;
+          pState.fallPeakY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
+        }
+
+        pState.vy -= GRAVITY * dt;
+        pState.ly += pState.vy * dt;
+        const curWorldY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
+        if (!pState.grounded) pState.fallPeakY = Math.max(pState.fallPeakY, curWorldY);
+
+        pState.spd = 0;
+        let moveDlx = 0, moveDlz = 0;
         if (fwd !== 0 || str !== 0) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
           const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
           const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
-          const panels = curW.footprint.panels;
-          const canStandAt = (tx, tz) =>
-            isPointOnWalkableSurface(tx, pState.ly, tz, panels) &&
-            !isPlayerBlockedByModules(tx, pState.ly, tz, curW.blueprint, curW.moduleHps, curW.doorStates);
 
-          if (canStandAt(pState.lx + dlx, pState.lz + dlz)) { pState.lx += dlx; pState.lz += dlz; pState.spd = spd; }
-          else if (canStandAt(pState.lx + dlx, pState.lz))  { pState.lx += dlx; pState.spd = spd; }
-          else if (canStandAt(pState.lx, pState.lz + dlz))  { pState.lz += dlz; pState.spd = spd; }
+          if (!isPlayerBlockedByModules(pState.lx + dlx, pState.ly, pState.lz + dlz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+            pState.lx += dlx; pState.lz += dlz; moveDlx = dlx / dt; moveDlz = dlz / dt; pState.spd = spd;
+          } else if (!isPlayerBlockedByModules(pState.lx + dlx, pState.ly, pState.lz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+            pState.lx += dlx; moveDlx = dlx / dt; pState.spd = spd;
+          } else if (!isPlayerBlockedByModules(pState.lx, pState.ly, pState.lz + dlz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+            pState.lz += dlz; moveDlz = dlz / dt; pState.spd = spd;
+          }
         }
         pState.yaw = lyaw;
         pState.weapon = inp.weapon || pState.weapon;
+
+        // Check supporting surface (alive panels, roofs, and diagonal ramp stairs!)
+        const floorY = getWalkerFloorHeightAt(pState.lx, pState.ly, pState.lz, curW.blueprint, curW.moduleHps);
         const c = Math.cos(curW.yaw), sn = Math.sin(curW.yaw);
         pState.wx = curW.x + pState.lx * c + pState.lz * sn;
         pState.wz = curW.z - pState.lx * sn + pState.lz * c;
         pState.wy = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
+
+        if (floorY !== null) {
+          if (pState.vy <= 0 && pState.ly <= floorY + 0.15) {
+            if (!pState.grounded) {
+              const landW = curW.y + ODNR_CONFIG.deckHeight + floorY;
+              applyFallDamage(w, pState, pState.fallPeakY - landW);
+            }
+            pState.ly = floorY;
+            pState.vy = 0;
+            pState.grounded = true;
+            pState.fallPeakY = curW.y + ODNR_CONFIG.deckHeight + floorY;
+          } else if (pState.grounded && Math.abs(floorY - pState.ly) <= 1.15) {
+            pState.ly = floorY;
+            pState.vy = 0;
+          }
+        } else {
+          // Player jumped or stepped off the Walker (or panel underneath turned into 0-HP ghost!) -> FREEFALL IN DESERT!
+          const wvx = (-Math.sin(curW.yaw)) * curW.vFwd + (Math.cos(curW.yaw)) * curW.vStrafe;
+          const wvz = (-Math.cos(curW.yaw)) * curW.vFwd + (-Math.sin(curW.yaw)) * curW.vStrafe;
+          const pvx = moveDlx * c + moveDlz * sn;
+          const pvz = -moveDlx * sn + moveDlz * c;
+
+          pState.onWalkerId = null;
+          pState.grounded = false;
+          pState.wvx = wvx + pvx;
+          pState.wvz = wvz + pvz;
+          pState.yaw = wrapAngle(curW.yaw + lyaw);
+          pState.fallPeakY = Math.max(pState.fallPeakY, pState.wy);
+          pState.openContainer = null;
+        }
       } else {
+        // ON DESERT SAND OR AIRBORNE (CAN JUMP & LAND ON OWN OR ENEMY WALKERS!)
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
         const wyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
-        pState.spd = 0;
+
+        if (inp.jump && pState.grounded) {
+          pState.vy = JUMP_VEL;
+          pState.grounded = false;
+          pState.fallPeakY = pState.wy;
+        }
+
+        let inputVx = 0, inputVz = 0;
         if (fwd !== 0 || str !== 0) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-          pState.wx += (-Math.sin(wyaw) * nf + Math.cos(wyaw) * ns) * spd * dt;
-          pState.wz += (-Math.cos(wyaw) * nf - Math.sin(wyaw) * ns) * spd * dt;
+          inputVx = (-Math.sin(wyaw) * nf + Math.cos(wyaw) * ns) * spd;
+          inputVz = (-Math.cos(wyaw) * nf - Math.sin(wyaw) * ns) * spd;
           pState.spd = spd;
+        } else {
+          pState.spd = 0;
+        }
+
+        if (pState.grounded) {
+          pState.wvx = inputVx;
+          pState.wvz = inputVz;
+        } else {
+          // Slight mid-air steering while carrying jump momentum
+          pState.wvx += (inputVx - pState.wvx) * Math.min(1, 2.2 * dt);
+          pState.wvz += (inputVz - pState.wvz) * Math.min(1, 2.2 * dt);
+        }
+
+        pState.vy -= GRAVITY * dt;
+        pState.wx += pState.wvx * dt;
+        pState.wz += pState.wvz * dt;
+        pState.wy += pState.vy * dt;
+        if (!pState.grounded) pState.fallPeakY = Math.max(pState.fallPeakY, pState.wy);
+
+        // Check if airborne player lands cleanly onto ANY Walker deck/roof/stairs (enables Walker-to-Walker boarding!)
+        let landedOnWalker = false;
+        if (!pState.grounded && pState.vy <= 0) {
+          for (const wk of w.walkers.values()) {
+            if (Math.hypot(pState.wx - wk.x, pState.wz - wk.z) > wk.footprint.collisionRadius + 1.5) continue;
+            const relX = pState.wx - wk.x, relZ = pState.wz - wk.z;
+            const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+            const lx = relX * c - relZ * sn;
+            const lz = relX * sn + relZ * c;
+            const ly = pState.wy - (wk.y + ODNR_CONFIG.deckHeight);
+            if (ly < -1.2) continue;
+
+            const floorY = getWalkerFloorHeightAt(lx, ly + 0.5, lz, wk.blueprint, wk.moduleHps);
+            if (floorY !== null && ly <= floorY + 0.45 && ly >= floorY - 1.6) {
+              const landW = wk.y + ODNR_CONFIG.deckHeight + floorY;
+              pState.onWalkerId = wk.id;
+              pState.lx = lx; pState.ly = floorY; pState.lz = lz;
+              pState.vy = 0; pState.grounded = true;
+              applyFallDamage(w, pState, pState.fallPeakY - landW);
+              pState.fallPeakY = landW;
+              landedOnWalker = true;
+              break;
+            }
+          }
+        }
+
+        if (!landedOnWalker) {
           for (const o of w.obstacles) { const dx = pState.wx - o.x, dz = pState.wz - o.z, md = o.radius + 0.8; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = o.x + (dx / d) * md; pState.wz = o.z + (dz / d) * md; } }
           for (const b of w.buildings) { const dx = pState.wx - b.x, dz = pState.wz - b.z, md = b.radius * 0.72; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = b.x + (dx / d) * md; pState.wz = b.z + (dz / d) * md; } }
+          for (const wr of w.wrecks) { const dx = pState.wx - wr.x, dz = pState.wz - wr.z, md = wr.radius * 0.78; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = wr.x + (dx / d) * md; pState.wz = wr.z + (dz / d) * md; } }
           const r = Math.hypot(pState.wx, pState.wz);
           if (r > halfWorld) { pState.wx = (pState.wx / r) * halfWorld; pState.wz = (pState.wz / r) * halfWorld; }
+
+          const gy = getDesertHeight(pState.wx, pState.wz, w.seed);
+          if (pState.wy <= gy) {
+            if (!pState.grounded) applyFallDamage(w, pState, pState.fallPeakY - gy);
+            pState.wy = gy;
+            pState.vy = 0;
+            pState.grounded = true;
+            pState.fallPeakY = gy;
+          }
+          pState.yaw = wyaw;
+          pState.weapon = inp.weapon || pState.weapon;
         }
-        pState.wy = getDesertHeight(pState.wx, pState.wz, w.seed);
-        pState.yaw = wyaw;
-        pState.weapon = inp.weapon || pState.weapon;
       }
     }
+
+    // Stream Live Frame to Every Player in this World
+    const walkersOut = [];
+    for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
     const botsOut = [];
     for (const b of w.bots.values()) {
@@ -1081,7 +1630,7 @@ export function attachODNR(app, server, db = null) {
     const playersOut = [];
     for (const ps of w.players.values()) {
       playersOut.push({
-        id: ps.id, name: ps.name, onWalkerId: ps.onWalkerId,
+        id: ps.id, name: ps.name, onWalkerId: ps.onWalkerId, dead: ps.dead,
         lx: Math.round(ps.lx * 100) / 100, ly: Math.round(ps.ly * 100) / 100, lz: Math.round(ps.lz * 100) / 100,
         wx: Math.round(ps.wx * 100) / 100, wy: Math.round(ps.wy * 100) / 100, wz: Math.round(ps.wz * 100) / 100,
         yaw: Math.round(ps.yaw * 1000) / 1000, spd: Math.round(ps.spd),
@@ -1090,67 +1639,98 @@ export function attachODNR(app, server, db = null) {
       });
     }
 
-    const worldTimerSec = w.closing
-      ? Math.max(0, Math.ceil((w.stormAt - now) / 1000))
-      : Math.max(0, Math.ceil((w.nextRotateAt - now) / 1000));
+    const stormCountdownSec = Math.max(0, Math.ceil((w.stormAt - now) / 1000));
 
     for (const [sid, pState] of w.players.entries()) {
       const ms = sessions.get(sid);
       if (!ms) continue;
-      const myWk = w.walkers.get(pState.homeWalkerId);
-      if (!myWk) continue;
+      const myWk = w.walkers.get(pState.homeWalkerId) || null;
+      const onWk = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
 
-      const st = computeWalkerStats(myWk.blueprint, myWk.moduleHps);
-      const inExtractZone = w.extractions.some((ex) => Math.hypot(myWk.x - ex.x, myWk.z - ex.z) <= ex.radius);
-      const exitStatus = myWk.exitTimer
+      const inExtractZone = myWk ? w.extractions.some((ex) => Math.hypot(myWk.x - ex.x, myWk.z - ex.z) <= ex.radius) : false;
+      const exitStatus = (myWk && myWk.exitTimer)
         ? { mode: myWk.exitTimer.mode, remainingSec: Math.max(0, Math.ceil((myWk.exitTimer.endsAt - now) / 1000)), totalSec: myWk.exitTimer.durationSec }
         : null;
 
+      const distToHome = myWk ? Math.hypot(pState.wx - myWk.x, pState.wz - myWk.z) : 0;
+      const stranded = !pState.dead && !pState.onWalkerId && Boolean(myWk) && distToHome >= ODNR_CONFIG.strandedReturnDist;
+
       let cannonHud = null;
-      if (pState.stationType === "cannon" && pState.stationUid) {
-        const cMod = (myWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
+      if (onWk && pState.stationType === "cannon" && pState.stationUid) {
+        const cMod = (onWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
         const cSpec = cMod ? PARTS[cMod.partId] : null;
-        if (cSpec) {
-          const cs = myWk.cannonState[pState.stationUid];
+        const cs = onWk.cannonState[pState.stationUid];
+        if (cSpec && cs) {
+          const curShellRarity = cs.isAuto
+            ? (cs.mag[0] || peekNextReserveShell(cs.reserve) || null)
+            : (peekNextReserveShell(cs.reserve) || null);
           cannonHud = {
             name: cSpec.name,
-            isAuto: cSpec.cannonType === "auto",
-            ammo: cs ? cs.ammo : 1,
-            maxAmmo: cs ? cs.maxAmmo : 1,
-            reloadingMs: cs && cs.reloadEndAt > now ? (cs.reloadEndAt - now) : 0
+            caliber: cs.caliber,
+            isAuto: cs.isAuto,
+            magCount: cs.mag.length,
+            maxMag: cSpec.magSize || 15,
+            reserveCount: countReserveShells(cs.reserve),
+            maxReserve: ODNR_CONFIG.cannonMaxReserveAmmo,
+            currentShellRarity: curShellRarity,
+            reloadingMs: cs.reloadEndAt > now ? (cs.reloadEndAt - now) : 0
           };
         }
       }
 
+      // Live open container contents (Chest or Crate)
+      let containerView = null;
+      if (pState.openContainer) {
+        const oc = pState.openContainer;
+        if (oc.kind === "crate") {
+          const cr = w.crates.get(oc.id);
+          if (cr && Math.hypot(pState.wx - cr.x, pState.wz - cr.z) <= 13) {
+            containerView = { kind: "crate", id: cr.id, title: "Desert Loot Crate", maxSlots: 30, items: cr.items };
+          } else {
+            pState.openContainer = null;
+          }
+        } else if (oc.kind === "chest") {
+          const tw = w.walkers.get(oc.walkerId);
+          const items = tw?.chestInventories?.[oc.id];
+          const alive = tw && (tw.moduleHps[oc.id] ?? 240) > 0;
+          if (tw && items && alive && pState.onWalkerId === tw.id) {
+            containerView = { kind: "chest", id: oc.id, walkerId: tw.id, title: "Walker Loot Chest", maxSlots: ODNR_CONFIG.chestInvSlots, items };
+          } else {
+            pState.openContainer = null;
+          }
+        }
+      }
+
+      const bedClaimPct = pState.bedClaim
+        ? Math.min(100, Math.round(((now - pState.bedClaim.startedAt) / (ODNR_CONFIG.bedClaimHoldSec * 1000)) * 100))
+        : 0;
+
       sendJson(ms.ws, {
         type: "exp_frame",
-        worldId: w.id, worldClosing: w.closing, stormActive: w.stormActive, worldTimerSec,
-        walker: {
-          id: myWk.id,
-          x: Math.round(myWk.x * 100) / 100, y: Math.round(myWk.y * 100) / 100, z: Math.round(myWk.z * 100) / 100,
-          yaw: Math.round(myWk.yaw * 1000) / 1000,
-          throttle: Math.round(myWk.throttle * 100) / 100,
-          helmTurn: Math.round(myWk.helmTurn * 100) / 100,
-          helmStrafe: Math.round(myWk.helmStrafe * 100) / 100,
-          vFwd: Math.round(myWk.vFwd * 10) / 10, vStrafe: Math.round(myWk.vStrafe * 10) / 10
-        },
-        moduleHps: myWk.moduleHps,
-        doorStates: myWk.doorStates,
+        worldId: w.id,
+        worldClosing: w.closing,
+        stormActive: w.stormActive,
+        worldTimerSec: stormCountdownSec,
+        homeWalkerId: pState.homeWalkerId,
+        walkers: walkersOut,
+        bots: botsOut,
+        players: playersOut,
+        myInv: pState.inventory,
+        maxInvSlots: ODNR_CONFIG.playerInvSlots,
+        inExtractZone,
+        exitStatus,
+        stranded,
         cannonHud,
-        smokeColor: st.smokeColor,
-        maxSpeed: st.maxSpeed,
-        aliveEngineCount: st.aliveEngineCount,
-        aliveGenCount: st.aliveGenCount,
-        inExtractZone, exitStatus,
-        lootBag: pState.lootBag,
-        bots: botsOut, players: playersOut
+        containerView,
+        bedClaimPct,
+        regenActive: pState.regenHpLeft > 0.5
       });
     }
   }
 
   function serverTick() {
     const now = Date.now();
-    if (activeWorld && now >= activeWorld.nextRotateAt) rotateWorlds(now);
+    cleanupEmptyWorlds();
     const totalPlayers = (activeWorld ? activeWorld.players.size : 0) + (closingWorld ? closingWorld.players.size : 0);
     if (totalPlayers === 0) { if (loopTimer) { clearInterval(loopTimer); loopTimer = null; } return; }
     const dt = 1 / TICK_RATE;
@@ -1160,10 +1740,55 @@ export function attachODNR(app, server, db = null) {
 
   function ensureLoop() { if (!loopTimer) loopTimer = setInterval(serverTick, TICK_MS); }
 
+  // Helper: consume 1 scrap of `scrapKey` from Player Inventory first, else any alive Chest on that Walker
+  function consumeRepairScrap(pState, wk, scrapKey) {
+    const itemId = SCRAPS[scrapKey]?.itemId || "scrap_metal";
+    const pIdx = pState.inventory.findIndex((it) => it.itemId === itemId && it.qty > 0);
+    if (pIdx >= 0) { removeSlotQty(pState.inventory, pIdx, 1); return true; }
+    for (const [cid, slots] of Object.entries(wk.chestInventories || {})) {
+      if ((wk.moduleHps[cid] ?? 240) <= 0) continue;
+      const cIdx = slots.findIndex((it) => it.itemId === itemId && it.qty > 0);
+      if (cIdx >= 0) { removeSlotQty(slots, cIdx, 1); return true; }
+    }
+    return false;
+  }
+
+  // Helper: Load matching caliber ammo into cannon's 50-shell reserve from Player Inventory (or Walker Chests)
+  function loadAmmoIntoCannon(pState, wk, cs) {
+    let space = ODNR_CONFIG.cannonMaxReserveAmmo - countReserveShells(cs.reserve);
+    if (space <= 0) return 0;
+    let loaded = 0;
+
+    const pullFromSlots = (slots) => {
+      for (let i = slots.length - 1; i >= 0 && space > 0; i--) {
+        const def = getItemDef(slots[i].itemId);
+        if (!def || def.kind !== "ammo" || def.caliber !== cs.caliber) continue;
+        const take = Math.min(space, slots[i].qty);
+        removeSlotQty(slots, i, take);
+        cs.reserve[def.rarity] = (cs.reserve[def.rarity] || 0) + take;
+        space -= take;
+        loaded += take;
+      }
+    };
+
+    pullFromSlots(pState.inventory);
+    if (space > 0) {
+      for (const [cid, slots] of Object.entries(wk.chestInventories || {})) {
+        if ((wk.moduleHps[cid] ?? 240) <= 0) continue;
+        pullFromSlots(slots);
+      }
+    }
+    return loaded;
+  }
+
   function spawnSession(ws, acc) {
     for (const [oldId, oldS] of sessions.entries()) {
       if (oldS.acc.nameLower === acc.nameLower) {
-        if (oldS.worldId) exitPlayerToHangar(oldS, false, null);
+        if (oldS.worldId) {
+          const ow = getWorldById(oldS.worldId);
+          const ops = ow?.players.get(oldS.id);
+          exitPlayerToHangar(oldS, "lose", ops ? { x: ops.wx, z: ops.wz } : null, true);
+        }
         leaveParty(oldS); sessions.delete(oldId);
         try { oldS.ws.close(4001, "Signed in elsewhere"); } catch (e) {}
       }
@@ -1172,7 +1797,7 @@ export function attachODNR(app, server, db = null) {
     const sid = String(nextSessionId++);
     const session = {
       id: sid, ws, acc, partyCode: null, worldId: null, walkerId: null,
-      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, allStop: false, localYaw: 0, weapon: "sniper" }
+      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, jump: false, allStop: false, holdingF: false, localYaw: 0, weapon: "sniper" }
     };
     ws._odnrId = sid;
     sessions.set(sid, session);
@@ -1182,7 +1807,7 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
-  // --- WEBSOCKET HANDLERS ---
+  // ==================== WEBSOCKET HANDLERS ====================
   wss.on("connection", (ws) => {
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
@@ -1217,36 +1842,98 @@ export function attachODNR(app, server, db = null) {
       if (!s) return;
       const p = s.acc.profile;
 
+      // --- HANGAR: SQUAD LOBBY ---
       if (msg.type === "join_party") {
         const code = String(msg.code || "").trim().toUpperCase();
         const targetParty = parties.get(code);
-        if (!targetParty) { sendJson(ws, { type: "toast", text: "❌ Squad code not found.", color: "#ef4444" }); return; }
-        if (targetParty.members.size >= ODNR_CONFIG.maxSquadSize) { sendJson(ws, { type: "toast", text: "❌ Squad full (max 4).", color: "#ef4444" }); return; }
+        if (!targetParty) { sendJson(ws, { type: "toast", text: "Squad code not found.", color: "#ef4444" }); return; }
+        if (targetParty.members.size >= ODNR_CONFIG.maxSquadSize) { sendJson(ws, { type: "toast", text: "Squad full (max 4).", color: "#ef4444" }); return; }
         leaveParty(s); targetParty.members.add(s.id); s.partyCode = code;
         for (const mid of targetParty.members) { const ms = sessions.get(mid); if (ms) sendPartySync(ms); }
-        sendJson(ws, { type: "toast", text: `🤝 Joined squad [${code}]!`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `Joined squad [${code}]!`, color: "#4ade80" });
         return;
       }
 
       if (msg.type === "new_party") {
         leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s);
-        sendJson(ws, { type: "toast", text: "🚩 Created new solo/squad lobby.", color: "#38bdf8" });
+        sendJson(ws, { type: "toast", text: "Created new solo/squad lobby.", color: "#38bdf8" });
         return;
       }
 
+      // --- HANGAR: INDIVIDUAL LOADOUT MANAGEMENT (STASH <-> PLAYER 10 SLOTS <-> CHESTS 30xN SLOTS) ---
+      if (msg.type === "hangar_transfer") {
+        if (s.worldId) return;
+        const from = String(msg.from || "");
+        const to = String(msg.to || "");
+        const itemId = String(msg.itemId || "");
+        const slotIdx = parseInt(msg.slotIdx, 10);
+        const qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
+        const st = computeWalkerStats(p.blueprint, null, p.partInventory);
+        const maxChestSlots = Math.max(1, st.chestCount) * ODNR_CONFIG.chestInvSlots;
+
+        if (from === "stash" && (to === "player" || to === "chest")) {
+          const have = p.hangarStash[itemId] || 0;
+          if (have <= 0 || !ITEMS[itemId]) return;
+          const move = Math.min(have, qtyReq);
+          const targetArr = to === "player" ? p.playerLoadout : p.chestLoadout;
+          const limit = to === "player" ? ODNR_CONFIG.playerInvSlots : maxChestSlots;
+          const leftover = addItemToSlots(targetArr, itemId, move, limit);
+          const moved = move - leftover;
+          if (moved <= 0) {
+            sendJson(ws, { type: "toast", text: to === "player" ? "Player backpack is full (10 slots)!" : `Walker chests full (${limit} slots)!`, color: "#f59e0b" });
+            return;
+          }
+          p.hangarStash[itemId] -= moved;
+          if (p.hangarStash[itemId] <= 0) delete p.hangarStash[itemId];
+          markDirty(); sendProfileSync(s);
+          return;
+        }
+
+        if ((from === "player" || from === "chest") && to === "stash") {
+          const srcArr = from === "player" ? p.playerLoadout : p.chestLoadout;
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= srcArr.length) return;
+          const id = srcArr[slotIdx].itemId;
+          const moved = removeSlotQty(srcArr, slotIdx, qtyReq);
+          if (moved > 0) {
+            p.hangarStash[id] = (p.hangarStash[id] || 0) + moved;
+            markDirty(); sendProfileSync(s);
+          }
+          return;
+        }
+        return;
+      }
+
+      // --- HANGAR: CRAFT WALKER PARTS OR CALIBER AMMO ---
       if (msg.type === "craft_part") {
         const partId = String(msg.partId || "");
         const spec = PARTS[partId];
         if (!spec) return;
-        if (!hasScrapCost(p.scraps, spec.craft)) {
-          sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.scraps, spec.craft)}`, color: "#f87171" }); return;
+        if (!hasScrapCost(p.hangarStash, spec.craft)) {
+          sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.hangarStash, spec.craft)}`, color: "#f87171" }); return;
         }
-        spendScrapCost(p.scraps, spec.craft);
+        spendScrapCost(p.hangarStash, spec.craft);
         const addQty = spec.craftQty || 1;
         p.partInventory[partId] = (p.partInventory[partId] || 0) + addQty;
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
-        sendJson(ws, { type: "toast", text: `🔨 Crafted +${addQty} ${spec.name} (Stock: ${p.partInventory[partId]})!`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `Crafted +${addQty} ${spec.name} (Stock: ${p.partInventory[partId]})`, color: "#4ade80" });
+        sendProfileSync(s);
+        return;
+      }
+
+      if (msg.type === "craft_ammo") {
+        const itemId = String(msg.itemId || "");
+        const def = ITEMS[itemId];
+        if (!def || def.kind !== "ammo" || !def.craft) return;
+        if (!hasScrapCost(p.hangarStash, def.craft)) {
+          sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.hangarStash, def.craft)}`, color: "#f87171" }); return;
+        }
+        spendScrapCost(p.hangarStash, def.craft);
+        const addQty = def.craftQty || 10;
+        p.hangarStash[itemId] = (p.hangarStash[itemId] || 0) + addQty;
+        markDirty();
+        sendJson(ws, { type: "sfx", k: "craft" });
+        sendJson(ws, { type: "toast", text: `Crafted +${addQty} ${def.name} into Hangar Stash!`, color: "#4ade80" });
         sendProfileSync(s);
         return;
       }
@@ -1255,154 +1942,324 @@ export function attachODNR(app, server, db = null) {
         p.blueprint = sanitizeBlueprint(msg.blueprint, p.blueprint, p.partInventory);
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
-        sendJson(ws, { type: "toast", text: "⚙ Walker saved!", color: "#facc15" });
+        sendJson(ws, { type: "toast", text: "Walker blueprint saved!", color: "#facc15" });
         sendProfileSync(s);
         return;
       }
 
       if (msg.type === "deploy_expedition") {
-        deployPartyToActiveWorld(s, msg.blueprint || null);
+        deployPartyToWorld(s, msg.blueprint || null);
         return;
       }
 
-      // --- IN-EXPEDITION HANDLERS ---
+      // ==================== IN-EXPEDITION HANDLERS ====================
       const w = getWorldById(s.worldId);
       if (!w) return;
       const pState = w.players.get(s.id);
       if (!pState) return;
       const homeWk = w.walkers.get(pState.homeWalkerId);
+      const curWk = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
+
+      // DEATH SCREEN ACTIONS: RESPAWN AT BED OR RETURN TO HANGAR
+      if (msg.type === "respawn_bed") {
+        if (!pState.dead) return;
+        const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
+        if (!bedInfo) {
+          sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Return to Hangar.", color: "#ef4444" });
+          return;
+        }
+        const safePt = findSafeDeckPoint(bedInfo.walker, bedInfo.bedUid);
+        pState.dead = false;
+        pState.hp = 100;
+        pState.regenHpLeft = 0;
+        pState.onWalkerId = bedInfo.walker.id;
+        pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
+        pState.vy = 0; pState.grounded = true;
+        pState.fallPeakY = bedInfo.walker.y + ODNR_CONFIG.deckHeight + safePt.ly;
+        sendJson(ws, { type: "respawn_ok" });
+        sendJson(ws, { type: "toast", text: "Respawned at your Walker bed!", color: "#4ade80" });
+        return;
+      }
+
+      if (msg.type === "death_hangar") {
+        if (!pState.dead) return;
+        exitPlayerToHangar(s, "lose", null, false);
+        return;
+      }
+
+      if (pState.dead) return;
 
       if (msg.type === "exp_input") {
         s.input = {
           up: Boolean(msg.up), down: Boolean(msg.down), left: Boolean(msg.left), right: Boolean(msg.right),
           strafeLeft: Boolean(msg.strafeLeft), strafeRight: Boolean(msg.strafeRight),
-          sprint: Boolean(msg.sprint), allStop: Boolean(msg.allStop),
+          sprint: Boolean(msg.sprint), jump: Boolean(msg.jump),
+          allStop: Boolean(msg.allStop), holdingF: Boolean(msg.holdingF),
           localYaw: typeof msg.localYaw === "number" && Number.isFinite(msg.localYaw) ? msg.localYaw : 0,
           weapon: String(msg.weapon || "sniper")
         };
         return;
       }
 
-      // OPEN / CLOSE DOOR BY PRESSING [F] WHILE CLOSE & LOOKING AT IT!
-      if (msg.type === "toggle_door") {
-        if (!homeWk || !pState.onWalkerId) return;
-        const modUid = String(msg.modUid || "");
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
-        const spec = mod ? PARTS[mod.partId] : null;
-        if (!spec || spec.category !== "door") return;
-        const mp = getModulePos(mod);
-        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
-        homeWk.doorStates[modUid] = !homeWk.doorStates[modUid];
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "sfx", k: "door" }); }
+      // STRANDED RETURN TO WALKER (DROPS CARRIED INVENTORY AT FEET -> TELEPORTS TO BED OR SAFE DECK!)
+      if (msg.type === "return_to_walker") {
+        if (!homeWk || pState.onWalkerId) return;
+        if (Math.hypot(pState.wx - homeWk.x, pState.wz - homeWk.z) < ODNR_CONFIG.strandedReturnDist) return;
+        if (pState.inventory.length > 0) {
+          spawnDroppedLootCrate(w, pState.wx, pState.wz, pState.inventory, "player_wreck");
+          pState.inventory = [];
+        }
+        const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
+        const destWk = bedInfo ? bedInfo.walker : homeWk;
+        const safePt = findSafeDeckPoint(destWk, bedInfo ? bedInfo.bedUid : null);
+        pState.onWalkerId = destWk.id;
+        pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
+        pState.vy = 0; pState.grounded = true;
+        pState.openContainer = null;
+        pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
+        sendJson(ws, { type: "teleported_walker" });
+        sendJson(ws, { type: "toast", text: "Returned aboard your Walker! Carried loot was dropped on the sand.", color: "#f59e0b" });
         return;
       }
 
+      // USE CONSUMABLE (FOOD REGEN OR MEDKIT INSTANT HEAL!)
+      if (msg.type === "use_item") {
+        const idx = parseInt(msg.slotIdx, 10);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= pState.inventory.length) return;
+        const def = getItemDef(pState.inventory[idx].itemId);
+        if (!def) return;
+        if (def.kind === "medkit") {
+          if (pState.hp >= 100) { sendJson(ws, { type: "toast", text: "Already at full health!", color: "#94a3b8" }); return; }
+          removeSlotQty(pState.inventory, idx, 1);
+          pState.hp = Math.min(100, pState.hp + def.instantHeal);
+          sendJson(ws, { type: "sfx", k: "loot" });
+          sendJson(ws, { type: "toast", text: `Used ${def.name}: +${def.instantHeal} HP!`, color: "#4ade80" });
+        } else if (def.kind === "food") {
+          removeSlotQty(pState.inventory, idx, 1);
+          pState.regenHpLeft = def.regenTotal;
+          pState.regenRate = def.regenTotal / Math.max(1, def.regenSec);
+          sendJson(ws, { type: "sfx", k: "loot" });
+          sendJson(ws, { type: "toast", text: `Ate ${def.name}: regenerating +${def.regenTotal} HP over ${def.regenSec}s!`, color: "#4ade80" });
+        }
+        return;
+      }
+
+      // DROP ITEM FROM PERSONAL INVENTORY ONTO GROUND (CREATES COLORED LOOT CRATE!)
+      if (msg.type === "drop_item") {
+        const idx = parseInt(msg.slotIdx, 10);
+        const qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= pState.inventory.length) return;
+        const itemId = pState.inventory[idx].itemId;
+        const droppedQty = removeSlotQty(pState.inventory, idx, qtyReq);
+        if (droppedQty > 0) {
+          spawnDroppedLootCrate(w, pState.wx, pState.wz, [{ itemId, qty: droppedQty }], "dropped");
+          sendJson(ws, { type: "sfx", k: "step" });
+        }
+        return;
+      }
+
+      // OPEN / CLOSE INTERACTIVE CONTAINER (DESERT CRATE OR WALKER CHEST!)
+      if (msg.type === "open_container") {
+        const kind = String(msg.kind || "");
+        const id = String(msg.id || "");
+        if (kind === "crate") {
+          const cr = w.crates.get(id);
+          if (!cr || Math.hypot(pState.wx - cr.x, pState.wz - cr.z) > 12.0) {
+            sendJson(ws, { type: "toast", text: "Walk closer to open that crate!", color: "#f59e0b" }); return;
+          }
+          pState.openContainer = { kind: "crate", id };
+        } else if (kind === "chest") {
+          const wkId = String(msg.walkerId || pState.onWalkerId || "");
+          const tw = w.walkers.get(wkId);
+          if (!tw || !tw.chestInventories[id] || pState.onWalkerId !== tw.id) return;
+          if ((tw.moduleHps[id] ?? 240) <= 0) {
+            sendJson(ws, { type: "toast", text: "That chest is destroyed (0 HP)! Repair it first.", color: "#ef4444" }); return;
+          }
+          pState.openContainer = { kind: "chest", id, walkerId: tw.id };
+        }
+        return;
+      }
+
+      if (msg.type === "close_container") {
+        pState.openContainer = null;
+        return;
+      }
+
+      // TRANSFER ITEMS BETWEEN PLAYER INVENTORY (10) <-> CRATE / WALKER CHEST (30)
+      if (msg.type === "container_transfer") {
+        if (!pState.openContainer) return;
+        const dir = String(msg.dir || ""); // "take" | "store"
+        const slotIdx = parseInt(msg.slotIdx, 10);
+        const qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
+
+        let containerArr = null, containerMax = 30, crateObj = null;
+        if (pState.openContainer.kind === "crate") {
+          crateObj = w.crates.get(pState.openContainer.id);
+          if (!crateObj) { pState.openContainer = null; return; }
+          containerArr = crateObj.items;
+        } else {
+          const tw = w.walkers.get(pState.openContainer.walkerId);
+          if (!tw || !tw.chestInventories[pState.openContainer.id]) { pState.openContainer = null; return; }
+          containerArr = tw.chestInventories[pState.openContainer.id];
+          containerMax = ODNR_CONFIG.chestInvSlots;
+        }
+
+        if (dir === "take") {
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= containerArr.length) return;
+          const id = containerArr[slotIdx].itemId;
+          const avail = Math.min(qtyReq, containerArr[slotIdx].qty);
+          const leftover = addItemToSlots(pState.inventory, id, avail, ODNR_CONFIG.playerInvSlots);
+          const moved = avail - leftover;
+          if (moved <= 0) { sendJson(ws, { type: "toast", text: "Your backpack is full (10 slots max)!", color: "#f59e0b" }); return; }
+          removeSlotQty(containerArr, slotIdx, moved);
+          sendJson(ws, { type: "sfx", k: "loot" });
+          if (crateObj) syncCrateState(w, crateObj);
+        } else if (dir === "store") {
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= pState.inventory.length) return;
+          const id = pState.inventory[slotIdx].itemId;
+          const avail = Math.min(qtyReq, pState.inventory[slotIdx].qty);
+          const leftover = addItemToSlots(containerArr, id, avail, containerMax);
+          const moved = avail - leftover;
+          if (moved <= 0) { sendJson(ws, { type: "toast", text: "Container is full!", color: "#f59e0b" }); return; }
+          removeSlotQty(pState.inventory, slotIdx, moved);
+          sendJson(ws, { type: "sfx", k: "step" });
+          if (crateObj) syncCrateState(w, crateObj);
+        }
+        return;
+      }
+
+      // START 10-SECOND ENEMY BED CLAIM (WHILE HOLDING [F] NEAR AN ALIVE BED!)
+      if (msg.type === "start_bed_claim") {
+        if (!curWk) return;
+        const modUid = String(msg.modUid || "");
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        if (!mod || PARTS[mod.partId]?.category !== "bed") return;
+        if ((curWk.moduleHps[modUid] ?? PARTS[mod.partId].hp) <= 0) {
+          sendJson(ws, { type: "toast", text: "That bed is destroyed (0 HP)!", color: "#ef4444" }); return;
+        }
+        if (curWk.bedOwners[modUid] === pState.nameLower) {
+          sendJson(ws, { type: "toast", text: "You already own this respawn bed.", color: "#4ade80" }); return;
+        }
+        pState.bedClaim = { walkerId: curWk.id, modUid, startedAt: Date.now() };
+        return;
+      }
+
+      // OPEN / CLOSE DOOR ([F] ON ANY WALKER YOU ARE STANDING ON!)
+      if (msg.type === "toggle_door") {
+        if (!curWk) return;
+        const modUid = String(msg.modUid || "");
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        if (!mod || PARTS[mod.partId]?.category !== "door") return;
+        if ((curWk.moduleHps[modUid] ?? PARTS[mod.partId].hp) <= 0) return;
+        const mp = getModulePos(mod);
+        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
+        curWk.doorStates[modUid] = !curWk.doorStates[modUid];
+        for (const cid of curWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "sfx", k: "door" }); }
+        return;
+      }
+
+      // REPAIR DAMAGED OR 0-HP GHOST MODULE CONSUMING REAL SCRAP!
       if (msg.type === "repair_module") {
-        if (!homeWk || !pState.onWalkerId) return;
+        if (!curWk) return;
         const now = Date.now();
         if (now - pState.lastFireAt < 380) return;
         const modUid = String(msg.modUid || "");
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
         const spec = mod ? PARTS[mod.partId] : null;
         if (!spec) return;
         const mp = getModulePos(mod);
-        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 7.5 || Math.abs(pState.ly - mp.ly) > 3.5) {
+        if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 7.8 || Math.abs(pState.ly - mp.ly) > 3.6) {
           sendJson(ws, { type: "toast", text: "Walk closer to repair that part!", color: "#f59e0b" }); return;
         }
-        const curHp = homeWk.moduleHps[modUid] ?? spec.hp;
-        if (curHp >= spec.hp) { sendJson(ws, { type: "toast", text: `✔ ${spec.name} is already at 100% HP.`, color: "#94a3b8" }); return; }
+        const curHp = curWk.moduleHps[modUid] ?? spec.hp;
+        if (curHp >= spec.hp) { sendJson(ws, { type: "toast", text: `${spec.name} is already at 100% HP.`, color: "#94a3b8" }); return; }
+
+        const matKey = spec.repairMat || "metal";
+        if (!consumeRepairScrap(pState, curWk, matKey)) {
+          sendJson(ws, { type: "toast", text: `Need 1 ${SCRAPS[matKey]?.name || matKey} in your backpack or Walker chest to repair!`, color: "#f87171" });
+          return;
+        }
         pState.lastFireAt = now;
-        const nextHp = Math.min(spec.hp, curHp + 28);
-        homeWk.moduleHps[modUid] = nextHp;
+        const nextHp = Math.min(spec.hp, curHp + 35);
+        curWk.moduleHps[modUid] = nextHp;
         sendJson(ws, { type: "sfx", k: "repair" });
-        sendJson(ws, { type: "toast", text: `🔧 Repaired ${spec.name}: ${nextHp}/${spec.hp} HP`, color: "#4ade80" });
+        sendJson(ws, { type: "toast", text: `Repaired ${spec.name} (-1 ${SCRAPS[matKey]?.name}): ${nextHp}/${spec.hp} HP`, color: "#4ade80" });
         return;
       }
 
+      // CLIMB LADDERS (WORKS ON ANY WALKER — ALLOWS BOARDING ENEMY WALKERS BY LADDER!)
       if (msg.type === "use_ladder") {
-        if (!homeWk) return;
+        const targetWkId = String(msg.walkerId || pState.onWalkerId || pState.homeWalkerId || "");
+        const tw = w.walkers.get(targetWkId);
+        if (!tw) return;
         const modUid = String(msg.modUid || "");
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        const mod = (tw.blueprint.modules || []).find((m) => m.uid === modUid);
         const spec = mod ? PARTS[mod.partId] : null;
-        if (!spec || spec.category !== "ladder") return;
+        if (!spec || spec.category !== "ladder" || (tw.moduleHps[modUid] ?? spec.hp) <= 0) return;
         const mp = getModulePos(mod);
 
         if (spec.ladderType === "interior") {
-          if (!pState.onWalkerId || Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 5.5) return;
-          const roofWalkY = ODNR_CONFIG.wallHeight + ODNR_CONFIG.roofThickness;
-          pState.ly = pState.ly < 1.6 ? roofWalkY : 0;
+          if (pState.onWalkerId !== tw.id || Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 5.5) return;
+          const upY = mp.ly + ODNR_CONFIG.storyHeight;
+          pState.ly = Math.abs(pState.ly - mp.ly) < 1.5 ? upY : mp.ly;
+          pState.vy = 0; pState.grounded = true;
           sendJson(ws, { type: "sfx", k: "ladder" });
           return;
         }
 
-        const c = Math.cos(homeWk.yaw), sn = Math.sin(homeWk.yaw);
-        const ladWx = homeWk.x + mp.lx * c + mp.lz * sn;
-        const ladWz = homeWk.z - mp.lx * sn + mp.lz * c;
+        const c = Math.cos(tw.yaw), sn = Math.sin(tw.yaw);
+        const ladWx = tw.x + mp.lx * c + mp.lz * sn;
+        const ladWz = tw.z - mp.lx * sn + mp.lz * c;
 
-        if (pState.onWalkerId) {
+        if (pState.onWalkerId === tw.id) {
           if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.5) return;
-          releasePlayerStation(homeWk, pState);
+          releasePlayerStation(tw, pState);
           pState.onWalkerId = null;
-          const outDirX = Math.cos(homeWk.yaw) * (mp.lx >= 0 ? 1 : -1);
-          const outDirZ = -Math.sin(homeWk.yaw) * (mp.lx >= 0 ? 1 : -1);
+          const outDirX = Math.cos(tw.yaw) * (mp.lx >= 0 ? 1 : -1);
+          const outDirZ = -Math.sin(tw.yaw) * (mp.lx >= 0 ? 1 : -1);
           pState.wx = ladWx + outDirX * 2.2;
           pState.wz = ladWz + outDirZ * 2.2;
           pState.wy = getDesertHeight(pState.wx, pState.wz, w.seed);
+          pState.vy = 0; pState.grounded = true; pState.fallPeakY = pState.wy;
           sendJson(ws, { type: "sfx", k: "ladder" });
-        } else {
-          if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 10.5) return;
-          pState.onWalkerId = homeWk.id;
+        } else if (!pState.onWalkerId) {
+          if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 11.5) return;
+          pState.onWalkerId = tw.id;
           pState.lx = mp.lx * 0.78; pState.ly = 0; pState.lz = mp.lz;
+          pState.vy = 0; pState.grounded = true;
+          pState.fallPeakY = tw.y + ODNR_CONFIG.deckHeight;
           sendJson(ws, { type: "sfx", k: "ladder" });
         }
         return;
       }
 
-      if (msg.type === "loot_crate") {
-        const cid = String(msg.crateId || "");
-        const crate = w.crates.get(cid);
-        if (!crate || crate.looted) return;
-        if (Math.hypot(pState.wx - crate.x, pState.wz - crate.z) > 11.0) {
-          sendJson(ws, { type: "toast", text: "Descend your ladder & walk closer to loot that crate!", color: "#f59e0b" }); return;
-        }
-        crate.looted = true;
-        const loot = crate.customLoot ? crate.customLoot : rollLootForCrate(crate.tier);
-        mergeLootIntoBag(pState.lootBag, loot);
-        broadcastToWorld(w, { type: "crate_looted", crateId: cid });
-        sendJson(ws, { type: "sfx", k: "loot" });
-        const scTxt = Object.entries(loot.scraps || {}).filter(([, q]) => q > 0).map(([k, q]) => `+${q} ${k}`).join(", ");
-        const ptTxt = (loot.parts || []).map((pid) => `★ ${PARTS[pid]?.name} [${RARITIES[PARTS[pid]?.rarity]?.name}]`).join(" ");
-        sendJson(ws, { type: "toast", text: `📦 Looted: ${scTxt}${ptTxt ? " | " + ptTxt : ""} (Extract to keep!)`, color: ptTxt ? "#facc15" : "#4ade80" });
-        return;
-      }
-
+      // TAKE / RELEASE HELM OR CANNON
       if (msg.type === "toggle_station") {
-        if (!homeWk || !pState.onWalkerId) return;
+        if (!curWk) return;
         if (pState.stationUid) {
           const prev = pState.stationType;
-          releasePlayerStation(homeWk, pState);
+          releasePlayerStation(curWk, pState);
           sendJson(ws, { type: "sfx", k: "helm" });
-          if (prev === "helm") sendJson(ws, { type: "toast", text: "🧭 Stepped off Helm — speed, turn & strafe stay locked!", color: "#facc15" });
+          if (prev === "helm") sendJson(ws, { type: "toast", text: "Stepped off Helm — throttle, turn & strafe remain locked!", color: "#facc15" });
           return;
         }
         const modUid = String(msg.modUid || "");
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === modUid);
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
         const spec = mod ? PARTS[mod.partId] : null;
         if (!spec || (spec.category !== "helm" && spec.category !== "cannon")) return;
-        if ((homeWk.moduleHps[modUid] ?? spec.hp) <= 0) {
-          sendJson(ws, { type: "toast", text: `💥 ${spec.name} is DESTROYED (0 HP)! Repair it with Wrench [3]!`, color: "#ef4444" });
-          return;
+        if ((curWk.moduleHps[modUid] ?? spec.hp) <= 0) {
+          sendJson(ws, { type: "toast", text: `${spec.name} is destroyed (0 HP)! Repair it with Wrench [3]!`, color: "#ef4444" }); return;
         }
         const mp = getModulePos(mod);
         if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.8 || Math.abs(pState.ly - mp.ly) > 2.2) return;
-        const occ = homeWk.stationUsers.get(modUid);
+        const occ = curWk.stationUsers.get(modUid);
         if (occ && occ !== s.id) { sendJson(ws, { type: "toast", text: "Station already occupied!", color: "#f59e0b" }); return; }
 
-        homeWk.stationUsers.set(modUid, s.id);
+        curWk.stationUsers.set(modUid, s.id);
         pState.stationUid = modUid;
         pState.stationType = spec.category;
         const rot = getModuleRotRad(mod);
-        const standBack = spec.category === "cannon" ? 1.38 : 1.12;
+        const standBack = spec.category === "cannon" ? 1.38 : 1.05;
         pState.lx = mp.lx + Math.sin(rot) * standBack;
         pState.ly = mp.ly;
         pState.lz = mp.lz + Math.cos(rot) * standBack;
@@ -1411,88 +2268,124 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
-      // MANUAL RELOAD FOR AUTOCANNON ([R] WHILE MANNING)
+      // LOAD RESERVE CALIBER AMMO (UP TO 50) & RELOAD AUTOCANNON ([R] OR [V])
+      if (msg.type === "load_cannon_ammo") {
+        if (!curWk) return;
+        const modUid = String(msg.modUid || pState.stationUid || "");
+        const cs = curWk.cannonState[modUid];
+        if (!cs) return;
+        const loaded = loadAmmoIntoCannon(pState, curWk, cs);
+        if (loaded > 0) {
+          sendJson(ws, { type: "sfx", k: "reload" });
+          sendJson(ws, { type: "toast", text: `Loaded +${loaded} ${cs.caliber.toUpperCase()} shells into cannon reserve (${countReserveShells(cs.reserve)}/50)!`, color: "#4ade80" });
+        } else {
+          sendJson(ws, { type: "toast", text: `No matching ${cs.caliber.toUpperCase()} caliber ammo available (or reserve is full 50/50).`, color: "#f59e0b" });
+        }
+        return;
+      }
+
       if (msg.type === "reload_cannon") {
-        if (!homeWk || pState.stationType !== "cannon" || !pState.stationUid) return;
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
+        if (!curWk || pState.stationType !== "cannon" || !pState.stationUid) return;
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
         const spec = mod ? PARTS[mod.partId] : null;
-        if (!spec || spec.cannonType !== "auto") return;
-        const cs = homeWk.cannonState[mod.uid];
+        const cs = curWk.cannonState[pState.stationUid];
+        if (!spec || !cs) return;
+        // First top up reserve from backpack/chests if reserve is empty!
+        if (countReserveShells(cs.reserve) === 0) loadAmmoIntoCannon(pState, curWk, cs);
+        if (!cs.isAuto) return;
         const now = Date.now();
-        if (!cs || cs.reloadEndAt > now || cs.ammo >= cs.maxAmmo) return;
-        cs.ammo = 0;
+        if (cs.reloadEndAt > now || cs.mag.length >= (spec.magSize || 15)) return;
+        if (countReserveShells(cs.reserve) <= 0) {
+          sendJson(ws, { type: "toast", text: "Out of Autocannon shells! Stock reserve ammo first.", color: "#f87171" });
+          return;
+        }
         cs.reloadEndAt = now + Math.round((spec.reloadSec || 2.0) * 1000);
         sendJson(ws, { type: "sfx", k: "reload" });
         return;
       }
 
-      // FIRE HEAVY CANNON OR RAPID AUTOCANNON (15-ROUND MAG + 2s RELOAD + FASTER SHELLS!)
+      // FIRE HEAVY CANNON OR AUTOCANNON (USES CALIBER SHELL RARITY FOR DMG + CANNON RARITY FOR SPEED/RANGE!)
       if (msg.type === "fire_cannon") {
-        if (!homeWk || pState.stationType !== "cannon") return;
-        const mod = (homeWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
+        if (!curWk || pState.stationType !== "cannon") return;
+        const mod = (curWk.blueprint.modules || []).find((m) => m.uid === pState.stationUid);
         const spec = mod ? PARTS[mod.partId] : null;
-        if (!spec) return;
-        if ((homeWk.moduleHps[mod.uid] ?? spec.hp) <= 0) {
-          sendJson(ws, { type: "toast", text: "💥 This cannon is destroyed (0 HP)! Repair it with Wrench [3].", color: "#ef4444" });
-          return;
+        const cs = curWk.cannonState[pState.stationUid];
+        if (!spec || !cs) return;
+        if ((curWk.moduleHps[mod.uid] ?? spec.hp) <= 0) {
+          sendJson(ws, { type: "toast", text: "Cannon is destroyed (0 HP)! Repair it first.", color: "#ef4444" }); return;
         }
-        const st = computeWalkerStats(homeWk.blueprint, homeWk.moduleHps);
-        if (st.powerOut < st.powerUse) {
-          sendJson(ws, { type: "toast", text: "⚡ No power! Repair your Generator with Wrench [3]!", color: "#ef4444" });
-          return;
+        const st = computeWalkerStats(curWk.blueprint, curWk.moduleHps);
+        if (st.aliveGenCount <= 0 || st.powerOut < st.powerUse) {
+          sendJson(ws, { type: "toast", text: "Generator offline! Weapons cannot fire until Generator is repaired.", color: "#ef4444" }); return;
         }
 
         const now = Date.now();
-        const isAuto = spec.cannonType === "auto";
-        if (isAuto) {
-          const cs = homeWk.cannonState[mod.uid] || (homeWk.cannonState[mod.uid] = { ammo: spec.magSize || 15, maxAmmo: spec.magSize || 15, reloadEndAt: 0, lastShotAt: 0 });
+        let shellRarity = null;
+
+        if (cs.isAuto) {
           if (cs.reloadEndAt > now) return;
-          if (cs.reloadEndAt > 0 && now >= cs.reloadEndAt) { cs.ammo = cs.maxAmmo; cs.reloadEndAt = 0; }
           if (now - cs.lastShotAt < Math.round((spec.fireIntervalSec || 0.40) * 1000)) return;
-          if (cs.ammo <= 0) {
+          if (cs.mag.length <= 0) {
+            if (countReserveShells(cs.reserve) <= 0) {
+              sendJson(ws, { type: "toast", text: "Empty! Press [R] to load Autocannon caliber ammo into reserve.", color: "#f87171" });
+              return;
+            }
             cs.reloadEndAt = now + Math.round((spec.reloadSec || 2.0) * 1000);
             sendJson(ws, { type: "sfx", k: "reload" });
             return;
           }
           cs.lastShotAt = now;
-          cs.ammo--;
-          if (cs.ammo <= 0) {
+          shellRarity = cs.mag.shift();
+          if (cs.mag.length <= 0 && countReserveShells(cs.reserve) > 0) {
             cs.reloadEndAt = now + Math.round((spec.reloadSec || 2.0) * 1000);
             sendJson(ws, { type: "sfx", k: "reload" });
           }
         } else {
           if (now - pState.lastFireAt < (spec.reloadSec || 2.2) * 1000) return;
+          shellRarity = popNextReserveShell(cs.reserve);
+          if (!shellRarity) {
+            sendJson(ws, { type: "toast", text: "No Heavy shells in cannon reserve! Press [R] to supply ammo.", color: "#f87171" });
+            return;
+          }
           pState.lastFireAt = now;
         }
 
         const baseRot = getModuleRotRad(mod);
         const reqLocalYaw = Number(msg.localYaw) || baseRot;
         const clampedLocalYaw = baseRot + clampCannonRelativeYaw(reqLocalYaw - baseRot);
-        const worldAimYaw = wrapAngle(homeWk.yaw + clampedLocalYaw);
+        const worldAimYaw = wrapAngle(curWk.yaw + clampedLocalYaw);
         const aimPitch = Math.max(-0.35, Math.min(0.68, Number(msg.aimPitch) || 0));
 
         const mp = getModulePos(mod);
-        const c = Math.cos(homeWk.yaw), sn = Math.sin(homeWk.yaw);
-        const wx = homeWk.x + mp.lx * c + mp.lz * sn;
-        const wz = homeWk.z - mp.lx * sn + mp.lz * c;
-        const wy = homeWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.38;
+        const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
+        const wx = curWk.x + mp.lx * c + mp.lz * sn;
+        const wz = curWk.z - mp.lx * sn + mp.lz * c;
+        const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.38;
 
-        const speed = spec.projSpeed || (isAuto ? 245 : 155);
-        const gravity = isAuto ? 18 : 26;
+        const speed = spec.projSpeed || (cs.isAuto ? 245 : 155);
+        const maxAge = Math.min(5.5, (spec.range || 260) / Math.max(80, speed) + 0.6);
+        const gravity = cs.isAuto ? 17 : 25;
+        const dmgMult = RARITIES[shellRarity]?.ammoDmgMult || 1.0;
+        const finalDmg = Math.round((spec.damage || 16) * dmgMult);
         const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
 
         w.projectiles.push({
           x: wx, y: wy, z: wz,
           vx: -Math.sin(worldAimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(worldAimYaw) * cp * speed,
-          gravity, damage: spec.damage || (isAuto ? 16 : 64), age: 0,
-          isBot: false, isAuto,
-          shooterWalkerId: homeWk.id, shooterModUid: mod.uid, shooterSessionId: s.id
+          gravity, damage: finalDmg, age: 0, maxAge,
+          isBot: false, isAuto: cs.isAuto, shellRarity,
+          shooterWalkerId: curWk.id, shooterModUid: mod.uid, shooterSessionId: s.id
         });
 
-        broadcastToWorld(w, { type: "cannon_fired", wx, wy, wz, aimYaw: worldAimYaw, aimPitch, speed, gravity, isBot: false, isAuto });
+        broadcastToWorld(w, {
+          type: "cannon_fired", wx, wy, wz,
+          aimYaw: worldAimYaw, aimPitch, speed, gravity,
+          isBot: false, isAuto: cs.isAuto, shellRarity
+        });
         return;
       }
 
+      // ON-FOOT / DECK SNIPER OR PISTOL FIRE (HITS BOTS & ENEMY PLAYERS!)
       if (msg.type === "fire_gun") {
         const now = Date.now();
         const isSniper = pState.weapon === "sniper";
@@ -1500,37 +2393,50 @@ export function attachODNR(app, server, db = null) {
         pState.lastFireAt = now;
         sendJson(ws, { type: "sfx", k: isSniper ? "sniper" : "pistol" });
 
-        const targetBotId = String(msg.botId || "");
-        if (targetBotId && w.bots.has(targetBotId)) {
-          const bot = w.bots.get(targetBotId);
-          if (bot.alive && Math.hypot(bot.x - pState.wx, bot.z - pState.wz) <= (isSniper ? 320 : 120)) {
-            damageBot(w, bot.id, isSniper ? 45 : 18, s);
+        const range = isSniper ? 320 : 120;
+        const dmg = isSniper ? 48 : 20;
+
+        if (msg.botId && w.bots.has(msg.botId)) {
+          const bot = w.bots.get(msg.botId);
+          if (bot.alive && Math.hypot(bot.x - pState.wx, bot.z - pState.wz) <= range) {
+            damageBot(w, bot.id, dmg, s);
+          }
+        } else if (msg.playerId && w.players.has(msg.playerId)) {
+          const targetP = w.players.get(msg.playerId);
+          if (targetP && !targetP.dead && targetP.id !== pState.id && targetP.homeWalkerId !== pState.homeWalkerId) {
+            if (Math.hypot(targetP.wx - pState.wx, targetP.wz - pState.wz) <= range) {
+              targetP.hp = Math.max(0, targetP.hp - dmg);
+              const tms = sessions.get(targetP.id);
+              if (tms) sendJson(tms.ws, { type: "toast", text: `Hit by ${pState.name} (-${dmg} HP)!`, color: "#ef4444" });
+              if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`);
+            }
           }
         }
         return;
       }
 
+      // START 2:00 EXTRACTION (100% LOOT) OR 1:00 EMERGENCY RETREAT (50% NON-RARE LOOT)
       if (msg.type === "start_extract") {
         if (!homeWk) return;
         const inZone = w.extractions.some((ex) => Math.hypot(homeWk.x - ex.x, homeWk.z - ex.z) <= ex.radius);
-        if (!inZone) { sendJson(ws, { type: "toast", text: "📍 Drive inside a green Extraction Point first!", color: "#f59e0b" }); return; }
+        if (!inZone) { sendJson(ws, { type: "toast", text: "Drive inside a green Extraction Beacon first!", color: "#f59e0b" }); return; }
         const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
-        if (moving) { sendJson(ws, { type: "toast", text: "⚠ Bring Walker to FULL STOP at Helm [X] before extracting!", color: "#ef4444" }); return; }
+        if (moving) { sendJson(ws, { type: "toast", text: "Bring Walker to FULL STOP at Helm [X] before extracting!", color: "#ef4444" }); return; }
         const now = Date.now();
         homeWk.exitTimer = { mode: "extract", startedAt: now, durationSec: ODNR_CONFIG.extractDurationSec, endsAt: now + ODNR_CONFIG.extractDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "extract" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "🟢 EXTRACTION STARTED (2:00)! Keep Walker stopped!", color: "#4ade80" }); }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "EXTRACTION STARTED (2:00)! Keep Walker stopped!", color: "#4ade80" }); }
         return;
       }
 
       if (msg.type === "start_emergency_retreat") {
         if (!homeWk) return;
         const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
-        if (moving) { sendJson(ws, { type: "toast", text: "⚠ Stop Walker completely at Helm [X] first!", color: "#ef4444" }); return; }
+        if (moving) { sendJson(ws, { type: "toast", text: "Stop Walker completely at Helm [X] first!", color: "#ef4444" }); return; }
         const now = Date.now();
         homeWk.exitTimer = { mode: "retreat", startedAt: now, durationSec: ODNR_CONFIG.retreatDurationSec, endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "helm" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "⏳ Emergency Return started (1:00). Stay stopped (loot will be lost).", color: "#f59e0b" }); }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot (common priority) will be saved!", color: "#f59e0b" }); }
         return;
       }
     });
@@ -1538,7 +2444,12 @@ export function attachODNR(app, server, db = null) {
     ws.on("close", () => {
       const s = sessions.get(ws._odnrId);
       if (s) {
-        if (s.worldId) exitPlayerToHangar(s, false, null);
+        if (s.worldId) {
+          const w = getWorldById(s.worldId);
+          const ps = w?.players.get(s.id);
+          // Disconnect drops player's inventory (and walker chests if last crew) onto the desert sand!
+          exitPlayerToHangar(s, "lose", ps ? { x: ps.wx, z: ps.wz } : null, true);
+        }
         leaveParty(s); sessions.delete(ws._odnrId); markDirty();
         if (sessions.size === 0) saveAllToDb();
       }
@@ -1547,7 +2458,7 @@ export function attachODNR(app, server, db = null) {
 
   setInterval(async () => {
     const now = Date.now();
-    if (activeWorld && now >= activeWorld.nextRotateAt) rotateWorlds(now);
+    cleanupEmptyWorlds();
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false; ws.ping();
