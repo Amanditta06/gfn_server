@@ -508,9 +508,9 @@ export function createStarterBlueprint() {
     { uid: "m_engine", partId: "engine_common",   lx:  1 * ts,  ly: 0, lz:  1 * ts, rotRad: 0 },
     { uid: "m_cargo",  partId: "cargo_common",    lx: 0,        ly: 0, lz:  2 * ts, rotRad: 0 },
     { uid: "m_bed",    partId: "bed_wood",        lx: -1 * ts,  ly: 0, lz:  2 * ts, rotRad: 0 },
-    { uid: "m_ladder", partId: "ladder_common",   lx: 1.5 * ts, ly: 0, lz: 0,       rotRad: Math.PI * 0.5 },
-    { uid: "m_win_l",  partId: "windshield_wood", lx: -1.5 * ts, ly: 0, lz: -1 * ts, rotRad: Math.PI * 0.5 },
-    { uid: "m_win_r",  partId: "windshield_wood", lx:  1.5 * ts, ly: 0, lz: -1 * ts, rotRad: -Math.PI * 0.5 }
+    { uid: "m_ladder", partId: "ladder_common",   lx:  1.5 * ts - 0.05, ly: 0, lz: 0,       rotRad: Math.PI * 0.5 },
+    { uid: "m_win_l",  partId: "windshield_wood", lx: -(1.5 * ts - 0.15), ly: 0, lz: -1 * ts, rotRad: Math.PI * 0.5 },
+    { uid: "m_win_r",  partId: "windshield_wood", lx:  (1.5 * ts - 0.15), ly: 0, lz: -1 * ts, rotRad: -Math.PI * 0.5 }
   );
 
   return { name: "Rustbucket Mk I", legsId: "legs_common", modules };
@@ -617,8 +617,19 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
   }
 
   if (spec.category === "stairs") {
-    if (!forProjectile) return false;
-    return Math.abs(mx) <= 1.2 + radius && Math.abs(mz) <= ts * 0.5 + radius && y1 >= 0 && y0 <= ODNR_CONFIG.storyHeight;
+    if (Math.abs(mx) > 1.20 + radius || Math.abs(mz) > ts * 0.5 + radius) return false;
+    const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
+    const rampTop = frac * ODNR_CONFIG.storyHeight;
+    const rampBot = Math.max(0, rampTop - 0.45);
+
+    if (forProjectile) {
+      // Shells hit ONLY the diagonal ramp slab; empty space underneath lets shots pass!
+      return y1 >= (rampBot - radius) && y0 <= (rampTop + radius);
+    }
+    // Player walking ON or stepping onto the ramp surface -> passable!
+    if (y0 >= rampTop - 1.05) return false;
+    // Player underneath the ramp: allowed while head stays below ramp underside, BLOCKED if hitting underside!
+    return y1 > rampBot;
   }
 
   if (spec.category === "ladder") {
@@ -708,10 +719,13 @@ export function getWalkerFloorHeightAt(lx, curLy, lz, blueprint, moduleHps = nul
       const c = Math.cos(rot), s = Math.sin(rot);
       const mx = dx * c - dz * s;
       const mz = dx * s + dz * c;
-      if (Math.abs(mx) <= 1.38 && Math.abs(mz) <= ts * 0.5 + 0.25) {
+      if (Math.abs(mx) <= 1.32 && Math.abs(mz) <= ts * 0.5 + 0.22) {
         const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
         const surfY = p.ly + frac * storyH;
-        if (surfY <= curLy + 1.45 && (bestY === null || surfY > bestY)) bestY = surfY;
+        // Prevents snapping/teleporting up through the stairs when walking underneath!
+        if (surfY <= curLy + 1.05 && curLy >= surfY - 1.05 && (bestY === null || surfY > bestY)) {
+          bestY = surfY;
+        }
       }
     }
   }
@@ -751,6 +765,80 @@ export function getPartLocalBox(mod) {
   return { minX: p.lx - hx, maxX: p.lx + hx, minY, maxY, minZ: p.lz - hz, maxZ: p.lz + hz };
 }
 
+// Helper: Check if `otherBox` actually collides with a diagonal stairs ramp slab (leaving open space underneath usable!)
+function stairsOverlapsBox(stairsMod, otherBox, otherSpec) {
+  if (otherSpec?.roofType === "hatch" || otherSpec?.category === "panel") return false;
+  const sp = getModulePos(stairsMod);
+  const rot = getModuleRotRad(stairsMod);
+  const c = Math.cos(rot), s = Math.sin(rot);
+  const ts = ODNR_CONFIG.deckTileSize;
+  const sh = ODNR_CONFIG.storyHeight;
+
+  const xs = [otherBox.minX + 0.12, (otherBox.minX + otherBox.maxX) * 0.5, otherBox.maxX - 0.12];
+  const zs = [otherBox.minZ + 0.12, (otherBox.minZ + otherBox.maxZ) * 0.5, otherBox.maxZ - 0.12];
+
+  for (const px of xs) {
+    for (const pz of zs) {
+      const dx = px - sp.lx, dz = pz - sp.lz;
+      const mx = dx * c - dz * s;
+      const mz = dx * s + dz * c;
+      if (Math.abs(mx) > 1.15 || Math.abs(mz) > ts * 0.5 - 0.06) continue;
+      const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
+      const rampTop = sp.ly + frac * sh;
+      const rampBot = Math.max(sp.ly, rampTop - 0.45);
+      // Collides ONLY if intersecting the diagonal ramp slab or blocking the steps above it (open air underneath is free!)
+      if (otherBox.maxY > rampBot + 0.06 && otherBox.minY < rampTop + 0.85) return true;
+    }
+  }
+  return false;
+}
+
+// Helper: Ensure a Respawn Bed has unobstructed standing headroom (cannot be tucked under stairs or low objects!)
+function isBedObstructed(bedMod, bedBox, mods, boxes) {
+  const bp = getModulePos(bedMod);
+  const clearBox = {
+    minX: bedBox.minX + 0.10, maxX: bedBox.maxX - 0.10,
+    minY: bp.ly + 0.15,       maxY: bp.ly + 2.55,
+    minZ: bedBox.minZ + 0.10, maxZ: bedBox.maxZ - 0.10
+  };
+  const ts = ODNR_CONFIG.deckTileSize;
+  const sh = ODNR_CONFIG.storyHeight;
+
+  for (let i = 0; i < mods.length; i++) {
+    const om = mods[i];
+    if (!om || om.uid === bedMod.uid) continue;
+    const os = PARTS[om.partId];
+    const ob = boxes[i];
+    if (!os || !ob || os.category === "panel") continue;
+
+    if (os.category === "stairs") {
+      const sp = getModulePos(om);
+      const rot = getModuleRotRad(om);
+      const c = Math.cos(rot), s = Math.sin(rot);
+      const xs = [clearBox.minX, (clearBox.minX + clearBox.maxX) * 0.5, clearBox.maxX];
+      const zs = [clearBox.minZ, (clearBox.minZ + clearBox.maxZ) * 0.5, clearBox.maxZ];
+      for (const px of xs) {
+        for (const pz of zs) {
+          const dx = px - sp.lx, dz = pz - sp.lz;
+          const mx = dx * c - dz * s, mz = dx * s + dz * c;
+          if (Math.abs(mx) > 1.26 || Math.abs(mz) > ts * 0.5 + 0.08) continue;
+          const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
+          const rampTop = sp.ly + frac * sh;
+          const rampBot = Math.max(sp.ly, rampTop - 0.45);
+          if (rampBot < clearBox.maxY && rampTop > clearBox.minY) return true;
+        }
+      }
+      continue;
+    }
+
+    const ox = clearBox.minX < ob.maxX - 0.05 && clearBox.maxX > ob.minX + 0.05;
+    const oy = clearBox.minY < ob.maxY - 0.05 && clearBox.maxY > ob.minY + 0.05;
+    const oz = clearBox.minZ < ob.maxZ - 0.05 && clearBox.maxZ > ob.minZ + 0.05;
+    if (ox && oy && oz) return true;
+  }
+  return false;
+}
+
 function boxesOverlapStrict(a, b, modA, modB) {
   const sA = PARTS[modA.partId], sB = PARTS[modB.partId];
   if (
@@ -766,18 +854,36 @@ function boxesOverlapStrict(a, b, modA, modB) {
   const ox = (a.minX + epsXZ) < (b.maxX - epsXZ) && (a.maxX - epsXZ) > (b.minX + epsXZ);
   const oy = (a.minY + epsYA) < (b.maxY - epsYB) && (a.maxY - epsYA) > (b.minY + epsYB);
   const oz = (a.minZ + epsXZ) < (b.maxZ - epsXZ) && (a.maxZ - epsXZ) > (b.minZ + epsXZ);
-  return ox && oy && oz;
+  if (!(ox && oy && oz)) return false;
+
+  // Use exact sloped ramp hitbox for stairs so chests & objects fit cleanly underneath!
+  if (sA?.category === "stairs" && sB?.category !== "stairs") return stairsOverlapsBox(modA, b, sB);
+  if (sB?.category === "stairs" && sA?.category !== "stairs") return stairsOverlapsBox(modB, a, sA);
+  return true;
 }
 
-function boxesWellAttached(a, b, tol = 0.28) {
+// Face-aware solid seam check: rejects corner-tip kisses, while properly accepting thin walls/fences/ladders on deck rims!
+function boxesWellAttached(a, b, tol = 0.26) {
   const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
   const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
   const oz = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
   if (ox < -tol || oy < -tol || oz < -tol) return false;
 
-  const maxOv = Math.max(ox, oy, oz);
-  const strongAxes = (ox >= 0.22 ? 1 : 0) + (oy >= 0.22 ? 1 : 0) + (oz >= 0.22 ? 1 : 0);
-  return maxOv >= 0.72 && strongAxes >= 2;
+  const minDX = Math.min(a.maxX - a.minX, b.maxX - b.minX);
+  const minDY = Math.min(a.maxY - a.minY, b.maxY - b.minY);
+  const minDZ = Math.min(a.maxZ - a.minZ, b.maxZ - b.minZ);
+
+  const reqX = Math.min(0.45, Math.max(0.11, minDX * 0.44));
+  const reqY = Math.min(0.45, Math.max(0.11, minDY * 0.44));
+  const reqZ = Math.min(0.45, Math.max(0.11, minDZ * 0.44));
+
+  // Resting/Vertical seam (Y contact) -> needs real XZ contact seam
+  if (oy >= -tol && ox >= reqX && oz >= reqZ && Math.max(ox, oz) >= 0.72) return true;
+  // Side seam (X contact) -> needs real YZ contact seam
+  if (ox >= -tol && oy >= reqY && oz >= reqZ && Math.max(oy, oz) >= 0.72) return true;
+  // Front/Back seam (Z contact) -> needs real XY contact seam
+  if (oz >= -tol && ox >= reqX && oy >= reqY && Math.max(ox, oy) >= 0.72) return true;
+  return false;
 }
 
 export function countBlueprintParts(blueprint) {
@@ -835,7 +941,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
 
     if (!liveModuleHps && box) {
       const p = getModulePos(m);
-      const allowEdgePad = spec.category === "ladder" ? 0.55 : 0.25;
+      const allowEdgePad = spec.category === "ladder" ? 0.55 : 0.30;
       const limit = (spec.category === "panel" || spec.category === "roof") ? (maxDeckEdge + 0.15) : (maxDeckEdge + allowEdgePad);
       const tooWide = Math.abs(box.minX) > limit || Math.abs(box.maxX) > limit || Math.abs(box.minZ) > limit || Math.abs(box.maxZ) > limit;
       const tooTall = p.ly > maxFloorY || (spec.category === "panel" && Math.abs(p.ly) > 0.15);
@@ -889,6 +995,16 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
     for (let i = 0; i < mods.length; i++) { if (!visited[i]) floatingSet.add(mods[i].uid); }
   }
 
+  // 2b. Respawn Bed Headroom Check (Beds cannot be obstructed by stairs or low structures!)
+  const obstructedBedSet = new Set();
+  if (!liveModuleHps) {
+    for (let i = 0; i < mods.length; i++) {
+      if (PARTS[mods[i]?.partId]?.category === "bed" && boxes[i]) {
+        if (isBedObstructed(mods[i], boxes[i], mods, boxes)) obstructedBedSet.add(mods[i].uid);
+      }
+    }
+  }
+
   const overStockParts = [];
   if (partInventory) {
     const used = countBlueprintParts(blueprint);
@@ -912,6 +1028,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
   if (lowTorque) issues.push(`Engine torque too low (${totalTorque}/${legs.reqTorque} Nm)`);
   if (outOfBoundsSet.size > 0) issues.push(`${outOfBoundsSet.size} part(s) outside 5×5 or 3-story limit!`);
   if (overlappingSet.size > 0) issues.push(`${overlappingSet.size} part(s) clipping inside each other!`);
+  if (obstructedBedSet.size > 0) issues.push(`Respawn Bed obstructed — needs clear standing height above it!`);
   if (floatingSet.size > 0) issues.push(`${floatingSet.size} floating/weakly-attached part(s)!`);
   if (overStockParts.length > 0) issues.push(`Not enough stock: ${overStockParts[0]}`);
 
@@ -931,6 +1048,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
     overlappingUids: Array.from(overlappingSet),
     floatingUids: Array.from(floatingSet),
     outOfBoundsUids: Array.from(outOfBoundsSet),
+    obstructedBedUids: Array.from(obstructedBedSet),
     hasHelm, hasEngine, hasLadder,
     canDeploy: issues.length === 0, issues
   };
