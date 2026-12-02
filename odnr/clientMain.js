@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Hover 3D Preview (Auto-Hide on Handle) • Stack & Cannon Ammo Splitting
-// Cannon Ammo Priority [B] • Container Seq Fix • In-Game Modals • English
+// 3 Biomes & Dynamic Storms • Hostile Kingdom NPCs • Hover 3D Preview
+// Stack & Cannon Ammo Splitting • Ammo Priority [B] • Obstructed Bed Check
 // =========================================================================
 
 import {
@@ -42,6 +42,12 @@ const WOOD_METAL_SWAP = {
   bed_wood: "bed_metal", bed_metal: "bed_wood"
 };
 
+const STORM_VIGNETTES = {
+  desert:    "radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 38%, rgba(154, 52, 18, 0.72) 100%)",
+  grassland: "radial-gradient(circle at center, rgba(51, 65, 85, 0.10) 38%, rgba(30, 41, 59, 0.74) 100%)",
+  snow:      "radial-gradient(circle at center, rgba(203, 213, 225, 0.12) 36%, rgba(148, 163, 184, 0.78) 100%)"
+};
+
 let authMode = "login";
 let joined = false;
 let mySessionId = null;
@@ -63,7 +69,7 @@ let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
 
-// Container modal & stale-frame guard (fixes phantom reopen on close!)
+// Container modal & stale-frame guard
 let invOpen = false;
 let activeContainerSeq = 0;
 let closedContainerSeq = 0;
@@ -74,7 +80,7 @@ let cannonSupplyOpen = false;
 let cannonSupplyModUid = null;
 let lastCannonSupplySig = "";
 let priorityPickerOpen = false;
-let priorityOptions = []; // Array of rarity keys currently present in cannon
+let priorityOptions = [];
 let lastPrioSig = "";
 
 // Split modal callback state
@@ -298,7 +304,8 @@ const net = createNetClient({
       renderPartyBox();
     }
     else if (msg.type === "expedition_enter") {
-      runFadeTransition("DEPLOYING TO OUTLAW DESERT...", () => {
+      const biomeLabel = (msg.world?.biome?.name || "OUTLAW DESERT").toUpperCase();
+      runFadeTransition(`DEPLOYING TO ${biomeLabel}...`, () => {
         inExpedition = true;
         latestExpFrame = null;
         myPlayerState = null;
@@ -327,6 +334,9 @@ const net = createNetClient({
         document.getElementById("hudTopRight").classList.remove("hidden");
         document.getElementById("weaponBar").classList.remove("hidden");
 
+        const sv = document.getElementById("stormVignette");
+        sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+
         world.loadProceduralWorld(msg.world);
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
@@ -340,7 +350,6 @@ const net = createNetClient({
       if (inExpedition) world.removeExpeditionWalker(msg.walkerId);
     }
     else if (msg.type === "container_opened") {
-      // Explicit server confirmation prevents stale exp_frame from ever reopening closed boxes!
       const seq = Number(msg.seq) || 0;
       if (seq > closedContainerSeq) {
         activeContainerSeq = seq;
@@ -375,6 +384,7 @@ const net = createNetClient({
       }
 
       world.syncBots(msg.bots);
+      world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
       updateExpHud(msg);
       if (invOpen) renderExpeditionInventory(msg);
@@ -405,7 +415,7 @@ const net = createNetClient({
       document.getElementById("returnWalkerOverlay").classList.add("hidden");
       document.getElementById("retreatOverlay").classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-      document.getElementById("deathReasonTxt").textContent = msg.reason || "You died in the desert.";
+      document.getElementById("deathReasonTxt").textContent = msg.reason || "You were eliminated.";
       document.getElementById("respawnBedBtn").classList.toggle("hidden", !msg.canRespawn);
       document.getElementById("deathOverlay").classList.remove("hidden");
       updateLockUI();
@@ -531,13 +541,13 @@ function renderMainLoadoutArea() {
     `<div>Status: <b style="color:${st.canDeploy ? "#4ade80" : "#f87171"};">${st.canDeploy ? "READY TO DEPLOY" : st.issues[0]}</b></div>` +
     `<div>Chests: <b>${st.chestCount}</b> (${maxChestSlots} slots) • Speed: <b>${st.maxSpeed.toFixed(1)} u/s</b></div>`;
 
-  // 1. Personal Infinite Stash (preserve scrollTop!)
+  // 1. Personal Infinite Stash
   const stashEl = document.getElementById("stashList");
   const prevStashScroll = stashEl.scrollTop;
   stashEl.innerHTML = "";
   const stashEntries = Object.entries(profile.hangarStash || {}).filter(([id, q]) => q > 0 && ITEMS[id]);
   if (stashEntries.length === 0) {
-    stashEl.innerHTML = `<p style="opacity:0.6;">Stash empty. Scavenge desert loot or craft items in 3D Forge!</p>`;
+    stashEl.innerHTML = `<p style="opacity:0.6;">Stash empty. Scavenge expedition loot or craft items in 3D Forge!</p>`;
   } else {
     stashEntries.sort((a, b) => (RARITIES[ITEMS[b[0]]?.rarity]?.rank || 1) - (RARITIES[ITEMS[a[0]]?.rarity]?.rank || 1));
     for (const [itemId, qty] of stashEntries) {
@@ -855,7 +865,7 @@ function renderCatalogTabs() {
 
   if (hangarTab === "build" || hangarTab === "tech") {
     document.getElementById("catalogHint").textContent = hangarTab === "build"
-      ? "Red = clipping • Orange = floating/weak seam • Purple = outside 5×5 or 3 floors."
+      ? "Red = clipping/blocked bed • Orange = floating • Purple = outside 5×5 or 3 floors."
       : "Max 1 Engine & 1 Generator. Hover any item for its 3D preview & stats!";
 
     const list = Object.values(PARTS).filter((pt) =>
@@ -881,7 +891,7 @@ function renderCatalogTabs() {
   }
 
   if (hangarTab === "ammo") {
-    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden & Legendary shells are DESERT LOOT ONLY!";
+    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden & Legendary shells are LOOT ONLY!";
     const ammos = Object.values(ITEMS).filter((it) => it.kind === "ammo");
     for (const it of ammos) {
       const rInfo = RARITIES[it.rarity] || RARITIES.common;
@@ -891,7 +901,7 @@ function renderCatalogTabs() {
       chip.className = "part-chip";
 
       if (!craftable) {
-        chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#fde047;">${it.dmgMult.toFixed(2)}x DMG • Found in high-tier desert loot only</small></div>
+        chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#fde047;">${it.dmgMult.toFixed(2)}x DMG • Raid Kingdoms, Fortress Bots &amp; wrecks</small></div>
           <span class="loot-only-badge">LOOT ONLY</span>`;
       } else {
         const costStr = Object.entries(it.craft || {}).filter(([, q]) => q > 0).map(([k, q]) => {
@@ -909,7 +919,7 @@ function renderCatalogTabs() {
     return;
   }
 
-  document.getElementById("catalogHint").textContent = "Hardcore Crafting: Golden & Legendary components are DESERT LOOT ONLY!";
+  document.getElementById("catalogHint").textContent = "Hardcore Crafting: Golden & Legendary components are WORLD LOOT ONLY!";
   for (const pt of Object.values(PARTS)) {
     const stock = getPartStock(pt.id);
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
@@ -918,7 +928,7 @@ function renderCatalogTabs() {
     chip.className = "part-chip";
 
     if (!craftable) {
-      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${stock}]</small><br/><small style="color:#fde047;">Scavenge Fortress Bots, villages &amp; wrecks</small></div>
+      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${stock}]</small><br/><small style="color:#fde047;">Scavenge Castle Kingdoms, Fortress Bots &amp; wrecks</small></div>
         <span class="loot-only-badge">LOOT ONLY</span>`;
     } else {
       const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
@@ -1010,7 +1020,6 @@ document.getElementById("closeInvBtn").onclick = () => closeExpeditionInventory(
 
 function renderExpeditionInventory(f) {
   const myInv = f.myInv || [];
-  // Ignore stale containerView frames from a container the player already closed!
   const cv = (f.containerView && f.containerView.seq > closedContainerSeq) ? f.containerView : null;
   const sig = JSON.stringify({ myInv, cv });
   if (sig === lastInvSig) return;
@@ -1086,7 +1095,7 @@ function renderExpeditionInventory(f) {
   if (!cv) {
     cTitle.textContent = "No Container Open";
     cCount.textContent = "-";
-    cList.innerHTML = `<p style="opacity:0.6;">Press [F] while looking at a Walker Chest or Desert Loot Crate to inspect &amp; loot items here.</p>`;
+    cList.innerHTML = `<p style="opacity:0.6;">Press [F] while looking at a Walker Chest or Loot Crate to inspect &amp; loot items here.</p>`;
   } else {
     cTitle.textContent = cv.title;
     cCount.textContent = `${(cv.items || []).length} / ${cv.maxSlots || 30}`;
@@ -1126,7 +1135,7 @@ function renderExpeditionInventory(f) {
   cList.scrollTop = prevCScroll;
 }
 
-// ==================== CANNON AMMO SUPPLY MODAL ([V] — PARTIAL/SPLIT RELOAD!) ====================
+// ==================== CANNON AMMO SUPPLY MODAL ([V]) ====================
 function openCannonSupplyModal(modUid) {
   cannonSupplyOpen = true;
   cannonSupplyModUid = modUid;
@@ -1201,7 +1210,7 @@ function renderCannonSupplyModal(f) {
   listEl.scrollTop = prevScroll;
 }
 
-// ==================== CANNON AMMO PRIORITY PICKER ([B] — ONLY LOADED RARITIES!) ====================
+// ==================== CANNON AMMO PRIORITY PICKER ([B]) ====================
 function selectPriorityByKey(rarityKey) {
   net.send({ type: "set_cannon_priority", rarity: rarityKey });
   priorityPickerOpen = false;
@@ -1263,6 +1272,11 @@ function updateExpHud(f) {
   document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
   document.getElementById("regenBadge").classList.toggle("hidden", !f.regenActive);
 
+  const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
+  const stormTag = (f.stormName || "SANDSTORM").toUpperCase();
+  const titleEl = document.querySelector("#hudTopLeft .hud-title");
+  if (titleEl) titleEl.textContent = biomeTag;
+
   if (w) {
     const engAlive = (w.aliveEngineCount ?? 1) > 0;
     const genAlive = (w.aliveGenCount ?? 1) > 0;
@@ -1283,7 +1297,8 @@ function updateExpHud(f) {
     const turnDeg = Math.round((w.helmTurn || 0) * 45);
     const strPct = Math.round((w.helmStrafe || 0) * 100);
 
-    let whereTxt = "On Desert Sand";
+    const groundLbl = f.biomeId === "snow" ? "On Tundra Snow" : f.biomeId === "grassland" ? "On Grasslands" : "On Desert Sand";
+    let whereTxt = groundLbl;
     if (myPlayerState?.onWalkerId) {
       const floorNum = Math.floor((myPlayerState.ly + 0.5) / ODNR_CONFIG.storyHeight) + 1;
       whereTxt = myPlayerState.onWalkerId === f.homeWalkerId ? `Deck Floor ${floorNum}` : `Enemy Walker F${floorNum}`;
@@ -1306,12 +1321,12 @@ function updateExpHud(f) {
   wsEl.classList.remove("closing", "storm");
   if (f.stormActive) {
     wsEl.classList.add("storm");
-    wsEl.textContent = `SANDSTORM ACTIVE (${f.worldId}) — EXTRACT!`;
+    wsEl.textContent = `${stormTag} ACTIVE (${f.worldId}) — EXTRACT!`;
   } else if (f.worldClosing) {
     wsEl.classList.add("closing");
-    wsEl.textContent = `CLOSING ${f.worldId} • STORM IN ${formatMMSS(f.worldTimerSec)}`;
+    wsEl.textContent = `CLOSING ${f.worldId} • ${stormTag} IN ${formatMMSS(f.worldTimerSec)}`;
   } else {
-    wsEl.textContent = `DESERT ${f.worldId} • Storm in ${formatMMSS(f.worldTimerSec)}`;
+    wsEl.textContent = `${f.worldId} • ${stormTag} in ${formatMMSS(f.worldTimerSec)}`;
   }
   document.getElementById("stormVignette").classList.toggle("hidden", !f.stormActive);
 
@@ -1452,11 +1467,14 @@ function updateCrosshairInteraction() {
       promptEl.classList.remove("hidden");
       promptEl.textContent = hit.ladderType === "interior"
         ? "[F] Climb Roof Ladder"
-        : (isOnGround ? "[F] Climb Aboard Walker" : "[F] Descend to Desert Sand");
+        : (isOnGround ? "[F] Climb Aboard Walker" : "[F] Descend to Ground");
     } else {
       promptEl.classList.add("hidden");
     }
     document.getElementById("deckInspector").textContent = `${hit.name} • ${hpTag}`;
+  } else if (hit && hit.kind === "npc") {
+    promptEl.classList.add("hidden");
+    document.getElementById("deckInspector").textContent = `Hostile ${hit.name} (${hit.distance.toFixed(0)}m) — [L-Click] Shoot`;
   } else if (hit && hit.kind === "bot") {
     promptEl.classList.add("hidden");
     document.getElementById("deckInspector").textContent = `Armored Fortress Bot (${hit.distance.toFixed(0)}m)`;
@@ -1466,7 +1484,7 @@ function updateCrosshairInteraction() {
   } else {
     promptEl.classList.add("hidden");
     document.getElementById("deckInspector").textContent = isOnGround
-      ? "Desert Floor — [Space] Jump • [Tab] Backpack • [F] Open Crates / Climb Ladder"
+      ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Climb Ladder"
       : "[Space] Jump • [Tab] Backpack • [F] Helm/Cannon/Chest/Door/Ladder • [3] Wrench";
   }
 }
@@ -1474,7 +1492,6 @@ function updateCrosshairInteraction() {
 // ==================== TOP-RIGHT & IN-GAME MODAL BUTTONS ====================
 document.getElementById("extractBtn").onclick = () => net.send({ type: "start_extract" });
 
-// IN-GAME WARNING MODAL FOR RETURN TO WALKER (NO BROWSER CONFIRM DIALOG!)
 document.getElementById("returnWalkerBtn").onclick = () => {
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
   document.getElementById("returnWalkerOverlay").classList.remove("hidden");
@@ -1553,6 +1570,7 @@ canvas.addEventListener("mousedown", (e) => {
         net.send({
           type: "fire_gun",
           botId: hoveredHit?.kind === "bot" ? hoveredHit.botId : "",
+          npcId: hoveredHit?.kind === "npc" ? hoveredHit.npcId : "",
           playerId: hoveredHit?.kind === "player" ? hoveredHit.playerId : ""
         });
       }
