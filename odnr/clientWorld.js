@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Procedural Desert/Structure Textures • Multi-Walker Boarding • 0-HP Ghosts
-// Smaller Helm • Beds, Diagonal Stairs & Fences • 360° YXZ Gizmo Fix
-// Tall Smoke (Walkers + Bots) • Dynamic Rarity Crates • 3D Item Preview
+// 3 Biomes (Desert / Grassland / Snow) • Cliff Castle Kingdom & Ramparts
+// Furnished Walkable Interiors • Red/White Iron Towers • Hostile NPCs
+// Multi-Walker Boarding • 0-HP Ghosts • 360° YXZ Gizmo & Exact 5x5 Snap
 // =========================================================================
 
 import * as THREE from "three";
@@ -10,6 +10,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import {
   ODNR_CONFIG,
+  BIOMES,
   PARTS,
   ITEMS,
   RARITIES,
@@ -44,7 +45,6 @@ function makeProcTex(size, drawFn, repeatX = 1, repeatY = 1) {
 const TEX_SAND = makeProcTex(256, (g, s) => {
   g.fillStyle = "#d6a464";
   g.fillRect(0, 0, s, s);
-  // Wind-swept sand ripples
   for (let y = 0; y < s; y += 8) {
     g.fillStyle = y % 16 === 0 ? "rgba(255,232,185,0.16)" : "rgba(130,82,34,0.13)";
     g.beginPath();
@@ -52,10 +52,32 @@ const TEX_SAND = makeProcTex(256, (g, s) => {
     for (let x = 0; x <= s; x += 32) g.lineTo(x, y + Math.sin(x * 0.05 + y * 0.1) * 3.5);
     g.lineTo(s, y + 4); g.lineTo(0, y + 4); g.closePath(); g.fill();
   }
-  for (let i = 0; i < 1800; i++) {
-    const x = (i * 73) % s, y = (i * 137) % s;
+  for (let i = 0; i < 1600; i++) {
     g.fillStyle = i % 2 === 0 ? "rgba(255,244,214,0.22)" : "rgba(110,68,28,0.18)";
-    g.fillRect(x, y, 2, 2);
+    g.fillRect((i * 73) % s, (i * 137) % s, 2, 2);
+  }
+}, 48, 48);
+
+const TEX_GRASS = makeProcTex(256, (g, s) => {
+  g.fillStyle = "#5b8940";
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2200; i++) {
+    const x = (i * 59) % s, y = (i * 103) % s;
+    g.fillStyle = i % 3 === 0 ? "rgba(148,195,88,0.28)" : i % 3 === 1 ? "rgba(42,74,28,0.26)" : "rgba(96,122,58,0.22)";
+    g.fillRect(x, y, 2, 6);
+  }
+}, 48, 48);
+
+const TEX_SNOW = makeProcTex(256, (g, s) => {
+  g.fillStyle = "#dde9f5";
+  g.fillRect(0, 0, s, s);
+  for (let y = 0; y < s; y += 12) {
+    g.fillStyle = y % 24 === 0 ? "rgba(255,255,255,0.34)" : "rgba(135,168,198,0.16)";
+    g.fillRect(0, y, s, 6);
+  }
+  for (let i = 0; i < 1400; i++) {
+    g.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.45)" : "rgba(148,178,205,0.22)";
+    g.fillRect((i * 83) % s, (i * 127) % s, 2, 2);
   }
 }, 48, 48);
 
@@ -82,7 +104,6 @@ const TEX_STEEL = makeProcTex(128, (g, s) => {
   g.lineWidth = 3;
   g.strokeRect(2, 2, s - 4, s - 4);
   g.beginPath(); g.moveTo(0, s / 2); g.lineTo(s, s / 2); g.stroke();
-  // Rivets & subtle desert rust wear
   g.fillStyle = "rgba(220,232,245,0.45)";
   for (const rx of [10, 42, 86, 118]) {
     for (const ry of [10, 56, 72, 118]) {
@@ -102,11 +123,56 @@ const TEX_ROCK = makeProcTex(128, (g, s) => {
     g.fillStyle = y % 20 === 0 ? "rgba(58,31,16,0.28)" : "rgba(214,158,108,0.16)";
     g.fillRect(0, y, s, 5);
   }
-  for (let i = 0; i < 450; i++) {
+  for (let i = 0; i < 420; i++) {
     g.fillStyle = i % 3 === 0 ? "rgba(42,22,12,0.25)" : "rgba(195,134,82,0.18)";
     g.fillRect((i * 37) % s, (i * 61) % s, 4, 3);
   }
 }, 2, 2);
+
+const TEX_STONE = makeProcTex(128, (g, s) => {
+  g.fillStyle = "#8a8d8e";
+  g.fillRect(0, 0, s, s);
+  for (let y = 0; y < s; y += 16) {
+    g.fillStyle = "rgba(24,26,30,0.48)";
+    g.fillRect(0, y, s, 2);
+    const off = (y / 16) % 2 === 0 ? 0 : 16;
+    for (let x = off; x < s; x += 32) {
+      g.fillStyle = "rgba(24,26,30,0.42)";
+      g.fillRect(x, y, 2, 16);
+      g.fillStyle = ((x + y) % 48 === 0) ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.08)";
+      g.fillRect(x + 2, y + 2, 28, 12);
+    }
+  }
+}, 2, 2);
+
+const TEX_COBBLE = makeProcTex(128, (g, s) => {
+  g.fillStyle = "#5c5750";
+  g.fillRect(0, 0, s, s);
+  for (let y = 0; y < s; y += 16) {
+    const off = (y / 16) % 2 === 0 ? 0 : 8;
+    for (let x = off; x < s; x += 16) {
+      g.fillStyle = (x + y) % 32 === 0 ? "#857d73" : "#706a61";
+      g.fillRect(x + 2, y + 2, 12, 12);
+    }
+  }
+}, 2, 6);
+
+const TEX_PLASTER = makeProcTex(128, (g, s) => {
+  g.fillStyle = "#dfd3bd";
+  g.fillRect(0, 0, s, s);
+  // European medieval half-timbered beams
+  g.fillStyle = "#4b321d";
+  g.fillRect(0, 0, s, 8);
+  g.fillRect(0, s - 8, s, 8);
+  g.fillRect(0, 0, 8, s);
+  g.fillRect(s - 8, 0, 8, s);
+  g.fillRect(s * 0.5 - 4, 0, 8, s);
+  g.fillRect(0, s * 0.5 - 4, s, 8);
+  for (let i = 0; i < 160; i++) {
+    g.fillStyle = "rgba(90,72,48,0.10)";
+    g.fillRect((i * 41) % s, (i * 67) % s, 4, 3);
+  }
+}, 1, 1);
 
 const TEX_ADOBE = makeProcTex(128, (g, s) => {
   g.fillStyle = "#bc8f5e";
@@ -117,7 +183,7 @@ const TEX_ADOBE = makeProcTex(128, (g, s) => {
     const off = (y / 16) % 2 === 0 ? 0 : 16;
     for (let x = off; x < s; x += 32) g.fillRect(x, y, 2, 16);
   }
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 200; i++) {
     g.fillStyle = i % 2 === 0 ? "rgba(255,235,200,0.12)" : "rgba(92,55,26,0.14)";
     g.fillRect((i * 41) % s, (i * 71) % s, 5, 4);
   }
@@ -142,11 +208,15 @@ const MAT_WOOD       = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#
 const MAT_WOOD_D     = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#8c6244", roughness: 0.90, metalness: 0.05 });
 const MAT_GLASS      = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.26 });
 const MAT_GLOW       = new THREE.MeshStandardMaterial({ color: "#ff7a18", emissive: "#ff5500", emissiveIntensity: 1.4, roughness: 0.4 });
-const MAT_ADOBE      = new THREE.MeshStandardMaterial({ map: TEX_ADOBE, color: "#e8cfa8", roughness: 0.94, metalness: 0.02 });
-const MAT_ROOF_B     = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#784c30", roughness: 0.88, metalness: 0.10 });
-const MAT_ROCK       = new THREE.MeshStandardMaterial({ map: TEX_ROCK, color: "#b88462", roughness: 0.92, metalness: 0.04, flatShading: true });
 const MAT_FABRIC     = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.92, metalness: 0.02 });
+const MAT_BANNER     = new THREE.MeshStandardMaterial({ color: "#b91c1c", roughness: 0.85, metalness: 0.08 });
 const MAT_PILLOW     = new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.90, metalness: 0.0 });
+const MAT_TOWER_RED  = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.55, metalness: 0.45 });
+const MAT_TOWER_WHT  = new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.55, metalness: 0.35 });
+const MAT_SNOW_CAP   = new THREE.MeshStandardMaterial({ color: "#eef6fc", roughness: 0.92, metalness: 0.02 });
+const MAT_PINE_DARK  = new THREE.MeshStandardMaterial({ color: "#224a2b", roughness: 0.90, metalness: 0.02 });
+const MAT_CACTUS     = new THREE.MeshStandardMaterial({ color: "#3d6b35", roughness: 0.88, metalness: 0.02 });
+const MAT_ROPE       = new THREE.MeshStandardMaterial({ color: "#b5915b", roughness: 0.95, metalness: 0.0 });
 
 const MAT_WW2_OLIVE  = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#8e967d", roughness: 0.82, metalness: 0.35 });
 const MAT_WW2_GUN    = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#5c6060", roughness: 0.68, metalness: 0.62 });
@@ -191,10 +261,9 @@ function makeNameTag(text, borderCol = "#facc15", w = 4.6, h = 1.0) {
   return sp;
 }
 
-// ==================== DETAILED MODULE BUILDER ====================
+// ==================== DETAILED WALKER MODULE BUILDER ====================
 function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
   const mg = new THREE.Group();
-  // CRITICAL: YXZ rotation order enables smooth 360° yaw rotation in Blender TransformControls!
   mg.rotation.order = "YXZ";
 
   const rCol = RARITIES[spec.rarity]?.color || "#22c55e";
@@ -257,7 +326,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       mg.userData.doorLeaf = doorLeaf;
     }
   } else if (spec.category === "fence") {
-    // Safety Guardrail (blocks walking off edges, low enough to jump over!)
     for (const px of [-ts * 0.45, -ts * 0.15, ts * 0.15, ts * 0.45]) {
       addPart(mg, UNIT_BOX, trimMat, px, 0.52, 0, 0.14, 1.04, 0.14);
     }
@@ -281,7 +349,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, 0.16, 0.05, ts - 0.12);
     }
   } else if (spec.category === "stairs") {
-    // Walkable Diagonal Ramp Stairs rising from +ts/2 (y=0) to -ts/2 (y=storyHeight)
     const steps = 9;
     const stepH = sh / steps;
     const stepD = ts / steps;
@@ -290,7 +357,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       const sz = ts * 0.5 - (i + 0.5) * stepD;
       addPart(mg, UNIT_BOX, mainMat, 0, sy, sz, 2.25, stepH * 0.85, stepD + 0.08);
     }
-    // Diagonal side stringers & handrails
     const diagLen = Math.hypot(ts, sh);
     const slopeAng = Math.atan2(sh, ts);
     for (const sx of [-1.14, 1.14]) {
@@ -300,14 +366,13 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       addPart(mg, UNIT_BOX, trimMat, sx, sh + 0.4, -ts * 0.45, 0.10, 0.9, 0.10);
     }
   } else if (spec.category === "bed") {
-    // Outlaw Respawn Cot / Armored Bunk
     addPart(mg, UNIT_BOX, mainMat, 0, 0.34, 0, 1.45, 0.24, 2.45);
     for (const [bx, bz] of [[-0.64, -1.12], [0.64, -1.12], [-0.64, 1.12], [0.64, 1.12]]) {
       addPart(mg, UNIT_BOX, trimMat, bx, 0.22, bz, 0.12, 0.44, 0.12);
     }
-    addPart(mg, UNIT_BOX, trimMat, 0, 0.65, -1.15, 1.48, 0.68, 0.12); // Headboard
-    addPart(mg, UNIT_BOX, MAT_FABRIC, 0, 0.52, 0.14, 1.32, 0.22, 1.92); // Blanket
-    addPart(mg, UNIT_BOX, MAT_PILLOW, 0, 0.58, -0.82, 1.02, 0.18, 0.45); // Pillow
+    addPart(mg, UNIT_BOX, trimMat, 0, 0.65, -1.15, 1.48, 0.68, 0.12);
+    addPart(mg, UNIT_BOX, MAT_FABRIC, 0, 0.52, 0.14, 1.32, 0.22, 1.92);
+    addPart(mg, UNIT_BOX, MAT_PILLOW, 0, 0.58, -0.82, 1.02, 0.18, 0.45);
     if (isMetal) addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
   } else if (spec.category === "ladder") {
     if (spec.ladderType === "interior") {
@@ -406,7 +471,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     }
     mg.add(turretYaw);
   } else if (spec.category === "helm") {
-    // COMPACT LOWER-PROFILE SHIP'S HELM (Clear forward visibility over the wheel!)
     addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.11, 0, 1.12, 0.22, 0.96);
     addPart(mg, UNIT_CYL, MAT_WOOD, 0, 0.62, -0.10, 0.21, 0.92, 0.21);
     addPart(mg, UNIT_CYL, MAT_BRASS, 0, 1.12, -0.10, 0.26, 0.16, 0.26);
@@ -427,7 +491,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     mg.add(leverGroup);
     mg.userData.leverGroup = leverGroup;
   } else {
-    // Iron Loot Chest
     addPart(mg, UNIT_BOX, MAT_WOOD, 0, 0.58, 0, 1.85, 1.12, 1.25);
     addPart(mg, UNIT_CYL, MAT_WOOD_D, 0, 1.15, 0, 0.62, 1.85, 0.62, 0, 0, Math.PI * 0.5);
     addPart(mg, UNIT_BOX, MAT_BRASS, -0.66, 0.72, 0, 0.14, 1.25, 1.34);
@@ -491,7 +554,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common") {
   return g;
 }
 
-// ==================== TALL NARROW UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
 function buildTallUnderChassis(parent) {
   const deckH = ODNR_CONFIG.deckHeight;
   const hipY  = ODNR_CONFIG.chassisHipY;
@@ -650,7 +713,7 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
   }
 }
 
-// ==================== FORTRESS BOT WALKER WITH TALL RARITY SMOKE PLUME ====================
+// ==================== FORTRESS BOT WALKER ====================
 function buildFortressBotVisual(bot) {
   const root = new THREE.Group();
   buildTallUnderChassis(root);
@@ -670,7 +733,6 @@ function buildFortressBotVisual(bot) {
   addPart(root, UNIT_CYL, MAT_DARK, 0, deckH + 6.4, 3.5, 0.65, 3.8, 0.65);
   addPart(root, UNIT_CYL, rMat, 0, deckH + 7.8, 3.5, 0.78, 0.4, 0.78);
 
-  // Tall Rarity-Colored Bot Smoke Plume (visible across desert dunes!)
   const smokeMat = new THREE.MeshBasicMaterial({ color: rCol, transparent: true, opacity: 0.55 });
   const smokePuffs = [];
   for (let i = 0; i < 16; i++) {
@@ -684,6 +746,74 @@ function buildFortressBotVisual(bot) {
   root.add(tag);
   root.traverse((o) => { if (o.isMesh) o.userData.botId = bot.id; });
   return { root, tag, smokePuffs, smokeMat, stackPos: new THREE.Vector3(0, deckH + 8.3, 3.5) };
+}
+
+// ==================== HOSTILE MEDIEVAL KINGDOM NPC RIG ====================
+function buildMedievalNpcRig(npc) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const isKnight = npc.role === "Knight";
+  const isGuard  = npc.role === "Guard";
+  const legCol   = isKnight ? "#475569" : isGuard ? "#334155" : "#44403c";
+  const torsoCol = isKnight ? "#94a3b8" : isGuard ? "#7f1d1d" : "#785334";
+
+  const legL = new THREE.Group(); legL.position.set(-0.24, 0.9, 0);
+  addPart(legL, UNIT_BOX, legCol, 0, -0.45, 0, 0.25, 0.9, 0.25);
+  const legR = new THREE.Group(); legR.position.set(0.24, 0.9, 0);
+  addPart(legR, UNIT_BOX, legCol, 0, -0.45, 0, 0.25, 0.9, 0.25);
+  body.add(legL, legR);
+
+  addPart(body, UNIT_BOX, torsoCol, 0, 1.38, 0, 0.72, 0.92, 0.44);
+  if (isKnight) {
+    // Red royal tabard + shoulder pauldrons + cape + sword & shield
+    addPart(body, UNIT_BOX, "#b91c1c", 0, 1.36, -0.23, 0.42, 0.86, 0.06);
+    addPart(body, UNIT_BOX, "#991b1b", 0, 1.25, 0.26, 0.66, 1.15, 0.08);
+    addPart(body, UNIT_SPH, MAT_STEEL, -0.46, 1.72, 0, 0.24, 0.24, 0.24);
+    addPart(body, UNIT_SPH, MAT_STEEL,  0.46, 1.72, 0, 0.24, 0.24, 0.24);
+    // Shield & Longsword
+    addPart(body, UNIT_BOX, MAT_STEEL, -0.52, 1.34, -0.26, 0.12, 0.85, 0.56);
+    addPart(body, UNIT_BOX, MAT_BRASS, -0.56, 1.34, -0.26, 0.06, 0.36, 0.24);
+    addPart(body, UNIT_BOX, MAT_STEEL,  0.50, 1.48, -0.62, 0.07, 0.12, 1.35);
+    addPart(body, UNIT_BOX, MAT_BRASS,  0.50, 1.48, -0.08, 0.30, 0.08, 0.08);
+  } else if (isGuard) {
+    // Iron breastplate + halberd / polearm
+    addPart(body, UNIT_BOX, MAT_IRON, 0, 1.42, 0, 0.76, 0.64, 0.48);
+    addPart(body, UNIT_CYL, MAT_WOOD_D, 0.48, 1.55, -0.28, 0.05, 2.5, 0.05, -0.18, 0, 0);
+    addPart(body, UNIT_BOX, MAT_STEEL,  0.48, 2.58, -0.46, 0.08, 0.55, 0.32);
+  } else {
+    // Armed medieval townsfolk with rustic pitchfork / club
+    addPart(body, UNIT_BOX, "#5c3d24", 0, 1.10, 0, 0.74, 0.16, 0.48);
+    addPart(body, UNIT_CYL, MAT_WOOD_D, 0.46, 1.35, -0.35, 0.06, 1.55, 0.06, -0.45, 0, 0);
+  }
+
+  const head = new THREE.Group(); head.position.set(0, 2.08, 0);
+  if (isKnight) {
+    addPart(head, UNIT_BOX, MAT_STEEL, 0, 0.04, 0, 0.52, 0.54, 0.52);
+    addPart(head, UNIT_BOX, MAT_DARK,  0, 0.06, -0.27, 0.36, 0.09, 0.04); // Visor slit
+    addPart(head, UNIT_BOX, "#dc2626", 0, 0.40, 0.06, 0.14, 0.28, 0.48);  // Crimson plume
+  } else if (isGuard) {
+    addPart(head, UNIT_BOX, "#e6b891", 0, 0, 0, 0.46, 0.46, 0.46);
+    addPart(head, UNIT_CONE, MAT_IRON, 0, 0.32, 0, 0.38, 0.34, 0.38);     // Conical steel helmet
+  } else {
+    addPart(head, UNIT_BOX, "#e6b891", 0, 0, 0, 0.46, 0.46, 0.46);
+    addPart(head, UNIT_CYL, "#44403c", 0, 0.24, 0, 0.34, 0.22, 0.34);     // Peasant hood/cap
+  }
+  body.add(head);
+
+  const tagCol = isKnight ? "#ef4444" : isGuard ? "#f97316" : "#fbbf24";
+  const tag = makeNameTag(`${npc.name} (${npc.hp}/${npc.maxHp})`, tagCol, 4.8, 0.95);
+  tag.position.set(0, 2.95, 0);
+  root.add(tag);
+
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.userData.npcId = npc.id;
+      o.userData.npcName = npc.name;
+    }
+  });
+  return { root, body, legL, legR, tag, tagCol };
 }
 
 function buildOutlawRig(name, playerId) {
@@ -711,15 +841,380 @@ function buildOutlawRig(name, playerId) {
   return { root, body, legL, legR };
 }
 
-// ==================== 3D MINIATURE ITEM PREVIEW RENDERER (CORNER CARD) ====================
+// ==================== BIOME MATERIAL PALETTE BUILDER ====================
+function makeBiomeMaterials(biome) {
+  const bId = biome?.id || "desert";
+  const isSnow = bId === "snow";
+  const isGrass = bId === "grassland";
+
+  return {
+    groundTex: isSnow ? TEX_SNOW : isGrass ? TEX_GRASS : TEX_SAND,
+    rockMat: new THREE.MeshStandardMaterial({
+      map: TEX_ROCK, color: biome?.cliffCol || "#a3704d", roughness: 0.92, metalness: 0.04, flatShading: true
+    }),
+    stoneMat: new THREE.MeshStandardMaterial({
+      map: TEX_STONE, color: biome?.stoneCol || "#b89674", roughness: 0.88, metalness: 0.06
+    }),
+    wallMat: new THREE.MeshStandardMaterial({
+      map: bId === "desert" ? TEX_ADOBE : TEX_STONE,
+      color: isSnow ? "#cad8e6" : isGrass ? "#b8b4aa" : "#e8cfa8",
+      roughness: 0.92, metalness: 0.03
+    }),
+    plasterMat: new THREE.MeshStandardMaterial({
+      map: TEX_PLASTER,
+      color: isSnow ? "#dbe6f0" : isGrass ? "#ede3cf" : "#e6c79c",
+      roughness: 0.90, metalness: 0.02
+    }),
+    roofMat: new THREE.MeshStandardMaterial({
+      map: TEX_WOOD, color: biome?.roofCol || "#784c30", roughness: 0.86, metalness: 0.08
+    }),
+    roadCobbleMat: new THREE.MeshStandardMaterial({
+      map: TEX_COBBLE, color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a", roughness: 0.94, metalness: 0.02
+    }),
+    roadDirtMat: new THREE.MeshStandardMaterial({
+      color: biome?.roadCol || "#8c653e", roughness: 0.96, metalness: 0.0
+    }),
+    isSnow
+  };
+}
+
+// ==================== FURNISHED OPEN-INTERIOR BUILDING BUILDER (ZERO FLOATING!) ====================
+function buildFurnishedWorldBuilding(b, bMats) {
+  const bg = new THREE.Group();
+  bg.position.set(b.x, b.y, b.z);
+  bg.rotation.y = b.rotY || 0;
+
+  const w = b.w, d = b.d, h = b.h;
+  const hw = w * 0.5, hd = d * 0.5;
+  const wt = 0.36;
+  const doorW = b.doorW || 2.6;
+  const doorH = Math.min(h - 0.9, b.kind === "castle_keep" ? 4.4 : 3.2);
+
+  // 1. Deep Stone Foundation Plinth (-3.6m into terrain so structures NEVER float on slopes!)
+  addPart(bg, UNIT_BOX, bMats.stoneMat, 0, -1.75, 0, w + 0.55, 3.65, d + 0.55);
+  // Walkable Interior Floor Slab
+  const floorMat = (b.kind === "castle_keep" || b.kind === "tower") ? bMats.stoneMat : MAT_WOOD_D;
+  addPart(bg, UNIT_BOX, floorMat, 0, 0.06, 0, w - 0.15, 0.14, d - 0.15);
+
+  const extMat = (b.kind === "kingdom_house" || b.kind === "kingdom_tavern")
+    ? bMats.plasterMat
+    : (b.kind === "castle_keep" || b.kind === "tower") ? bMats.stoneMat : bMats.wallMat;
+
+  // 2. Four Real Exterior Walls with Open Walkable Front Doorway (+Z face)
+  // Back wall (-hd)
+  addPart(bg, UNIT_BOX, extMat, 0, h * 0.5, -hd, w, h, wt);
+  // Left wall (-hw) & Right wall (+hw)
+  addPart(bg, UNIT_BOX, extMat, -hw, h * 0.5, 0, wt, h, d);
+  addPart(bg, UNIT_BOX, extMat,  hw, h * 0.5, 0, wt, h, d);
+
+  // Front wall (+hd) split cleanly around doorway
+  const sideW = Math.max(0.4, (w - doorW) * 0.5);
+  addPart(bg, UNIT_BOX, extMat, -(doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
+  addPart(bg, UNIT_BOX, extMat,  (doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
+  const lintelH = Math.max(0.5, h - doorH);
+  addPart(bg, UNIT_BOX, extMat, 0, doorH + lintelH * 0.5, hd, doorW + 0.12, lintelH, wt);
+
+  // Doorframe beams + warm lantern above entrance
+  addPart(bg, UNIT_BOX, MAT_WOOD_D, -doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
+  addPart(bg, UNIT_BOX, MAT_WOOD_D,  doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
+  addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, doorH + 0.10, hd + 0.08, doorW + 0.45, 0.24, 0.48);
+  addPart(bg, UNIT_BOX, MAT_GLOW, 0, doorH + 0.42, hd + 0.34, 0.36, 0.36, 0.24);
+
+  // Corner structural pillars & decorative windows
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addPart(bg, UNIT_BOX, b.inKingdom ? bMats.stoneMat : MAT_WOOD_D, sx * hw, h * 0.5, sz * hd, 0.55, h + 0.1, 0.55);
+    }
+    if (sideW >= 2.2) {
+      addPart(bg, UNIT_BOX, MAT_GLASS, sx * (doorW * 0.5 + sideW * 0.5), 2.35, hd + 0.04, Math.min(1.5, sideW * 0.55), 1.35, 0.42);
+    }
+  }
+
+  // 3. Architectural Roof Style + Snow Cap if in Frostbite Tundra!
+  if (b.kind === "castle_keep") {
+    addPart(bg, UNIT_BOX, bMats.stoneMat, 0, h + 0.35, 0, w + 0.8, 0.7, d + 0.8);
+    // 4 Corner Turrets + Crenellated Battlements + Crimson Royal Banners
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addPart(bg, UNIT_CYL, bMats.stoneMat, sx * (hw + 0.3), h * 0.5 + 2.4, sz * (hd + 0.3), 2.3, h + 5.2, 2.3);
+        addPart(bg, UNIT_CONE, bMats.roofMat, sx * (hw + 0.3), h + 7.2, sz * (hd + 0.3), 2.9, 4.4, 2.9);
+      }
+      addPart(bg, UNIT_BOX, MAT_BANNER, sx * 4.2, h * 0.62, hd + 0.30, 1.5, 5.2, 0.12);
+    }
+    for (let mx = -hw + 1.2; mx <= hw - 1.2; mx += 2.6) {
+      addPart(bg, UNIT_BOX, bMats.stoneMat, mx, h + 1.35,  hd + 0.15, 1.2, 1.4, 0.65);
+      addPart(bg, UNIT_BOX, bMats.stoneMat, mx, h + 1.35, -hd - 0.15, 1.2, 1.4, 0.65);
+    }
+    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.78, 0, w + 0.6, 0.24, d + 0.6);
+  } else if (b.kind === "kingdom_house" || b.kind === "kingdom_tavern") {
+    // Steep European Medieval Pitched Roof + Timber Overhang + Chimney
+    addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, h + 0.15, 0, w + 0.7, 0.36, d + 0.7);
+    const roofH = 3.2;
+    const slope = Math.atan2(roofH, hd + 0.5);
+    const slopeLen = Math.hypot(hd + 0.6, roofH);
+    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5,  hd * 0.5, w + 0.85, 0.35, slopeLen,  slope, 0, 0);
+    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5, -hd * 0.5, w + 0.85, 0.35, slopeLen, -slope, 0, 0);
+    addPart(bg, UNIT_BOX, bMats.stoneMat, hw * 0.55, h + 2.4, -hd * 0.45, 1.15, 3.6, 1.15);
+    if (b.kind === "kingdom_tavern") {
+      // Hanging wooden tavern sign
+      addPart(bg, UNIT_BOX, MAT_IRON, 2.2, doorH + 0.6, hd + 0.9, 0.12, 0.12, 1.6);
+      addPart(bg, UNIT_BOX, MAT_WOOD, 2.2, doorH + 0.0, hd + 1.35, 0.10, 0.95, 1.15);
+    }
+    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + roofH + 0.15, 0, w + 0.8, 0.32, 1.2);
+  } else if (b.kind === "tower") {
+    addPart(bg, UNIT_BOX, MAT_WOOD, 0, h + 0.4, 0, w + 1.1, 0.8, d + 1.1);
+    addPart(bg, UNIT_CYL, MAT_BRASS, 0, h + 2.4, 0, 1.3, 3.2, 1.3);
+    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.92, 0, w + 0.9, 0.28, d + 0.9);
+  } else if (b.kind === "workshop") {
+    addPart(bg, UNIT_BOX, MAT_IRON, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
+    addPart(bg, UNIT_CYL, MAT_DARK, hw * 0.55, h + 3.0, -hd * 0.35, 0.85, 5.4, 0.85);
+    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
+  } else {
+    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
+    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
+  }
+
+  // 4. INTERIOR FURNITURE (Placed along the room edges so doorways & center loot stay walkable!)
+  if (b.kind === "castle_keep") {
+    // Royal Carpet + Throne on Dais + Long Banquet Tables + Torch Pillars
+    addPart(bg, UNIT_BOX, MAT_BANNER, 0, 0.16, 1.2, 3.4, 0.06, d - 4.0);
+    addPart(bg, UNIT_BOX, bMats.stoneMat, 0, 0.45, -hd + 3.0, 5.5, 0.65, 3.4);
+    addPart(bg, UNIT_BOX, MAT_BRASS, 0, 1.85, -hd + 2.5, 1.7, 2.5, 1.4); // Golden Throne
+    addPart(bg, UNIT_BOX, MAT_FABRIC, 0, 1.45, -hd + 2.75, 1.3, 1.4, 1.0);
+    for (const sx of [-1, 1]) {
+      addPart(bg, UNIT_BOX, MAT_WOOD, sx * (hw - 3.0), 0.92, 0.5, 1.7, 0.18, 6.2); // Banquet tables
+      addPart(bg, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46, -2.0, 0.22, 0.85, 0.22);
+      addPart(bg, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46,  3.0, 0.22, 0.85, 0.22);
+      addPart(bg, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5, -2.5, 0.65, h, 0.65);
+      addPart(bg, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5,  3.5, 0.65, h, 0.65);
+    }
+  } else if (b.kind === "kingdom_tavern") {
+    // Wooden Bar Counter + Wine Barrels + Tables
+    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 2.1, 0.62, -hd + 1.8, 3.4, 1.08, 0.85);
+    addPart(bg, UNIT_BOX, MAT_WOOD,   -hw + 2.1, 1.20, -hd + 1.8, 3.6, 0.14, 1.05);
+    addPart(bg, UNIT_CYL, MAT_WOOD,    hw - 1.4, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
+    addPart(bg, UNIT_CYL, MAT_WOOD,    hw - 2.6, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
+    addPart(bg, UNIT_BOX, MAT_WOOD,    hw - 1.9, 0.85,  1.2, 1.5, 0.14, 1.5);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.9, 0.42,  1.2, 0.24, 0.82, 0.24);
+  } else if (b.kind === "workshop") {
+    // Workbench + Anvil + Glowing Furnace Hearth + Barrels
+    addPart(bg, UNIT_BOX, MAT_WOOD,   -hw + 1.4, 0.96, -1.0, 1.2, 0.16, 4.2);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48, -2.8, 0.24, 0.92, 0.24);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48,  0.8, 0.24, 0.92, 0.24);
+    addPart(bg, UNIT_BOX, MAT_DARK,    hw - 1.8, 1.2, -hd + 1.5, 2.2, 2.3, 1.8);
+    addPart(bg, UNIT_BOX, MAT_GLOW,    hw - 1.8, 0.9, -hd + 2.42, 1.1, 0.85, 0.12); // Forge fire
+    addPart(bg, UNIT_BOX, MAT_IRON,    hw - 2.4, 0.55, 1.4, 1.1, 0.72, 0.55);      // Anvil
+  } else {
+    // Furnished House / Kingdom Townhouse / Watchtower: Bed, Table, Chair, Bookshelf & Barrels
+    // Corner bed against back-left wall
+    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.45, 0.35, -hd + 1.75, 1.35, 0.26, 2.25);
+    addPart(bg, UNIT_BOX, MAT_FABRIC, -hw + 1.45, 0.54, -hd + 1.95, 1.24, 0.20, 1.65);
+    addPart(bg, UNIT_BOX, MAT_PILLOW, -hw + 1.45, 0.58, -hd + 1.05, 0.95, 0.16, 0.42);
+    // Wooden table + stool against right wall
+    addPart(bg, UNIT_BOX, MAT_WOOD,    hw - 1.45, 0.86, -0.8, 1.35, 0.14, 1.85);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -1.5, 0.18, 0.82, 0.18);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -0.1, 0.18, 0.82, 0.18);
+    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 2.45, 0.48, -0.8, 0.52, 0.48, 0.52);
+    // Storage shelf + barrels against back-right corner
+    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.35, 1.15, -hd + 0.65, 1.8, 2.1, 0.52);
+    addPart(bg, UNIT_CYL, MAT_WOOD,   -hw + 1.15, 0.62,  hd - 1.45, 0.46, 1.05, 0.46);
+  }
+
+  return bg;
+}
+
+// ==================== HIGH CLIFF CASTLE KINGDOM WALLS, GATE & CRANES ====================
+function buildCliffKingdomStructure(k, bMats, worldSeed) {
+  const kg = new THREE.Group();
+  const topY = k.topY;
+  const wallR = k.wallR;
+  const segCount = 34;
+
+  // 1. Stone Curtain Wall Ring + Crenellations + Perimeter Watch Bastions (Open at Main Gate!)
+  for (let i = 0; i < segCount; i++) {
+    const a = (i / segCount) * Math.PI * 2;
+    let angDiff = a - k.rampAngle;
+    while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+    while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+
+    if (Math.abs(angDiff) < 0.21) continue; // Open castle gate archway!
+
+    const wx = k.cx + Math.cos(a) * wallR;
+    const wz = k.cz + Math.sin(a) * wallR;
+    const segLen = (2 * Math.PI * wallR) / segCount + 0.85;
+    const rotY = Math.PI * 0.5 - a;
+
+    const seg = new THREE.Group();
+    seg.position.set(wx, topY, wz);
+    seg.rotation.y = rotY;
+    // Deep cliffside stone retaining wall extending down the rock face + tall battlement above!
+    addPart(seg, UNIT_BOX, bMats.stoneMat, 0, -2.0, 0, segLen, 16.5, 2.6);
+    addPart(seg, UNIT_BOX, bMats.stoneMat, -segLen * 0.28, 7.1, 0.65, 1.4, 1.6, 0.9);
+    addPart(seg, UNIT_BOX, bMats.stoneMat,  segLen * 0.28, 7.1, 0.65, 1.4, 1.6, 0.9);
+    if (bMats.isSnow) addPart(seg, UNIT_BOX, MAT_SNOW_CAP, 0, 6.4, 0, segLen, 0.25, 2.7);
+    kg.add(seg);
+
+    // Tall Cylindrical Stone Watchtower every 6th segment
+    if (i % 6 === 0) {
+      const tw = new THREE.Group();
+      tw.position.set(wx, topY, wz);
+      addPart(tw, UNIT_CYL, bMats.stoneMat, 0, 2.5, 0, 3.6, 22.0, 3.6);
+      addPart(tw, UNIT_CONE, bMats.roofMat, 0, 15.6, 0, 4.3, 5.2, 4.3);
+      addPart(tw, UNIT_BOX, MAT_BANNER, 0, 19.2, 0, 0.14, 2.2, 1.8);
+      kg.add(tw);
+    }
+  }
+
+  // 2. Grand Medieval Castle Gatehouse Flanking the Stone Access Ramp!
+  const gateGroup = new THREE.Group();
+  const gx = k.cx + Math.cos(k.rampAngle) * wallR;
+  const gz = k.cz + Math.sin(k.rampAngle) * wallR;
+  gateGroup.position.set(gx, topY, gz);
+  gateGroup.rotation.y = Math.PI * 0.5 - k.rampAngle;
+
+  // Twin Gatehouse Towers (Left & Right of wide open entrance)
+  for (const sx of [-1, 1]) {
+    addPart(gateGroup, UNIT_CYL, bMats.stoneMat, sx * 12.2, 3.5, 0, 4.2, 24.0, 4.2);
+    addPart(gateGroup, UNIT_CONE, bMats.roofMat, sx * 12.2, 18.0, 0, 5.0, 5.6, 5.0);
+    addPart(gateGroup, UNIT_BOX, MAT_BANNER, sx * 12.2, 9.2, 4.3, 1.8, 5.2, 0.14);
+    addPart(gateGroup, UNIT_SPH, MAT_GLOW, sx * 8.4, 5.2, 2.2, 0.55, 0.55, 0.55); // Gate torches
+  }
+  // High Stone Gate Arch Bridge spanning overhead (plenty of clearance!)
+  addPart(gateGroup, UNIT_BOX, bMats.stoneMat, 0, 9.8, 0, 21.0, 3.4, 3.8);
+  addPart(gateGroup, UNIT_BOX, MAT_IRON, 0, 7.8, 0, 15.0, 1.1, 0.45); // Raised iron portcullis teeth
+  for (let mx = -8; mx <= 8; mx += 3.2) {
+    addPart(gateGroup, UNIT_BOX, bMats.stoneMat, mx, 12.2, 1.2, 1.5, 1.5, 0.9);
+  }
+  kg.add(gateGroup);
+
+  // 3. Stone Parapet Retaining Walls & Cobble Paving along the Cliff Access Ramp!
+  const steps = 10;
+  const dirX = Math.cos(k.rampAngle), dirZ = Math.sin(k.rampAngle);
+  const pX = -dirZ, pZ = dirX;
+  for (let s = 0; s < steps; s++) {
+    const t0 = s / steps, t1 = (s + 1) / steps;
+    const r0 = k.rampStartR + (k.rampEndR - k.rampStartR) * t0;
+    const r1 = k.rampStartR + (k.rampEndR - k.rampStartR) * t1;
+    const rm = (r0 + r1) * 0.5;
+    const segL = (r1 - r0) + 0.8;
+    const mx = k.cx + dirX * rm, mz = k.cz + dirZ * rm;
+    const y0 = getDesertHeight(k.cx + dirX * r0, k.cz + dirZ * r0, worldSeed);
+    const y1 = getDesertHeight(k.cx + dirX * r1, k.cz + dirZ * r1, worldSeed);
+    const ym = (y0 + y1) * 0.5;
+    const pitch = Math.atan2(y1 - y0, r1 - r0);
+
+    const rSeg = new THREE.Group();
+    rSeg.position.set(mx, ym, mz);
+    rSeg.rotation.y = Math.PI * 0.5 - k.rampAngle;
+    // Paved stone ramp surface
+    addPart(rSeg, UNIT_BOX, bMats.roadCobbleMat, 0, 0.12, 0, k.rampHalfW * 1.75, 0.35, segL, -pitch, 0, 0);
+    // Low stone side parapet walls
+    for (const side of [-1, 1]) {
+      addPart(rSeg, UNIT_BOX, bMats.stoneMat, side * (k.rampHalfW * 0.88), 0.75, 0, 1.15, 2.4, segL, -pitch, 0, 0);
+    }
+    kg.add(rSeg);
+  }
+
+  // Kingdom Banner Label floating high above the Castle Keep
+  const kLbl = makeNameTag(`CASTLE KINGDOM: ${(k.name || "CITADEL").toUpperCase()}`, "#ef4444", 19, 3.0);
+  kLbl.position.set(k.cx, topY + 32, k.cz);
+  kg.add(kLbl);
+
+  return kg;
+}
+
+// ==================== DECORATIVE CLIFFSIDE HARBOR / FORTRESS CRANES ====================
+function buildDecorativeCrane(cr) {
+  const g = new THREE.Group();
+  g.position.set(cr.x, cr.y, cr.z);
+  g.rotation.y = cr.rotY || 0;
+
+  // Heavy timber & iron base platform
+  addPart(g, UNIT_BOX, MAT_WOOD_D, 0, 0.45, 0, 3.6, 0.9, 3.6);
+  addPart(g, UNIT_CYL, MAT_IRON, 0, 4.2, 0, 0.48, 7.6, 0.48); // Vertical mast
+  addPart(g, UNIT_BOX, MAT_WOOD_D, 0, 4.8, -1.6, 1.8, 1.4, 2.2); // Counterweight stone/timber box
+  // Long angled wooden/iron crane jib extending outward over the cliff (+Z)
+  addPart(g, UNIT_BOX, MAT_WOOD, 0, 7.8, 3.8, 0.52, 0.52, 11.2, -0.32, 0, 0);
+  addPart(g, UNIT_CYL, MAT_IRON, 0, 6.2, 2.2, 0.16, 4.8, 0.16, 0.75, 0, 0); // Diagonal brace
+  // Hanging pulley rope + wooden cargo net crate dangling in the air
+  addPart(g, UNIT_CYL, MAT_ROPE, 0, 4.5, 8.6, 0.08, 9.8, 0.08);
+  addPart(g, UNIT_BOX, MAT_WOOD, 0, -0.8, 8.6, 2.2, 1.8, 2.2);
+  addPart(g, UNIT_BOX, MAT_BRASS, 0, -0.8, 8.6, 2.32, 0.22, 2.32);
+
+  return g;
+}
+
+// ==================== RED-AND-WHITE PAINTED IRON LATTICE RADIO TOWERS ====================
+function buildRedWhiteIronTower(rt) {
+  const g = new THREE.Group();
+  g.position.set(rt.x, rt.y, rt.z);
+  g.rotation.y = rt.rotY || 0;
+
+  // Concrete foundation block sunk below ground so it NEVER floats
+  addPart(g, UNIT_BOX, MAT_IRON, 0, -0.4, 0, 6.2, 2.4, 6.2);
+
+  const buildTowerSection = (parent, baseY, hSeg, rBot, rTop, isRed) => {
+    const mat = isRed ? MAT_TOWER_RED : MAT_TOWER_WHT;
+    const midY = baseY + hSeg * 0.5;
+    const rMid = (rBot + rTop) * 0.5;
+    // 4 Corner steel struts
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      addPart(parent, UNIT_CYL, mat, sx * rMid, midY, sz * rMid, 0.22, hSeg + 0.2, 0.22);
+    }
+    // Horizontal crossbars & X-braces
+    addPart(parent, UNIT_BOX, mat, 0, baseY + hSeg,  rTop, rTop * 2, 0.22, 0.22);
+    addPart(parent, UNIT_BOX, mat, 0, baseY + hSeg, -rTop, rTop * 2, 0.22, 0.22);
+    addPart(parent, UNIT_BOX, mat,  rTop, baseY + hSeg, 0, 0.22, 0.22, rTop * 2);
+    addPart(parent, UNIT_BOX, mat, -rTop, baseY + hSeg, 0, 0.22, 0.22, rTop * 2);
+    const diag = Math.hypot(rMid * 2, hSeg);
+    const ang = Math.atan2(rMid * 2, hSeg);
+    addPart(parent, UNIT_BOX, mat, 0, midY,  rMid, 0.14, diag, 0.14, 0, 0,  ang);
+    addPart(parent, UNIT_BOX, mat, 0, midY, -rMid, 0.14, diag, 0.14, 0, 0, -ang);
+    addPart(parent, UNIT_BOX, mat,  rMid, midY, 0, 0.14, diag, 0.14,  ang, 0, 0);
+    addPart(parent, UNIT_BOX, mat, -rMid, midY, 0, 0.14, diag, 0.14, -ang, 0, 0);
+  };
+
+  const totalH = rt.height || 38;
+  const segCount = rt.broken ? 4 : 7;
+  const segH = (rt.broken ? 20 : totalH) / segCount;
+
+  for (let i = 0; i < segCount; i++) {
+    const rBot = 2.6 * (1 - (i / 8) * 0.62);
+    const rTop = 2.6 * (1 - ((i + 1) / 8) * 0.62);
+    buildTowerSection(g, 0.6 + i * segH, segH, rBot, rTop, i % 2 === 0);
+  }
+
+  if (!rt.broken) {
+    // Intact spire antenna + glowing red aviation warning beacon at summit!
+    const topY = 0.6 + segCount * segH;
+    addPart(g, UNIT_CYL, MAT_TOWER_WHT, 0, topY + 2.8, 0, 0.16, 5.6, 0.16);
+    addPart(g, UNIT_SPH, new THREE.MeshBasicMaterial({ color: 0xef4444 }), 0, topY + 5.9, 0, 0.45, 0.45, 0.45);
+  } else {
+    // Broken snapped upper half collapsed on the ground beside the jagged tower base!
+    const fallen = new THREE.Group();
+    fallen.position.set(5.5, 1.3, 3.0);
+    fallen.rotation.set(0.12, 0.6, Math.PI * 0.46);
+    for (let i = 0; i < 3; i++) {
+      const rBot = 1.6 * (1 - i * 0.2);
+      const rTop = 1.6 * (1 - (i + 1) * 0.2);
+      buildTowerSection(fallen, i * 4.8, 4.8, rBot, rTop, (i + 1) % 2 === 0);
+    }
+    addPart(fallen, UNIT_CYL, MAT_TOWER_RED, 0, 16.5, 0, 0.14, 4.2, 0.14);
+    g.add(fallen);
+  }
+
+  return g;
+}
+
+// ==================== 3D MINIATURE ITEM PREVIEW RENDERER ====================
 export function createItemPreview3D(previewCanvas) {
   const renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(previewCanvas.width || 202, previewCanvas.height || 142, false);
+  renderer.setSize(previewCanvas.width || 212, previewCanvas.height || 142, false);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#14532d");
-  const camera = new THREE.PerspectiveCamera(42, (previewCanvas.width || 202) / (previewCanvas.height || 142), 0.1, 50);
+  const camera = new THREE.PerspectiveCamera(42, (previewCanvas.width || 212) / (previewCanvas.height || 142), 0.1, 50);
   camera.position.set(2.4, 1.75, 2.8);
   camera.lookAt(0, 0.3, 0);
 
@@ -747,12 +1242,10 @@ export function createItemPreview3D(previewCanvas) {
       addPart(holder, UNIT_CYL, accentMat, 0.32, 0.62, 0.1, 0.38, 0.20, 0.38);
       addPart(holder, UNIT_TOR, MAT_BRASS, -0.35, 0.56, -0.1, 0.34, 0.34, 0.34, Math.PI * 0.5, 0, 0);
     } else if (def.kind === "food") {
-      // Steampunk Ration Can / Elixir Flask
       addPart(holder, UNIT_CYL, MAT_STEEL, 0, 0.35, 0, 0.55, 1.05, 0.55);
       addPart(holder, UNIT_CYL, accentMat, 0, 0.35, 0, 0.58, 0.52, 0.58);
       addPart(holder, UNIT_CYL, MAT_BRASS, 0, 0.90, 0, 0.58, 0.08, 0.58);
     } else if (def.kind === "medkit") {
-      // Medical Kit Box with Glowing Cross
       addPart(holder, UNIT_BOX, "#f8fafc", 0, 0.35, 0, 1.35, 0.85, 0.55);
       addPart(holder, UNIT_BOX, accentMat, 0, 0.35, 0.29, 0.65, 0.18, 0.05);
       addPart(holder, UNIT_BOX, accentMat, 0, 0.35, 0.29, 0.18, 0.60, 0.05);
@@ -801,7 +1294,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   scene.fog = new THREE.FogExp2(0xc99c63, 0.0012);
 
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 2100);
-  scene.add(new THREE.HemisphereLight(0xfff4da, 0x5c3a1d, 1.25));
+  scene.add(new THREE.HemisphereLight(0xfff4da, 0x5c3a1d, 1.28));
   const sun = new THREE.DirectionalLight(0xffe9bd, 1.35);
   sun.position.set(240, 360, 190);
   scene.add(sun);
@@ -820,7 +1313,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   scene.add(transformControls);
   transformControls.addEventListener("dragging-changed", (ev) => { orbitControls.enabled = !ev.value; });
 
-  // ==================== HANGAR STUDIO & HANGAR WALKER ====================
+  // ==================== HANGAR STUDIO ====================
   const studioGroup = new THREE.Group();
   const studioFloor = new THREE.Mesh(
     new THREE.CylinderGeometry(36, 38, 1.0, 48),
@@ -833,8 +1326,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   gridHelper.position.y = 0.03;
   studioGroup.add(gridHelper);
 
-  // 5x5 Build Boundary Outline at Deck Height so players see exact horizontal build limit!
-  const boundSize = (ODNR_CONFIG.maxDeckTilesHalf * 2 + 1) * ODNR_CONFIG.deckTileSize; // 17.0 x 17.0
+  const boundSize = (ODNR_CONFIG.maxDeckTilesHalf * 2 + 1) * ODNR_CONFIG.deckTileSize;
   const boundBox = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(boundSize, ODNR_CONFIG.storyHeight * ODNR_CONFIG.maxStories, boundSize)),
     new THREE.LineBasicMaterial({ color: 0xeab308, transparent: true, opacity: 0.35 })
@@ -852,7 +1344,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   studioGroup.add(bowArrow);
   scene.add(studioGroup);
 
-  // Dedicated Hangar Walker Rig
   const hangarRoot = new THREE.Group();
   const hangarChassis = new THREE.Group();
   const hangarDeckGroup = new THREE.Group();
@@ -873,16 +1364,17 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
   const hangarModuleGroups = new Map();
 
-  // ==================== EXPEDITION WORLD GROUPS (MULTI-WALKER SUPPORT!) ====================
+  // ==================== EXPEDITION WORLD GROUPS ====================
   const desertGroup = new THREE.Group();
   const cratesGroup = new THREE.Group();
   const botsGroup = new THREE.Group();
+  const npcsGroup = new THREE.Group();
   const expWalkersGroup = new THREE.Group();
   const groundPlayersGroup = new THREE.Group();
   const fxGroup = new THREE.Group();
-  scene.add(desertGroup, cratesGroup, botsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
+  scene.add(desertGroup, cratesGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
 
-  // Sandstorm Swirling Particles
+  // Biome-Colored Storm Particles
   const stormCount = 380;
   const stormArr = new Float32Array(stormCount * 3);
   for (let i = 0; i < stormCount; i++) {
@@ -892,16 +1384,19 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
   const stormGeo = new THREE.BufferGeometry();
   stormGeo.setAttribute("position", new THREE.BufferAttribute(stormArr, 3));
-  const stormPoints = new THREE.Points(stormGeo, new THREE.PointsMaterial({ color: 0xf97316, size: 1.15, transparent: true, opacity: 0.78 }));
+  const stormPointsMat = new THREE.PointsMaterial({ color: 0xf97316, size: 1.15, transparent: true, opacity: 0.78 });
+  const stormPoints = new THREE.Points(stormGeo, stormPointsMat);
   stormPoints.visible = false;
   scene.add(stormPoints);
 
   const deckH = ODNR_CONFIG.deckHeight;
   let activeWorldSeed = "DEFAULT";
+  let activeBiome = BIOMES.desert;
 
-  const expWalkers = new Map(); // walkerId -> { root, deckGroup, playersGroup, ik, moduleGroups, engineStacks, smokeMat, smokePuffs, blueprint }
+  const expWalkers = new Map();
   const crateMeshes = new Map();
   const botEntries = new Map();
+  const npcEntries = new Map();
   const playerRigs = new Map();
   const projectiles = [];
   const bursts = [];
@@ -920,15 +1415,13 @@ export function createWorld3D(canvas, callbacks = {}) {
     const mg = entry.group;
     const isPanel = entry.spec.category === "panel";
 
-    // Because rotation.order === "YXZ", yaw rotates freely 0..360° with zero Euler gimbal lock!
     mg.rotation.x = 0;
     mg.rotation.z = 0;
 
-    // Keep piece cleanly flush inside the 5x5 outer boundary using its actual rotated footprint!
     const tmpBox = getPartLocalBox({ partId: entry.mod.partId, lx: 0, ly: 0, lz: 0, rotRad: mg.rotation.y });
     const hx = tmpBox ? (tmpBox.maxX - tmpBox.minX) * 0.5 : 0.5;
     const hz = tmpBox ? (tmpBox.maxZ - tmpBox.minZ) * 0.5 : 0.5;
-    const rim = (ODNR_CONFIG.maxDeckTilesHalf + 0.5) * ODNR_CONFIG.deckTileSize; // 8.50
+    const rim = (ODNR_CONFIG.maxDeckTilesHalf + 0.5) * ODNR_CONFIG.deckTileSize;
     const allowOver = entry.spec.category === "ladder" ? 0.32 : 0.02;
     const maxCenterX = Math.max(0, rim - hx + allowOver);
     const maxCenterZ = Math.max(0, rim - hz + allowOver);
@@ -940,7 +1433,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     if (isPanel) {
       mg.position.y = deckH;
     } else if (snapEnabled && gizmoMode === "translate") {
-      // Snap Y cleanly onto exact story heights (0, 3.52, 7.04) so upper floors sit flush without clipping!
       const relY = Math.max(0, Math.min(maxY, mg.position.y - deckH));
       const snappedY = Math.round(relY / ODNR_CONFIG.storyHeight) * ODNR_CONFIG.storyHeight;
       mg.position.y = deckH + Math.max(0, Math.min(maxY, snappedY));
@@ -1135,6 +1627,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     desertGroup.visible = !isH;
     cratesGroup.visible = !isH;
     botsGroup.visible = !isH;
+    npcsGroup.visible = !isH;
     expWalkersGroup.visible = !isH;
     groundPlayersGroup.visible = !isH;
     for (const wk of expWalkers.values()) wk.ik.group.visible = !isH;
@@ -1164,15 +1657,20 @@ export function createWorld3D(canvas, callbacks = {}) {
     const rInfo = RARITIES[c.topRarity] || RARITIES.common;
     const glowMat = new THREE.MeshStandardMaterial({ color: rInfo.color, emissive: rInfo.color, emissiveIntensity: 0.85 });
     const beamMat = new THREE.MeshBasicMaterial({ color: rInfo.color, transparent: true, opacity: 0.25 });
-    const isBig = c.tier === "bot_wreck" || c.tier === "player_wreck" || c.tier === "walker_wreck";
-    const sc = isBig ? 1.45 : 1.0;
+    const isBig = c.tier === "bot_wreck" || c.tier === "player_wreck" || c.tier === "walker_wreck" || c.tier === "kingdom_keep";
+    const isSmall = c.tier === "npc_drop";
+    const sc = isBig ? 1.38 : isSmall ? 0.72 : 0.96;
 
     addPart(cg, UNIT_BOX, MAT_WOOD, 0, 0.55 * sc, 0, 1.5 * sc, 1.1 * sc, 1.2 * sc);
     addPart(cg, UNIT_BOX, MAT_BRASS, 0, 1.12 * sc, 0, 1.58 * sc, 0.14 * sc, 1.28 * sc);
-    const strip = addPart(cg, UNIT_BOX, glowMat, 0, 0.65 * sc, 0, 1.62 * sc, 0.26 * sc, 0.26 * sc);
+    addPart(cg, UNIT_BOX, glowMat, 0, 0.65 * sc, 0, 1.62 * sc, 0.26 * sc, 0.26 * sc);
+
+    // Keep indoor house/kingdom crates' light beam modest so it stays tidy inside rooms!
+    const isIndoor = c.tier === "kingdom_house" || c.tier === "kingdom_keep" || c.tier === "village" || c.tier === "village_high";
+    const beamH = isIndoor ? 3.8 : isBig ? 24 : 9.5;
     const beam = new THREE.Mesh(UNIT_CYL, beamMat);
-    beam.position.y = isBig ? 13 : 5.2;
-    beam.scale.set(0.22 * sc, isBig ? 26 : 10.4, 0.22 * sc);
+    beam.position.y = beamH * 0.5;
+    beam.scale.set(0.18 * sc, beamH, 0.18 * sc);
     cg.add(beam);
 
     cg.userData.glowMat = glowMat;
@@ -1204,28 +1702,46 @@ export function createWorld3D(canvas, callbacks = {}) {
     if (m) { cratesGroup.remove(m); crateMeshes.delete(cid); }
   }
 
-  // ==================== EXPANDED TEXTURED PROCEDURAL DESERT + FALLEN WALKER WRECKS ====================
+  // ==================== 3-BIOME PROCEDURAL WORLD BUILDER ====================
   function loadProceduralWorld(worldData) {
     activeWorldSeed = worldData.worldSeed || "DEFAULT";
+    activeBiome = worldData.biome || BIOMES.desert;
+    const bMats = makeBiomeMaterials(activeBiome);
+    stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
+
     while (desertGroup.children.length > 0) desertGroup.remove(desertGroup.children[0]);
     while (cratesGroup.children.length > 0) cratesGroup.remove(cratesGroup.children[0]);
     while (botsGroup.children.length > 0) botsGroup.remove(botsGroup.children[0]);
+    while (npcsGroup.children.length > 0) npcsGroup.remove(npcsGroup.children[0]);
     crateMeshes.clear();
+    npcEntries.clear();
     for (const b of botEntries.values()) scene.remove(b.ik.group);
     botEntries.clear();
 
-    // 1. Textured Sand Dunes
+    // 1. High-Resolution 3-Biome Sculpted Terrain (including High Cliff Kingdom Plateau + Ramp!)
     const size = ODNR_CONFIG.worldHalfSize * 2;
-    const tGeo = new THREE.PlaneGeometry(size, size, 132, 132);
+    const tGeo = new THREE.PlaneGeometry(size, size, 152, 152);
     tGeo.rotateX(-Math.PI * 0.5);
     const pos = tGeo.attributes.position;
     const cols = new Float32Array(pos.count * 3);
-    const cLow = new THREE.Color("#b4834c"), cHi = new THREE.Color("#ecc896"), cT = new THREE.Color();
+    const cLow = new THREE.Color(activeBiome.groundLow);
+    const cHi  = new THREE.Color(activeBiome.groundHigh);
+    const cCliff = new THREE.Color(activeBiome.cliffCol);
+    const cStoneTop = new THREE.Color(activeBiome.stoneCol);
+    const cT = new THREE.Color();
+    const k = worldData.kingdom;
+
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i), vz = pos.getZ(i);
       const h = getDesertHeight(vx, vz, activeWorldSeed);
       pos.setY(i, h);
+
       cT.copy(cLow).lerp(cHi, Math.max(0, Math.min(1, (h + 10) / 22)));
+      if (k) {
+        const kd = Math.hypot(vx - k.cx, vz - k.cz);
+        if (kd < k.plateauR) cT.lerp(cStoneTop, 0.62);
+        else if (kd < k.cliffSlopeR + 4) cT.lerp(cCliff, 0.82);
+      }
       cols[i * 3] = cT.r; cols[i * 3 + 1] = cT.g; cols[i * 3 + 2] = cT.b;
     }
     pos.needsUpdate = true;
@@ -1233,7 +1749,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     tGeo.computeVertexNormals();
     desertGroup.add(new THREE.Mesh(
       tGeo,
-      new THREE.MeshLambertMaterial({ map: TEX_SAND, vertexColors: true })
+      new THREE.MeshLambertMaterial({ map: bMats.groundTex, vertexColors: true })
     ));
 
     // 2. 4 Extraction Beacons
@@ -1255,53 +1771,55 @@ export function createWorld3D(canvas, callbacks = {}) {
       desertGroup.add(lbl);
     }
 
-    // 3. Textured Desert Villages (Houses, Workshops, Watchtowers)
+    // 3. Cobblestone & Dirt Roads in Kingdom & Villages
+    for (const rd of (worldData.roads || [])) {
+      const dx = rd.x2 - rd.x1, dz = rd.z2 - rd.z1;
+      const len = Math.hypot(dx, dz);
+      const mx = (rd.x1 + rd.x2) * 0.5, mz = (rd.z1 + rd.z2) * 0.5;
+      const rotY = Math.atan2(dx, dz);
+      const mat = rd.style === "cobble" ? bMats.roadCobbleMat : bMats.roadDirtMat;
+      addPart(desertGroup, UNIT_BOX, mat, mx, rd.y, mz, rd.width || 6.0, 0.16, len, 0, rotY, 0);
+    }
+
+    // 4. High Cliff Medieval Castle Kingdom Curtain Wall, Gatehouse, Ramp & Cranes!
+    if (k) {
+      desertGroup.add(buildCliffKingdomStructure(k, bMats, activeWorldSeed));
+    }
+    for (const cr of (worldData.cranes || [])) {
+      desertGroup.add(buildDecorativeCrane(cr));
+    }
+
+    // 5. Village Signs & Walkable Furnished Open-Interior Buildings (Kingdom + Villages!)
     for (const v of (worldData.villages || [])) {
-      const vy = getDesertHeight(v.x, v.z, activeWorldSeed);
+      const vy = v.y !== undefined ? v.y : getDesertHeight(v.x, v.z, activeWorldSeed);
       const lbl = makeNameTag(`${v.name.toUpperCase()}`, "#facc15", 13, 2.1);
-      lbl.position.set(v.x, vy + 24, v.z);
+      lbl.position.set(v.x, vy + 22, v.z);
       desertGroup.add(lbl);
     }
-
     for (const b of (worldData.buildings || [])) {
-      const bg = new THREE.Group();
-      bg.position.set(b.x, b.y, b.z);
-      bg.rotation.y = b.rotY;
-      if (b.kind === "tower") {
-        addPart(bg, UNIT_BOX, MAT_IRON, 0, b.h * 0.5, 0, b.w * 0.72, b.h, b.d * 0.72);
-        addPart(bg, UNIT_BOX, MAT_WOOD, 0, b.h + 0.5, 0, b.w * 0.96, 1.2, b.d * 0.96);
-        addPart(bg, UNIT_CYL, MAT_BRASS, 0, b.h + 2.8, 0, 1.6, 3.6, 1.6);
-      } else if (b.kind === "workshop") {
-        addPart(bg, UNIT_BOX, MAT_ADOBE, 0, b.h * 0.5, 0, b.w, b.h, b.d);
-        addPart(bg, UNIT_BOX, MAT_IRON, 0, b.h + 0.5, 0, b.w + 0.8, 1.1, b.d + 0.8);
-        addPart(bg, UNIT_CYL, MAT_DARK, b.w * 0.3, b.h + 3.5, 0, 0.9, 6.0, 0.9);
-        addPart(bg, UNIT_BOX, MAT_DARK, 0, 2.0, b.d * 0.51, 2.8, 3.8, 0.25);
-      } else {
-        addPart(bg, UNIT_BOX, MAT_ADOBE, 0, b.h * 0.5, 0, b.w, b.h, b.d);
-        addPart(bg, UNIT_BOX, MAT_ROOF_B, 0, b.h + 0.4, 0, b.w + 0.7, 0.9, b.d + 0.7);
-        addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, 1.6, b.d * 0.51, 1.8, 3.1, 0.2);
-        addPart(bg, UNIT_BOX, MAT_GLASS, -2.5, 3.2, b.d * 0.51, 1.6, 1.4, 0.16);
-        addPart(bg, UNIT_BOX, MAT_GLASS,  2.5, 3.2, b.d * 0.51, 1.6, 1.4, 0.16);
-      }
-      desertGroup.add(bg);
+      desertGroup.add(buildFurnishedWorldBuilding(b, bMats));
     }
 
-    // 4. Fallen Ancient Walker Wreckages (Rusted Half-Buried Walkers!)
+    // 6. Red-and-White Painted Steel Lattice Radio Towers (Intact & Broken!)
+    for (const rt of (worldData.radioTowers || [])) {
+      desertGroup.add(buildRedWhiteIronTower(rt));
+    }
+
+    // 7. Fallen Ancient Walker Wreckages
     for (const wr of (worldData.wrecks || [])) {
       const wg = new THREE.Group();
       wg.position.set(wr.x, wr.y + 1.2, wr.z);
       wg.rotation.set(0.14, wr.rotY, wr.tiltZ || 0.22);
       addPart(wg, UNIT_BOX, MAT_RUST_DARK, 0, 2.4, 0, 11.5, 0.9, 13.5);
       addPart(wg, UNIT_BOX, MAT_WW2_OLIVE, -1.5, 4.4, -1.0, 6.2, 3.2, 7.5);
-      addPart(wg, UNIT_CYL, MAT_RUST, 2.5, 4.8, 3.5, 0.6, 4.2, 0.6, 0.3, 0, -0.4); // Bent smokestack
-      // Broken splayed mechanical legs sticking out of the sand
+      addPart(wg, UNIT_CYL, MAT_RUST, 2.5, 4.8, 3.5, 0.6, 4.2, 0.6, 0.3, 0, -0.4);
       for (const [lx, lz] of [[-6.5, -5.5], [6.5, -5.5], [-6.5, 5.5], [6.5, 5.5]]) {
         addPart(wg, UNIT_BOX, MAT_RUST_DARK, lx, 1.2, lz, 1.1, 6.2, 1.1, lz > 0 ? 0.8 : -0.8, 0, lx > 0 ? -0.9 : 0.9);
       }
       desertGroup.add(wg);
     }
 
-    // 5. Textured Desert Rocks & Scrap Towers
+    // 8. Biome-Themed Obstacles (Rocks, Cacti / Pines / Snow Pines, Scrap Towers)
     for (const obs of (worldData.obstacles || [])) {
       const og = new THREE.Group();
       og.position.set(obs.x, obs.y, obs.z);
@@ -1309,8 +1827,31 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (obs.kind === "scrap_tower") {
         addPart(og, UNIT_CYL, MAT_IRON, 0, obs.scale * 0.75, 0, obs.radius * 0.85, obs.scale * 1.6, obs.radius * 0.85);
         addPart(og, UNIT_TOR, MAT_BRASS, 0, obs.scale * 1.1, 0, obs.radius * 0.95, obs.radius * 0.95, obs.radius * 0.95, Math.PI * 0.5, 0, 0);
+      } else if (obs.kind === "tree") {
+        if (activeBiome.treeType === "cactus") {
+          const h = obs.scale * 1.2;
+          addPart(og, UNIT_CYL, MAT_CACTUS, 0, h * 0.5 - 0.3, 0, 0.62, h, 0.62);
+          addPart(og, UNIT_CYL, MAT_CACTUS, -1.05, h * 0.62, 0, 0.38, 1.8, 0.38, 0, 0, Math.PI * 0.5);
+          addPart(og, UNIT_CYL, MAT_CACTUS, -1.75, h * 0.78, 0, 0.38, 2.2, 0.38);
+          addPart(og, UNIT_CYL, MAT_CACTUS,  0.95, h * 0.48, 0, 0.36, 1.6, 0.36, 0, 0, Math.PI * 0.5);
+          addPart(og, UNIT_CYL, MAT_CACTUS,  1.60, h * 0.65, 0, 0.36, 2.0, 0.36);
+        } else {
+          // Tall Pine Tree (with bright Snow-Covered branches in Tundra!)
+          const h = obs.scale * 1.8;
+          addPart(og, UNIT_CYL, MAT_WOOD_D, 0, h * 0.25, 0, 0.52, h * 0.55, 0.52);
+          const leafMat = MAT_PINE_DARK;
+          addPart(og, UNIT_CONE, leafMat, 0, h * 0.52, 0, obs.scale * 0.58, h * 0.46, obs.scale * 0.58);
+          addPart(og, UNIT_CONE, leafMat, 0, h * 0.78, 0, obs.scale * 0.44, h * 0.42, obs.scale * 0.44);
+          addPart(og, UNIT_CONE, leafMat, 0, h * 1.00, 0, obs.scale * 0.30, h * 0.36, obs.scale * 0.30);
+          if (activeBiome.treeType === "snow_pine") {
+            addPart(og, UNIT_CONE, MAT_SNOW_CAP, 0, h * 1.08, 0, obs.scale * 0.24, h * 0.24, obs.scale * 0.24);
+          }
+        }
       } else {
-        addPart(og, UNIT_ROCK, MAT_ROCK, 0, obs.scale * 0.45, 0, obs.radius * 1.02, obs.scale * 0.88, obs.radius * 0.98);
+        addPart(og, UNIT_ROCK, bMats.rockMat, 0, obs.scale * 0.42 - 0.4, 0, obs.radius * 1.02, obs.scale * 0.88, obs.radius * 0.98);
+        if (bMats.isSnow) {
+          addPart(og, UNIT_SPH, MAT_SNOW_CAP, 0, obs.scale * 0.76, 0, obs.radius * 0.65, obs.scale * 0.24, obs.radius * 0.65);
+        }
       }
       desertGroup.add(og);
     }
@@ -1318,7 +1859,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
   }
 
-  // ==================== SYNC BOTS, PLAYERS & RAYCASTS ====================
+  // ==================== SYNC BOTS, KINGDOM NPCS, PLAYERS & RAYCASTS ====================
   function syncBots(botsList) {
     const seen = new Set();
     for (const b of (botsList || [])) {
@@ -1347,6 +1888,36 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
     for (const [id, entry] of botEntries.entries()) {
       if (!seen.has(id)) { botsGroup.remove(entry.root); scene.remove(entry.ik.group); botEntries.delete(id); }
+    }
+  }
+
+  function syncNpcs(npcsList) {
+    const seen = new Set();
+    for (const n of (npcsList || [])) {
+      seen.add(n.id);
+      let entry = npcEntries.get(n.id);
+      if (!n.alive) {
+        if (entry) { npcsGroup.remove(entry.root); npcEntries.delete(n.id); }
+        continue;
+      }
+      if (!entry) {
+        const built = buildMedievalNpcRig(n);
+        npcsGroup.add(built.root);
+        entry = { ...built, x: n.x, y: n.y, z: n.z, yaw: n.yaw, tx: n.x, ty: n.y, tz: n.z, tyaw: n.yaw, spd: n.spd || 0, hp: n.hp, maxHp: n.maxHp, name: n.name };
+        npcEntries.set(n.id, entry);
+      } else {
+        entry.tx = n.x; entry.ty = n.y; entry.tz = n.z; entry.tyaw = n.yaw; entry.spd = n.spd || 0;
+        if (entry.hp !== n.hp) {
+          entry.hp = n.hp;
+          entry.root.remove(entry.tag);
+          entry.tag = makeNameTag(`${n.name} (${n.hp}/${n.maxHp})`, entry.tagCol, 4.8, 0.95);
+          entry.tag.position.set(0, 2.95, 0);
+          entry.root.add(entry.tag);
+        }
+      }
+    }
+    for (const [id, entry] of npcEntries.entries()) {
+      if (!seen.has(id)) { npcsGroup.remove(entry.root); npcEntries.delete(id); }
     }
   }
 
@@ -1417,12 +1988,15 @@ export function createWorld3D(canvas, callbacks = {}) {
   function raycastExpeditionCrosshair(isOnGround, allowPanels = false) {
     raycaster.setFromCamera(CENTER_NDC, camera);
     raycaster.far = 340;
-    const hits = raycaster.intersectObjects([cratesGroup, expWalkersGroup, groundPlayersGroup, botsGroup], true);
+    const hits = raycaster.intersectObjects([cratesGroup, expWalkersGroup, groundPlayersGroup, npcsGroup, botsGroup], true);
     for (const h of hits) {
       if (h.object.isSprite) continue;
       const ud = h.object.userData || {};
       if (ud.crateId && h.distance <= 11.5) {
         return { kind: "crate", crateId: ud.crateId, tier: ud.crateTier, topRarity: ud.topRarity, distance: h.distance };
+      }
+      if (ud.npcId) {
+        return { kind: "npc", npcId: ud.npcId, name: ud.npcName || "Kingdom Guard", distance: h.distance };
       }
       if (ud.playerId && ud.playerId !== localPlayerId) {
         return { kind: "player", playerId: ud.playerId, distance: h.distance };
@@ -1518,18 +2092,17 @@ export function createWorld3D(canvas, callbacks = {}) {
 
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     const isStorm = Boolean(frame.stormActive);
-    scene.background.setHex(isStorm ? 0x9a4a1a : 0xc99c63);
-    scene.fog.color.setHex(isStorm ? 0x9a4a1a : 0xc99c63);
-    scene.fog.density = isStorm ? 0.0082 : 0.0011;
+    const skyCol = isStorm ? (activeBiome.stormSkyHex || 0x9a4a1a) : (activeBiome.skyHex || 0xc99c63);
+    scene.background.setHex(skyCol);
+    scene.fog.color.setHex(skyCol);
+    scene.fog.density = isStorm ? 0.0082 : 0.00105;
     stormPoints.visible = isStorm;
 
     const s = 1 - Math.exp(-16 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
 
-    // 1. Update ALL live Walkers in this desert world (including enemy Walkers you can board!)
-    const walkerMap = new Map();
+    // 1. Update All Walkers
     for (const ws of (frame.walkers || [])) {
-      walkerMap.set(ws.id, ws);
       const wk = expWalkers.get(ws.id);
       if (!wk) continue;
 
@@ -1551,8 +2124,6 @@ export function createWorld3D(canvas, callbacks = {}) {
         const maxHp = entry.spec.hp || 100;
         const curHp = hps[entry.mod.uid] ?? maxHp;
         const broken = curHp <= 0;
-
-        // 0-HP GHOST TRANSPARENCY!
         setModuleGhostVisual(entry.group, broken);
 
         if (ud.dmgBeacon) {
@@ -1578,43 +2149,43 @@ export function createWorld3D(canvas, callbacks = {}) {
         }
       }
 
-      // TALL RARITY-COLORED ENGINE SMOKE PLUME (visible far across the dunes!)
       const engAlive = (ws.aliveEngineCount ?? 1) > 0;
       wk.smokeMat.color.set(engAlive ? (ws.smokeColor || "#4ade80") : "#27272a");
       for (let i = 0; i < wk.smokePuffs.length; i++) {
         const sp = wk.smokePuffs[i];
         const st = wk.engineStacks[i % wk.engineStacks.length];
         const cyc = ((nowMs * 0.00038 + sp.offset) % 1);
-        sp.mesh.position.set(
-          st.x + Math.sin(cyc * 7 + i) * (1.2 + cyc * 3.4),
-          st.y + cyc * 22.0,
-          st.z + cyc * 3.2
-        );
+        sp.mesh.position.set(st.x + Math.sin(cyc * 7 + i) * (1.2 + cyc * 3.4), st.y + cyc * 22.0, st.z + cyc * 3.2);
         sp.mesh.scale.setScalar(0.65 + cyc * 2.8);
       }
     }
 
-    // 2. Step Fortress Bots + Their 4 IK Legs + Their Tall Rarity Smoke Plumes!
+    // 2. Update Fortress Bots
     for (const bot of botEntries.values()) {
       bot.x += (bot.tx - bot.x) * s; bot.y += (bot.ty - bot.y) * s; bot.z += (bot.tz - bot.z) * s;
       bot.yaw = lerpA(bot.yaw, bot.tyaw, s);
       bot.root.position.set(bot.x, bot.y, bot.z);
       bot.root.rotation.set(0, bot.yaw, 0);
       solveIKSet(bot.ik, bot.root, dt, (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0), activeWorldSeed, false);
-
       for (let i = 0; i < bot.smokePuffs.length; i++) {
         const sp = bot.smokePuffs[i];
         const cyc = ((nowMs * 0.00036 + sp.offset) % 1);
-        sp.mesh.position.set(
-          bot.stackPos.x + Math.sin(cyc * 6 + i) * (1.4 + cyc * 3.8),
-          bot.stackPos.y + cyc * 23.0,
-          bot.stackPos.z + cyc * 3.5
-        );
+        sp.mesh.position.set(bot.stackPos.x + Math.sin(cyc * 6 + i) * (1.4 + cyc * 3.8), bot.stackPos.y + cyc * 23.0, bot.stackPos.z + cyc * 3.5);
         sp.mesh.scale.setScalar(0.75 + cyc * 3.0);
       }
     }
 
-    // 3. Step Players
+    // 3. Update Medieval Kingdom NPCs
+    for (const npc of npcEntries.values()) {
+      npc.x += (npc.tx - npc.x) * s; npc.y += (npc.ty - npc.y) * s; npc.z += (npc.tz - npc.z) * s;
+      npc.yaw = lerpA(npc.yaw, npc.tyaw, s);
+      npc.root.position.set(npc.x, npc.y, npc.z);
+      npc.body.rotation.y = npc.yaw;
+      const sw = npc.spd > 1 ? Math.sin(nowMs * 0.014) * 0.65 : 0;
+      npc.legL.rotation.x = sw; npc.legR.rotation.x = -sw;
+    }
+
+    // 4. Update Players
     let myEntry = null;
     for (const [id, entry] of playerRigs.entries()) {
       entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
@@ -1631,7 +2202,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     stepFX(nowMs, dt);
 
-    // 4. Camera on Current Walker OR Desert Floor / Mid-Air Jump!
+    // 5. Camera
     let eyeWorld = new THREE.Vector3(0, deckH + 2.15, 0);
     let worldYaw = localYaw;
     if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
@@ -1693,6 +2264,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     getExpeditionModuleBaseRot,
     raycastExpeditionCrosshair,
     syncBots,
+    syncNpcs,
     syncPlayers,
     spawnCannonShot,
     spawnExplosion,
