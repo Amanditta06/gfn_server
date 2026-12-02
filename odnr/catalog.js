@@ -1,6 +1,7 @@
 // =========================================================================
-// odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Rules & Gen)
-// Hardcore Crafting • Yellow/Red Loot-Only • Stack Splitting • Rich Tooltips
+// odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
+// 3 Biomes (Desert / Grassland / Snow) • Cliff Castle Kingdom & Ramp
+// Open-Interior Buildings • Red/White Iron Towers • Hostile Kingdom NPCs
 // =========================================================================
 
 export const ODNR_CONFIG = {
@@ -29,6 +30,58 @@ export const ODNR_CONFIG = {
   strandedReturnDist: 46
 };
 
+// ==================== 3 BIOMES (DESERT MOST FREQUENT) ====================
+export const BIOMES = {
+  desert: {
+    id: "desert",
+    name: "Outlaw Desert",
+    weight: 56, // Most frequent map!
+    skyHex: 0xc99c63,
+    stormSkyHex: 0x9a4a1a,
+    stormParticleHex: 0xf97316,
+    stormName: "SANDSTORM",
+    groundLow: "#b4834c",
+    groundHigh: "#ecc896",
+    cliffCol: "#8d5734",
+    stoneCol: "#c99b6a",
+    roadCol: "#8c653e",
+    roofCol: "#6d3f25",
+    treeType: "cactus"
+  },
+  grassland: {
+    id: "grassland",
+    name: "Highland Plains",
+    weight: 24,
+    skyHex: 0x8db8d8,
+    stormSkyHex: 0x3b4d3f,
+    stormParticleHex: 0x94a3b8,
+    stormName: "TEMPEST",
+    groundLow: "#3f6a34",
+    groundHigh: "#6f9c4b",
+    cliffCol: "#5a5d58",
+    stoneCol: "#858984",
+    roadCol: "#7c6548",
+    roofCol: "#7c2d23",
+    treeType: "pine"
+  },
+  snow: {
+    id: "snow",
+    name: "Frostbite Tundra",
+    weight: 20,
+    skyHex: 0xb9cfe3,
+    stormSkyHex: 0x4b6378,
+    stormParticleHex: 0xe2f1ff,
+    stormName: "BLIZZARD",
+    groundLow: "#b9cde0",
+    groundHigh: "#f1f7fc",
+    cliffCol: "#526375",
+    stoneCol: "#8fa3b8",
+    roadCol: "#728294",
+    roofCol: "#34495e",
+    treeType: "snow_pine"
+  }
+};
+
 // ==================== 5-TIER RARITY & COLOR SYSTEM ====================
 export const RARITIES = {
   common:    { id: "common",    rank: 1, name: "Basic",     color: "#22c55e", bg: "#14532d", smokeHex: 0x4ade80, ammoDmgMult: 1.00, healMult: 1.00 },
@@ -40,7 +93,6 @@ export const RARITIES = {
 
 export const RARITY_ORDER = ["common", "rare", "epic", "legendary", "mythic"];
 
-// Yellow (Golden) & Red (Legendary) items CANNOT be crafted — desert loot ONLY!
 export function isRarityCraftable(rarityId) {
   return rarityId !== "legendary" && rarityId !== "mythic";
 }
@@ -56,10 +108,8 @@ export const SCRAPS = {
 
 export const SCRAP_ORDER = ["metal", "wood", "plastic", "brass", "cores"];
 
-// ==================== COMPLETE WALKER PARTS CATALOG (HARDCORE CRAFTING) ====================
-// Golden (legendary) & Legendary (mythic) have craft: null (LOOT ONLY!)
+// ==================== COMPLETE WALKER PARTS CATALOG ====================
 export const PARTS = {
-  // --- 4-LEGGED SPIDER CHASSIS LEGS ---
   legs_common: {
     id: "legs_common", slot: "legs", rarity: "common", name: "Iron Strider Legs",
     maxWeight: 560, reqTorque: 40, maxSpeed: 20, turnRate: 0.65, hp: 360,
@@ -86,7 +136,6 @@ export const PARTS = {
     craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- FLOOR PANELS (WOOD & METAL) ---
   panel_wood: {
     id: "panel_wood", slot: "deck", category: "panel", material: "wood", rarity: "common",
     name: "Wood Deck Panel", weight: 5, powerUse: 0, hp: 140, craft: { wood: 10, metal: 3 }, craftQty: 1, repairMat: "wood"
@@ -96,7 +145,6 @@ export const PARTS = {
     name: "Metal Deck Panel", weight: 9, powerUse: 0, hp: 290, craft: { metal: 16, brass: 6 }, craftQty: 1, repairMat: "metal"
   },
 
-  // --- WALLS, WINDOWS, BARLESS WINDSHIELDS, DOORS & JUMPABLE FENCES ---
   wall_wood: {
     id: "wall_wood", slot: "deck", category: "wall", wallType: "solid", material: "wood", rarity: "common",
     name: "Wood Wall", weight: 7, powerUse: 0, hp: 160, craft: { wood: 12, metal: 4 }, craftQty: 1, repairMat: "wood"
@@ -138,7 +186,6 @@ export const PARTS = {
     name: "Metal Safety Rail", weight: 7, powerUse: 0, hp: 190, craft: { metal: 14, brass: 4 }, craftQty: 1, repairMat: "metal"
   },
 
-  // --- ROOFS / CEILINGS & DIAGONAL WALKABLE STAIRS / RAMPS ---
   roof_wood: {
     id: "roof_wood", slot: "deck", category: "roof", roofType: "solid", material: "wood", rarity: "common",
     name: "Wood Roof", weight: 5, powerUse: 0, hp: 130, craft: { wood: 12, metal: 3 }, craftQty: 1, repairMat: "wood"
@@ -164,7 +211,6 @@ export const PARTS = {
     name: "Metal Diagonal Stairs", weight: 14, powerUse: 0, hp: 310, craft: { metal: 26, brass: 10 }, craftQty: 1, repairMat: "metal"
   },
 
-  // --- LADDERS & RESPAWN BEDS ---
   ladder_common: {
     id: "ladder_common", slot: "deck", category: "ladder", ladderType: "boarding", rarity: "common",
     name: "Boarding Ladder (Ground)", weight: 10, powerUse: 0, hp: 160, craft: { wood: 16, metal: 14 }, craftQty: 1, repairMat: "metal"
@@ -182,7 +228,6 @@ export const PARTS = {
     name: "Armored Bunk (Respawn)", weight: 22, powerUse: 0, hp: 280, craft: { metal: 36, brass: 14, plastic: 14 }, craftQty: 1, repairMat: "metal"
   },
 
-  // --- STEAM ENGINES (MAX 1 PER WALKER!) ---
   engine_common: {
     id: "engine_common", slot: "deck", category: "engine", rarity: "common", name: "Coal Boiler Mk I",
     torque: 55, weight: 65, powerUse: 12, hp: 240, craft: { metal: 38, wood: 26, brass: 8 }, craftQty: 1, repairMat: "metal"
@@ -204,7 +249,6 @@ export const PARTS = {
     torque: 280, weight: 215, powerUse: 62, hp: 780, craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- POWER GENERATORS (MAX 1 PER WALKER!) ---
   gen_common: {
     id: "gen_common", slot: "deck", category: "generator", rarity: "common", name: "Brass Dynamo",
     powerOut: 45, weight: 50, powerUse: 0, hp: 200, craft: { metal: 30, wood: 20, brass: 14 }, craftQty: 1, repairMat: "metal"
@@ -226,7 +270,6 @@ export const PARTS = {
     powerOut: 285, weight: 195, powerUse: 0, hp: 680, craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- WW2 HEAVY DECK CANNONS ---
   cannon_common: {
     id: "cannon_common", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "common",
     name: "WW2 75mm Field Cannon", damage: 64, range: 240, reloadSec: 2.3, projSpeed: 155,
@@ -253,7 +296,6 @@ export const PARTS = {
     weight: 140, powerUse: 48, hp: 520, craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- RAPID OTO MELARA AUTOCANNONS ---
   autocannon_common: {
     id: "autocannon_common", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "common",
     name: "Rusty 40mm Autocannon", damage: 16, range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
@@ -280,7 +322,6 @@ export const PARTS = {
     weight: 124, powerUse: 50, hp: 480, craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- ESSENTIAL DECK MODULES ---
   helm_common: {
     id: "helm_common", slot: "deck", category: "helm", rarity: "common", name: "Brass Ship's Helm",
     weight: 20, powerUse: 4, hp: 220, craft: { wood: 24, brass: 16, metal: 10 }, craftQty: 1, repairMat: "wood"
@@ -294,41 +335,32 @@ export const PARTS = {
 // ==================== UNIFIED INVENTORY ITEM CATALOG ====================
 export const ITEMS = {};
 
-// 1. Scrap Stack Items
 for (const k of SCRAP_ORDER) {
   const sc = SCRAPS[k];
   ITEMS[sc.itemId] = {
     id: sc.itemId, kind: "scrap", scrapKey: k, name: sc.name, rarity: sc.rarity,
-    maxStack: 30, previewShape: "scrap",
-    desc: sc.useDesc
+    maxStack: 30, previewShape: "scrap", desc: sc.useDesc
   };
 }
 
-// 2. Foods (Heal-Over-Time Regeneration)
 const FOOD_DEFS = [
-  { id: "food_common",    rarity: "common",    name: "Canned Desert Beans",   regenTotal: 25,  regenSec: 12, desc: "Consumable Food. Slowly regenerates +25 HP over 12s while exploring or fighting." },
-  { id: "food_rare",      rarity: "rare",      name: "Spiced Jerky Ration",   regenTotal: 42,  regenSec: 12, desc: "Consumable Food. Steadily regenerates +42 HP over 12s to recover from skirmishes." },
-  { id: "food_epic",      rarity: "epic",      name: "Steampunk Cactus Stew", regenTotal: 65,  regenSec: 10, desc: "Consumable Food. Rich desert stew regenerating +65 HP over 10s." },
+  { id: "food_common",    rarity: "common",    name: "Canned Desert Beans",   regenTotal: 25,  regenSec: 12, desc: "Consumable Food. Slowly regenerates +25 HP over 12s." },
+  { id: "food_rare",      rarity: "rare",      name: "Spiced Jerky Ration",   regenTotal: 42,  regenSec: 12, desc: "Consumable Food. Steadily regenerates +42 HP over 12s." },
+  { id: "food_epic",      rarity: "epic",      name: "Kingdom Spiced Stew",   regenTotal: 65,  regenSec: 10, desc: "Consumable Food. Rich stew regenerating +65 HP over 10s." },
   { id: "food_legendary", rarity: "legendary", name: "Gilded Captain Feast",  regenTotal: 88,  regenSec: 9,  desc: "Golden Loot-Only Food. Rapidly regenerates +88 HP over 9s." },
-  { id: "food_mythic",    rarity: "mythic",    name: "Crimson Aether Elixir", regenTotal: 100, regenSec: 7,  desc: "Legendary Loot-Only Food. Surges +100 HP regeneration over just 7s." }
+  { id: "food_mythic",    rarity: "mythic",    name: "Crimson Aether Elixir", regenTotal: 100, regenSec: 7,  desc: "Legendary Loot-Only Food. Surges +100 HP regeneration over 7s." }
 ];
-for (const f of FOOD_DEFS) {
-  ITEMS[f.id] = { ...f, kind: "food", maxStack: 5, previewShape: "food" };
-}
+for (const f of FOOD_DEFS) ITEMS[f.id] = { ...f, kind: "food", maxStack: 5, previewShape: "food" };
 
-// 3. Medical Kits (Instant Heal)
 const MED_DEFS = [
-  { id: "med_common",    rarity: "common",    name: "Field Bandages",       instantHeal: 22,  desc: "Medical Kit. Instantly restores +22 HP in emergencies." },
-  { id: "med_rare",      rarity: "rare",      name: "Military Medkit",      instantHeal: 40,  desc: "Medical Kit. Instantly restores +40 HP to stabilize after falls or gunfire." },
+  { id: "med_common",    rarity: "common",    name: "Field Bandages",       instantHeal: 22,  desc: "Medical Kit. Instantly restores +22 HP." },
+  { id: "med_rare",      rarity: "rare",      name: "Military Medkit",      instantHeal: 40,  desc: "Medical Kit. Instantly restores +40 HP." },
   { id: "med_epic",      rarity: "epic",      name: "Steam Med-Injector",   instantHeal: 62,  desc: "Medical Kit. Pressurized injector instantly restoring +62 HP." },
-  { id: "med_legendary", rarity: "legendary", name: "Gilded Trauma Kit",    instantHeal: 85,  desc: "Golden Loot-Only Medkit. Instantly restores +85 HP in critical combat." },
+  { id: "med_legendary", rarity: "legendary", name: "Gilded Trauma Kit",    instantHeal: 85,  desc: "Golden Loot-Only Medkit. Instantly restores +85 HP." },
   { id: "med_mythic",    rarity: "mythic",    name: "Crimson Miracle Stim", instantHeal: 100, desc: "Legendary Loot-Only Medkit. Instantly restores full 100 HP." }
 ];
-for (const m of MED_DEFS) {
-  ITEMS[m.id] = { ...m, kind: "medkit", maxStack: 5, previewShape: "medkit" };
-}
+for (const m of MED_DEFS) ITEMS[m.id] = { ...m, kind: "medkit", maxStack: 5, previewShape: "medkit" };
 
-// 4. Caliber Ammunition (Harder Crafting; Golden & Legendary are LOOT ONLY!)
 const AMMO_CRAFT_HEAVY = {
   common: { metal: 10, brass: 4 },
   rare:   { metal: 18, brass: 10, plastic: 4 },
@@ -346,41 +378,36 @@ for (const rKey of RARITY_ORDER) {
   ITEMS[`ammo_heavy_${rKey}`] = {
     id: `ammo_heavy_${rKey}`, kind: "ammo", caliber: "heavy", rarity: rKey,
     name: `${r.name} Heavy Naval Shell`, dmgMult: r.ammoDmgMult, maxStack: 25,
-    craft: craftable ? AMMO_CRAFT_HEAVY[rKey] : null,
-    craftQty: 8,
-    lootOnly: !craftable,
+    craft: craftable ? AMMO_CRAFT_HEAVY[rKey] : null, craftQty: 8, lootOnly: !craftable,
     previewShape: "ammo_heavy",
-    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Fits any Heavy Cannon regardless of gun rarity.${!craftable ? " Loot-only!" : ""}`
+    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Fits any Heavy Cannon.${!craftable ? " Loot-only!" : ""}`
   };
   ITEMS[`ammo_auto_${rKey}`] = {
     id: `ammo_auto_${rKey}`, kind: "ammo", caliber: "auto", rarity: rKey,
     name: `${r.name} Autocannon Shell`, dmgMult: r.ammoDmgMult, maxStack: 50,
-    craft: craftable ? AMMO_CRAFT_AUTO[rKey] : null,
-    craftQty: 18,
-    lootOnly: !craftable,
+    craft: craftable ? AMMO_CRAFT_AUTO[rKey] : null, craftQty: 18, lootOnly: !craftable,
     previewShape: "ammo_auto",
-    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Rapid-fire high-velocity rounds for any Autocannon.${!craftable ? " Loot-only!" : ""}`
+    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Rapid-fire high-velocity rounds.${!craftable ? " Loot-only!" : ""}`
   };
 }
 
-// 5. Ready-Made Walker Part Items (With detailed functional tooltips!)
 function buildPartTooltip(pt) {
   const rName = RARITIES[pt.rarity]?.name || "Basic";
   const tag = pt.lootOnly ? " Loot-only component!" : "";
-  if (pt.slot === "legs") return `${rName} 4-Leg Chassis. Max load ${pt.maxWeight}kg, Speed ${pt.maxSpeed} u/s, requires ${pt.reqTorque} Nm engine torque.${tag}`;
-  if (pt.category === "engine") return `${rName} Steam Engine (${pt.torque} Nm torque, ${pt.weight}kg, -${pt.powerUse}W). Powers legs & emits ${rName} smoke.${tag}`;
-  if (pt.category === "generator") return `${rName} Power Generator (+${pt.powerOut}W energy, ${pt.weight}kg). Powers engine, helm, and cannons.${tag}`;
+  if (pt.slot === "legs") return `${rName} 4-Leg Chassis. Max load ${pt.maxWeight}kg, Speed ${pt.maxSpeed} u/s, requires ${pt.reqTorque} Nm torque.${tag}`;
+  if (pt.category === "engine") return `${rName} Steam Engine (${pt.torque} Nm, ${pt.weight}kg, -${pt.powerUse}W). Emits ${rName} smoke.${tag}`;
+  if (pt.category === "generator") return `${rName} Power Generator (+${pt.powerOut}W, ${pt.weight}kg). Powers machinery & cannons.${tag}`;
   if (pt.category === "cannon") {
     return pt.cannonType === "auto"
-      ? `${rName} Autocannon (${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W). Rapid fire using Autocannon shells.${tag}`
-      : `${rName} Heavy Cannon (${pt.projSpeed} u/s, ${pt.range}m range, -${pt.powerUse}W). High-impact WW2 naval artillery.${tag}`;
+      ? `${rName} Autocannon (${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
+      : `${rName} Heavy Cannon (${pt.projSpeed} u/s, ${pt.range}m range, -${pt.powerUse}W).${tag}`;
   }
   if (pt.category === "bed") return `Respawn Bed (${pt.hp} HP). Lets you respawn aboard your Walker when killed if intact and unclaimed.`;
-  if (pt.category === "cargo") return `Walker Loot Chest (30 slots, ${pt.hp} HP). Stores expedition loot, repair scrap, and spare shells.`;
+  if (pt.category === "cargo") return `Walker Loot Chest (30 slots, ${pt.hp} HP). Stores loot, repair scrap, and reserve shells.`;
   if (pt.category === "helm") return `Ship's Helm (${pt.hp} HP, -${pt.powerUse}W). Locks autonomous throttle, rudder, and lateral strafe.`;
-  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP). Smooth ramp connecting upper floors without clicking.`;
-  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP). Stops accidental falls off the deck while allowing you to jump over.`;
-  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg). Extract to install in your 3D Walker Forge.${tag}`;
+  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP). Smooth ramp connecting floors; open storage space underneath.`;
+  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP). Prevents accidental falls while allowing you to jump over.`;
+  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg). Extract to install in 3D Forge.${tag}`;
 }
 
 for (const pt of Object.values(PARTS)) {
@@ -391,23 +418,15 @@ for (const pt of Object.values(PARTS)) {
   };
 }
 
-export function getItemDef(itemId) {
-  return ITEMS[itemId] || null;
-}
-
-export function getItemRarityRank(itemId) {
-  const def = ITEMS[itemId];
-  return RARITIES[def?.rarity]?.rank || 1;
-}
+export function getItemDef(itemId) { return ITEMS[itemId] || null; }
+export function getItemRarityRank(itemId) { return RARITIES[ITEMS[itemId]?.rarity]?.rank || 1; }
 
 export function getHighestRarityOfItems(items = []) {
   let best = "common", bestRank = 0;
   for (const it of (items || [])) {
     if (!it || (it.qty || 0) <= 0) continue;
-    const def = ITEMS[it.itemId];
-    if (!def) continue;
-    const rank = RARITIES[def.rarity]?.rank || 1;
-    if (rank > bestRank) { bestRank = rank; best = def.rarity; }
+    const rank = RARITIES[ITEMS[it.itemId]?.rarity]?.rank || 1;
+    if (rank > bestRank) { bestRank = rank; best = ITEMS[it.itemId].rarity; }
   }
   return best;
 }
@@ -417,18 +436,15 @@ export function addItemToSlots(slots, itemId, qty, maxSlots) {
   if (!def || qty <= 0) return qty;
   let rem = qty;
   const maxStack = def.maxStack || 1;
-
   for (let i = 0; i < slots.length && rem > 0; i++) {
     if (slots[i].itemId === itemId && slots[i].qty < maxStack) {
       const add = Math.min(rem, maxStack - slots[i].qty);
-      slots[i].qty += add;
-      rem -= add;
+      slots[i].qty += add; rem -= add;
     }
   }
   while (rem > 0 && slots.length < maxSlots) {
     const add = Math.min(rem, maxStack);
-    slots.push({ itemId, qty: add });
-    rem -= add;
+    slots.push({ itemId, qty: add }); rem -= add;
   }
   return rem;
 }
@@ -441,7 +457,6 @@ export function removeSlotQty(slots, slotIdx, qty) {
   return take;
 }
 
-// Split a stack inside a slot-limited container into two separate stacks
 export function splitSlotInArray(slots, slotIdx, splitQty, maxSlots) {
   if (slotIdx < 0 || slotIdx >= slots.length) return { ok: false, reason: "Invalid slot." };
   if (slots.length >= maxSlots) return { ok: false, reason: "No empty slot available to split into!" };
@@ -453,7 +468,6 @@ export function splitSlotInArray(slots, slotIdx, splitQty, maxSlots) {
   return { ok: true };
 }
 
-// Emergency Retreat Split: Saves 50% of total items, prioritizing LOWEST RARITY (non-rare) items!
 export function splitEmergencyRetreatLoot(allItems) {
   const flat = [];
   for (const it of (allItems || [])) {
@@ -461,24 +475,14 @@ export function splitEmergencyRetreatLoot(allItems) {
     flat.push({ itemId: it.itemId, qty: it.qty, rank: getItemRarityRank(it.itemId) });
   }
   flat.sort((a, b) => a.rank - b.rank);
-
   let totalUnits = 0;
   for (const f of flat) totalUnits += f.qty;
   let saveQuota = Math.floor(totalUnits / 2);
-
-  const saved = [];
-  const dropped = [];
+  const saved = [], dropped = [];
   for (const f of flat) {
-    if (saveQuota <= 0) {
-      addItemToSlots(dropped, f.itemId, f.qty, 999);
-    } else if (f.qty <= saveQuota) {
-      addItemToSlots(saved, f.itemId, f.qty, 999);
-      saveQuota -= f.qty;
-    } else {
-      addItemToSlots(saved, f.itemId, saveQuota, 999);
-      addItemToSlots(dropped, f.itemId, f.qty - saveQuota, 999);
-      saveQuota = 0;
-    }
+    if (saveQuota <= 0) addItemToSlots(dropped, f.itemId, f.qty, 999);
+    else if (f.qty <= saveQuota) { addItemToSlots(saved, f.itemId, f.qty, 999); saveQuota -= f.qty; }
+    else { addItemToSlots(saved, f.itemId, saveQuota, 999); addItemToSlots(dropped, f.itemId, f.qty - saveQuota, 999); saveQuota = 0; }
   }
   return { saved, dropped };
 }
@@ -487,80 +491,44 @@ export function splitEmergencyRetreatLoot(allItems) {
 export function createStarterBlueprint() {
   const ts = ODNR_CONFIG.deckTileSize;
   const modules = [];
-
   for (let gz = -2; gz <= 2; gz++) {
     for (let gx = -1; gx <= 1; gx++) {
       modules.push({
-        uid: `p_${gx + 2}_${gz + 2}`,
-        partId: "panel_wood",
-        lx: Math.round(gx * ts * 100) / 100,
-        ly: 0,
-        lz: Math.round(gz * ts * 100) / 100,
-        rotRad: 0
+        uid: `p_${gx + 2}_${gz + 2}`, partId: "panel_wood",
+        lx: Math.round(gx * ts * 100) / 100, ly: 0, lz: Math.round(gz * ts * 100) / 100, rotRad: 0
       });
     }
   }
-
   modules.push(
-    { uid: "m_cannon", partId: "cannon_common",   lx: 0,        ly: 0, lz: -2 * ts, rotRad: 0 },
-    { uid: "m_helm",   partId: "helm_common",     lx: 0,        ly: 0, lz: -1 * ts, rotRad: 0 },
-    { uid: "m_gen",    partId: "gen_common",      lx: -1 * ts,  ly: 0, lz:  1 * ts, rotRad: 0 },
-    { uid: "m_engine", partId: "engine_common",   lx:  1 * ts,  ly: 0, lz:  1 * ts, rotRad: 0 },
-    { uid: "m_cargo",  partId: "cargo_common",    lx: 0,        ly: 0, lz:  2 * ts, rotRad: 0 },
-    { uid: "m_bed",    partId: "bed_wood",        lx: -1 * ts,  ly: 0, lz:  2 * ts, rotRad: 0 },
-    { uid: "m_ladder", partId: "ladder_common",   lx:  1.5 * ts - 0.05, ly: 0, lz: 0,       rotRad: Math.PI * 0.5 },
+    { uid: "m_cannon", partId: "cannon_common",   lx: 0,                  ly: 0, lz: -2 * ts, rotRad: 0 },
+    { uid: "m_helm",   partId: "helm_common",     lx: 0,                  ly: 0, lz: -1 * ts, rotRad: 0 },
+    { uid: "m_gen",    partId: "gen_common",      lx: -1 * ts,            ly: 0, lz:  1 * ts, rotRad: 0 },
+    { uid: "m_engine", partId: "engine_common",   lx:  1 * ts,            ly: 0, lz:  1 * ts, rotRad: 0 },
+    { uid: "m_cargo",  partId: "cargo_common",    lx: 0,                  ly: 0, lz:  2 * ts, rotRad: 0 },
+    { uid: "m_bed",    partId: "bed_wood",        lx: -1 * ts,            ly: 0, lz:  2 * ts, rotRad: 0 },
+    { uid: "m_ladder", partId: "ladder_common",   lx:  1.5 * ts - 0.05,   ly: 0, lz: 0,       rotRad: Math.PI * 0.5 },
     { uid: "m_win_l",  partId: "windshield_wood", lx: -(1.5 * ts - 0.15), ly: 0, lz: -1 * ts, rotRad: Math.PI * 0.5 },
     { uid: "m_win_r",  partId: "windshield_wood", lx:  (1.5 * ts - 0.15), ly: 0, lz: -1 * ts, rotRad: -Math.PI * 0.5 }
   );
-
   return { name: "Rustbucket Mk I", legsId: "legs_common", modules };
 }
 
 export function createStarterPartInventory() {
   return {
-    legs_common: 1,
-    panel_wood: 18,
-    panel_iron: 2,
-    wall_wood: 4,
-    wall_metal: 0,
-    window_wood: 2,
-    window_metal: 0,
-    windshield_wood: 2,
-    windshield_metal: 0,
-    door_wood: 1,
-    door_metal: 0,
-    fence_wood: 4,
-    fence_metal: 0,
-    roof_wood: 4,
-    roof_metal: 0,
-    roof_hatch_wood: 1,
-    roof_hatch_metal: 0,
-    stairs_wood: 1,
-    stairs_metal: 0,
-    ladder_common: 1,
-    ladder_interior: 1,
-    bed_wood: 1,
-    bed_metal: 0,
-    engine_common: 1,
-    gen_common: 1,
-    cannon_common: 1,
-    autocannon_common: 1,
-    helm_common: 1,
-    cargo_common: 1
+    legs_common: 1, panel_wood: 18, panel_iron: 2, wall_wood: 4, wall_metal: 0,
+    window_wood: 2, window_metal: 0, windshield_wood: 2, windshield_metal: 0,
+    door_wood: 1, door_metal: 0, fence_wood: 4, fence_metal: 0,
+    roof_wood: 4, roof_metal: 0, roof_hatch_wood: 1, roof_hatch_metal: 0,
+    stairs_wood: 1, stairs_metal: 0, ladder_common: 1, ladder_interior: 1,
+    bed_wood: 1, bed_metal: 0, engine_common: 1, gen_common: 1,
+    cannon_common: 1, autocannon_common: 1, helm_common: 1, cargo_common: 1
   };
 }
 
 export function createStarterHangarStash() {
   return {
-    scrap_metal: 25,
-    scrap_wood: 25,
-    scrap_plastic: 8,
-    scrap_brass: 8,
-    scrap_cores: 0,
-    ammo_heavy_common: 25,
-    ammo_auto_common: 50,
-    food_common: 3,
-    med_common: 3
+    scrap_metal: 25, scrap_wood: 25, scrap_plastic: 8, scrap_brass: 8, scrap_cores: 0,
+    ammo_heavy_common: 25, ammo_auto_common: 50, food_common: 3, med_common: 3
   };
 }
 
@@ -581,11 +549,10 @@ export function clampCannonRelativeYaw(relYaw) {
   let a = relYaw;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
-  const lim = ODNR_CONFIG.cannonMaxYawRad;
-  return Math.max(-lim, Math.min(lim, a));
+  return Math.max(-ODNR_CONFIG.cannonMaxYawRad, Math.min(ODNR_CONFIG.cannonMaxYawRad, a));
 }
 
-// ==================== ORIENTED COLLISION (PLAYERS, JUMPABLE FENCES, 0-HP GHOSTS) ====================
+// ==================== WALKER MODULE COLLISION (WITH TRUE STAIRS RAMP & BED HEADROOM) ====================
 export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen = false, forProjectile = false, isAlive = true) {
   if (!isAlive) return false;
   const spec = PARTS[mod.partId];
@@ -621,14 +588,8 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
     const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
     const rampTop = frac * ODNR_CONFIG.storyHeight;
     const rampBot = Math.max(0, rampTop - 0.45);
-
-    if (forProjectile) {
-      // Shells hit ONLY the diagonal ramp slab; empty space underneath lets shots pass!
-      return y1 >= (rampBot - radius) && y0 <= (rampTop + radius);
-    }
-    // Player walking ON or stepping onto the ramp surface -> passable!
+    if (forProjectile) return y1 >= (rampBot - radius) && y0 <= (rampTop + radius);
     if (y0 >= rampTop - 1.05) return false;
-    // Player underneath the ramp: allowed while head stays below ramp underside, BLOCKED if hitting underside!
     return y1 > rampBot;
   }
 
@@ -700,12 +661,11 @@ export function getWalkerFloorHeightAt(lx, curLy, lz, blueprint, moduleHps = nul
     if (!spec) continue;
     const alive = !moduleHps || (moduleHps[mod.uid] ?? spec.hp) > 0;
     if (!alive) continue;
-
     const p = getModulePos(mod);
+
     if (spec.category === "panel") {
       if (Math.abs(lx - p.lx) <= half && Math.abs(lz - p.lz) <= half) {
-        const surfY = 0;
-        if (surfY <= curLy + 1.15 && (bestY === null || surfY > bestY)) bestY = surfY;
+        if (0 <= curLy + 1.15 && (bestY === null || 0 > bestY)) bestY = 0;
       }
     } else if (spec.category === "roof") {
       if (Math.abs(lx - p.lx) <= half && Math.abs(lz - p.lz) <= half) {
@@ -717,22 +677,89 @@ export function getWalkerFloorHeightAt(lx, curLy, lz, blueprint, moduleHps = nul
       const rot = getModuleRotRad(mod);
       const dx = lx - p.lx, dz = lz - p.lz;
       const c = Math.cos(rot), s = Math.sin(rot);
-      const mx = dx * c - dz * s;
-      const mz = dx * s + dz * c;
+      const mx = dx * c - dz * s, mz = dx * s + dz * c;
       if (Math.abs(mx) <= 1.32 && Math.abs(mz) <= ts * 0.5 + 0.22) {
         const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
         const surfY = p.ly + frac * storyH;
-        // Prevents snapping/teleporting up through the stairs when walking underneath!
-        if (surfY <= curLy + 1.05 && curLy >= surfY - 1.05 && (bestY === null || surfY > bestY)) {
-          bestY = surfY;
-        }
+        if (surfY <= curLy + 1.05 && curLy >= surfY - 1.05 && (bestY === null || surfY > bestY)) bestY = surfY;
       }
     }
   }
   return bestY;
 }
 
-// ==================== 3D MODULE AABB, STRICT 5x5/3-FLOOR BOUNDS & WELL-ATTACHED BFS ====================
+// ==================== WALKABLE WORLD BUILDING & KINGDOM WALL COLLISION ====================
+function pushOutOfRect2D(px, pz, cx, cz, hx, hz) {
+  const dx = px - cx, dz = pz - cz;
+  const ox = hx - Math.abs(dx);
+  const oz = hz - Math.abs(dz);
+  if (ox <= 0 || oz <= 0) return { x: px, z: pz, hit: false };
+  if (ox < oz) return { x: px + (dx >= 0 ? ox : -ox), z: pz, hit: true };
+  return { x: px, z: pz + (dz >= 0 ? oz : -oz), hit: true };
+}
+
+// On-foot player collision with open-interior buildings: walks freely through the doorway into furnished rooms!
+export function resolveOnFootBuildingCollision(wx, wz, wy, b, playerRadius = 0.45) {
+  if (wy > b.y + b.h + 0.5) return { x: wx, z: wz };
+  const dx = wx - b.x, dz = wz - b.z;
+  const maxR = Math.hypot(b.w, b.d) * 0.5 + playerRadius + 1.0;
+  if (dx * dx + dz * dz > maxR * maxR) return { x: wx, z: wz };
+
+  const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0);
+  let mx = dx * c - dz * s;
+  let mz = dx * s + dz * c;
+  const hw = b.w * 0.5, hd = b.d * 0.5;
+  const wt = 0.28 + playerRadius;
+
+  if (!b.hasInterior) {
+    const res = pushOutOfRect2D(mx, mz, 0, 0, hw + playerRadius, hd + playerRadius);
+    mx = res.x; mz = res.z;
+  } else {
+    // 4 walls around the interior room; Front wall (+hd) has an open doorway of width `doorW` centered at mx = 0!
+    const doorHalf = (b.doorW || 2.8) * 0.5;
+    const leftSideLen = Math.max(0.2, hw - doorHalf);
+
+    // Back wall (-hd)
+    let r = pushOutOfRect2D(mx, mz, 0, -hd, hw + wt * 0.4, wt); mx = r.x; mz = r.z;
+    // Left wall (-hw)
+    r = pushOutOfRect2D(mx, mz, -hw, 0, wt, hd + wt * 0.4); mx = r.x; mz = r.z;
+    // Right wall (+hw)
+    r = pushOutOfRect2D(mx, mz, hw, 0, wt, hd + wt * 0.4); mx = r.x; mz = r.z;
+    // Front-Left wall segment (+hd)
+    r = pushOutOfRect2D(mx, mz, -(doorHalf + leftSideLen * 0.5), hd, leftSideLen * 0.5, wt); mx = r.x; mz = r.z;
+    // Front-Right wall segment (+hd)
+    r = pushOutOfRect2D(mx, mz,  (doorHalf + leftSideLen * 0.5), hd, leftSideLen * 0.5, wt); mx = r.x; mz = r.z;
+  }
+
+  return {
+    x: b.x + mx * c + mz * s,
+    z: b.z - mx * s + mz * c
+  };
+}
+
+// Solid stone curtain wall encircling the Cliff Castle Kingdom (with open gate at `rampAngle`!)
+export function resolveKingdomWallCollision(wx, wz, wy, kingdom, radius = 0.6) {
+  if (!kingdom || wy > kingdom.topY + 8.5 || wy < kingdom.topY - 3.5) return { x: wx, z: wz, hit: false };
+  const dx = wx - kingdom.cx, dz = wz - kingdom.cz;
+  const dist = Math.hypot(dx, dz);
+  const wallR = kingdom.wallR;
+  const halfThick = 1.4 + radius;
+
+  if (Math.abs(dist - wallR) >= halfThick) return { x: wx, z: wz, hit: false };
+
+  // Open main castle gate aligned with the ramp!
+  let angDiff = Math.atan2(dz, dx) - kingdom.rampAngle;
+  while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+  while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+  const gateHalfArc = radius > 3 ? 0.14 : 0.21; // Walkers blocked at narrow medieval gate; players walk right in!
+  if (Math.abs(angDiff) < gateHalfArc) return { x: wx, z: wz, hit: false };
+
+  const nx = dx / (dist || 0.001), nz = dz / (dist || 0.001);
+  const targetR = dist >= wallR ? (wallR + halfThick) : (wallR - halfThick);
+  return { x: kingdom.cx + nx * targetR, z: kingdom.cz + nz * targetR, hit: true };
+}
+
+// ==================== 3D MODULE AABB, ANTI-CLIP, ANTI-FLOAT & BED CHECK ====================
 export function getPartLocalBox(mod) {
   const spec = PARTS[mod.partId];
   if (!spec) return null;
@@ -765,35 +792,28 @@ export function getPartLocalBox(mod) {
   return { minX: p.lx - hx, maxX: p.lx + hx, minY, maxY, minZ: p.lz - hz, maxZ: p.lz + hz };
 }
 
-// Helper: Check if `otherBox` actually collides with a diagonal stairs ramp slab (leaving open space underneath usable!)
 function stairsOverlapsBox(stairsMod, otherBox, otherSpec) {
   if (otherSpec?.roofType === "hatch" || otherSpec?.category === "panel") return false;
   const sp = getModulePos(stairsMod);
   const rot = getModuleRotRad(stairsMod);
   const c = Math.cos(rot), s = Math.sin(rot);
-  const ts = ODNR_CONFIG.deckTileSize;
-  const sh = ODNR_CONFIG.storyHeight;
-
+  const ts = ODNR_CONFIG.deckTileSize, sh = ODNR_CONFIG.storyHeight;
   const xs = [otherBox.minX + 0.12, (otherBox.minX + otherBox.maxX) * 0.5, otherBox.maxX - 0.12];
   const zs = [otherBox.minZ + 0.12, (otherBox.minZ + otherBox.maxZ) * 0.5, otherBox.maxZ - 0.12];
-
   for (const px of xs) {
     for (const pz of zs) {
       const dx = px - sp.lx, dz = pz - sp.lz;
-      const mx = dx * c - dz * s;
-      const mz = dx * s + dz * c;
+      const mx = dx * c - dz * s, mz = dx * s + dz * c;
       if (Math.abs(mx) > 1.15 || Math.abs(mz) > ts * 0.5 - 0.06) continue;
       const frac = Math.max(0, Math.min(1, (ts * 0.5 - mz) / ts));
       const rampTop = sp.ly + frac * sh;
       const rampBot = Math.max(sp.ly, rampTop - 0.45);
-      // Collides ONLY if intersecting the diagonal ramp slab or blocking the steps above it (open air underneath is free!)
       if (otherBox.maxY > rampBot + 0.06 && otherBox.minY < rampTop + 0.85) return true;
     }
   }
   return false;
 }
 
-// Helper: Ensure a Respawn Bed has unobstructed standing headroom (cannot be tucked under stairs or low objects!)
 function isBedObstructed(bedMod, bedBox, mods, boxes) {
   const bp = getModulePos(bedMod);
   const clearBox = {
@@ -801,19 +821,14 @@ function isBedObstructed(bedMod, bedBox, mods, boxes) {
     minY: bp.ly + 0.15,       maxY: bp.ly + 2.55,
     minZ: bedBox.minZ + 0.10, maxZ: bedBox.maxZ - 0.10
   };
-  const ts = ODNR_CONFIG.deckTileSize;
-  const sh = ODNR_CONFIG.storyHeight;
-
+  const ts = ODNR_CONFIG.deckTileSize, sh = ODNR_CONFIG.storyHeight;
   for (let i = 0; i < mods.length; i++) {
     const om = mods[i];
     if (!om || om.uid === bedMod.uid) continue;
-    const os = PARTS[om.partId];
-    const ob = boxes[i];
+    const os = PARTS[om.partId], ob = boxes[i];
     if (!os || !ob || os.category === "panel") continue;
-
     if (os.category === "stairs") {
-      const sp = getModulePos(om);
-      const rot = getModuleRotRad(om);
+      const sp = getModulePos(om), rot = getModuleRotRad(om);
       const c = Math.cos(rot), s = Math.sin(rot);
       const xs = [clearBox.minX, (clearBox.minX + clearBox.maxX) * 0.5, clearBox.maxX];
       const zs = [clearBox.minZ, (clearBox.minZ + clearBox.maxZ) * 0.5, clearBox.maxZ];
@@ -830,7 +845,6 @@ function isBedObstructed(bedMod, bedBox, mods, boxes) {
       }
       continue;
     }
-
     const ox = clearBox.minX < ob.maxX - 0.05 && clearBox.maxX > ob.minX + 0.05;
     const oy = clearBox.minY < ob.maxY - 0.05 && clearBox.maxY > ob.minY + 0.05;
     const oz = clearBox.minZ < ob.maxZ - 0.05 && clearBox.maxZ > ob.minZ + 0.05;
@@ -856,13 +870,11 @@ function boxesOverlapStrict(a, b, modA, modB) {
   const oz = (a.minZ + epsXZ) < (b.maxZ - epsXZ) && (a.maxZ - epsXZ) > (b.minZ + epsXZ);
   if (!(ox && oy && oz)) return false;
 
-  // Use exact sloped ramp hitbox for stairs so chests & objects fit cleanly underneath!
   if (sA?.category === "stairs" && sB?.category !== "stairs") return stairsOverlapsBox(modA, b, sB);
   if (sB?.category === "stairs" && sA?.category !== "stairs") return stairsOverlapsBox(modB, a, sA);
   return true;
 }
 
-// Face-aware solid seam check: rejects corner-tip kisses, while properly accepting thin walls/fences/ladders on deck rims!
 function boxesWellAttached(a, b, tol = 0.26) {
   const ox = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
   const oy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
@@ -877,11 +889,8 @@ function boxesWellAttached(a, b, tol = 0.26) {
   const reqY = Math.min(0.45, Math.max(0.11, minDY * 0.44));
   const reqZ = Math.min(0.45, Math.max(0.11, minDZ * 0.44));
 
-  // Resting/Vertical seam (Y contact) -> needs real XZ contact seam
   if (oy >= -tol && ox >= reqX && oz >= reqZ && Math.max(ox, oz) >= 0.72) return true;
-  // Side seam (X contact) -> needs real YZ contact seam
   if (ox >= -tol && oy >= reqY && oz >= reqZ && Math.max(oy, oz) >= 0.72) return true;
-  // Front/Back seam (Z contact) -> needs real XY contact seam
   if (oz >= -tol && ox >= reqX && oy >= reqY && Math.max(ox, oy) >= 0.72) return true;
   return false;
 }
@@ -983,19 +992,18 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
     const visited = new Array(mods.length).fill(false);
     const queue = [];
     for (let i = 0; i < mods.length; i++) {
-      if (boxes[i] && boxesWellAttached(boxes[i], coreBox, 0.28)) { visited[i] = true; queue.push(i); }
+      if (boxes[i] && boxesWellAttached(boxes[i], coreBox, 0.26)) { visited[i] = true; queue.push(i); }
     }
     while (queue.length > 0) {
       const cur = queue.shift();
       for (let j = 0; j < mods.length; j++) {
         if (visited[j] || !boxes[j]) continue;
-        if (boxesWellAttached(boxes[cur], boxes[j], 0.28)) { visited[j] = true; queue.push(j); }
+        if (boxesWellAttached(boxes[cur], boxes[j], 0.26)) { visited[j] = true; queue.push(j); }
       }
     }
     for (let i = 0; i < mods.length; i++) { if (!visited[i]) floatingSet.add(mods[i].uid); }
   }
 
-  // 2b. Respawn Bed Headroom Check (Beds cannot be obstructed by stairs or low structures!)
   const obstructedBedSet = new Set();
   if (!liveModuleHps) {
     for (let i = 0; i < mods.length; i++) {
@@ -1054,7 +1062,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
   };
 }
 
-// ==================== EXPANDED PROCEDURAL DESERT WORLD GENERATOR ====================
+// ==================== DETERMINISTIC 3-BIOME TERRAIN + CLIFF CASTLE PLATEAU ====================
 export function hashSeed(str) {
   let h = 2166136261 >>> 0;
   const s = String(str || "ODNR");
@@ -1072,127 +1080,406 @@ export function mulberry32(seedInt) {
   };
 }
 
-export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
-  const h = hashSeed(worldSeed);
-  const p1 = (h % 628) * 0.01, p2 = ((h >>> 8) % 628) * 0.01, p3 = ((h >>> 16) % 628) * 0.01;
-  const raw =
-    Math.sin(x * 0.0095 + p1) * Math.cos(z * 0.0090 + p2) * 10.2 +
-    Math.sin((x + z) * 0.019 + p3) * 3.3 +
-    Math.cos((x - z) * 0.014 - p1) * 2.1;
-  const dCenter = Math.hypot(x, z);
-  const flatBlend = Math.max(0, Math.min(1, (dCenter - 52) / 58));
-  return Math.round(raw * flatBlend * 100) / 100;
+export function getWorldBiome(worldSeed = "DEFAULT") {
+  const rng = mulberry32(hashSeed(String(worldSeed) + "|BIOME_ROLL"));
+  const r = rng() * 100;
+  if (r < BIOMES.desert.weight) return BIOMES.desert;
+  if (r < BIOMES.desert.weight + BIOMES.grassland.weight) return BIOMES.grassland;
+  return BIOMES.snow;
 }
 
-export function generateProceduralDesertWorld(worldSeed) {
-  const rng = mulberry32(hashSeed(worldSeed + "|WORLD_LAYOUT_V2"));
+function getRawTerrainHeight(x, z, hSeed) {
+  const p1 = (hSeed % 628) * 0.01;
+  const p2 = ((hSeed >>> 8) % 628) * 0.01;
+  const p3 = ((hSeed >>> 16) % 628) * 0.01;
+  const raw =
+    Math.sin(x * 0.0095 + p1) * Math.cos(z * 0.0090 + p2) * 9.5 +
+    Math.sin((x + z) * 0.019 + p3) * 3.0 +
+    Math.cos((x - z) * 0.014 - p1) * 1.9;
+  const dCenter = Math.hypot(x, z);
+  const flatBlend = Math.max(0, Math.min(1, (dCenter - 52) / 58));
+  return raw * flatBlend;
+}
 
+// Cached terrain features per worldSeed (Cliff Castle Kingdom plateau + flattened Village pads!)
+const TERRAIN_CACHE = new Map();
+
+function getTerrainFeatures(worldSeed = "DEFAULT") {
+  if (TERRAIN_CACHE.has(worldSeed)) return TERRAIN_CACHE.get(worldSeed);
+  const hSeed = hashSeed(worldSeed);
+  const rng = mulberry32(hashSeed(worldSeed + "|TERRAIN_FEAT_V3"));
+
+  // High Stone Cliff Kingdom (like a Sea of Thieves rock citadel with a wide stone access ramp!)
+  const kAng = rng() * Math.PI * 2;
+  const kRad = 310 + rng() * 115;
+  const cx = Math.round(Math.cos(kAng) * kRad);
+  const cz = Math.round(Math.sin(kAng) * kRad);
+  const baseH = getRawTerrainHeight(cx, cz, hSeed);
+  const topY = Math.round((Math.max(4, baseH) + 22) * 100) / 100;
+  const rampAngle = Math.atan2(-cz, -cx); // Access ramp faces inward toward map center!
+
+  const kingdom = {
+    cx, cz,
+    topY,
+    plateauR: 66,
+    wallR: 61,
+    cliffSlopeR: 88,
+    rampAngle,
+    rampStartR: 61,
+    rampEndR: 126,
+    rampHalfW: 13.0
+  };
+
+  // 6 Village pads gently leveled so village houses & roads NEVER float!
+  const villagePads = [];
+  for (let v = 0; v < 6; v++) {
+    const ang = (v / 6) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+    const rad = 200 + rng() * 340;
+    const vx = Math.round(Math.cos(ang) * rad);
+    const vz = Math.round(Math.sin(ang) * rad);
+    if (Math.hypot(vx - cx, vz - cz) < 168) continue;
+    const vy = Math.round(getRawTerrainHeight(vx, vz, hSeed) * 100) / 100;
+    villagePads.push({ x: vx, z: vz, y: vy, flatR: 38, blendR: 64 });
+  }
+
+  const data = { hSeed, kingdom, villagePads };
+  if (TERRAIN_CACHE.size > 12) TERRAIN_CACHE.clear();
+  TERRAIN_CACHE.set(worldSeed, data);
+  return data;
+}
+
+function smoothstep(t) {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+// Unified Biome Terrain Height (keeps exact export name `getDesertHeight` for 100% compatibility!)
+export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
+  const feat = getTerrainFeatures(worldSeed);
+  let y = getRawTerrainHeight(x, z, feat.hSeed);
+
+  // 1. Gently level village pads so roads & houses sit dead-flush with the ground!
+  for (let i = 0; i < feat.villagePads.length; i++) {
+    const vp = feat.villagePads[i];
+    const d = Math.hypot(x - vp.x, z - vp.z);
+    if (d < vp.blendR) {
+      const t = d <= vp.flatR ? 1 : (1 - smoothstep((d - vp.flatR) / (vp.blendR - vp.flatR)));
+      y = y * (1 - t) + vp.y * t;
+    }
+  }
+
+  // 2. Sculpt High Rocky Cliff Plateau + Smooth Access Ramp for the Medieval Kingdom!
+  const k = feat.kingdom;
+  const dx = x - k.cx, dz = z - k.cz;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist <= k.rampEndR + 12) {
+    let cliffY = y;
+    if (dist <= k.plateauR) {
+      cliffY = k.topY;
+    } else if (dist < k.cliffSlopeR) {
+      const t = 1 - smoothstep((dist - k.plateauR) / (k.cliffSlopeR - k.plateauR));
+      cliffY = y * (1 - t) + k.topY * t;
+    }
+
+    // Wide stone access ramp descending from the main kingdom gate out to the biome floor
+    const dirX = Math.cos(k.rampAngle), dirZ = Math.sin(k.rampAngle);
+    const along = dx * dirX + dz * dirZ;
+    const perp = Math.abs(-dx * dirZ + dz * dirX);
+
+    if (along >= k.rampStartR - 4 && along <= k.rampEndR && perp <= k.rampHalfW + 8) {
+      const endGroundY = getRawTerrainHeight(k.cx + dirX * k.rampEndR, k.cz + dirZ * k.rampEndR, feat.hSeed);
+      const frac = Math.max(0, Math.min(1, (along - k.rampStartR) / (k.rampEndR - k.rampStartR)));
+      const rampTargetY = k.topY * (1 - frac) + endGroundY * frac;
+      const latBlend = perp <= k.rampHalfW ? 1 : (1 - smoothstep((perp - k.rampHalfW) / 8));
+      cliffY = Math.max(cliffY, cliffY * (1 - latBlend) + rampTargetY * latBlend);
+    }
+    y = cliffY;
+  }
+
+  return Math.round(y * 100) / 100;
+}
+
+// ==================== PROCEDURAL WORLD LAYOUT GENERATOR ====================
+export function generateProceduralDesertWorld(worldSeed) {
+  const biome = getWorldBiome(worldSeed);
+  const feat = getTerrainFeatures(worldSeed);
+  const k = feat.kingdom;
+  const rng = mulberry32(hashSeed(worldSeed + "|WORLD_LAYOUT_V3"));
+
+  // 1. 4 Extraction Beacons (Center + 3 Outer Beacons clear of the Cliff Kingdom)
   const extractions = [
     { id: "ext_center", name: "Central Spire Beacon", x: 0, z: 0, y: getDesertHeight(0, 0, worldSeed), radius: ODNR_CONFIG.extractionRadius }
   ];
-  const extNames = ["North-Rim Airship Beacon", "East-Canyon Beacon", "West-Dune Airship Beacon"];
+  const extNames = ["North-Rim Airship Beacon", "East-Ridge Beacon", "West-Frontier Beacon"];
   for (let i = 0; i < 3; i++) {
-    const ang = (i / 3) * Math.PI * 2 + rng() * 0.6;
-    const rad = 430 + rng() * 170;
-    const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
+    let x = 0, z = 0;
+    for (let tries = 0; tries < 25; tries++) {
+      const ang = (i / 3) * Math.PI * 2 + rng() * 0.65;
+      const rad = 430 + rng() * 170;
+      x = Math.round(Math.cos(ang) * rad);
+      z = Math.round(Math.sin(ang) * rad);
+      if (Math.hypot(x - k.cx, z - k.cz) > 160) break;
+    }
     extractions.push({
       id: `ext_${i + 1}`, name: extNames[i],
       x, z, y: getDesertHeight(x, z, worldSeed), radius: ODNR_CONFIG.extractionRadius
     });
   }
 
-  const villageNames = [
-    "Rusthollow Village", "Brasswell Outpost", "Cinderwatch Ruins",
-    "Gearford Hamlet", "Iron Mesa", "Dusthaven Settlement", "Boiler Gorge"
-  ];
-  const villages = [], buildings = [], initialCrates = [];
+  const villages = [];
+  const buildings = [];
+  const roads = [];          // Visual cobblestone / dirt road segments in villages & kingdom!
+  const cranes = [];         // Decorative harbor/fortress cranes perched on the Kingdom cliff!
+  const radioTowers = [];    // Red-and-white painted steel lattice towers (intact & broken)!
+  const initialCrates = [];
+  const npcSpawns = [];      // Hostile medieval guards & townsfolk inside the Kingdom!
   let crateSeq = 1;
+  let bldSeq = 1;
 
-  for (let v = 0; v < 7; v++) {
-    const ang = (v / 7) * Math.PI * 2 + (rng() - 0.5) * 0.35;
-    const rad = 185 + rng() * 390;
-    const vx = Math.round(Math.cos(ang) * rad), vz = Math.round(Math.sin(ang) * rad);
-    if (extractions.some((e) => Math.hypot(vx - e.x, vz - e.z) < 82)) continue;
+  // 2. HIGH CLIFF MEDIEVAL CASTLE KINGDOM (Sea of Thieves stone outpost + European row-houses!)
+  const kingdomNames = {
+    desert: "Citadel of Sunspire",
+    grassland: "Highstone Crown Keep",
+    snow: "Frosthold Bastion"
+  };
+  const kingdomName = kingdomNames[biome.id] || "Ironcrest Citadel";
+  const rCos = Math.cos(k.rampAngle), rSin = Math.sin(k.rampAngle);
+  const pCos = -rSin, pSin = rCos; // Perpendicular axis across the kingdom main street
 
-    villages.push({ id: `vil_${v}`, name: villageNames[v % villageNames.length], x: vx, z: vz });
-    const bCount = 3 + Math.floor(rng() * 3);
-    for (let b = 0; b < bCount; b++) {
-      const ba = (b / bCount) * Math.PI * 2 + rng() * 0.5;
-      const bd = 15 + rng() * 28;
-      const bx = Math.round(vx + Math.cos(ba) * bd), bz = Math.round(vz + Math.sin(ba) * bd);
-      const kind = b === 0 ? "tower" : b === 1 ? "workshop" : "house";
-      const w = kind === "tower" ? 8.5 : kind === "workshop" ? 13.5 : 10.0;
-      const d = kind === "tower" ? 8.5 : kind === "workshop" ? 11.5 : 9.0;
-      const h = kind === "tower" ? 17.5 : kind === "workshop" ? 8.0 : 6.2;
-      const radius = Math.hypot(w, d) * 0.52;
+  const toKWorld = (along, perp) => ({
+    x: Math.round((k.cx + along * rCos + perp * pCos) * 10) / 10,
+    z: Math.round((k.cz + along * rSin + perp * pSin) * 10) / 10
+  });
 
+  // Main cobblestone avenue from castle gate (along = +56) straight up to the Castle Keep (along = -18)
+  const gatePt = toKWorld(56, 0);
+  const plazaPt = toKWorld(-14, 0);
+  const sideL = toKWorld(14, -40);
+  const sideR = toKWorld(14, 40);
+  roads.push(
+    { x1: gatePt.x, z1: gatePt.z, x2: plazaPt.x, z2: plazaPt.z, y: k.topY + 0.08, width: 9.0, style: "cobble" },
+    { x1: sideL.x,  z1: sideL.z,  x2: sideR.x,   z2: sideR.z,   y: k.topY + 0.08, width: 6.8, style: "cobble" }
+  );
+
+  // Grand Central Castle Keep (Open interior hall with throne/tables & kingdom high-tier loot!)
+  const keepPos = toKWorld(-28, 0);
+  const keepRot = Math.atan2(rCos, rSin); // Front doorway (+Z in local) faces straight down the main street!
+  buildings.push({
+    id: `bld_${bldSeq++}`, kind: "castle_keep", inKingdom: true,
+    x: keepPos.x, z: keepPos.z, y: k.topY,
+    w: 22, d: 18, h: 16.5, doorW: 4.2, hasInterior: true,
+    radius: 15.2, rotY: keepRot
+  });
+  // 2 rich Castle Keep interior loot crates!
+  const kLoot1 = toKWorld(-31, -5.5);
+  const kLoot2 = toKWorld(-31,  5.5);
+  initialCrates.push(
+    { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot1.x, z: kLoot1.z, y: k.topY },
+    { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot2.x, z: kLoot2.z, y: k.topY }
+  );
+
+  // Tightly-packed European medieval row-houses lining BOTH sides of the main cobblestone street!
+  const rowAlongSpots = [38, 28, -2, -12];
+  for (const side of [-1, 1]) {
+    const faceStreetRot = Math.atan2(-side * pCos, -side * pSin);
+    for (let rIdx = 0; rIdx < rowAlongSpots.length; rIdx++) {
+      const along = rowAlongSpots[rIdx];
+      const hPos = toKWorld(along, side * 14.5);
+      const kind = rIdx === 0 ? "kingdom_tavern" : "kingdom_house";
+      const w = 9.4, d = 9.0, h = rIdx % 2 === 0 ? 8.6 : 7.2;
       buildings.push({
-        id: `bld_${v}_${b}`, kind, x: bx, z: bz, y: getDesertHeight(bx, bz, worldSeed),
-        w, d, h, radius: Math.round(radius * 10) / 10, rotY: rng() * Math.PI * 2
+        id: `bld_${bldSeq++}`, kind, inKingdom: true,
+        x: hPos.x, z: hPos.z, y: k.topY,
+        w, d, h, doorW: 2.6, hasInterior: true,
+        radius: 6.8, rotY: faceStreetRot
       });
-
-      const lx = Math.round(bx + Math.cos(ba + 1.2) * (radius + 2.8));
-      const lz = Math.round(bz + Math.sin(ba + 1.2) * (radius + 2.8));
+      // Place Kingdom loot crate INSIDE each row-house!
+      const inLoot = toKWorld(along, side * 16.2);
       initialCrates.push({
-        id: `cr_${crateSeq++}`, tier: kind === "tower" || kind === "workshop" ? "village_high" : "village",
-        x: lx, z: lz, y: getDesertHeight(lx, lz, worldSeed)
+        id: `cr_${crateSeq++}`, tier: "kingdom_house",
+        x: inLoot.x, z: inLoot.z, y: k.topY
       });
     }
   }
 
+  // Secondary medieval townhouses along the cross-street!
+  for (const side of [-1, 1]) {
+    const p1 = toKWorld(24, side * 31);
+    const p2 = toKWorld(4, side * 31);
+    const rot1 = Math.atan2(-rCos, -rSin);
+    const rot2 = Math.atan2(rCos, rSin);
+    buildings.push(
+      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p1.x, z: p1.z, y: k.topY, w: 9.2, d: 8.6, h: 7.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: rot1 },
+      { id: `bld_${bldSeq++}`, kind: "kingdom_house", inKingdom: true, x: p2.x, z: p2.z, y: k.topY, w: 9.2, d: 8.6, h: 8.4, doorW: 2.6, hasInterior: true, radius: 6.6, rotY: rot2 }
+    );
+    initialCrates.push({ id: `cr_${crateSeq++}`, tier: "kingdom_house", x: p1.x, z: p1.z, y: k.topY });
+  }
+
+  // 3 Decorative Cliffside Harbor / Siege Cranes overhanging the stone ramparts!
+  for (const angOff of [1.2, -1.2, Math.PI]) {
+    const ca = k.rampAngle + angOff;
+    cranes.push({
+      id: `crane_${cranes.length + 1}`,
+      x: Math.round((k.cx + Math.cos(ca) * (k.wallR - 2.5)) * 10) / 10,
+      z: Math.round((k.cz + Math.sin(ca) * (k.wallR - 2.5)) * 10) / 10,
+      y: k.topY,
+      rotY: -ca + Math.PI * 0.5
+    });
+  }
+
+  // 8 Hostile Medieval Kingdom NPCs (Guards & Armed Townsfolk patrolling the cobbled streets!)
+  const npcSpecs = [
+    { role: "Guard",  along: 46, perp: -5 },
+    { role: "Guard",  along: 46, perp:  5 },
+    { role: "Townsfolk", along: 24, perp: -3 },
+    { role: "Townsfolk", along: 22, perp:  4 },
+    { role: "Guard",  along: 14, perp: -24 },
+    { role: "Guard",  along: 14, perp:  24 },
+    { role: "Knight", along: -8, perp: -4 },
+    { role: "Knight", along: -8, perp:  4 }
+  ];
+  for (let i = 0; i < npcSpecs.length; i++) {
+    const ns = npcSpecs[i];
+    const pos = toKWorld(ns.along, ns.perp);
+    npcSpawns.push({
+      id: `npc_${i + 1}`,
+      name: ns.role === "Knight" ? "Citadel Knight" : ns.role === "Guard" ? "Kingdom Guard" : "Armed Villager",
+      role: ns.role,
+      x: pos.x, z: pos.z, y: k.topY,
+      hp: ns.role === "Knight" ? 130 : ns.role === "Guard" ? 95 : 70
+    });
+  }
+
+  // 3. BIOME VILLAGES WITH FLAT PADS, ROADS & WALKABLE FURNISHED INTERIORS (ZERO FLOATING!)
+  const villageNamesByBiome = {
+    desert:    ["Rusthollow", "Brasswell", "Cinderwatch", "Gearford", "Iron Mesa", "Dusthaven"],
+    grassland: ["Oakridge", "Millbrook", "Briarhold", "Greenford", "Meadowrest", "Stonehaven"],
+    snow:      ["Frostwick", "Icepine", "Winterfall", "Glacierpost", "Snowdrift", "Rimegate"]
+  };
+  const vNames = villageNamesByBiome[biome.id] || villageNamesByBiome.desert;
+
+  for (let v = 0; v < feat.villagePads.length; v++) {
+    const vp = feat.villagePads[v];
+    villages.push({ id: `vil_${v}`, name: vNames[v % vNames.length], x: vp.x, z: vp.z, y: vp.y });
+
+    // Crossroad dirt/stone village streets
+    roads.push(
+      { x1: vp.x - 32, z1: vp.z, x2: vp.x + 32, z2: vp.z, y: vp.y + 0.08, width: 5.5, style: "dirt" },
+      { x1: vp.x, z1: vp.z - 32, x2: vp.x, z2: vp.z + 32, y: vp.y + 0.08, width: 5.5, style: "dirt" }
+    );
+
+    // 4 Open-Interior Buildings cleanly placed along the village roads at exact flat pad height `vp.y`!
+    const vLayout = [
+      { ox: -15, oz: -13, rotY: 0,               kind: "house",    w: 10.4, d: 9.2, h: 6.4 },
+      { ox:  15, oz: -14, rotY: 0,               kind: "workshop", w: 12.6, d: 10.4, h: 7.6 },
+      { ox: -15, oz:  14, rotY: Math.PI,         kind: "house",    w: 10.4, d: 9.2, h: 6.4 },
+      { ox:  14, oz:  14, rotY: Math.PI,         kind: "tower",    w: 8.4,  d: 8.4, h: 15.5 }
+    ];
+    for (const vl of vLayout) {
+      const bx = Math.round(vp.x + vl.ox), bz = Math.round(vp.z + vl.oz);
+      buildings.push({
+        id: `bld_${bldSeq++}`, kind: vl.kind, inKingdom: false,
+        x: bx, z: bz, y: vp.y,
+        w: vl.w, d: vl.d, h: vl.h, doorW: vl.kind === "workshop" ? 3.4 : 2.6,
+        hasInterior: true,
+        radius: Math.round(Math.hypot(vl.w, vl.d) * 0.52 * 10) / 10,
+        rotY: vl.rotY
+      });
+      // Loot crate placed RIGHT INSIDE the building's furnished room!
+      initialCrates.push({
+        id: `cr_${crateSeq++}`,
+        tier: vl.kind === "tower" || vl.kind === "workshop" ? "village_high" : "village",
+        x: bx, z: bz, y: vp.y
+      });
+    }
+  }
+
+  // 4. RED-AND-WHITE IRON RADIO / LATTICE TOWERS (SOME INTACT, SOME BROKEN/COLLAPSED!)
+  for (let t = 0; t < 10; t++) {
+    let tx = 0, tz = 0, ok = false;
+    for (let tries = 0; tries < 25; tries++) {
+      const ang = (t / 10) * Math.PI * 2 + rng() * 0.5;
+      const rad = 140 + rng() * 540;
+      tx = Math.round(Math.cos(ang) * rad);
+      tz = Math.round(Math.sin(ang) * rad);
+      if (Math.hypot(tx - k.cx, tz - k.cz) < 128) continue;
+      if (extractions.some((e) => Math.hypot(tx - e.x, tz - e.z) < 62)) continue;
+      if (feat.villagePads.some((vp) => Math.hypot(tx - vp.x, tz - vp.z) < 60)) continue;
+      ok = true; break;
+    }
+    if (!ok) continue;
+    const broken = t % 2 === 1; // Half intact, half broken/snapped!
+    const ty = getDesertHeight(tx, tz, worldSeed);
+    radioTowers.push({
+      id: `rtow_${t + 1}`,
+      x: tx, y: ty, z: tz,
+      height: broken ? 20 : 38 + Math.round(rng() * 10),
+      broken,
+      radius: 4.5,
+      rotY: rng() * Math.PI * 2
+    });
+    if (rng() < 0.7) {
+      initialCrates.push({
+        id: `cr_${crateSeq++}`, tier: "village",
+        x: Math.round(tx + 6.5), z: Math.round(tz + 3.0),
+        y: getDesertHeight(tx + 6.5, tz + 3.0, worldSeed)
+      });
+    }
+  }
+
+  // 5. FALLEN ANCIENT WALKER WRECKAGES
   const wrecks = [];
   for (let wk = 0; wk < 8; wk++) {
     const ang = (wk / 8) * Math.PI * 2 + rng() * 0.55;
-    const rad = 160 + rng() * 520;
+    const rad = 160 + rng() * 510;
     const wx = Math.round(Math.cos(ang) * rad), wz = Math.round(Math.sin(ang) * rad);
+    if (Math.hypot(wx - k.cx, wz - k.cz) < 130) continue;
     if (extractions.some((e) => Math.hypot(wx - e.x, wz - e.z) < 75)) continue;
-    if (buildings.some((b) => Math.hypot(wx - b.x, wz - b.z) < b.radius + 22)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(wx - vp.x, wz - vp.z) < 65)) continue;
     const wy = getDesertHeight(wx, wz, worldSeed);
-    wrecks.push({
-      id: `wrk_${wk}`, x: wx, y: wy, z: wz,
-      radius: 11.5, rotY: rng() * Math.PI * 2, tiltZ: (rng() - 0.5) * 0.36
-    });
+    wrecks.push({ id: `wrk_${wk}`, x: wx, y: wy, z: wz, radius: 11.5, rotY: rng() * Math.PI * 2, tiltZ: (rng() - 0.5) * 0.36 });
     for (let c = 0; c < (wk % 2 === 0 ? 2 : 1); c++) {
       const ca = rng() * Math.PI * 2;
       const lx = Math.round(wx + Math.cos(ca) * 13.5), lz = Math.round(wz + Math.sin(ca) * 13.5);
-      initialCrates.push({
-        id: `cr_${crateSeq++}`, tier: "walker_wreck",
-        x: lx, z: lz, y: getDesertHeight(lx, lz, worldSeed)
-      });
+      initialCrates.push({ id: `cr_${crateSeq++}`, tier: "walker_wreck", x: lx, z: lz, y: getDesertHeight(lx, lz, worldSeed) });
     }
   }
 
+  // 6. SOLID ROCKS, BIOME TREES & SCRAP PILLARS
   const obstacles = [];
-  for (let i = 0; i < 82; i++) {
+  for (let i = 0; i < 86; i++) {
     const ang = rng() * Math.PI * 2, rad = 76 + rng() * 680;
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
+    if (Math.hypot(x - k.cx, z - k.cz) < 132) continue;
     if (extractions.some((e) => Math.hypot(x - e.x, z - e.z) < 62)) continue;
-    if (buildings.some((b) => Math.hypot(x - b.x, z - b.z) < b.radius + 15)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, tz_check(z, vp.z)) < 58)) continue;
     if (wrecks.some((wk) => Math.hypot(x - wk.x, z - wk.z) < wk.radius + 15)) continue;
+    if (radioTowers.some((rt) => Math.hypot(x - rt.x, z - rt.z) < 16)) continue;
 
-    const isTower = i % 4 === 0;
-    const scale = 5.5 + rng() * 9.8;
-    const radius = isTower ? scale * 0.56 : scale * 1.02;
+    const kind = i % 5 === 0 ? "scrap_tower" : (i % 3 === 0 ? "tree" : "rock");
+    const scale = kind === "tree" ? (4.5 + rng() * 4.5) : (5.5 + rng() * 9.5);
+    const radius = kind === "tree" ? scale * 0.36 : kind === "scrap_tower" ? scale * 0.56 : scale * 1.02;
     obstacles.push({
-      id: `obs_${i}`, kind: isTower ? "scrap_tower" : "rock",
-      x, z, y: getDesertHeight(x, z, worldSeed),
+      id: `obs_${i}`, kind, x, z, y: getDesertHeight(x, z, worldSeed),
       scale: Math.round(scale * 10) / 10, radius: Math.round(radius * 10) / 10, rotY: rng() * Math.PI * 2
     });
 
-    if (i % 4 === 0) {
+    if (i % 5 === 0) {
       const lx = Math.round(x + Math.cos(ang + 1.5) * (radius + 3.5));
       const lz = Math.round(z + Math.sin(ang + 1.5) * (radius + 3.5));
       initialCrates.push({ id: `cr_${crateSeq++}`, tier: "dune", x: lx, z: lz, y: getDesertHeight(lx, lz, worldSeed) });
     }
   }
 
+  // 7. SPARSE ARMORED FORTRESS BOTS
   const botSpawns = [];
   const botNames = ["Ironclad Warden", "Brass Citadel", "Dreadnought Marauder"];
   const botCount = rng() < 0.45 ? 2 : 1;
   const baseAng = rng() * Math.PI * 2;
   for (let i = 0; i < botCount; i++) {
     const ang = baseAng + i * Math.PI + (rng() - 0.5) * 0.5;
-    const rad = 460 + rng() * 210;
+    const rad = 480 + rng() * 190;
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
     const isGolden = i === 1 || rng() < 0.35;
     botSpawns.push({
@@ -1203,5 +1490,22 @@ export function generateProceduralDesertWorld(worldSeed) {
     });
   }
 
-  return { worldSeed, extractions, villages, buildings, wrecks, obstacles, initialCrates, botSpawns };
+  return {
+    worldSeed,
+    biome,
+    kingdom: { ...k, name: kingdomName },
+    extractions,
+    villages,
+    buildings,
+    roads,
+    cranes,
+    radioTowers,
+    wrecks,
+    obstacles,
+    initialCrates,
+    npcSpawns,
+    botSpawns
+  };
 }
+
+function tz_check(z, vz) { return z - vz; }
