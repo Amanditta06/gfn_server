@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// 3 Biomes & Dynamic Storms • Hostile Kingdom NPCs • Hover 3D Preview
-// Stack & Cannon Ammo Splitting • Ammo Priority [B] • Obstructed Bed Check
+// Binoculars [4] & Sniper [1] Zoom • Personal Minimap (Self Only)
+// Extraction Hotkey [G] • Auto Pointer Re-Lock • Throttled Raycast & Map
 // =========================================================================
 
 import {
@@ -28,6 +28,8 @@ const canvas = document.getElementById("gameCanvas");
 const promptEl = document.getElementById("interactPrompt");
 const fadeOverlay = document.getElementById("fadeOverlay");
 const fadeTextEl = document.getElementById("fadeText");
+const minimapCanvas = document.getElementById("minimapCanvas");
+const minimapCtx = minimapCanvas.getContext("2d");
 
 const WOOD_METAL_SWAP = {
   panel_wood: "panel_iron", panel_iron: "panel_wood",
@@ -68,6 +70,15 @@ let latestExpFrame = null;
 let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
+
+// Cached Static Offscreen Minimap (Baked once per world for zero FPS impact!)
+let minimapBaseCanvas = null;
+let lastMinimapDrawMs = 0;
+let lastRaycastMs = 0;
+let lastRenderedWorldYaw = 0;
+
+// Optical Zoom State ("none" | "sniper" | "binoculars")
+let zoomMode = "none";
 
 // Container modal & stale-frame guard
 let invOpen = false;
@@ -137,6 +148,146 @@ function addFeed(text, color = "#facc15") {
 }
 
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+
+// ==================== AUTO POINTER RE-LOCK HELPER ====================
+function tryRelockPointer() {
+  if (!joined || !inExpedition || isAnyModalOpen() || pointerLocked) return;
+  if (!canvas.requestPointerLock) return;
+  try {
+    const res = canvas.requestPointerLock();
+    if (res && typeof res.catch === "function") res.catch(() => {});
+  } catch (e) {}
+}
+
+// ==================== OPTICAL ZOOM (BINOCULARS ELLIPSE / SNIPER CIRCLE + RED DOT) ====================
+function setZoom(mode) {
+  const next = (mode === "binoculars" || mode === "sniper") ? mode : "none";
+  if (zoomMode === next) return;
+  zoomMode = next;
+  world.setZoomMode(zoomMode);
+  document.getElementById("binoOverlay").classList.toggle("hidden", zoomMode !== "binoculars");
+  document.getElementById("sniperOverlay").classList.toggle("hidden", zoomMode !== "sniper");
+  updateLockUI();
+}
+
+function selectWeapon(wKey) {
+  if (!["sniper", "pistol", "wrench", "binoculars"].includes(wKey)) return;
+  if (activeWeapon !== wKey) {
+    activeWeapon = wKey;
+    setZoom("none"); // Always exit zoom when switching tools/weapons!
+  }
+  document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
+}
+
+// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + SELF ONLY) ====================
+function bakeMinimapBase(worldData) {
+  const size = minimapCanvas.width || 152;
+  const half = ODNR_CONFIG.worldHalfSize;
+  const off = document.createElement("canvas");
+  off.width = size; off.height = size;
+  const g = off.getContext("2d");
+
+  const toMap = (wx, wz) => ({
+    x: ((wx + half) / (half * 2)) * size,
+    y: ((wz + half) / (half * 2)) * size
+  });
+
+  // Biome terrain base color
+  g.fillStyle = worldData?.biome?.mapBg || "#7a5632";
+  g.fillRect(0, 0, size, size);
+
+  // Subtle radar grid
+  g.strokeStyle = "rgba(255,255,255,0.08)";
+  g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const p = (size / 4) * i;
+    g.beginPath(); g.moveTo(p, 0); g.lineTo(p, size); g.stroke();
+    g.beginPath(); g.moveTo(0, p); g.lineTo(size, p); g.stroke();
+  }
+
+  // Villages (muted warm markers)
+  g.fillStyle = "rgba(250, 204, 21, 0.52)";
+  for (const v of (worldData?.villages || [])) {
+    const pt = toMap(v.x, v.z);
+    g.fillRect(pt.x - 2, pt.y - 2, 4, 4);
+  }
+
+  // Red-and-white lattice towers (tiny subtle dots)
+  g.fillStyle = "rgba(248, 113, 113, 0.45)";
+  for (const rt of (worldData?.radioTowers || [])) {
+    const pt = toMap(rt.x, rt.z);
+    g.fillRect(pt.x - 1, pt.y - 1, 2, 2);
+  }
+
+  // Cliff Castle Kingdom + Access Ramp
+  const k = worldData?.kingdom;
+  if (k) {
+    const kp = toMap(k.cx, k.cz);
+    const rampEnd = toMap(
+      k.cx + Math.cos(k.rampAngle) * k.rampEndR,
+      k.cz + Math.sin(k.rampAngle) * k.rampEndR
+    );
+    g.strokeStyle = "#d6c7b2";
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(kp.x, kp.y); g.lineTo(rampEnd.x, rampEnd.y); g.stroke();
+
+    g.fillStyle = "#dc2626";
+    g.strokeStyle = "#fef08a";
+    g.lineWidth = 1.2;
+    g.fillRect(kp.x - 4.5, kp.y - 4.5, 9, 9);
+    g.strokeRect(kp.x - 4.5, kp.y - 4.5, 9, 9);
+  }
+
+  // 4 Extraction Beacons (green rings)
+  for (const ex of (worldData?.extractions || [])) {
+    const ep = toMap(ex.x, ex.z);
+    g.fillStyle = "rgba(74, 222, 128, 0.32)";
+    g.strokeStyle = "#4ade80";
+    g.lineWidth = 1.4;
+    g.beginPath(); g.arc(ep.x, ep.y, 4.5, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+
+  // Cardinal N indicator
+  g.fillStyle = "rgba(255,255,255,0.65)";
+  g.font = "bold 9px sans-serif";
+  g.textAlign = "center";
+  g.fillText("N", size * 0.5, 10);
+
+  minimapBaseCanvas = off;
+}
+
+function drawMinimapSelfOnly(worldYaw) {
+  if (!minimapBaseCanvas || !myPlayerState) return;
+  const size = minimapCanvas.width || 152;
+  const half = ODNR_CONFIG.worldHalfSize;
+
+  minimapCtx.clearRect(0, 0, size, size);
+  minimapCtx.drawImage(minimapBaseCanvas, 0, 0);
+
+  // Draw ONLY the local player (other players & bots remain hidden!)
+  const px = Math.max(4, Math.min(size - 4, ((myPlayerState.wx + half) / (half * 2)) * size));
+  const py = Math.max(4, Math.min(size - 4, ((myPlayerState.wz + half) / (half * 2)) * size));
+
+  const dirX = -Math.sin(worldYaw);
+  const dirZ = -Math.cos(worldYaw);
+  const ang = Math.atan2(dirZ, dirX);
+
+  minimapCtx.save();
+  minimapCtx.translate(px, py);
+  minimapCtx.rotate(ang);
+  minimapCtx.fillStyle = "#facc15";
+  minimapCtx.strokeStyle = "#0f0a06";
+  minimapCtx.lineWidth = 1.4;
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(6.5, 0);
+  minimapCtx.lineTo(-4.5, -4.2);
+  minimapCtx.lineTo(-2.4, 0);
+  minimapCtx.lineTo(-4.5, 4.2);
+  minimapCtx.closePath();
+  minimapCtx.fill();
+  minimapCtx.stroke();
+  minimapCtx.restore();
+}
 
 // ==================== BLACK FADE SCREEN TRANSITION ====================
 let fadeTimer1 = null, fadeTimer2 = null;
@@ -249,7 +400,7 @@ function isAnyModalOpen() {
 
 function updateLockUI() {
   const active = joined && inExpedition && !isAnyModalOpen();
-  document.getElementById("crosshair").classList.toggle("hidden", !active);
+  document.getElementById("crosshair").classList.toggle("hidden", !active || zoomMode !== "none");
   document.getElementById("lockPrompt").classList.toggle("hidden", !active || pointerLocked);
 }
 
@@ -320,6 +471,7 @@ const net = createNetClient({
         priorityPickerOpen = false;
         priorityOptions = [];
         lastPrioSig = "";
+        setZoom("none");
         closeSplitModal();
         leftMouseHeld = false;
         localYaw = 0;
@@ -331,12 +483,14 @@ const net = createNetClient({
         }
         canvas.classList.remove("hidden");
         document.getElementById("hudTopLeft").classList.remove("hidden");
+        document.getElementById("minimapBox").classList.remove("hidden");
         document.getElementById("hudTopRight").classList.remove("hidden");
         document.getElementById("weaponBar").classList.remove("hidden");
 
         const sv = document.getElementById("stormVignette");
         sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
 
+        bakeMinimapBase(msg.world);
         world.loadProceduralWorld(msg.world);
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
@@ -369,13 +523,16 @@ const net = createNetClient({
             const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
             localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
           }
+          if (self.stationType) {
+            setZoom("none");
+          }
           if (self.stationType === "cannon" && myPlayerState?.stationUid !== self.stationUid && self.onWalkerId) {
             localYaw = world.getExpeditionModuleBaseRot(self.onWalkerId, self.stationUid);
             priorityPickerOpen = false;
           }
           if (self.stationType !== "cannon") {
             priorityPickerOpen = false;
-            if (cannonSupplyOpen) closeCannonSupplyModal();
+            if (cannonSupplyOpen) closeCannonSupplyModal(false);
           }
           prevOnWalkerId = self.onWalkerId;
           mySessionId = self.id;
@@ -409,9 +566,10 @@ const net = createNetClient({
     else if (msg.type === "player_died") {
       leftMouseHeld = false;
       priorityPickerOpen = false;
+      setZoom("none");
       closeSplitModal();
-      closeCannonSupplyModal();
-      closeExpeditionInventory(false);
+      closeCannonSupplyModal(false);
+      closeExpeditionInventory(false, false);
       document.getElementById("returnWalkerOverlay").classList.add("hidden");
       document.getElementById("retreatOverlay").classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -429,7 +587,7 @@ const net = createNetClient({
     else if (msg.type === "teleported_walker") {
       runFadeTransition("RETURNING TO WALKER...", () => {
         document.getElementById("returnWalkerOverlay").classList.add("hidden");
-        closeExpeditionInventory(false);
+        closeExpeditionInventory(false, false);
         updateLockUI();
       });
     }
@@ -441,6 +599,7 @@ const net = createNetClient({
         invOpen = false;
         cannonSupplyOpen = false;
         priorityPickerOpen = false;
+        setZoom("none");
         closeSplitModal();
         leftMouseHeld = false;
         if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -470,9 +629,11 @@ document.getElementById("navMainBtn").onclick = () => setHangarArea("main");
 document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
 
 function showHangarScreen(area = "main") {
+  setZoom("none");
   for (const id of [
-    "crosshair", "lockPrompt", "hudTopLeft", "hudTopRight", "weaponBar",
+    "crosshair", "lockPrompt", "hudTopLeft", "minimapBox", "hudTopRight", "weaponBar",
     "helmGaugeHud", "cannonHud", "exitTimerBanner", "stormVignette",
+    "binoOverlay", "sniperOverlay",
     "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay",
     "cannonSupplyOverlay", "splitOverlay", "bedClaimBox"
   ]) {
@@ -541,7 +702,6 @@ function renderMainLoadoutArea() {
     `<div>Status: <b style="color:${st.canDeploy ? "#4ade80" : "#f87171"};">${st.canDeploy ? "READY TO DEPLOY" : st.issues[0]}</b></div>` +
     `<div>Chests: <b>${st.chestCount}</b> (${maxChestSlots} slots) • Speed: <b>${st.maxSpeed.toFixed(1)} u/s</b></div>`;
 
-  // 1. Personal Infinite Stash
   const stashEl = document.getElementById("stashList");
   const prevStashScroll = stashEl.scrollTop;
   stashEl.innerHTML = "";
@@ -583,7 +743,6 @@ function renderMainLoadoutArea() {
   }
   stashEl.scrollTop = prevStashScroll;
 
-  // 2. Player Deploy Backpack (10 slots)
   const pLoad = profile.playerLoadout || [];
   document.getElementById("playerLoadoutCount").textContent = `${pLoad.length} / ${ODNR_CONFIG.playerInvSlots}`;
   const pListEl = document.getElementById("playerLoadoutList");
@@ -621,7 +780,6 @@ function renderMainLoadoutArea() {
   }
   pListEl.scrollTop = prevPScroll;
 
-  // 3. Walker Chest Loadout (30 slots per Chest)
   const cLoad = profile.chestLoadout || [];
   document.getElementById("chestLoadoutCount").textContent = `${cLoad.length} / ${maxChestSlots}`;
   const cListEl = document.getElementById("chestLoadoutList");
@@ -993,6 +1151,7 @@ canvas.addEventListener("pointerup", (e) => {
 
 // ==================== IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL ====================
 function openExpeditionInventory() {
+  setZoom("none");
   invOpen = true;
   lastInvSig = "";
   leftMouseHeld = false;
@@ -1002,7 +1161,7 @@ function openExpeditionInventory() {
   if (latestExpFrame) renderExpeditionInventory(latestExpFrame);
 }
 
-function closeExpeditionInventory(notifyServer = true) {
+function closeExpeditionInventory(notifyServer = true, relock = true) {
   invOpen = false;
   if (activeContainerSeq > closedContainerSeq) closedContainerSeq = activeContainerSeq;
   activeContainerSeq = 0;
@@ -1010,13 +1169,14 @@ function closeExpeditionInventory(notifyServer = true) {
   hideItemPreview();
   if (notifyServer && inExpedition) net.send({ type: "close_container" });
   updateLockUI();
+  if (relock) tryRelockPointer();
 }
 
 document.getElementById("openInvBtn").onclick = () => {
-  if (invOpen) closeExpeditionInventory(true);
+  if (invOpen) closeExpeditionInventory(true, true);
   else openExpeditionInventory();
 };
-document.getElementById("closeInvBtn").onclick = () => closeExpeditionInventory(true);
+document.getElementById("closeInvBtn").onclick = () => closeExpeditionInventory(true, true);
 
 function renderExpeditionInventory(f) {
   const myInv = f.myInv || [];
@@ -1137,6 +1297,7 @@ function renderExpeditionInventory(f) {
 
 // ==================== CANNON AMMO SUPPLY MODAL ([V]) ====================
 function openCannonSupplyModal(modUid) {
+  setZoom("none");
   cannonSupplyOpen = true;
   cannonSupplyModUid = modUid;
   lastCannonSupplySig = "";
@@ -1147,19 +1308,20 @@ function openCannonSupplyModal(modUid) {
   if (latestExpFrame) renderCannonSupplyModal(latestExpFrame);
 }
 
-function closeCannonSupplyModal() {
+function closeCannonSupplyModal(relock = true) {
   cannonSupplyOpen = false;
   cannonSupplyModUid = null;
   document.getElementById("cannonSupplyOverlay").classList.add("hidden");
   hideItemPreview();
   updateLockUI();
+  if (relock) tryRelockPointer();
 }
 
-document.getElementById("closeCannonSupplyBtn").onclick = closeCannonSupplyModal;
+document.getElementById("closeCannonSupplyBtn").onclick = () => closeCannonSupplyModal(true);
 
 function renderCannonSupplyModal(f) {
   const ch = f.cannonHud;
-  if (!ch) { closeCannonSupplyModal(); return; }
+  if (!ch) { closeCannonSupplyModal(false); return; }
   const sig = JSON.stringify({ r: ch.reserveCount, sup: ch.availableSupply });
   if (sig === lastCannonSupplySig) return;
   lastCannonSupplySig = sig;
@@ -1306,7 +1468,7 @@ function updateExpHud(f) {
 
     document.getElementById("walkerStatusTag").textContent = `Speed: ${spdTotal.toFixed(1)} u/s • ${whereTxt}`;
     document.getElementById("hudHelmLockTag").textContent = `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`;
-    document.getElementById("hudPosTag").textContent = `(${Math.round(w.x)}, ${Math.round(w.z)})`;
+    document.getElementById("hudPosTag").textContent = `(${Math.round(myPlayerState?.wx ?? w.x)}, ${Math.round(myPlayerState?.wz ?? w.z)})`;
 
     const onHelm = myPlayerState && myPlayerState.stationType === "helm";
     document.getElementById("helmGaugeHud").classList.toggle("hidden", !onHelm);
@@ -1415,9 +1577,10 @@ function updateCrosshairInteraction() {
   if (onStation) {
     hoveredHit = null;
     promptEl.classList.remove("hidden");
+    const extHint = (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) ? " • [G] Extract" : "";
     promptEl.textContent = onStation === "helm"
-      ? "[F] Step Off Helm (Locks Settings)"
-      : "[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon";
+      ? `[F] Step Off Helm (Locks Settings)${extHint}`
+      : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`;
     return;
   }
 
@@ -1482,10 +1645,21 @@ function updateCrosshairInteraction() {
     promptEl.classList.add("hidden");
     document.getElementById("deckInspector").textContent = `Outlaw (${hit.distance.toFixed(0)}m)`;
   } else {
-    promptEl.classList.add("hidden");
-    document.getElementById("deckInspector").textContent = isOnGround
-      ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Climb Ladder"
-      : "[Space] Jump • [Tab] Backpack • [F] Helm/Cannon/Chest/Door/Ladder • [3] Wrench";
+    if (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = "[G] Start Extraction (2:00) — Stop Walker First";
+    } else {
+      promptEl.classList.add("hidden");
+    }
+    if (activeWeapon === "binoculars") {
+      document.getElementById("deckInspector").textContent = "Binoculars — [Right-Click] Toggle Long-Range Zoom";
+    } else if (activeWeapon === "sniper") {
+      document.getElementById("deckInspector").textContent = "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire";
+    } else {
+      document.getElementById("deckInspector").textContent = isOnGround
+        ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Climb Ladder"
+        : "[Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact";
+    }
   }
 }
 
@@ -1493,6 +1667,7 @@ function updateCrosshairInteraction() {
 document.getElementById("extractBtn").onclick = () => net.send({ type: "start_extract" });
 
 document.getElementById("returnWalkerBtn").onclick = () => {
+  setZoom("none");
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
   document.getElementById("returnWalkerOverlay").classList.remove("hidden");
   updateLockUI();
@@ -1500,6 +1675,7 @@ document.getElementById("returnWalkerBtn").onclick = () => {
 document.getElementById("cancelReturnWalkerBtn").onclick = () => {
   document.getElementById("returnWalkerOverlay").classList.add("hidden");
   updateLockUI();
+  tryRelockPointer();
 };
 document.getElementById("confirmReturnWalkerBtn").onclick = () => {
   document.getElementById("returnWalkerOverlay").classList.add("hidden");
@@ -1511,6 +1687,7 @@ document.getElementById("hangarReturnBtn").onclick = () => {
   if (latestExpFrame?.inExtractZone) {
     net.send({ type: "start_extract" });
   } else {
+    setZoom("none");
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
     document.getElementById("retreatOverlay").classList.remove("hidden");
     updateLockUI();
@@ -1519,11 +1696,13 @@ document.getElementById("hangarReturnBtn").onclick = () => {
 document.getElementById("cancelRetreatBtn").onclick = () => {
   document.getElementById("retreatOverlay").classList.add("hidden");
   updateLockUI();
+  tryRelockPointer();
 };
 document.getElementById("confirmRetreatBtn").onclick = () => {
   document.getElementById("retreatOverlay").classList.add("hidden");
   updateLockUI();
   net.send({ type: "start_emergency_retreat" });
+  tryRelockPointer();
 };
 
 document.getElementById("respawnBedBtn").onclick = () => net.send({ type: "respawn_bed" });
@@ -1534,10 +1713,7 @@ document.getElementById("muteBtn").onclick = () => {
 };
 
 document.querySelectorAll(".w-slot").forEach((el) => {
-  el.onclick = () => {
-    activeWeapon = el.dataset.w;
-    document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
-  };
+  el.onclick = () => selectWeapon(el.dataset.w);
 });
 
 window.addEventListener("resize", () => world.resize());
@@ -1549,10 +1725,23 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("mousedown", (e) => {
   if (!inExpedition || isAnyModalOpen()) return;
   SFX.unlock();
-  if (e.button === 2) { rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY; return; }
+
+  // RIGHT-CLICK: Toggle Binoculars / Sniper Optical Zoom (or drag-look if unlocked with other tools)
+  if (e.button === 2) {
+    const onStation = Boolean(myPlayerState && myPlayerState.stationType);
+    if (!onStation && (activeWeapon === "binoculars" || activeWeapon === "sniper")) {
+      const targetZoom = activeWeapon === "binoculars" ? "binoculars" : "sniper";
+      setZoom(zoomMode === targetZoom ? "none" : targetZoom);
+      SFX.play("step");
+      return;
+    }
+    rightDragging = true; lastDragX = e.clientX; lastDragY = e.clientY;
+    return;
+  }
+
   if (e.button === 0) {
     if (!pointerLocked && canvas.requestPointerLock) {
-      try { canvas.requestPointerLock(); } catch (err) {}
+      tryRelockPointer();
       return;
     }
     leftMouseHeld = true;
@@ -1560,18 +1749,23 @@ canvas.addEventListener("mousedown", (e) => {
       lastAutoFireSendMs = performance.now();
       net.send({ type: "fire_cannon", localYaw, aimPitch });
     } else if (!myPlayerState || !myPlayerState.stationType) {
+      // Fresh instant raycast right at click time for crisp accuracy!
+      const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
+      const hitNow = world.raycastExpeditionCrosshair(isOnGround, activeWeapon === "wrench" && !isOnGround);
+      hoveredHit = hitNow;
+
       if (activeWeapon === "wrench") {
-        if (hoveredHit && hoveredHit.kind === "module") {
-          net.send({ type: "repair_module", modUid: hoveredHit.uid });
+        if (hitNow && hitNow.kind === "module") {
+          net.send({ type: "repair_module", modUid: hitNow.uid });
         } else {
           addFeed("Aim your Wrench [3] directly at a damaged or ghost Walker part to repair!", "#f59e0b");
         }
       } else if (activeWeapon === "sniper" || activeWeapon === "pistol") {
         net.send({
           type: "fire_gun",
-          botId: hoveredHit?.kind === "bot" ? hoveredHit.botId : "",
-          npcId: hoveredHit?.kind === "npc" ? hoveredHit.npcId : "",
-          playerId: hoveredHit?.kind === "player" ? hoveredHit.playerId : ""
+          botId: hitNow?.kind === "bot" ? hitNow.botId : "",
+          npcId: hitNow?.kind === "npc" ? hitNow.npcId : "",
+          playerId: hitNow?.kind === "player" ? hitNow.playerId : ""
         });
       }
     }
@@ -1584,13 +1778,14 @@ window.addEventListener("mouseup", (e) => {
 });
 
 function applyLookDelta(dx, dy) {
-  let nextYaw = wrapAngle(localYaw - dx);
+  const sensScale = zoomMode === "binoculars" ? 0.34 : zoomMode === "sniper" ? 0.52 : 1.0;
+  let nextYaw = wrapAngle(localYaw - dx * sensScale);
   if (myPlayerState && myPlayerState.stationType === "cannon" && myPlayerState.stationUid && myPlayerState.onWalkerId) {
     const baseRot = world.getExpeditionModuleBaseRot(myPlayerState.onWalkerId, myPlayerState.stationUid);
     nextYaw = wrapAngle(baseRot + clampCannonRelativeYaw(nextYaw - baseRot));
   }
   localYaw = nextYaw;
-  aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - dy));
+  aimPitch = Math.max(-0.95, Math.min(0.95, aimPitch - dy * sensScale));
 }
 
 window.addEventListener("mousemove", (e) => {
@@ -1624,8 +1819,8 @@ window.addEventListener("keydown", (e) => {
   if (k === "tab" && inExpedition) {
     e.preventDefault();
     if (!e.repeat && document.getElementById("deathOverlay").classList.contains("hidden") && !splitState) {
-      if (cannonSupplyOpen) closeCannonSupplyModal();
-      if (invOpen) closeExpeditionInventory(true);
+      if (cannonSupplyOpen) closeCannonSupplyModal(false);
+      if (invOpen) closeExpeditionInventory(true, true);
       else openExpeditionInventory();
     }
     return;
@@ -1651,21 +1846,28 @@ window.addEventListener("keydown", (e) => {
 
   if (k === "escape") {
     if (splitState) { closeSplitModal(); return; }
-    if (cannonSupplyOpen) { closeCannonSupplyModal(); return; }
-    if (invOpen) { closeExpeditionInventory(true); return; }
+    if (cannonSupplyOpen) { closeCannonSupplyModal(true); return; }
+    if (invOpen) { closeExpeditionInventory(true, true); return; }
     if (!document.getElementById("returnWalkerOverlay").classList.contains("hidden")) {
-      document.getElementById("returnWalkerOverlay").classList.add("hidden"); updateLockUI(); return;
+      document.getElementById("returnWalkerOverlay").classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
     }
     if (!document.getElementById("retreatOverlay").classList.contains("hidden")) {
-      document.getElementById("retreatOverlay").classList.add("hidden"); updateLockUI(); return;
+      document.getElementById("retreatOverlay").classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
     }
     if (priorityPickerOpen) {
       priorityPickerOpen = false;
       document.getElementById("cannonPriorityBox").classList.add("hidden");
       return;
     }
+    if (zoomMode !== "none") { setZoom("none"); return; }
   }
   if (isAnyModalOpen()) return;
+
+  // DIRECT EXTRACTION HOTKEY [G] (NO NEED TO PRESS ESC!)
+  if (k === "g") {
+    net.send({ type: "start_extract" });
+    return;
+  }
 
   // CANNON AMMO PRIORITY KEY [B] & QUICK NUMBER SELECTION (1–5)
   if (k === "b" && myPlayerState?.stationType === "cannon") {
@@ -1692,21 +1894,25 @@ window.addEventListener("keydown", (e) => {
     if (myPlayerState && myPlayerState.stationType) {
       priorityPickerOpen = false;
       net.send({ type: "toggle_station", modUid: myPlayerState.stationUid });
-    } else if (hoveredHit && hoveredHit.kind === "crate") {
-      net.send({ type: "open_container", kind: "crate", id: hoveredHit.crateId });
-    } else if (hoveredHit && hoveredHit.kind === "module") {
-      if (hoveredHit.category === "door") net.send({ type: "toggle_door", modUid: hoveredHit.uid });
-      else if (hoveredHit.category === "cargo") net.send({ type: "open_container", kind: "chest", id: hoveredHit.uid, walkerId: hoveredHit.walkerId });
-      else if (hoveredHit.category === "bed") net.send({ type: "start_bed_claim", modUid: hoveredHit.uid });
-      else if (hoveredHit.category === "ladder") net.send({ type: "use_ladder", walkerId: hoveredHit.walkerId, modUid: hoveredHit.uid });
-      else if (hoveredHit.category === "helm" || hoveredHit.category === "cannon") net.send({ type: "toggle_station", modUid: hoveredHit.uid });
     } else {
-      addFeed("Look directly at a Helm, Cannon, Chest, Bed, Door, Ladder or Crate & press [F].", "#f59e0b");
+      const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
+      const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
+      hoveredHit = hitNow;
+      if (hitNow && hitNow.kind === "crate") {
+        net.send({ type: "open_container", kind: "crate", id: hitNow.crateId });
+      } else if (hitNow && hitNow.kind === "module") {
+        if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
+        else if (hitNow.category === "cargo") net.send({ type: "open_container", kind: "chest", id: hitNow.uid, walkerId: hitNow.walkerId });
+        else if (hitNow.category === "bed") net.send({ type: "start_bed_claim", modUid: hitNow.uid });
+        else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
+        else if (hitNow.category === "helm" || hitNow.category === "cannon") net.send({ type: "toggle_station", modUid: hitNow.uid });
+      } else {
+        addFeed("Look directly at a Helm, Cannon, Chest, Bed, Door, Ladder or Crate & press [F].", "#f59e0b");
+      }
     }
-  } else if (k === "1" || k === "2" || k === "3") {
-    const map = { "1": "sniper", "2": "pistol", "3": "wrench" };
-    activeWeapon = map[k];
-    document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
+  } else if (k === "1" || k === "2" || k === "3" || k === "4") {
+    const map = { "1": "sniper", "2": "pistol", "3": "wrench", "4": "binoculars" };
+    selectWeapon(map[k]);
   }
 });
 
@@ -1777,8 +1983,18 @@ function animate(nowMs) {
       net.send({ type: "fire_cannon", localYaw, aimPitch });
     }
 
-    world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
-    updateCrosshairInteraction();
+    const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
+    if (camRes) lastRenderedWorldYaw = camRes.worldYaw;
+
+    // Throttled hover raycast (~15 Hz) & minimap (~12 Hz) for smooth FPS!
+    if ((nowMs - lastRaycastMs) >= 65) {
+      lastRaycastMs = nowMs;
+      updateCrosshairInteraction();
+    }
+    if ((nowMs - lastMinimapDrawMs) >= 80) {
+      lastMinimapDrawMs = nowMs;
+      drawMinimapSelfOnly(lastRenderedWorldYaw);
+    }
   }
 }
 
