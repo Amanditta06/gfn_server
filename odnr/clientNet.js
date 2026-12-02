@@ -102,6 +102,7 @@ export const SFX = (() => {
     else if (k === "sniper") { noise(c, 0.18, 1300, 0.28); tone(c, "sawtooth", 680, 110, 0.14, 0.22); }
     else if (k === "pistol") { noise(c, 0.09, 1500, 0.20); tone(c, "square", 440, 120, 0.08, 0.15); }
     else if (k === "bump") { noise(c, 0.22, 110, 0.30, "lowpass"); tone(c, "triangle", 85, 34, 0.18, 0.24); }
+    else if (k === "jump") { tone(c, "sine", 150, 280, 0.09, 0.11); }
     else if (k === "step") { noise(c, 0.045, 420, 0.09, "lowpass"); }
     else if (k === "legStep") { noise(c, 0.09, 145, 0.17, "lowpass"); tone(c, "triangle", 95, 48, 0.08, 0.12); }
   }
