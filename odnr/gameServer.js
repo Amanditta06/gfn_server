@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Strict Anti-Scrape & Min-Speed Collision Filter (coll.ogg)
-// 3D Spatial OGG Audio (/odnr/sfx • no-cache) • Silent Handheld Gun Impacts
-// Persistent Fallen Walker & Bot Wrecks • 2700x2700 Biomes • True NPC LOS
+// Area Splash Damage (Wood Reduced / Metal 100% Block / 60% Smaller Auto)
+// Player Shockwave Splash • Squad-Only Metal Doors • Smooth Stairs Ramp Fix
+// Strict Anti-Scrape Collision (coll.ogg) • 3D Spatial OGG Audio (/odnr/sfx)
 // =========================================================================
 
 import path from "path";
@@ -32,6 +32,7 @@ import {
   countBlueprintParts,
   getModulePos,
   getModuleRotRad,
+  getPartLocalBox,
   testModuleCollision,
   isPlayerBlockedByModules,
   getWalkerFloorHeightAt,
@@ -61,6 +62,11 @@ const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 const COLL_MIN_NORMAL_SPEED = 6.5;
 const COLL_MIN_HEADON_RATIO = 0.65;
 const COLL_COOLDOWN_MS = 900;
+
+// Splash / area damage tuning
+const HEAVY_SPLASH_RADIUS = 5.5;
+const AUTO_SPLASH_RADIUS  = HEAVY_SPLASH_RADIUS * 0.40; // 60% less splash distance (2.2u)
+const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
 
 const ALLOWED_CLIENT_FILES = new Set([
   "index.html",
@@ -95,6 +101,86 @@ function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+// Smooth stairs ramp clearance: prevents a wall directly underneath the top edge of a ramp
+// from snagging the player's feet and forcing a jump, while keeping all walls solid elsewhere.
+function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
+  let stairsTop = null;
+  for (const m of (wk.blueprint.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec || spec.category !== "stairs") continue;
+    if ((wk.moduleHps[m.uid] ?? spec.hp) <= 0) continue;
+    const box = getPartLocalBox(m);
+    if (!box) continue;
+    const baseY = getModulePos(m).ly;
+    const topY = baseY + ODNR_CONFIG.storyHeight;
+    if (
+      lx >= box.minX - 0.88 && lx <= box.maxX + 0.88 &&
+      lz >= box.minZ - 0.88 && lz <= box.maxZ + 0.88 &&
+      ly >= baseY + 1.45 && ly <= topY + 0.70
+    ) {
+      stairsTop = stairsTop === null ? topY : Math.max(stairsTop, topY);
+    }
+  }
+
+  if (stairsTop === null) {
+    return isPlayerBlockedByModules(lx, ly, lz, wk.blueprint, wk.moduleHps, wk.doorStates);
+  }
+
+  const filteredMods = (wk.blueprint.modules || []).filter((m) => {
+    const spec = PARTS[m.partId];
+    if (!spec) return true;
+    if (spec.category === "wall" || spec.category === "door" || spec.category === "fence") {
+      const mBaseY = getModulePos(m).ly;
+      const mTopY = mBaseY + (spec.category === "fence" ? 1.05 : ODNR_CONFIG.wallHeight);
+      if (mTopY <= stairsTop - 0.05) return false;
+    }
+    return true;
+  });
+
+  return isPlayerBlockedByModules(
+    lx, ly, lz,
+    { ...wk.blueprint, modules: filteredMods },
+    wk.moduleHps,
+    wk.doorStates
+  );
+}
+
+// Raycast cover check inside a Walker's local space from explosion point to target point.
+// Returns 0.0 (metal wall/structure blocks 100%), 0.35 (wood structure reduces splash),
+// 0.65 (non-structural module partial cover), or 1.0 (unobstructed).
+function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) {
+  const mods = wk.blueprint.modules || [];
+  let mult = 1.0;
+  const steps = 12;
+
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const px = sx + (tx - sx) * t;
+    const py = sy + (ty - sy) * t;
+    const pz = sz + (tz - sz) * t;
+
+    for (let i = 0; i < mods.length; i++) {
+      const m = mods[i];
+      if (ignoreModUid && m.uid === ignoreModUid) continue;
+      const spec = PARTS[m.partId];
+      if (!spec) continue;
+      const hp = hpSnap ? (hpSnap[m.uid] ?? spec.hp) : (wk.moduleHps[m.uid] ?? spec.hp);
+      if (hp <= 0) continue;
+
+      const isOpen = Boolean(wk.doorStates[m.uid]);
+      if (testModuleCollision(px, py, pz, m, 0.05, 0.05, isOpen, true, true)) {
+        if (STRUCTURE_CATS.has(spec.category)) {
+          if (spec.material === "metal") return 0; // Metal blocks 100% of splash behind it
+          if (0.35 < mult) mult = 0.35;            // Wood structure heavily dampens splash
+        } else if (0.65 < mult) {
+          mult = 0.65;
+        }
+      }
+    }
+  }
+  return mult;
 }
 
 function createStarterLoadout() {
@@ -1099,7 +1185,7 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
-  function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "") {
+  function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "", isSplash = false) {
     if (wk.destroyed) return "blast";
     const mod = (wk.blueprint.modules || []).find((m) => m.uid === modUid);
     if (!mod) return "blast";
@@ -1117,7 +1203,7 @@ export function attachODNR(app, server, db = null) {
       if (!ms) continue;
       if (nextHp <= 0) {
         sendJson(ms.ws, { type: "toast", text: `${spec.name} DESTROYED (Ghost 0 HP)${causeLabel}! Repair with scrap!`, color: "#ef4444" });
-      } else {
+      } else if (!isSplash) {
         sendJson(ms.ws, { type: "toast", text: `${spec.name} hit${causeLabel} (${nextHp}/${spec.hp} HP)`, color: "#f97316" });
       }
     }
@@ -1170,6 +1256,114 @@ export function attachODNR(app, server, db = null) {
     }
 
     return nextHp <= 0 ? "breaking" : "blast";
+  }
+
+  // ==================== AREA SPLASH DAMAGE (MODULES & PLAYERS) ====================
+  // - Heavy cannons: 5.5u radius; Autocannons: 2.2u radius (60% less distance).
+  // - Adjacent modules take up to 50% base damage, falling off smoothly with distance.
+  // - Cover behind wood structures reduces splash further (0.35x); metal structures block 100% (0x).
+  // - Players (any squad) take light shockwave damage to keep them alert, also blocked 100% by metal walls.
+  function applyProjectileSplash(
+    w, impX, impY, impZ, covX, covY, covZ,
+    baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null
+  ) {
+    const radius = isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS;
+    let worstSfx = "blast";
+
+    // 1. Splash on nearby Walker modules
+    for (const wk of w.walkers.values()) {
+      if (wk.destroyed) continue;
+      if (Math.hypot(impX - wk.x, impZ - wk.z) > wk.footprint.collisionRadius + radius + 2.0) continue;
+
+      const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+      const rImpX = impX - wk.x, rImpZ = impZ - wk.z;
+      const impLx = rImpX * c - rImpZ * sn;
+      const impLz = rImpX * sn + rImpZ * c;
+      const impLy = impY - (wk.y + ODNR_CONFIG.deckHeight);
+
+      const rCovX = covX - wk.x, rCovZ = covZ - wk.z;
+      const covLx = rCovX * c - rCovZ * sn;
+      const covLz = rCovX * sn + rCovZ * c;
+      const covLy = covY - (wk.y + ODNR_CONFIG.deckHeight);
+
+      const hpSnap = (wk.id === directHitWkId && directHpSnap) ? directHpSnap : { ...wk.moduleHps };
+
+      for (const mod of (wk.blueprint.modules || [])) {
+        if (wk.destroyed) break;
+        if (wk.id === directHitWkId && mod.uid === directHitModUid) continue;
+        const spec = PARTS[mod.partId];
+        if (!spec) continue;
+        const curHp = wk.moduleHps[mod.uid] ?? spec.hp;
+        if (curHp <= 0) continue;
+
+        const box = getPartLocalBox(mod);
+        if (!box) continue;
+
+        const cx = Math.max(box.minX, Math.min(impLx, box.maxX));
+        const cy = Math.max(box.minY, Math.min(impLy, box.maxY));
+        const cz = Math.max(box.minZ, Math.min(impLz, box.maxZ));
+        const dist = Math.hypot(impLx - cx, impLy - cy, impLz - cz);
+        if (dist >= radius) continue;
+
+        const midX = (box.minX + box.maxX) * 0.5;
+        const midY = (box.minY + box.maxY) * 0.5;
+        const midZ = (box.minZ + box.maxZ) * 0.5;
+
+        const coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, midX, midY, midZ, mod.uid, hpSnap);
+        if (coverMult <= 0) continue;
+
+        const falloff = Math.max(0, 1 - (dist / radius));
+        const splashDmg = Math.round(baseDamage * 0.50 * falloff * coverMult);
+        if (splashDmg < 1) continue;
+
+        const res = damageWalkerModule(w, wk, mod.uid, splashDmg, " (SPLASH)", true);
+        if (res === "destroyed") worstSfx = "destroyed";
+        else if (res === "breaking" && worstSfx !== "destroyed") worstSfx = "breaking";
+      }
+    }
+
+    // 2. Light shockwave splash on nearby Players (same squad or enemy)
+    const maxPlayerSplash = isAuto
+      ? Math.min(6, baseDamage * 0.10)
+      : Math.min(13, baseDamage * 0.14);
+
+    for (const ps of w.players.values()) {
+      if (ps.dead) continue;
+      const pDist = Math.hypot(impX - ps.wx, impY - (ps.wy + 1.0), impZ - ps.wz);
+      if (pDist >= radius) continue;
+
+      let coverMult = 1.0;
+      if (ps.onWalkerId) {
+        const wk = w.walkers.get(ps.onWalkerId);
+        if (wk && !wk.destroyed) {
+          const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+          const rCovX = covX - wk.x, rCovZ = covZ - wk.z;
+          const covLx = rCovX * c - rCovZ * sn;
+          const covLz = rCovX * sn + rCovZ * c;
+          const covLy = covY - (wk.y + ODNR_CONFIG.deckHeight);
+          const hpSnap = (wk.id === directHitWkId && directHpSnap) ? directHpSnap : wk.moduleHps;
+          coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, ps.lx, ps.ly + 1.0, ps.lz, null, hpSnap);
+        }
+      } else if (!hasWorldLineOfSight(covX, covY, covZ, ps.wx, ps.wy + 1.25, ps.wz, w)) {
+        coverMult = 0.25;
+      }
+
+      if (coverMult <= 0) continue;
+
+      const falloff = Math.max(0, 1 - (pDist / radius));
+      const pDmg = Math.round(maxPlayerSplash * falloff * coverMult);
+      if (pDmg < 1) continue;
+
+      ps.hp = Math.max(0, ps.hp - pDmg);
+      const ms = sessions.get(ps.id);
+      if (ms) {
+        sendJson(ms.ws, { type: "sfx", k: "bump" });
+        sendJson(ms.ws, { type: "toast", text: `Blast shockwave! (-${pDmg} HP)`, color: "#fb923c" });
+      }
+      if (ps.hp <= 0) killPlayer(w, ps, "Killed by cannon blast shockwave!");
+    }
+
+    return worstSfx;
   }
 
   function damageBot(w, botId, dmg, attackerSession) {
@@ -1351,37 +1545,64 @@ export function attachODNR(app, server, db = null) {
     ensureLoop();
   }
 
-  // ==================== AUTHORITATIVE BALLISTICS (CANNONS & AUTOCANNONS) ====================
+  // ==================== AUTHORITATIVE BALLISTICS WITH COVER-AWARE SPLASH ====================
   function stepWorldProjectiles(w, dt) {
     const subSteps = 4;
     const sdt = dt / subSteps;
+
+    const getCoverOrigin = (prevX, prevY, prevZ, pr) => {
+      const bdx = prevX - pr.x, bdy = prevY - pr.y, bdz = prevZ - pr.z;
+      const bLen = Math.hypot(bdx, bdy, bdz) || 1;
+      const pull = Math.min(bLen, 0.85);
+      return {
+        x: pr.x + (bdx / bLen) * pull,
+        y: pr.y + (bdy / bLen) * pull,
+        z: pr.z + (bdz / bLen) * pull
+      };
+    };
+
+    const mergeSfx = (a, b) => (
+      (a === "destroyed" || b === "destroyed") ? "destroyed"
+        : (a === "breaking" || b === "breaking") ? "breaking"
+          : "blast"
+    );
 
     for (let i = w.projectiles.length - 1; i >= 0; i--) {
       const pr = w.projectiles[i];
       let hit = false;
 
       for (let step = 0; step < subSteps && !hit; step++) {
+        const prevX = pr.x, prevY = pr.y, prevZ = pr.z;
         pr.age += sdt;
         pr.vy -= (pr.gravity || 26) * sdt;
         pr.x += pr.vx * sdt; pr.y += pr.vy * sdt; pr.z += pr.vz * sdt;
 
+        const triggerEnvHit = (exY, scale) => {
+          const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
+          const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto);
+          if (splashSfx !== "destroyed") {
+            broadcastToWorld(w, { type: "explosion", x: pr.x, y: exY, z: pr.z, scale, sfx: splashSfx });
+          }
+          hit = true;
+        };
+
         const gy = getDesertHeight(pr.x, pr.z, w.seed);
         if (pr.y <= gy + 0.25 || pr.age > pr.maxAge) {
-          broadcastToWorld(w, { type: "explosion", x: pr.x, y: Math.max(gy + 0.3, pr.y), z: pr.z, scale: pr.isAuto ? 2.6 : 4.8, sfx: "blast" });
-          hit = true; break;
+          triggerEnvHit(Math.max(gy + 0.3, pr.y), pr.isAuto ? 2.6 : 4.8);
+          break;
         }
 
         if (w.kingdom && resolveKingdomWallCollision(pr.x, pr.z, pr.y, w.kingdom, 0.3).hit) {
-          broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.2, sfx: "blast" });
-          hit = true; break;
+          triggerEnvHit(pr.y, pr.isAuto ? 2.8 : 5.2);
+          break;
         }
 
         for (let k = 0; k < w.obstacles.length; k++) {
           const o = w.obstacles[k];
           const maxH = o.kind === "tree" ? o.scale * 1.9 : o.kind === "scrap_tower" ? o.scale * 1.65 : o.scale * 1.05;
           if (pr.y <= o.y + maxH && Math.hypot(pr.x - o.x, pr.z - o.z) <= o.radius) {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.2, sfx: "blast" });
-            hit = true; break;
+            triggerEnvHit(pr.y, pr.isAuto ? 2.8 : 5.2);
+            break;
           }
         }
         if (hit) break;
@@ -1389,8 +1610,8 @@ export function attachODNR(app, server, db = null) {
         for (let k = 0; k < w.radioTowers.length; k++) {
           const rt = w.radioTowers[k];
           if (pr.y <= rt.y + rt.height && Math.hypot(pr.x - rt.x, pr.z - rt.z) <= rt.radius) {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.0, sfx: "blast" });
-            hit = true; break;
+            triggerEnvHit(pr.y, pr.isAuto ? 2.8 : 5.0);
+            break;
           }
         }
         if (hit) break;
@@ -1398,8 +1619,8 @@ export function attachODNR(app, server, db = null) {
         for (let k = 0; k < w.buildings.length; k++) {
           const b = w.buildings[k];
           if (pr.y <= b.y + b.h + 1.2 && Math.hypot(pr.x - b.x, pr.z - b.z) <= b.radius * 0.90) {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.0 : 5.5, sfx: "blast" });
-            hit = true; break;
+            triggerEnvHit(pr.y, pr.isAuto ? 3.0 : 5.5);
+            break;
           }
         }
         if (hit) break;
@@ -1407,8 +1628,8 @@ export function attachODNR(app, server, db = null) {
         for (let k = 0; k < w.wrecks.length; k++) {
           const wr = w.wrecks[k];
           if (pr.y <= wr.y + 8.5 && Math.hypot(pr.x - wr.x, pr.z - wr.z) <= wr.radius * 0.85) {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.8 : 5.0, sfx: "blast" });
-            hit = true; break;
+            triggerEnvHit(pr.y, pr.isAuto ? 2.8 : 5.0);
+            break;
           }
         }
         if (hit) break;
@@ -1418,8 +1639,8 @@ export function attachODNR(app, server, db = null) {
 
           if (wk.destroyed) {
             if (pr.y <= wk.y + 7.5 && Math.hypot(pr.x - wk.x, pr.z - wk.z) <= wk.footprint.collisionRadius * 0.85) {
-              broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.6 : 4.8, sfx: "blast" });
-              hit = true; break;
+              triggerEnvHit(pr.y, pr.isAuto ? 2.6 : 4.8);
+              break;
             }
             continue;
           }
@@ -1440,12 +1661,18 @@ export function attachODNR(app, server, db = null) {
 
           if (hitMod) {
             const selfFlag = pr.shooterWalkerId === wk.id ? " (OWN CANNON BLOCKED)" : "";
-            const sfxKind = damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag);
-            if (sfxKind !== "destroyed") {
+            const hpSnapBefore = { ...wk.moduleHps };
+            const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
+            const directSfx = damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag, false);
+            const splashSfx = wk.destroyed
+              ? "destroyed"
+              : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore);
+            const finalSfx = mergeSfx(directSfx, splashSfx);
+            if (finalSfx !== "destroyed") {
               broadcastToWorld(w, {
                 type: "explosion", x: pr.x, y: pr.y, z: pr.z,
                 scale: pr.isAuto ? 2.6 : 5.0,
-                sfx: sfxKind
+                sfx: finalSfx
               });
             }
             hit = true; break;
@@ -1457,16 +1684,19 @@ export function attachODNR(app, server, db = null) {
           for (const bot of w.bots.values()) {
             if (!bot.alive) {
               if (pr.y <= bot.y + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius * 0.85) {
-                broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.6 : 4.8, sfx: "blast" });
-                hit = true; break;
+                triggerEnvHit(pr.y, pr.isAuto ? 2.6 : 4.8);
+                break;
               }
               continue;
             }
             if (pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius) {
               const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
-              const sfxKind = damageBot(w, bot.id, pr.damage, attacker);
-              if (sfxKind !== "destroyed") {
-                broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 6.2, sfx: "blast" });
+              const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
+              const directSfx = damageBot(w, bot.id, pr.damage, attacker);
+              const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto);
+              const finalSfx = mergeSfx(directSfx, splashSfx);
+              if (finalSfx !== "destroyed") {
+                broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 6.2, sfx: finalSfx });
               }
               if (attacker && bot.alive && !pr.isAuto) {
                 sendJson(attacker.ws, { type: "toast", text: `Direct Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
@@ -1479,10 +1709,10 @@ export function attachODNR(app, server, db = null) {
           for (const npc of w.npcs.values()) {
             if (!npc.alive) continue;
             if (pr.y >= npc.y - 0.5 && pr.y <= npc.y + 3.2 && Math.hypot(pr.x - npc.x, pr.z - npc.z) <= 2.4) {
-              broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 2.5 : 4.2, sfx: "blast" });
               const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
               damageNpc(w, npc.id, pr.damage, attacker);
-              hit = true; break;
+              triggerEnvHit(pr.y, pr.isAuto ? 2.5 : 4.2);
+              break;
             }
           }
         }
@@ -1703,7 +1933,6 @@ export function attachODNR(app, server, db = null) {
       let bestImpact = null;
 
       // Only fires on NEW contact with a direct head-on component (>= 65%) and real speed (>= 6.5 u/s).
-      // Low-speed bumps, sliding, and high-speed glancing scrapes stay completely silent!
       const registerImpact = (collKey, hitX, hitZ, nx, nz, ovx = 0, ovz = 0, otherWalker = null) => {
         if (collKey && wk.activeCollKeys.has(collKey)) return;
         const rvx = vx - ovx;
@@ -1809,7 +2038,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players
+    // 4. Step Players (Smooth Stairs Ramp Clearance Enabled!)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -1880,7 +2109,7 @@ export function attachODNR(app, server, db = null) {
         }
         pState.vy -= GRAVITY * dt;
         const nextLy = pState.ly + pState.vy * dt;
-        if (pState.vy > 0 && isPlayerBlockedByModules(pState.lx, nextLy, pState.lz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+        if (pState.vy > 0 && isPlayerBlockedOnDeck(pState.lx, nextLy, pState.lz, curW)) {
           pState.vy = 0;
         } else {
           pState.ly = nextLy;
@@ -1895,11 +2124,19 @@ export function attachODNR(app, server, db = null) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
           const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
           const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
-          if (!isPlayerBlockedByModules(pState.lx + dlx, pState.ly, pState.lz + dlz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+
+          // Evaluate collision at stepped-up ramp height if grounded so walls under a stair lip never snag
+          const stepYAt = (tx, tz) => {
+            if (!pState.grounded) return pState.ly;
+            const fy = getWalkerFloorHeightAt(tx, pState.ly, tz, curW.blueprint, curW.moduleHps);
+            return (fy !== null && fy > pState.ly && (fy - pState.ly) <= 1.15) ? fy : pState.ly;
+          };
+
+          if (!isPlayerBlockedOnDeck(pState.lx + dlx, stepYAt(pState.lx + dlx, pState.lz + dlz), pState.lz + dlz, curW)) {
             pState.lx += dlx; pState.lz += dlz; moveDlx = dlx / dt; moveDlz = dlz / dt; pState.spd = spd;
-          } else if (!isPlayerBlockedByModules(pState.lx + dlx, pState.ly, pState.lz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+          } else if (!isPlayerBlockedOnDeck(pState.lx + dlx, stepYAt(pState.lx + dlx, pState.lz), pState.lz, curW)) {
             pState.lx += dlx; moveDlx = dlx / dt; pState.spd = spd;
-          } else if (!isPlayerBlockedByModules(pState.lx, pState.ly, pState.lz + dlz, curW.blueprint, curW.moduleHps, curW.doorStates)) {
+          } else if (!isPlayerBlockedOnDeck(pState.lx, stepYAt(pState.lx, pState.lz + dlz), pState.lz + dlz, curW)) {
             pState.lz += dlz; moveDlz = dlz / dt; pState.spd = spd;
           }
         }
@@ -2573,12 +2810,20 @@ export function attachODNR(app, server, db = null) {
         if (!curWk) return;
         const modUid = String(msg.modUid || "");
         const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
-        if (!mod || PARTS[mod.partId]?.category !== "door") return;
-        if ((curWk.moduleHps[modUid] ?? PARTS[mod.partId].hp) <= 0) return;
+        const spec = mod ? PARTS[mod.partId] : null;
+        if (!spec || spec.category !== "door") return;
+        if ((curWk.moduleHps[modUid] ?? spec.hp) <= 0) return;
         const mp = getModulePos(mod);
         if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
+        // Metal doors can ONLY be opened/closed by members of that Walker's squad!
+        if (spec.material === "metal" && !curWk.crewIds.has(s.id) && pState.homeWalkerId !== curWk.id) {
+          sendJson(ws, { type: "sfx", k: "bump" });
+          sendJson(ws, { type: "toast", text: "Locked! Only this Walker's squad can open metal doors.", color: "#ef4444" });
+          return;
+        }
         curWk.doorStates[modUid] = !curWk.doorStates[modUid];
         for (const cid of curWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "sfx", k: "door" }); }
+        if (!curWk.crewIds.has(s.id)) sendJson(ws, { type: "sfx", k: "door" });
         return;
       }
 
