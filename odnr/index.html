@@ -149,7 +149,7 @@
   .claim-track { height: 6px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 4px; }
   #bedClaimFill { height: 100%; width: 0%; background: #38bdf8; }
 
-  /* TOP-LEFT STACK: HUD CARD + PERSONAL MINIMAP (NEVER OVERLAPS!) */
+  /* TOP-LEFT STACK: HUD CARD + PERSONAL MINIMAP */
   #hudLeftStack {
     position: fixed; top: 10px; left: 10px;
     display: flex; flex-direction: column; gap: 8px;
@@ -361,7 +361,67 @@
     z-index: 20;
   }
 
-  /* HANGAR AREA 1: MAIN LOADOUT & SQUAD HUB */
+  /* AREA 0: MAIN MENU (FLEET SELECTION OVER 3D HANGAR) */
+  #fleetSquadPanel {
+    position: fixed; top: 70px; left: 10px; width: 274px;
+    z-index: 18;
+  }
+  #fleetDock {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: min(940px, 94vw);
+    z-index: 18;
+  }
+  .fleet-dock-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    margin-bottom: 8px; flex-wrap: wrap;
+  }
+  #fleetCardsWrap {
+    display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .fleet-card {
+    flex: 1 1 220px; max-width: 295px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1.5px solid rgba(217, 169, 92, 0.28);
+    border-radius: 10px; padding: 9px 11px;
+    cursor: pointer; transition: border-color 0.14s, background 0.14s, transform 0.1s;
+  }
+  .fleet-card:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(250, 204, 21, 0.65); }
+  .fleet-card.selected {
+    background: rgba(234, 179, 8, 0.14);
+    border-color: #facc15;
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.25);
+  }
+  .fleet-card.destroyed {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(14, 116, 144, 0.16);
+  }
+  .fleet-card.destroyed.selected {
+    border-color: #38bdf8;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+  }
+  .fleet-card.readonly { cursor: default; }
+  .fleet-card-top {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px;
+  }
+  .fleet-card-name { font-size: 0.84rem; font-weight: 900; color: #fef3c7; }
+  .fleet-status-pill {
+    font-size: 0.6rem; font-weight: 900; padding: 2px 6px; border-radius: 999px; text-transform: uppercase;
+  }
+  .fleet-pill-ok      { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #86efac; }
+  .fleet-pill-dmg     { background: rgba(249, 115, 22, 0.22); border: 1px solid #f97316; color: #fdba74; }
+  .fleet-pill-broken  { background: rgba(239, 68, 68, 0.24); border: 1px solid #ef4444; color: #fca5a5; }
+  .fleet-pill-phantom { background: rgba(56, 189, 248, 0.22); border: 1px solid #38bdf8; color: #7dd3fc; }
+  .fleet-card-meta { font-size: 0.69rem; color: #d6c7b2; line-height: 1.38; }
+
+  #fleetActionBar {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    flex-wrap: wrap; border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 9px;
+  }
+  #fleetSelectedSummary { font-size: 0.72rem; font-weight: 700; color: #fef3c7; }
+  #fleetActionBtns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  /* AREA 1: ITEMS & LOADOUT HUB */
   #hangarMainArea {
     position: fixed; top: 68px; left: 10px; right: 10px; bottom: 12px;
     pointer-events: auto;
@@ -378,7 +438,7 @@
     padding-right: 6px;
   }
 
-  /* HANGAR AREA 2: 3D WALKER FORGE */
+  /* AREA 2: 3D WALKER FORGE */
   #hangarLeftCol {
     position: fixed; top: 68px; left: 10px; width: 274px; max-height: calc(100vh - 134px); overflow-y: auto;
   }
@@ -421,7 +481,7 @@
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
   }
 
-  /* CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD (BOTTOM-LEFT SO IT NEVER COVERS RIGHT MENU!) */
+  /* CORNER 3D HOVER MINIATURE ITEM PREVIEW CARD (BOTTOM-LEFT) */
   #itemPreviewCard {
     position: fixed; bottom: 14px; left: 14px; width: 234px;
     background: rgba(18, 13, 9, 0.96); border: 2px solid #22c55e;
@@ -600,6 +660,18 @@
   </div>
 </div>
 
+<!-- PERMANENT DELETE WALKER CONFIRMATION MODAL -->
+<div id="deleteWalkerOverlay" class="overlay overlay-top hidden">
+  <div class="modal" style="border-color:#ef4444;">
+    <h2 id="deleteWalkerTitle" style="color:#f87171;">PERMANENTLY DELETE WALKER?</h2>
+    <p id="deleteWalkerBody" style="margin-top:10px;"></p>
+    <div style="display:flex; gap:10px; margin-top:14px;">
+      <button id="cancelDeleteWalkerBtn" class="btn" style="flex:1; padding:10px;">Cancel</button>
+      <button id="confirmDeleteWalkerBtn" class="btn btn-red" style="flex:1; padding:10px;">Delete Permanently</button>
+    </div>
+  </div>
+</div>
+
 <!-- IN-GAME CANNON AMMO SUPPLY MODAL ([V]) -->
 <div id="cannonSupplyOverlay" class="overlay hidden">
   <div class="modal" style="max-width:500px; max-height:76vh; display:flex; flex-direction:column;">
@@ -692,8 +764,9 @@
         <h2>Outlaw Hangar</h2>
         <small id="hangarMeta" style="color:#cbb696;">Season #1 • 0 Cr</small>
       </div>
-      <div style="display:flex; gap:5px;">
-        <button id="navMainBtn" class="btn btn-gold">Main Hangar (Loadout)</button>
+      <div style="display:flex; gap:5px; flex-wrap:wrap;">
+        <button id="navFleetBtn" class="btn btn-gold">Main Menu (Fleet)</button>
+        <button id="navMainBtn" class="btn">Items &amp; Loadout</button>
         <button id="navForgeBtn" class="btn">3D Walker Forge</button>
       </div>
     </div>
@@ -704,8 +777,48 @@
     </div>
   </div>
 
-  <!-- AREA 1: MAIN HANGAR -->
-  <div id="hangarMainArea">
+  <!-- AREA 0: MAIN MENU (FLEET SELECTION OVER 3D VIEW) -->
+  <div id="hangarFleetArea">
+    <div id="fleetSquadPanel" class="hangar-float">
+      <h3 style="margin-top:0;">Expedition Squad (1–4)</h3>
+      <div id="partyInfoFleet" style="font-size:0.74rem; margin-bottom:6px;">Loading...</div>
+      <div style="display:flex; gap:5px; margin-bottom:8px;">
+        <input type="text" id="partyCodeInputFleet" maxlength="6" placeholder="Code" style="margin:0; padding:6px 8px; text-transform:uppercase;" />
+        <button id="joinPartyBtnFleet" class="btn btn-gold">Join</button>
+        <button id="newPartyBtnFleet" class="btn">Solo</button>
+      </div>
+      <p style="font-size:0.69rem; color:#cbb696; margin:0;">
+        Only the Squad Leader selects, edits, repairs, rebuilds, or deletes Walkers. Every squad member can access shared Walker Chests in <b>Items &amp; Loadout</b> to share &amp; trade items!
+      </p>
+    </div>
+
+    <div id="fleetDock" class="hangar-float">
+      <div class="fleet-dock-head">
+        <div>
+          <h3 id="fleetTitleTxt" style="margin:0; color:#facc15; font-size:0.82rem;">YOUR WALKER FLEET (1 / 3)</h3>
+          <small id="fleetSubTxt" style="color:#cbb696; font-size:0.69rem;">Click a Walker to select it for editing, loading, or deployment.</small>
+        </div>
+        <button id="createWalkerBtn" class="btn btn-green">+ Create New Walker</button>
+      </div>
+
+      <div id="fleetCardsWrap"></div>
+
+      <div id="fleetActionBar">
+        <div id="fleetSelectedSummary">Select a Walker</div>
+        <div id="fleetActionBtns">
+          <button id="fleetOpenLoadoutBtn" class="btn btn-blue">Items &amp; Loadout</button>
+          <button id="fleetOpenForgeBtn" class="btn btn-gold">Edit Walker (3D Forge)</button>
+          <button id="fleetOpenCraftBtn" class="btn">Craft Parts / Ammo</button>
+          <button id="fleetRepairBtn" class="btn btn-orange hidden">Repair Walker</button>
+          <button id="fleetRebuildBtn" class="btn btn-green hidden">Rebuild Walker</button>
+          <button id="fleetDeleteBtn" class="btn btn-red">Delete Walker</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AREA 1: ITEMS & LOADOUT (INDIVIDUAL STASH & BAG + SHARED SQUAD CHESTS) -->
+  <div id="hangarMainArea" class="hidden">
     <div class="hub-col">
       <h3 style="margin-top:0;">Expedition Squad (1–4)</h3>
       <div id="partyInfoMain" style="font-size:0.74rem; margin-bottom:6px;">Loading...</div>
@@ -715,12 +828,12 @@
         <button id="newPartyBtn" class="btn">Solo</button>
       </div>
 
-      <h3>Walker Readiness</h3>
+      <h3>Selected Walker</h3>
       <div id="mainQuickStats" style="font-size:0.74rem; line-height:1.45; margin-bottom:10px;"></div>
 
-      <h3>Guide</h3>
+      <h3>Squad Sharing &amp; Trade</h3>
       <p style="font-size:0.71rem; color:#cbb696;">
-        Hover any item to inspect its 3D miniature and purpose. Golden and Legendary gear cannot be crafted — scavenge kingdoms, villages, wrecks, and Fortress Bots!
+        Your Stash &amp; Deploy Backpack are <b>private</b>. The <b>Walker Chest Loadout</b> belongs to the Squad Leader's selected Walker — any member can put items in or click <b>Store</b> to take them into their own private Stash!
       </p>
     </div>
 
@@ -734,7 +847,7 @@
 
     <div class="hub-col">
       <div class="modal-head" style="margin-bottom:5px;">
-        <h3 style="margin:0;">Deploy Backpack</h3>
+        <h3 style="margin:0;">Your Deploy Backpack</h3>
         <span id="playerLoadoutCount" style="font-size:0.7rem;color:#facc15;font-weight:800;">0 / 10</span>
       </div>
       <div id="playerLoadoutList" class="scroll-list"></div>
@@ -742,14 +855,14 @@
 
     <div class="hub-col">
       <div class="modal-head" style="margin-bottom:5px;">
-        <h3 style="margin:0;">Walker Chest Loadout</h3>
+        <h3 id="chestPanelTitle" style="margin:0;">Squad Walker Chests</h3>
         <span id="chestLoadoutCount" style="font-size:0.7rem;color:#38bdf8;font-weight:800;">0 / 30</span>
       </div>
       <div id="chestLoadoutList" class="scroll-list"></div>
     </div>
   </div>
 
-  <!-- AREA 2: 3D WALKER FORGE -->
+  <!-- AREA 2: 3D WALKER FORGE & CRAFT -->
   <div id="hangarForgeArea" class="hidden">
     <div id="hangarLeftCol" class="hangar-float">
       <h3 style="margin-top:0;">Engineering Balance</h3>
