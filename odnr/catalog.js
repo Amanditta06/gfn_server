@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// Balanced Subtle Leg Speed & Turn Progression • +20% Heavy Cannon (76.8)
+// Outlaw Pass (20 Levels) • Permanent Items • Animated Mini-Bot Cosmetics
+// Musical Brass Horn • Subtle Leg Speed Progression • 76.8 Heavy Cannon
 // Expanded 2700x2700 Biomes • Exact Cliff Ramp Physics • True Line-of-Sight
-// Hardcore Crafting (Yellow/Red Loot-Only) • Stack Splitting • Bed & Stairs
 // =========================================================================
 
 export const ODNR_CONFIG = {
@@ -334,8 +334,176 @@ export const PARTS = {
   cargo_common: {
     id: "cargo_common", slot: "deck", category: "cargo", rarity: "common", name: "Iron Loot Chest (30 Slots)",
     weight: 22, powerUse: 0, hp: 240, craft: { wood: 26, metal: 24, brass: 8 }, craftQty: 1, repairMat: "metal"
+  },
+
+  // ==================== PERMANENT OUTLAW PASS COSMETICS & MUSICAL HORN ====================
+  horn_musical: {
+    id: "horn_musical", slot: "deck", category: "horn", hornStyle: "musical", rarity: "epic",
+    name: "Outlaw Calliope Musical Horn", weight: 0, powerUse: 0, hp: 140,
+    craft: null, lootOnly: true, passReward: true, permanent: true, repairMat: "brass"
+  },
+  cosmetic_bot_epic: {
+    id: "cosmetic_bot_epic", slot: "deck", category: "cosmetic", botStyle: "epic", rarity: "epic",
+    name: "Mini Fortress Bot (Epic)", weight: 0, powerUse: 0, hp: 120,
+    craft: null, lootOnly: true, passReward: true, permanent: true, repairMat: "brass"
+  },
+  cosmetic_bot_gold: {
+    id: "cosmetic_bot_gold", slot: "deck", category: "cosmetic", botStyle: "legendary", rarity: "legendary",
+    name: "Mini Fortress Bot (Golden)", weight: 0, powerUse: 0, hp: 120,
+    craft: null, lootOnly: true, passReward: true, permanent: true, repairMat: "brass"
   }
 };
+
+// ==================== OUTLAW PASS (20-LEVEL SEASON BATTLE PASS) ====================
+export const OUTLAW_PASS = {
+  name: "Outlaw Pass",
+  xpPerLevel: 500,
+  maxLevel: 20,
+  extractBonusMult: 1.10,   // +10% bonus XP on clean Beacon extraction
+  retreatPenaltyMult: 0.60, // -40% XP penalty on Emergency Retreat
+  deathKeepMult: 0.30,      // Keep 30% XP on death/disconnect/storm
+  xpRewards: {
+    npcVillager: 25,
+    npcGuard: 35,
+    npcKnight: 50,
+    fortressBot: 180,
+    fortressBotAssist: 90,
+    playerKill: 240,
+    bedClaim: 350
+  },
+  levels: [
+    {
+      level: 1, rarity: "common", permanent: false,
+      title: "Outlaw Scrap Crate",
+      summary: "45× Scrap Metal + 45× Timber Planks",
+      rewards: [{ kind: "item", itemId: "scrap_metal", qty: 45 }, { kind: "item", itemId: "scrap_wood", qty: 45 }]
+    },
+    {
+      level: 2, rarity: "rare", permanent: false,
+      title: "Alloy Reserve Pack",
+      summary: "35× Polymer Scrap + 35× Steam Brass",
+      rewards: [{ kind: "item", itemId: "scrap_plastic", qty: 35 }, { kind: "item", itemId: "scrap_brass", qty: 35 }]
+    },
+    {
+      level: 3, rarity: "common", permanent: false,
+      title: "Fortress Builder Haul",
+      summary: "60× Scrap Metal + 60× Timber Planks + 25× Steam Brass",
+      rewards: [{ kind: "item", itemId: "scrap_metal", qty: 60 }, { kind: "item", itemId: "scrap_wood", qty: 60 }, { kind: "item", itemId: "scrap_brass", qty: 25 }]
+    },
+    {
+      level: 4, rarity: "epic", permanent: true,
+      title: "Outlaw Musical Brass Horn",
+      summary: "PERMANENT • Plays a desert melody when holding [H]",
+      rewards: [{ kind: "part", partId: "horn_musical", qty: 1, permanent: true }]
+    },
+    {
+      level: 5, rarity: "rare", permanent: false,
+      title: "Heavy Foundry Bundle",
+      summary: "45× Polymer Scrap + 45× Steam Brass + 50× Scrap Metal",
+      rewards: [{ kind: "item", itemId: "scrap_plastic", qty: 45 }, { kind: "item", itemId: "scrap_brass", qty: 45 }, { kind: "item", itemId: "scrap_metal", qty: 50 }]
+    },
+    {
+      level: 6, rarity: "epic", permanent: false,
+      title: "Kingdom Feast Crate",
+      summary: "10× Kingdom Spiced Stew (Epic Food)",
+      rewards: [{ kind: "item", itemId: "food_epic", qty: 10 }]
+    },
+    {
+      level: 7, rarity: "epic", permanent: false,
+      title: "Field Surgeon Pack",
+      summary: "10× Steam Med-Injector (Epic Medkit)",
+      rewards: [{ kind: "item", itemId: "med_epic", qty: 10 }]
+    },
+    {
+      level: 8, rarity: "epic", permanent: false,
+      title: "Aether Coil Shipment",
+      summary: "25× Aether Coils + 35× Steam Brass",
+      rewards: [{ kind: "item", itemId: "scrap_cores", qty: 25 }, { kind: "item", itemId: "scrap_brass", qty: 35 }]
+    },
+    {
+      level: 9, rarity: "epic", permanent: false,
+      title: "Survivalist Mega Pack",
+      summary: "10× Kingdom Spiced Stew + 10× Steam Med-Injector",
+      rewards: [{ kind: "item", itemId: "food_epic", qty: 10 }, { kind: "item", itemId: "med_epic", qty: 10 }]
+    },
+    {
+      level: 10, rarity: "epic", permanent: true,
+      title: "Mini Fortress Bot (Epic)",
+      summary: "PERMANENT • Animated miniature purple bot for your deck",
+      rewards: [{ kind: "part", partId: "cosmetic_bot_epic", qty: 1, permanent: true }]
+    },
+    {
+      level: 11, rarity: "legendary", permanent: false,
+      title: "Golden Artillery Cache",
+      summary: "20× Golden Heavy Shells + 20× Golden Auto Shells",
+      rewards: [{ kind: "item", itemId: "ammo_heavy_legendary", qty: 20 }, { kind: "item", itemId: "ammo_auto_legendary", qty: 20 }]
+    },
+    {
+      level: 12, rarity: "legendary", permanent: false,
+      title: "Golden Broadside Pack",
+      summary: "22× Golden Heavy Shells + 25× Golden Auto Shells",
+      rewards: [{ kind: "item", itemId: "ammo_heavy_legendary", qty: 22 }, { kind: "item", itemId: "ammo_auto_legendary", qty: 25 }]
+    },
+    {
+      level: 13, rarity: "mythic", permanent: false,
+      title: "Legendary Ordinance Crate",
+      summary: "20× Legendary Heavy Shells + 20× Legendary Auto Shells",
+      rewards: [{ kind: "item", itemId: "ammo_heavy_mythic", qty: 20 }, { kind: "item", itemId: "ammo_auto_mythic", qty: 20 }]
+    },
+    {
+      level: 14, rarity: "mythic", permanent: false,
+      title: "Crimson Warhead Supply",
+      summary: "22× Legendary Heavy Shells + 25× Legendary Auto Shells",
+      rewards: [{ kind: "item", itemId: "ammo_heavy_mythic", qty: 22 }, { kind: "item", itemId: "ammo_auto_mythic", qty: 25 }]
+    },
+    {
+      level: 15, rarity: "legendary", permanent: true,
+      title: "Mini Fortress Bot (Golden)",
+      summary: "PERMANENT • Animated miniature golden bot for your deck",
+      rewards: [{ kind: "part", partId: "cosmetic_bot_gold", qty: 1, permanent: true }]
+    },
+    {
+      level: 16, rarity: "legendary", permanent: false,
+      title: "Gilded Arc Generator",
+      summary: "1× Gilded Arc Generator (+195W Golden)",
+      rewards: [{ kind: "part", partId: "gen_legendary", qty: 1, permanent: false }]
+    },
+    {
+      level: 17, rarity: "legendary", permanent: false,
+      title: "Solar-Brass Reactor",
+      summary: "1× Solar-Brass Reactor (205 Nm Golden Engine)",
+      rewards: [{ kind: "part", partId: "engine_legendary", qty: 1, permanent: false }]
+    },
+    {
+      level: 18, rarity: "legendary", permanent: false,
+      title: "Gilded Piston Legs",
+      summary: "1× Gilded Piston Legs (1600kg Golden Chassis)",
+      rewards: [{ kind: "part", partId: "legs_legendary", qty: 1, permanent: false }]
+    },
+    {
+      level: 19, rarity: "legendary", permanent: false,
+      title: "WW2 128mm Naval Turret",
+      summary: "1× WW2 128mm Naval Turret (Golden Heavy Cannon)",
+      rewards: [{ kind: "part", partId: "cannon_legendary", qty: 1, permanent: false }]
+    },
+    {
+      level: 20, rarity: "mythic", permanent: true,
+      title: "Crimson 155mm Dreadnought",
+      summary: "PERMANENT • Legendary Heavy Cannon (Survives wipes & losses!)",
+      rewards: [{ kind: "part", partId: "cannon_mythic", qty: 1, permanent: true }]
+    }
+  ]
+};
+
+export function getOutlawPassProgress(totalXp = 0) {
+  const xp = Math.max(0, Math.floor(Number(totalXp) || 0));
+  const per = OUTLAW_PASS.xpPerLevel;
+  const maxLv = OUTLAW_PASS.maxLevel;
+  const level = Math.min(maxLv, Math.floor(xp / per));
+  const curLevelXp = level >= maxLv ? per : (xp % per);
+  const pct = level >= maxLv ? 100 : Math.round((curLevelXp / per) * 100);
+  return { xp, level, maxLevel: maxLv, curLevelXp, nextLevelXp: per, pct };
+}
 
 // ==================== UNIFIED INVENTORY ITEM CATALOG ====================
 export const ITEMS = {};
@@ -398,11 +566,15 @@ for (const rKey of RARITY_ORDER) {
 
 function buildPartTooltip(pt) {
   const rName = RARITIES[pt.rarity]?.name || "Basic";
-  const tag = pt.lootOnly ? " Loot-only component!" : "";
+  const tag = pt.permanent
+    ? " PERMANENT (Outlaw Pass) — survives wipes & Walker loss!"
+    : (pt.lootOnly ? " Loot-only component!" : "");
   const metalBlastNote = pt.material === "metal" ? " Blocks 100% of blast splash behind it." : "";
   if (pt.slot === "legs") return `${rName} 4-Leg Chassis. Max load ${pt.maxWeight}kg, Speed ${pt.maxSpeed} u/s, requires ${pt.reqTorque} Nm torque.${tag}`;
   if (pt.category === "engine") return `${rName} Steam Engine (${pt.torque} Nm, ${pt.weight}kg, -${pt.powerUse}W). Emits ${rName} smoke.${tag}`;
   if (pt.category === "generator") return `${rName} Power Generator (+${pt.powerOut}W, ${pt.weight}kg). Powers machinery & cannons.${tag}`;
+  if (pt.category === "horn") return `Custom Musical Brass Horn (${pt.hp} HP, 0kg). Place on deck to play an Outlaw desert melody when holding [H]!${tag}`;
+  if (pt.category === "cosmetic") return `Animated miniature Fortress Bot figurine (${pt.hp} HP, 0kg, no smoke). Looks around & bobs gently on your deck!${tag}`;
   if (pt.category === "cannon") {
     return pt.cannonType === "auto"
       ? `${rName} Autocannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
@@ -611,6 +783,17 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
     return Math.abs(mx) <= 0.58 + radius && Math.abs(mz) <= 0.28 + radius && y1 >= minY && y0 <= maxY;
   }
 
+  // Decorative mini-bots & musical horn don't snag players on deck, but can take cannon hits!
+  if (spec.category === "horn") {
+    if (!forProjectile) return false;
+    return Math.abs(mx) <= 0.50 + radius && Math.abs(mz) <= 0.50 + radius && y1 >= 0 && y0 <= 1.25;
+  }
+
+  if (spec.category === "cosmetic") {
+    if (!forProjectile) return false;
+    return Math.abs(mx) <= 0.62 + radius && Math.abs(mz) <= 0.72 + radius && y1 >= 0 && y0 <= 1.48;
+  }
+
   if (spec.category === "fence") {
     const fenceH = 1.02;
     if (!forProjectile && y0 >= 0.88) return false;
@@ -761,7 +944,6 @@ export function resolveKingdomWallCollision(wx, wz, wy, kingdom, radius = 0.6) {
   return { x: kingdom.cx + nx * targetR, z: kingdom.cz + nz * targetR, hit: true };
 }
 
-// Solid collision for the two stone parapet side walls flanking the Cliff Kingdom Access Ramp!
 export function resolveKingdomRampCollision(wx, wz, wy, kingdom, radius = 0.55) {
   if (!kingdom) return { x: wx, z: wz, hit: false };
   const dx = wx - kingdom.cx, dz = wz - kingdom.cz;
@@ -787,7 +969,6 @@ export function resolveKingdomRampCollision(wx, wz, wy, kingdom, radius = 0.55) 
   };
 }
 
-// Exact 3D Line-of-Sight check (stops Kingdom NPCs from hitting players through walls, roofs, or cliffs!)
 export function hasWorldLineOfSight(x1, y1, z1, x2, y2, z2, world) {
   const dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
   const dist = Math.hypot(dx, dy, dz);
@@ -803,13 +984,9 @@ export function hasWorldLineOfSight(x1, y1, z1, x2, y2, z2, world) {
     const py = y1 + dy * t;
     const pz = z1 + dz * t;
 
-    // 1. Blocked by terrain / cliff / ramp mound
     if (py < getDesertHeight(px, pz, world.seed) + 0.18) return false;
-
-    // 2. Blocked by Kingdom stone perimeter wall
     if (k && resolveKingdomWallCollision(px, pz, py, k, 0.25).hit) return false;
 
-    // 3. Blocked by building exterior walls or roofs (open doorways remain clear!)
     for (let j = 0; j < buildings.length; j++) {
       const b = buildings[j];
       const bdx = px - b.x, bdz = pz - b.z;
@@ -824,15 +1001,10 @@ export function hasWorldLineOfSight(x1, y1, z1, x2, y2, z2, world) {
       const localY = py - b.y;
 
       if (Math.abs(mx) > hw + 0.25 || Math.abs(mz) > hd + 0.25) continue;
-
-      // Roof slab
       if (localY >= b.h - 0.35) return false;
-
       if (!b.hasInterior) return false;
 
-      // Back, Left, Right walls
       if (mz <= -hd + 0.32 || Math.abs(mx) >= hw - 0.32) return false;
-      // Front wall (+hd) except open doorway
       if (mz >= hd - 0.32) {
         const doorHalf = (b.doorW || 2.6) * 0.5;
         const doorH = b.kind === "castle_keep" ? 4.4 : 3.2;
@@ -869,6 +1041,8 @@ export function getPartLocalBox(mod) {
   else if (spec.category === "cannon")    { w = 2.0; d = 2.1; minY = p.ly; maxY = p.ly + 1.85; }
   else if (spec.category === "helm")      { w = 1.2; d = 1.0; minY = p.ly; maxY = p.ly + 1.65; }
   else if (spec.category === "cargo")     { w = 1.9; d = 1.3; minY = p.ly; maxY = p.ly + 1.5; }
+  else if (spec.category === "horn")      { w = 0.95; d = 0.95; minY = p.ly; maxY = p.ly + 1.25; }
+  else if (spec.category === "cosmetic")  { w = 1.15; d = 1.35; minY = p.ly; maxY = p.ly + 1.48; }
 
   const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
   const hx = (w * c + d * s) * 0.5;
@@ -1241,7 +1415,6 @@ function smoothstep(t) {
   return c * c * (3 - 2 * c);
 }
 
-// Unified Biome Terrain Height — exact planar ramp seamlessly carved into the cliff!
 export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
   const feat = getTerrainFeatures(worldSeed);
   let y = getRawTerrainHeight(x, z, feat.hSeed);
