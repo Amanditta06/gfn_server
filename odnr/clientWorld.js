@@ -1,8 +1,9 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
+// Rectangular Ladder Hitboxes • Long-Stride Scaled IK (No Ant Steps)
+// 3D Positional Leg Step (pata.ogg) & Tracking Joint Motor Loop (art.ogg)
 // Persistent Fallen Walker & Bot Wrecks • Wind Shelter/Cabin Detector
 // Heavy FPS Optimization (Static Mesh Merging) • 3D Audio Listener Pose
-// 2700x2700 3-Biome World • Exact Cliff Ramp • Binoculars & Sniper Zoom FOV
 // =========================================================================
 
 import * as THREE from "three";
@@ -199,37 +200,38 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
 }, 1, 1);
 
 // Shared Materials + Cached Solid Color Materials
-const MAT_IRON       = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#9098a3", roughness: 0.56, metalness: 0.65 });
-const MAT_STEEL      = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#cbd5e1", roughness: 0.44, metalness: 0.74 });
-const MAT_DARK       = new THREE.MeshStandardMaterial({ color: "#1f1d1b", roughness: 0.68, metalness: 0.55 });
-const MAT_BRASS      = new THREE.MeshStandardMaterial({ color: "#d49b38", roughness: 0.36, metalness: 0.80 });
-const MAT_COPPER     = new THREE.MeshStandardMaterial({ color: "#b85d38", roughness: 0.44, metalness: 0.74 });
-const MAT_WOOD       = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#d6b08c", roughness: 0.86, metalness: 0.05 });
-const MAT_WOOD_D     = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#8c6244", roughness: 0.90, metalness: 0.05 });
-const MAT_GLASS      = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.26 });
-const MAT_GLOW       = new THREE.MeshStandardMaterial({ color: "#ff7a18", emissive: "#ff5500", emissiveIntensity: 1.4, roughness: 0.4 });
-const MAT_FABRIC     = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.92, metalness: 0.02 });
-const MAT_BANNER     = new THREE.MeshStandardMaterial({ color: "#b91c1c", roughness: 0.85, metalness: 0.08 });
-const MAT_PILLOW     = new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.90, metalness: 0.0 });
-const MAT_TOWER_RED  = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.55, metalness: 0.45 });
-const MAT_TOWER_WHT  = new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.55, metalness: 0.35 });
-const MAT_TOWER_BEAC = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-const MAT_SNOW_CAP   = new THREE.MeshStandardMaterial({ color: "#eef6fc", roughness: 0.92, metalness: 0.02 });
-const MAT_PINE_DARK  = new THREE.MeshStandardMaterial({ color: "#224a2b", roughness: 0.90, metalness: 0.02 });
-const MAT_CACTUS     = new THREE.MeshStandardMaterial({ color: "#3d6b35", roughness: 0.88, metalness: 0.02 });
-const MAT_ROPE       = new THREE.MeshStandardMaterial({ color: "#b5915b", roughness: 0.95, metalness: 0.0 });
-const MAT_EXTRACT_BM = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22 });
-const MAT_EXTRACT_RG = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
+const MAT_IRON         = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#9098a3", roughness: 0.56, metalness: 0.65 });
+const MAT_STEEL        = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#cbd5e1", roughness: 0.44, metalness: 0.74 });
+const MAT_DARK         = new THREE.MeshStandardMaterial({ color: "#1f1d1b", roughness: 0.68, metalness: 0.55 });
+const MAT_BRASS        = new THREE.MeshStandardMaterial({ color: "#d49b38", roughness: 0.36, metalness: 0.80 });
+const MAT_COPPER       = new THREE.MeshStandardMaterial({ color: "#b85d38", roughness: 0.44, metalness: 0.74 });
+const MAT_WOOD         = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#d6b08c", roughness: 0.86, metalness: 0.05 });
+const MAT_WOOD_D       = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#8c6244", roughness: 0.90, metalness: 0.05 });
+const MAT_GLASS        = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.26 });
+const MAT_GLOW         = new THREE.MeshStandardMaterial({ color: "#ff7a18", emissive: "#ff5500", emissiveIntensity: 1.4, roughness: 0.4 });
+const MAT_FABRIC       = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.92, metalness: 0.02 });
+const MAT_BANNER       = new THREE.MeshStandardMaterial({ color: "#b91c1c", roughness: 0.85, metalness: 0.08 });
+const MAT_PILLOW       = new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.90, metalness: 0.0 });
+const MAT_TOWER_RED    = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.55, metalness: 0.45 });
+const MAT_TOWER_WHT    = new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.55, metalness: 0.35 });
+const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+const MAT_SNOW_CAP     = new THREE.MeshStandardMaterial({ color: "#eef6fc", roughness: 0.92, metalness: 0.02 });
+const MAT_PINE_DARK    = new THREE.MeshStandardMaterial({ color: "#224a2b", roughness: 0.90, metalness: 0.02 });
+const MAT_CACTUS       = new THREE.MeshStandardMaterial({ color: "#3d6b35", roughness: 0.88, metalness: 0.02 });
+const MAT_ROPE         = new THREE.MeshStandardMaterial({ color: "#b5915b", roughness: 0.95, metalness: 0.0 });
+const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22 });
+const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
 
-const MAT_WW2_OLIVE  = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#8e967d", roughness: 0.82, metalness: 0.35 });
-const MAT_WW2_GUN    = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#5c6060", roughness: 0.68, metalness: 0.62 });
-const MAT_RUST       = new THREE.MeshStandardMaterial({ color: "#783c20", roughness: 0.94, metalness: 0.22 });
-const MAT_RUST_DARK  = new THREE.MeshStandardMaterial({ color: "#4d2715", roughness: 0.95, metalness: 0.25 });
+const MAT_WW2_OLIVE    = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#8e967d", roughness: 0.82, metalness: 0.35 });
+const MAT_WW2_GUN      = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#5c6060", roughness: 0.68, metalness: 0.62 });
+const MAT_RUST         = new THREE.MeshStandardMaterial({ color: "#783c20", roughness: 0.94, metalness: 0.22 });
+const MAT_RUST_DARK    = new THREE.MeshStandardMaterial({ color: "#4d2715", roughness: 0.95, metalness: 0.25 });
 
-const MAT_GHOST      = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
-const MAT_SHELL_BODY = new THREE.MeshStandardMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.75 });
-const MAT_SHELL_TIP  = new THREE.MeshBasicMaterial({ color: "#fef08a" });
-const MAT_SHELL_BOT  = new THREE.MeshBasicMaterial({ color: "#e879f9" });
+const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
+const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+const MAT_SHELL_BODY   = new THREE.MeshStandardMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.75 });
+const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
+const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
 
 const SOLID_MAT_CACHE = new Map();
 function getSolidMat(col) {
@@ -456,12 +458,15 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     addPart(mg, UNIT_BOX, MAT_PILLOW, 0, 0.58, -0.82, 1.02, 0.18, 0.45);
     if (isMetal) addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
   } else if (spec.category === "ladder") {
+    // Full rectangular invisible interaction hitbox spanning the entire ladder (boarding & interior roof)
+    let hitBox = null;
     if (spec.ladderType === "interior") {
       addPart(mg, UNIT_CYL, MAT_IRON, -0.45, sh * 0.52, 0, 0.08, sh + 0.45, 0.08);
       addPart(mg, UNIT_CYL, MAT_IRON,  0.45, sh * 0.52, 0, 0.08, sh + 0.45, 0.08);
       for (let ry = 0.35; ry <= sh + 0.15; ry += 0.55) {
         addPart(mg, UNIT_CYL, MAT_BRASS, 0, ry, 0, 0.06, 0.92, 0.06, 0, 0, Math.PI * 0.5);
       }
+      hitBox = addPart(mg, UNIT_BOX, MAT_HITBOX_INVIS, 0, sh * 0.52, 0, 1.26, sh + 0.55, 0.44);
     } else {
       const len = ODNR_CONFIG.deckHeight - 0.3;
       addPart(mg, UNIT_CYL, MAT_IRON, -0.52, -len * 0.48, 0, 0.09, len + 1.0, 0.09);
@@ -471,7 +476,9 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       for (let ry = -len + 0.4; ry <= 0.2; ry += 0.72) {
         addPart(mg, UNIT_CYL, MAT_WOOD, 0, ry, 0, 0.065, 1.06, 0.065, 0, 0, Math.PI * 0.5);
       }
+      hitBox = addPart(mg, UNIT_BOX, MAT_HITBOX_INVIS, 0, -len * 0.46, 0, 1.40, len + 1.45, 0.52);
     }
+    if (hitBox) hitBox.userData.isInvisHitbox = true;
   } else if (spec.category === "engine") {
     addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.28, 0, 2.35, 0.55, 2.55);
     addPart(mg, UNIT_CYL, MAT_IRON, 0, 1.35, 0.1, 0.94, 2.30, 0.94, Math.PI * 0.5, 0, 0);
@@ -592,7 +599,7 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
   const origMats = [];
   mg.traverse((o) => {
     if (o.isMesh && o !== dmgBeacon) {
-      origMats.push({ mesh: o, mat: o.material });
+      if (!o.userData.isInvisHitbox) origMats.push({ mesh: o, mat: o.material });
       o.userData.walkerId = walkerId;
       o.userData.modUid = mod.uid;
       o.userData.partId = mod.partId;
@@ -635,7 +642,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common") {
   return g;
 }
 
-// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (LONG-STRIDE & 3D AUDIO) ====================
 function buildTallUnderChassis(parent) {
   const deckH = ODNR_CONFIG.deckHeight;
   const hipY  = ODNR_CONFIG.chassisHipY;
@@ -716,10 +723,18 @@ function createSpiderIKSet(parentScene) {
       stepStart: new THREE.Vector3(),
       stepEnd: new THREE.Vector3(),
       stepT: 1,
-      initialized: false
+      initialized: false,
+      artLoop: null
     };
   });
   return { group, legs, L1: 6.6, L2: 7.8 };
+}
+
+function stopIKLoops(ikSet) {
+  if (!ikSet) return;
+  for (const leg of ikSet.legs) {
+    if (leg.artLoop) { leg.artLoop.stop(); leg.artLoop = null; }
+  }
 }
 
 const vHipW = new THREE.Vector3();
@@ -728,17 +743,41 @@ const vKneeW = new THREE.Vector3();
 const vDiff = new THREE.Vector3();
 const vHoriz = new THREE.Vector3();
 
-function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb = null, isCollapsed = false) {
+function solveIKSet(
+  ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar,
+  onStepCb = null, isCollapsed = false, maxSpeed = 18, onArtStartCb = null, camPos = null
+) {
   walkerRoot.updateMatrixWorld(true);
   const anyPair = [false, false];
   if (!isHangar && !isCollapsed) {
     for (const l of ikSet.legs) if (l.stepT < 1) anyPair[l.def.pair] = true;
   }
+
   const spdMag = Math.hypot(vx, vz);
+
+  // Leg step cadence accelerates smoothly with throttle up to 18 u/s, then caps so it never looks like ant steps.
+  // Higher-tier engines/legs compensate by widening the stride and extending IK leg reach!
+  const BASE_SPD_CAP = 18.0;
+  const rateSpd = Math.min(spdMag, BASE_SPD_CAP);
+  const rate = Math.min(3.8, Math.max(1.85, rateSpd * 0.21));
+  const overRatio = Math.max(1.0, spdMag / BASE_SPD_CAP);
+  const stepDur = 1.0 / rate;
+  const strideLead = spdMag > 0.15 ? Math.min(7.8, spdMag * stepDur * 0.62) : 0;
+
+  const effTopSpd = Math.max(BASE_SPD_CAP, Number(maxSpeed) || BASE_SPD_CAP, spdMag);
+  const reachMult = 1.0 + Math.max(0, (effTopSpd - BASE_SPD_CAP) / 15.0) * 0.32;
+  const L1 = ikSet.L1 * reachMult;
+  const L2 = ikSet.L2 * reachMult;
+
+  const triggerDist = 3.6 * overRatio;
+  const forceDist   = 6.8 * overRatio;
+  const liftH       = 2.0 + (overRatio - 1.0) * 1.15;
 
   for (const leg of ikSet.legs) {
     vHipW.copy(leg.hipLocal); walkerRoot.localToWorld(vHipW);
     vIdealW.copy(leg.restLocal); walkerRoot.localToWorld(vIdealW);
+
+    let justLanded = false;
 
     if (isHangar) {
       leg.curFoot.set(vIdealW.x, 0, vIdealW.z);
@@ -748,14 +787,14 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
         leg.curFoot.set(vIdealW.x, getDesertHeight(vIdealW.x, vIdealW.z, worldSeed), vIdealW.z);
         leg.initialized = true;
       } else {
-        // Splay legs outward on the ground as the hull crashes down
         leg.curFoot.y = getDesertHeight(leg.curFoot.x, leg.curFoot.z, worldSeed);
       }
       leg.stepT = 1;
     } else {
-      const lead = Math.min(0.28, spdMag * 0.015);
-      vIdealW.x += vx * lead;
-      vIdealW.z += vz * lead;
+      if (spdMag > 0.15) {
+        vIdealW.x += (vx / spdMag) * strideLead;
+        vIdealW.z += (vz / spdMag) * strideLead;
+      }
       vIdealW.y = getDesertHeight(vIdealW.x, vIdealW.z, worldSeed);
 
       if (!leg.initialized) {
@@ -765,7 +804,7 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
       } else if (leg.stepT >= 1) {
         leg.curFoot.y = getDesertHeight(leg.curFoot.x, leg.curFoot.z, worldSeed);
         const dist = Math.hypot(leg.curFoot.x - vIdealW.x, leg.curFoot.z - vIdealW.z);
-        const canStep = (!anyPair[1 - leg.def.pair] && dist > 3.6) || dist > 6.8;
+        const canStep = (!anyPair[1 - leg.def.pair] && dist > triggerDist) || dist > forceDist;
         if (canStep) {
           leg.stepStart.copy(leg.curFoot);
           leg.stepEnd.copy(vIdealW);
@@ -773,33 +812,54 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
           anyPair[leg.def.pair] = true;
         }
       } else {
-        const rate = Math.max(3.0, spdMag * 0.34);
         leg.stepT = Math.min(1, leg.stepT + dt * rate);
         const t = leg.stepT, sm = t * t * (3 - 2 * t);
         leg.curFoot.x = leg.stepStart.x + (leg.stepEnd.x - leg.stepStart.x) * sm;
         leg.curFoot.z = leg.stepStart.z + (leg.stepEnd.z - leg.stepStart.z) * sm;
         const gy = getDesertHeight(leg.curFoot.x, leg.curFoot.z, worldSeed);
         const by = leg.stepStart.y + (leg.stepEnd.y - leg.stepStart.y) * sm;
-        leg.curFoot.y = Math.max(gy + 0.04, by + Math.sin(t * Math.PI) * 2.1);
-        if (leg.stepT >= 1) { leg.curFoot.y = gy; if (onStepCb) onStepCb(); }
+        leg.curFoot.y = Math.max(gy + 0.04, by + Math.sin(t * Math.PI) * liftH);
+        if (leg.stepT >= 1) {
+          leg.curFoot.y = gy;
+          justLanded = true;
+        }
       }
     }
 
     vDiff.subVectors(leg.curFoot, vHipW);
     const horizLen = Math.max(0.01, Math.hypot(vDiff.x, vDiff.z));
     const dy = vDiff.y;
-    const dist = Math.max(2.0, Math.min(ikSet.L1 + ikSet.L2 - 0.08, Math.hypot(horizLen, dy)));
+    const dist = Math.max(2.0, Math.min(L1 + L2 - 0.08, Math.hypot(horizLen, dy)));
     const alpha = Math.atan2(dy, horizLen);
-    const cosBeta = Math.max(-1, Math.min(1, (ikSet.L1 * ikSet.L1 + dist * dist - ikSet.L2 * ikSet.L2) / (2 * ikSet.L1 * dist)));
+    const cosBeta = Math.max(-1, Math.min(1, (L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist)));
     const theta = alpha + Math.acos(cosBeta);
 
     vHoriz.set(vDiff.x / horizLen, 0, vDiff.z / horizLen);
-    vKneeW.copy(vHipW).addScaledVector(vHoriz, ikSet.L1 * Math.cos(theta)).addScaledVector(UP_Y, ikSet.L1 * Math.sin(theta));
+    vKneeW.copy(vHipW).addScaledVector(vHoriz, L1 * Math.cos(theta)).addScaledVector(UP_Y, L1 * Math.sin(theta));
 
     orientSegment(leg.vis.upperGroup, vHipW, vKneeW);
     leg.vis.kneeJoint.position.copy(vKneeW);
     orientSegment(leg.vis.lowerGroup, vKneeW, leg.curFoot);
     leg.vis.footPad.position.copy(leg.curFoot);
+
+    // 3D tracking robotic servo loop (art.ogg) following the moving knee joint + 3D thump (pata.ogg) on footfall
+    if (!isHangar && !isCollapsed && leg.stepT < 1) {
+      const inRange = !camPos || (
+        (vKneeW.x - camPos.x) ** 2 + (vKneeW.y - camPos.y) ** 2 + (vKneeW.z - camPos.z) ** 2
+      ) <= 210 * 210;
+      if (inRange) {
+        if (!leg.artLoop && onArtStartCb) leg.artLoop = onArtStartCb(vKneeW.x, vKneeW.y, vKneeW.z);
+        else if (leg.artLoop) leg.artLoop.update(vKneeW.x, vKneeW.y, vKneeW.z);
+      } else if (leg.artLoop) {
+        leg.artLoop.stop(); leg.artLoop = null;
+      }
+    } else if (leg.artLoop) {
+      leg.artLoop.stop(); leg.artLoop = null;
+    }
+
+    if (justLanded && onStepCb) {
+      onStepCb(leg.curFoot.x, leg.curFoot.y, leg.curFoot.z);
+    }
   }
 }
 
@@ -1250,7 +1310,6 @@ function buildRedWhiteIronTower(rt) {
 }
 
 // ==================== WIND SHELTER / ENCLOSURE DETECTOR ====================
-// Returns 0.0 (wide open outdoors) .. 1.0 (fully enclosed room, castle walls, or Walker cabin!)
 function rayHitsBox2D(ox, oz, dx, dz, maxD, b) {
   let tmin = 0, tmax = maxD;
   if (Math.abs(dx) < 1e-6) {
@@ -1290,7 +1349,6 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
     const b = entry.localBox;
     if (!b) continue;
 
-    // Overhead roof / upper floor check
     if (spec.category === "roof" || spec.category === "panel") {
       if (
         b.maxY >= ly + 2.2 && b.minY <= ly + 4.4 &&
@@ -1302,7 +1360,6 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
       continue;
     }
 
-    // Walls & Doors blocking cardinal wind around the player on this floor
     if (spec.category === "wall" || spec.category === "door") {
       if (headY < b.minY - 0.2 || headY > b.maxY + 0.35) continue;
       const isOpenDoor = spec.category === "door" && Boolean(liveDoors && liveDoors[mod.uid]);
@@ -1317,12 +1374,10 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
     }
   }
 
-  const wallSum = dirBlock[0] + dirBlock[1] + dirBlock[2] + dirBlock[3]; // 0..4
+  const wallSum = dirBlock[0] + dirBlock[1] + dirBlock[2] + dirBlock[3];
   if (hasRoof) {
-    // Fully walled + roofed cabin = ~0.92; open porch with roof = ~0.28
     return Math.min(0.94, 0.26 + (wallSum / 4) * 0.68);
   }
-  // Open-top walled courtyard on deck: 4 walls without roof still muffles ~0.58
   return Math.min(0.62, (wallSum / 4) * 0.58);
 }
 
@@ -1519,6 +1574,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
   let zoomMode = "none";
   let targetFov = 62;
+  const lastCamPos = { x: 0, y: 10, z: 0 };
 
   const expWalkers = new Map();
   const crateMeshes = new Map();
@@ -1717,7 +1773,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       mg.position.set(p.lx, deckH + (spec.category === "panel" ? 0 : p.ly), p.lz);
       mg.rotation.set(0, getModuleRotRad(mod), 0);
       deckGroup.add(mg);
-      // Pre-cache local AABB for zero-allocation wind-shelter cabin detection
       const localBox = getPartLocalBox(mod);
       moduleGroups.set(mod.uid, { group: mg, mod, spec, localBox });
       if (spec.category === "engine") engineStacks.push(new THREE.Vector3(p.lx, deckH + p.ly + 4.3, p.lz + 0.35));
@@ -1735,6 +1790,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function removeExpeditionWalker(walkerId) {
     const wk = expWalkers.get(walkerId);
     if (!wk) return;
+    stopIKLoops(wk.ik);
     expWalkersGroup.remove(wk.root);
     scene.remove(wk.ik.group);
     if (wk.smokeMat) wk.smokeMat.dispose();
@@ -1777,6 +1833,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     if (!isH) {
       transformControls.detach();
     } else {
+      for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
+      for (const b of botEntries.values()) stopIKLoops(b.ik);
       setZoomMode("none");
       camera.fov = 62;
       camera.updateProjectionMatrix();
@@ -1863,6 +1921,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     for (const cid of Array.from(crateMeshes.keys())) removeLootCrateVisual(cid);
     for (const b of botEntries.values()) {
+      stopIKLoops(b.ik);
       botsGroup.remove(b.root); scene.remove(b.ik.group);
       disposeSprite(b.tag); if (b.smokeMat) b.smokeMat.dispose();
     }
@@ -2008,7 +2067,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
   }
 
-  // ==================== SYNC BOTS (KEEPS FALLEN WRECKS ON THE GROUND!), NPCS & PLAYERS ====================
+  // ==================== SYNC BOTS, NPCS & PLAYERS ====================
   function syncBots(botsList) {
     const seen = new Set();
     const nowWall = Date.now();
@@ -2042,8 +2101,8 @@ export function createWorld3D(canvas, callbacks = {}) {
         entry.fallTiltZ = b.fallTiltZ || entry.fallTiltZ;
 
         if (entry.alive && !b.alive) {
-          // Just destroyed: keep visual and let it crash to the ground!
           entry.alive = false;
+          stopIKLoops(entry.ik);
           entry.tag.visible = false;
           entry.root.traverse((o) => { if (o.isMesh) delete o.userData.botId; });
         } else if (entry.alive && entry.hp !== b.hp) {
@@ -2058,6 +2117,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
     for (const [id, entry] of botEntries.entries()) {
       if (!seen.has(id)) {
+        stopIKLoops(entry.ik);
         botsGroup.remove(entry.root); scene.remove(entry.ik.group);
         disposeSprite(entry.tag); if (entry.smokeMat) entry.smokeMat.dispose();
         botEntries.delete(id);
@@ -2192,22 +2252,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     return null;
   }
 
-  // Exact world surface impact point for Sniper / Pistol bullet blast 3D audio!
-  function raycastGunImpact(maxDist = 460) {
-    raycaster.setFromCamera(CENTER_NDC, camera);
-    raycaster.far = maxDist;
-    const hits = raycaster.intersectObjects([desertGroup, expWalkersGroup, cratesGroup], true);
-    for (const h of hits) {
-      if (h.object.isSprite || h.distance < 1.2) continue;
-      return {
-        x: Math.round(h.point.x * 10) / 10,
-        y: Math.round(h.point.y * 10) / 10,
-        z: Math.round(h.point.z * 10) / 10
-      };
-    }
-    return null;
-  }
-
   function spawnCannonShot(msg) {
     const startW = new THREE.Vector3(msg.wx, msg.wy, msg.wz);
     const cp = Math.cos(msg.aimPitch || 0), sp = Math.sin(msg.aimPitch || 0);
@@ -2270,7 +2314,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   function computeWindShelter(eyePos, myEntry, frame) {
     let shelter = 0;
 
-    // 1. Inside Kingdom stone walls?
     if (worldKingdom) {
       const kd = Math.hypot(eyePos.x - worldKingdom.cx, eyePos.z - worldKingdom.cz);
       if (kd <= worldKingdom.wallR + 1.0 && eyePos.y >= worldKingdom.topY - 2.0 && eyePos.y <= worldKingdom.topY + 12.0) {
@@ -2278,7 +2321,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
-    // 2. Inside any furnished village house, workshop, tower, tavern, or Castle Keep?
     for (let i = 0; i < worldBuildings.length; i++) {
       const b = worldBuildings[i];
       const dx = eyePos.x - b.x, dz = eyePos.z - b.z;
@@ -2290,14 +2332,12 @@ export function createWorld3D(canvas, callbacks = {}) {
       const mx = dx * c - dz * s;
       const mz = dx * s + dz * c;
       if (Math.abs(mx) <= b.w * 0.5 + 0.15 && Math.abs(mz) <= b.d * 0.5 + 0.15) {
-        // Slightly less muffled right in the open doorway, deeply muffled further inside
         const nearDoor = mz > (b.d * 0.5 - 1.3) && Math.abs(mx) < (b.doorW || 2.6) * 0.6;
         shelter = Math.max(shelter, nearDoor ? 0.65 : 0.92);
         break;
       }
     }
 
-    // 3. Aboard a Walker: distinguish enclosed cabin areas vs open decks!
     if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
       const wk = expWalkers.get(myEntry.onWalkerId);
       const ws = (frame?.walkers || []).find((w) => w.id === myEntry.onWalkerId);
@@ -2358,6 +2398,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (ws.destroyed) {
         if (!wk.destroyed) {
           wk.destroyed = true;
+          stopIKLoops(wk.ik);
           wk.fallTiltX = ws.fallTiltX || 0.24;
           wk.fallTiltZ = ws.fallTiltZ || 0.34;
           if (ws.destroyedAt && (nowWall - ws.destroyedAt) > 2500) wk.collapseT = 1;
@@ -2373,7 +2414,6 @@ export function createWorld3D(canvas, callbacks = {}) {
           if (entry.group.userData.dmgBeacon) entry.group.userData.dmgBeacon.visible = false;
         }
 
-        // Charred dark smoke rising from fallen wreck
         wk.smokeMat.color.set("#18181b");
         for (let i = 0; i < wk.smokePuffs.length; i++) {
           const sp = wk.smokePuffs[i];
@@ -2390,8 +2430,10 @@ export function createWorld3D(canvas, callbacks = {}) {
 
       const wvx = (-Math.sin(ws.yaw)) * (ws.vFwd || 0) + (Math.cos(ws.yaw)) * (ws.vStrafe || 0);
       const wvz = (-Math.cos(ws.yaw)) * (ws.vFwd || 0) + (-Math.sin(ws.yaw)) * (ws.vStrafe || 0);
-      const stepCb = ws.id === frame.homeWalkerId ? callbacks.onLegStep : null;
-      solveIKSet(wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false, stepCb, false);
+      solveIKSet(
+        wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false,
+        callbacks.onLegStep, false, ws.maxSpeed || 18, callbacks.onLegArtStart, lastCamPos
+      );
 
       const hps = ws.moduleHps || {};
       const doors = ws.doorStates || {};
@@ -2461,7 +2503,11 @@ export function createWorld3D(canvas, callbacks = {}) {
       bot.yaw = lerpA(bot.yaw, bot.tyaw, s);
       bot.root.position.set(bot.x, bot.y, bot.z);
       bot.root.rotation.set(0, bot.yaw, 0);
-      solveIKSet(bot.ik, bot.root, dt, (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0), activeWorldSeed, false, null, false);
+      solveIKSet(
+        bot.ik, bot.root, dt,
+        (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0),
+        activeWorldSeed, false, callbacks.onLegStep, false, 12, callbacks.onLegArtStart, lastCamPos
+      );
       for (let i = 0; i < bot.smokePuffs.length; i++) {
         const sp = bot.smokePuffs[i];
         const cyc = ((nowMs * 0.00036 + sp.offset) % 1);
@@ -2527,6 +2573,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     const dirZ = -Math.cos(worldYaw) * cosP;
 
     camera.position.copy(eyeWorld);
+    lastCamPos.x = eyeWorld.x; lastCamPos.y = eyeWorld.y; lastCamPos.z = eyeWorld.z;
     camera.lookAt(eyeWorld.x + dirX * 200, eyeWorld.y + dirY * 200, eyeWorld.z + dirZ * 200);
     camera.updateMatrixWorld(true);
 
@@ -2567,7 +2614,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     removeExpeditionWalker,
     getExpeditionModuleBaseRot,
     raycastExpeditionCrosshair,
-    raycastGunImpact,
     syncBots,
     syncNpcs,
     syncPlayers,
