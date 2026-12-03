@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// 3D Spatial OGG Audio (/odnr/sfx • no-cache) • Velocity-Based Collision (coll)
-// Silent Handheld Gun Impacts • Persistent Fallen Walker & Bot Wrecks
-// 2700x2700 Biomes • True NPC Line-of-Sight & Ramp Physics • Bot Respawn
+// Strict Anti-Scrape & Min-Speed Collision Filter (coll.ogg)
+// 3D Spatial OGG Audio (/odnr/sfx • no-cache) • Silent Handheld Gun Impacts
+// Persistent Fallen Walker & Bot Wrecks • 2700x2700 Biomes • True NPC LOS
 // =========================================================================
 
 import path from "path";
@@ -56,6 +56,11 @@ const SPRINT_SPEED = 17.5;
 const JUMP_VEL = 10.6;
 const GRAVITY = 26.0;
 const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Collision audio tuning: ignores slow bumps (< 6.5 u/s) & glancing scrapes (< 65% head-on)
+const COLL_MIN_NORMAL_SPEED = 6.5;
+const COLL_MIN_HEADON_RATIO = 0.65;
+const COLL_COOLDOWN_MS = 900;
 
 const ALLOWED_CLIENT_FILES = new Set([
   "index.html",
@@ -1287,7 +1292,7 @@ export function attachODNR(app, server, db = null) {
       stationUsers: new Map(), crewIds: new Set(),
       x: sp.x, y: getDesertHeight(sp.x, sp.z, w.seed), z: sp.z,
       yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0,
-      lastBumpAt: 0, exitTimer: null,
+      lastBumpAt: 0, activeCollKeys: new Set(), exitTimer: null,
       destroyed: false, destroyedAt: 0, fallTiltX: 0, fallTiltZ: 0
     };
     w.walkers.set(walkerId, walkerObj);
@@ -1675,9 +1680,10 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Step Alive Player Walkers (With True Impact vs Scrape Detection for coll.ogg!)
+    // 3. Step Alive Player Walkers (Strict Anti-Scrape & Min-Speed Filter for coll.ogg!)
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
+      if (!wk.activeCollKeys) wk.activeCollKeys = new Set();
 
       const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
       const engineOk = st.aliveEngineCount > 0 && st.maxSpeed > 0;
@@ -1693,30 +1699,33 @@ export function attachODNR(app, server, db = null) {
       wk.x += vx * dt; wk.z += vz * dt;
 
       const wRad = wk.footprint.collisionRadius;
+      const touchedCollKeys = new Set();
       let bestImpact = null;
 
-      // Uses relative normal speed AND impact angle (vNormal / vTot >= 0.42, ~25°)
-      // so fast glancing scrapes NEVER trigger collision audio, while slow direct bumps play quietly!
-      const registerImpact = (hitX, hitZ, nx, nz, ovx = 0, ovz = 0, otherWalker = null) => {
+      // Only fires on NEW contact with a direct head-on component (>= 65%) and real speed (>= 6.5 u/s).
+      // Low-speed bumps, sliding, and high-speed glancing scrapes stay completely silent!
+      const registerImpact = (collKey, hitX, hitZ, nx, nz, ovx = 0, ovz = 0, otherWalker = null) => {
+        if (collKey && wk.activeCollKeys.has(collKey)) return;
         const rvx = vx - ovx;
         const rvz = vz - ovz;
         const vTot = Math.hypot(rvx, rvz);
-        if (vTot < 1.8) return;
+        if (vTot < COLL_MIN_NORMAL_SPEED) return;
         const vNormal = -(rvx * nx + rvz * nz);
-        if (vNormal < 1.8 || (vNormal / vTot) < 0.42) return;
+        if (vNormal < COLL_MIN_NORMAL_SPEED || (vNormal / vTot) < COLL_MIN_HEADON_RATIO) return;
 
         if (!bestImpact || vNormal > bestImpact.vNormal) {
-          const normFactor = Math.max(0, Math.min(1, (vNormal - 1.6) / 24.0));
-          const volScale = 0.12 + normFactor * 0.88;
+          const normFactor = Math.max(0, Math.min(1, (vNormal - COLL_MIN_NORMAL_SPEED) / 21.5));
+          const volScale = 0.22 + normFactor * 0.78;
           bestImpact = { vNormal, volScale, x: hitX, y: wk.y + 4.5, z: hitZ, otherWalker };
         }
       };
 
-      const resolveCircle = (cx, cz, cr, ovx = 0, ovz = 0, otherWalker = null) => {
+      const resolveCircle = (collKey, cx, cz, cr, ovx = 0, ovz = 0, otherWalker = null) => {
         const dx = wk.x - cx, dz = wk.z - cz, md = wRad + cr;
         if (dx * dx + dz * dz < md * md) {
+          if (collKey) touchedCollKeys.add(collKey);
           const d = Math.hypot(dx, dz) || 0.001, nx = dx / d, nz = dz / d;
-          registerImpact(cx + nx * cr, cz + nz * cr, nx, nz, ovx, ovz, otherWalker);
+          registerImpact(collKey, cx + nx * cr, cz + nz * cr, nx, nz, ovx, ovz, otherWalker);
           wk.x = cx + nx * md; wk.z = cz + nz * md;
           if ((vx - ovx) * nx + (vz - ovz) * nz < 0) { wk.vFwd *= 0.62; wk.vStrafe *= 0.62; }
         }
@@ -1725,38 +1734,42 @@ export function attachODNR(app, server, db = null) {
       if (k) {
         const kr = resolveKingdomWallCollision(wk.x, wk.z, wk.y, k, wRad);
         if (kr.hit) {
+          touchedCollKeys.add("kingdom_wall");
           const pd = Math.hypot(kr.x - wk.x, kr.z - wk.z) || 0.001;
           const nx = (kr.x - wk.x) / pd, nz = (kr.z - wk.z) / pd;
-          registerImpact(wk.x - nx * wRad, wk.z - nz * wRad, nx, nz);
+          registerImpact("kingdom_wall", wk.x - nx * wRad, wk.z - nz * wRad, nx, nz);
           wk.x = kr.x; wk.z = kr.z; wk.vFwd *= 0.62; wk.vStrafe *= 0.62;
         }
         const rr = resolveKingdomRampCollision(wk.x, wk.z, wk.y, k, Math.min(wRad, 4.5));
         if (rr.hit) {
+          touchedCollKeys.add("kingdom_ramp");
           const pd = Math.hypot(rr.x - wk.x, rr.z - wk.z) || 0.001;
           const nx = (rr.x - wk.x) / pd, nz = (rr.z - wk.z) / pd;
-          registerImpact(wk.x - nx * 4.5, wk.z - nz * 4.5, nx, nz);
+          registerImpact("kingdom_ramp", wk.x - nx * 4.5, wk.z - nz * 4.5, nx, nz);
           wk.x = rr.x; wk.z = rr.z;
         }
       }
 
-      for (const o of w.obstacles) resolveCircle(o.x, o.z, o.radius);
-      for (const b of w.buildings) resolveCircle(b.x, b.z, b.radius);
-      for (const rt of w.radioTowers) resolveCircle(rt.x, rt.z, rt.radius);
-      for (const wr of w.wrecks) resolveCircle(wr.x, wr.z, wr.radius);
+      for (const o of w.obstacles) resolveCircle(`obs_${o.id}`, o.x, o.z, o.radius);
+      for (const b of w.buildings) resolveCircle(`bld_${b.id}`, b.x, b.z, b.radius);
+      for (const rt of w.radioTowers) resolveCircle(`rt_${rt.id}`, rt.x, rt.z, rt.radius);
+      for (const wr of w.wrecks) resolveCircle(`wr_${wr.id}`, wr.x, wr.z, wr.radius);
       for (const bot of w.bots.values()) {
         const bvx = bot.alive ? (-Math.sin(bot.yaw)) * (bot.vFwd || 0) : 0;
         const bvz = bot.alive ? (-Math.cos(bot.yaw)) * (bot.vFwd || 0) : 0;
-        resolveCircle(bot.x, bot.z, bot.alive ? bot.radius : bot.radius * 0.85, bvx, bvz);
+        resolveCircle(`bot_${bot.id}`, bot.x, bot.z, bot.alive ? bot.radius : bot.radius * 0.85, bvx, bvz);
       }
       for (const other of w.walkers.values()) {
         if (other.id === wk.id) continue;
         const ovx = other.destroyed ? 0 : ((-Math.sin(other.yaw)) * other.vFwd + (Math.cos(other.yaw)) * other.vStrafe);
         const ovz = other.destroyed ? 0 : ((-Math.cos(other.yaw)) * other.vFwd + (-Math.sin(other.yaw)) * other.vStrafe);
-        resolveCircle(other.x, other.z, other.footprint.collisionRadius * (other.destroyed ? 0.85 : 0.92), ovx, ovz, other);
+        resolveCircle(`wk_${other.id}`, other.x, other.z, other.footprint.collisionRadius * (other.destroyed ? 0.85 : 0.92), ovx, ovz, other);
       }
 
-      if (bestImpact && (now - wk.lastBumpAt) > 700) {
-        const otherOk = !bestImpact.otherWalker || (now - bestImpact.otherWalker.lastBumpAt) > 700;
+      wk.activeCollKeys = touchedCollKeys;
+
+      if (bestImpact && (now - wk.lastBumpAt) > COLL_COOLDOWN_MS) {
+        const otherOk = !bestImpact.otherWalker || (now - bestImpact.otherWalker.lastBumpAt) > COLL_COOLDOWN_MS;
         if (otherOk) {
           wk.lastBumpAt = now;
           if (bestImpact.otherWalker) bestImpact.otherWalker.lastBumpAt = now;
