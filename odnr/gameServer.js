@@ -1,7 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
+// Outlaw Pass (20 Levels + XP Weights + Extract/Retreat Multipliers)
+// Permanent Items Floor (Survives Wipes, Death & Walker Loss) • Horns [H]
 // 3-Walker Hangar Fleet • Persistent Damage/Phantom Wrecks • Repair/Rebuild
-// Proportional Dismantle Refunds (Golden=2x Epic / Legendary=3x Epic)
 // Squad-Shared Walker Chests & Trading • Area Splash • Squad Metal Doors
 // =========================================================================
 
@@ -18,6 +19,8 @@ import {
   RARITY_ORDER,
   SCRAPS,
   SCRAP_ORDER,
+  OUTLAW_PASS,
+  getOutlawPassProgress,
   isRarityCraftable,
   getItemDef,
   getHighestRarityOfItems,
@@ -183,7 +186,7 @@ function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) 
   return mult;
 }
 
-// ==================== FLEET, REPAIR, REBUILD & REFUND HELPERS ====================
+// ==================== FLEET, PERMANENT ITEMS, REPAIR, REBUILD & REFUND HELPERS ====================
 function createStarterLoadout() {
   return [
     { itemId: "ammo_heavy_common", qty: 15 },
@@ -219,8 +222,22 @@ function createFreshProfile() {
     partInventory: createStarterPartInventory(),
     walkers: [starterHw],
     selectedWalkerId: starterHw.id,
+    outlawPass: { xp: 0, claimedLevels: [] },
     stats: { expeditions: 0, extracted: 0, botsDestroyed: 0 }
   };
+}
+
+// Guarantees every permanent/paid part owned by the account never drops below its permanent count!
+function ensurePermanentPartsFloor(acc) {
+  if (!acc || !acc.profile) return;
+  if (!acc.permanentParts || typeof acc.permanentParts !== "object") acc.permanentParts = {};
+  const inv = acc.profile.partInventory || (acc.profile.partInventory = {});
+  for (const [pid, minQty] of Object.entries(acc.permanentParts)) {
+    const q = Math.max(0, Math.floor(Number(minQty) || 0));
+    if (q > 0 && PARTS[pid] && (inv[pid] || 0) < q) {
+      inv[pid] = q;
+    }
+  }
 }
 
 function getScrapCountsFromStash(stash) {
@@ -370,14 +387,24 @@ function enforceWalkerChestCapacity(ownerAcc, hw) {
 }
 
 // Handles dismantling a damaged or destroyed module (on Delete Walker or removing a damaged part in 3D Forge):
-// - 0 HP: deducts part from inventory (0 refund)
-// - 0 < HP < maxHP: deducts part from inventory & refunds proportional scrap (Golden=2x Epic, Legendary=3x Epic)
+// - Permanent/paid copies NEVER disappear (they return intact to hangar inventory with no scrap exploit).
+// - Non-permanent 0 HP: deducts part (0 refund).
+// - Non-permanent 0 < HP < maxHP: deducts part & refunds proportional scrap (Golden=2x Epic, Legendary=3x Epic).
 function dismantleDamagedOrDestroyedModule(ownerAcc, partId, curHp, refundBucket = null) {
   const spec = PARTS[partId];
   if (!spec || !ownerAcc) return;
   const p = ownerAcc.profile;
-  if ((p.partInventory[partId] || 0) > 0) {
-    p.partInventory[partId] = Math.max(0, p.partInventory[partId] - 1);
+  const permFloor = ownerAcc.permanentParts?.[partId] || 0;
+  const curOwned = p.partInventory[partId] || 0;
+
+  // Protected permanent item: keep in hangar inventory intact (do not deduct & do not allow infinite scrap farming)
+  if (permFloor > 0 && curOwned <= permFloor) {
+    ensurePermanentPartsFloor(ownerAcc);
+    return;
+  }
+
+  if (curOwned > 0) {
+    p.partInventory[partId] = Math.max(permFloor, curOwned - 1);
   }
   if (curHp <= 0) return;
 
@@ -402,6 +429,9 @@ function markHangarWalkerDestroyed(ownerAcc, hangarWalkerId) {
   for (const [pid, qty] of Object.entries(used)) {
     p.partInventory[pid] = Math.max(0, (p.partInventory[pid] || 0) - qty);
   }
+  // Permanent/paid items always return to Hangar inventory in full quantity!
+  ensurePermanentPartsFloor(ownerAcc);
+
   hw.destroyed = true;
   hw.moduleHps = {};
   hw.chestLoadout = [];
@@ -422,10 +452,13 @@ function saveLiveDamageToHangarWalker(ownerAcc, hangarWalkerId, liveModuleHps) {
   hw.moduleHps = nextHps;
 }
 
-function ensureInventoryCoversActiveWalkers(inv, walkers, legacyUnlocked = []) {
+function ensureInventoryCoversActiveWalkers(inv, walkers, legacyUnlocked = [], permanentParts = null) {
   const clean = { ...createStarterPartInventory(), ...(inv || {}) };
   for (const pid of (legacyUnlocked || [])) {
     if (PARTS[pid] && (clean[pid] || 0) < 1) clean[pid] = 1;
+  }
+  for (const [pid, minQ] of Object.entries(permanentParts || {})) {
+    if (PARTS[pid] && (clean[pid] || 0) < minQ) clean[pid] = minQ;
   }
   const used = getUsedPartsAcrossActiveWalkers(walkers || []);
   for (const [pid, qty] of Object.entries(used)) {
@@ -435,18 +468,24 @@ function ensureInventoryCoversActiveWalkers(inv, walkers, legacyUnlocked = []) {
 }
 
 function reapplyPaidLedger(acc) {
-  if (!acc || !Array.isArray(acc.paidLedger)) return;
+  if (!acc) return;
   const p = acc.profile;
-  for (const item of acc.paidLedger) {
-    if (!item || !item.paid) continue;
-    if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
-    else if (item.kind === "scrap" && SCRAPS[item.key]) {
-      const iid = SCRAPS[item.key].itemId;
-      p.hangarStash[iid] = (p.hangarStash[iid] || 0) + Math.max(0, Number(item.qty) || 0);
-    } else if (item.kind === "part" && PARTS[item.partId]) {
-      p.partInventory[item.partId] = (p.partInventory[item.partId] || 0) + Math.max(1, Number(item.qty) || 1);
+  if (Array.isArray(acc.paidLedger)) {
+    for (const item of acc.paidLedger) {
+      if (!item || !item.paid) continue;
+      if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
+      else if (item.kind === "scrap" && SCRAPS[item.key]) {
+        const iid = SCRAPS[item.key].itemId;
+        p.hangarStash[iid] = (p.hangarStash[iid] || 0) + Math.max(0, Number(item.qty) || 0);
+      } else if (item.kind === "part" && PARTS[item.partId]) {
+        const addQ = Math.max(1, Number(item.qty) || 1);
+        p.partInventory[item.partId] = (p.partInventory[item.partId] || 0) + addQ;
+        if (!acc.permanentParts) acc.permanentParts = {};
+        if ((acc.permanentParts[item.partId] || 0) < addQ) acc.permanentParts[item.partId] = addQ;
+      }
     }
   }
+  ensurePermanentPartsFloor(acc);
 }
 
 function sanitizeBlueprint(incoming, currentBp, availableInventory) {
@@ -499,10 +538,10 @@ function sanitizeBlueprint(incoming, currentBp, availableInventory) {
 
 // ==================== RANDOMIZED LOOT CRATE GENERATOR ====================
 const DROP_PARTS_BY_RARITY = {
-  rare: Object.values(PARTS).filter((p) => p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
-  epic: Object.values(PARTS).filter((p) => p.rarity === "epic").map((p) => `part_${p.id}`),
-  legendary: Object.values(PARTS).filter((p) => p.rarity === "legendary").map((p) => `part_${p.id}`),
-  mythic: Object.values(PARTS).filter((p) => p.rarity === "mythic").map((p) => `part_${p.id}`)
+  rare: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
+  epic: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "epic").map((p) => `part_${p.id}`),
+  legendary: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "legendary").map((p) => `part_${p.id}`),
+  mythic: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "mythic").map((p) => `part_${p.id}`)
 };
 
 function pickRandom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -674,6 +713,8 @@ function buildWalkerSummary(wk) {
     moduleHps: compactDamageMap(wk),
     doorStates: compactOpenDoors(wk),
     bedOwners: wk.bedOwners,
+    hornActive: Boolean(wk.hornActive),
+    hornStyle: wk.hornStyle || "train",
     destroyed: Boolean(wk.destroyed),
     destroyedAt: wk.destroyedAt || 0,
     fallTiltX: wk.fallTiltX || 0,
@@ -953,7 +994,7 @@ export function attachODNR(app, server, db = null) {
       acc.wasWiped = true;
     }
     for (const s of sessions.values()) {
-      sendJson(s.ws, { type: "toast", text: "Monthly Season Reset — all paid items preserved!", color: "#facc15" });
+      sendJson(s.ws, { type: "toast", text: "Monthly Season Reset — all permanent & paid items preserved!", color: "#facc15" });
       sendProfileSync(s); sendPartySync(s);
     }
     markDirty();
@@ -963,7 +1004,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 11, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 12, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -1004,7 +1045,18 @@ export function attachODNR(app, server, db = null) {
           ? a.profile.playerLoadout.slice(0, ODNR_CONFIG.playerInvSlots)
           : base.playerLoadout;
 
-        // Migrate legacy single-blueprint accounts cleanly into 3-slot fleet
+        const rawPass = a.profile?.outlawPass;
+        pr.outlawPass = {
+          xp: Math.max(0, Math.floor(Number(rawPass?.xp) || 0)),
+          claimedLevels: Array.isArray(rawPass?.claimedLevels)
+            ? Array.from(new Set(rawPass.claimedLevels.map((n) => parseInt(n, 10)).filter((n) => n >= 1 && n <= OUTLAW_PASS.maxLevel)))
+            : []
+        };
+
+        const permanentParts = (a.permanentParts && typeof a.permanentParts === "object")
+          ? { ...a.permanentParts }
+          : {};
+
         let walkers = [];
         if (Array.isArray(a.profile?.walkers)) {
           for (let i = 0; i < a.profile.walkers.length && i < MAX_HANGAR_WALKERS; i++) {
@@ -1036,9 +1088,13 @@ export function attachODNR(app, server, db = null) {
           ? a.profile.selectedWalkerId
           : (walkers[0]?.id || null);
 
-        pr.partInventory = ensureInventoryCoversActiveWalkers(a.profile?.partInventory, pr.walkers, a.profile?.unlockedParts);
+        pr.partInventory = ensureInventoryCoversActiveWalkers(
+          a.profile?.partInventory,
+          pr.walkers,
+          a.profile?.unlockedParts,
+          permanentParts
+        );
 
-        // Sanitize each active walker against remaining free parts
         for (const hw of pr.walkers) {
           if (hw.destroyed) continue;
           const avail = getFreePartInventory(pr, hw.id);
@@ -1052,8 +1108,10 @@ export function attachODNR(app, server, db = null) {
         const accObj = {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
           paidLedger: Array.isArray(a.paidLedger) ? a.paidLedger : [],
+          permanentParts,
           wasWiped: Boolean(a.wasWiped), profile: pr
         };
+        ensurePermanentPartsFloor(accObj);
         for (const hw of pr.walkers) enforceWalkerChestCapacity(accObj, hw);
         accounts.set(a.nameLower, accObj);
       }
@@ -1200,7 +1258,9 @@ export function attachODNR(app, server, db = null) {
   }
 
   function sendProfileSync(session) {
+    ensurePermanentPartsFloor(session.acc);
     const p = session.acc.profile;
+    if (!p.outlawPass) p.outlawPass = { xp: 0, claimedLevels: [] };
     const leaderS = getPartyLeaderSession(session);
     const isSquadLeader = leaderS.id === session.id;
     const leaderP = leaderS.acc.profile;
@@ -1221,6 +1281,8 @@ export function attachODNR(app, server, db = null) {
       hangarStash: p.hangarStash,
       playerLoadout: p.playerLoadout,
       partInventory: p.partInventory,
+      permanentParts: session.acc.permanentParts || {},
+      outlawPass: p.outlawPass,
       otherUsedParts,
       isSquadLeader,
       fleetOwnerName: leaderS.acc.name,
@@ -1233,8 +1295,99 @@ export function attachODNR(app, server, db = null) {
       stats: p.stats
     });
   }
+  // ==================== OUTLAW PASS XP & REWARD CLAIMING ====================
+  function awardMatchPassXp(w, pState, amount, reason = "") {
+    if (!pState || amount <= 0) return;
+    pState.matchXp = (pState.matchXp || 0) + Math.round(amount);
+    const ms = sessions.get(pState.id);
+    if (ms) {
+      sendJson(ms.ws, {
+        type: "toast",
+        text: `+${Math.round(amount)} Outlaw Pass XP${reason ? ` (${reason})` : ""}! [Match: ${pState.matchXp} XP]`,
+        color: "#c084fc"
+      });
+    }
+  }
 
-// ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
+  function finalizeMatchPassXp(session, pState, exitMode = "lose") {
+    if (!session || !pState || pState.xpFinalized) return 0;
+    pState.xpFinalized = true;
+    const rawXp = Math.max(0, Math.round(pState.matchXp || 0));
+    if (rawXp <= 0) return 0;
+
+    let mult = OUTLAW_PASS.deathKeepMult;
+    let tag = "Match Ended (30% kept)";
+    if (exitMode === "extract") {
+      mult = OUTLAW_PASS.extractBonusMult;
+      tag = "+10% Extraction Bonus";
+    } else if (exitMode === "retreat") {
+      mult = OUTLAW_PASS.retreatPenaltyMult;
+      tag = "-40% Emergency Return Penalty";
+    }
+
+    const finalXp = Math.max(1, Math.round(rawXp * mult));
+    const p = session.acc.profile;
+    if (!p.outlawPass) p.outlawPass = { xp: 0, claimedLevels: [] };
+
+    const prevLv = getOutlawPassProgress(p.outlawPass.xp).level;
+    p.outlawPass.xp = (p.outlawPass.xp || 0) + finalXp;
+    const nextLv = getOutlawPassProgress(p.outlawPass.xp).level;
+    markDirty();
+
+    sendJson(session.ws, {
+      type: "toast",
+      text: `Outlaw Pass: +${finalXp} XP banked (${tag})!`,
+      color: exitMode === "extract" ? "#4ade80" : exitMode === "retreat" ? "#fb923c" : "#c084fc"
+    });
+    if (nextLv > prevLv) {
+      sendJson(session.ws, { type: "sfx", k: "pass_claim" });
+      sendJson(session.ws, {
+        type: "toast",
+        text: `OUTLAW PASS LEVEL UP! Reached Level ${nextLv} — open Outlaw Pass to claim rewards!`,
+        color: "#facc15"
+      });
+    }
+    return finalXp;
+  }
+
+  function grantPassLevelRewards(acc, levelDef) {
+    if (!acc || !levelDef) return;
+    const p = acc.profile;
+    if (!acc.permanentParts || typeof acc.permanentParts !== "object") acc.permanentParts = {};
+
+    for (const rw of (levelDef.rewards || [])) {
+      const qty = Math.max(1, Math.floor(Number(rw.qty) || 1));
+      if (rw.kind === "part" && rw.partId && PARTS[rw.partId]) {
+        p.partInventory[rw.partId] = (p.partInventory[rw.partId] || 0) + qty;
+        if (rw.permanent) {
+          acc.permanentParts[rw.partId] = (acc.permanentParts[rw.partId] || 0) + qty;
+        }
+      } else if (rw.kind === "item" && rw.itemId && ITEMS[rw.itemId]) {
+        p.hangarStash[rw.itemId] = (p.hangarStash[rw.itemId] || 0) + qty;
+      }
+    }
+    ensurePermanentPartsFloor(acc);
+  }
+
+  function claimSinglePassLevel(session, levelNum) {
+    const p = session.acc.profile;
+    if (!p.outlawPass) p.outlawPass = { xp: 0, claimedLevels: [] };
+    const lv = parseInt(levelNum, 10);
+    const def = OUTLAW_PASS.levels.find((l) => l.level === lv);
+    if (!def) return { ok: false, reason: "Invalid pass level." };
+
+    const prog = getOutlawPassProgress(p.outlawPass.xp);
+    if (prog.level < lv) return { ok: false, reason: `Reach Outlaw Pass Level ${lv} first!` };
+    if (p.outlawPass.claimedLevels.includes(lv)) return { ok: false, reason: `Level ${lv} already claimed.` };
+
+    p.outlawPass.claimedLevels.push(lv);
+    p.outlawPass.claimedLevels.sort((a, b) => a - b);
+    grantPassLevelRewards(session.acc, def);
+    markDirty();
+    return { ok: true, def };
+  }
+
+  // ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -1377,7 +1530,7 @@ export function attachODNR(app, server, db = null) {
     for (const uid of Object.keys(wk.chestInventories || {})) wk.chestInventories[uid] = [];
   }
 
-  function killPlayer(w, pState, reasonText = "You were eliminated!") {
+  function killPlayer(w, pState, reasonText = "You were eliminated!", killerSession = null) {
     if (pState.dead) return;
     const ms = sessions.get(pState.id);
     const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
@@ -1385,6 +1538,14 @@ export function attachODNR(app, server, db = null) {
 
     pState.hp = 0; pState.dead = true;
     pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null;
+
+    // Award Outlaw Pass XP to enemy killer
+    if (killerSession && killerSession.id !== pState.id) {
+      const killerState = w.players.get(killerSession.id);
+      if (killerState && killerState.homeWalkerId !== pState.homeWalkerId) {
+        awardMatchPassXp(w, killerState, OUTLAW_PASS.xpRewards.playerKill, `Eliminated ${pState.name}`);
+      }
+    }
 
     if (pState.inventory.length > 0) {
       spawnDroppedLootCrate(w, pState.wx, pState.wz, pState.inventory, "player_wreck");
@@ -1405,6 +1566,9 @@ export function attachODNR(app, server, db = null) {
         const homeW = w.walkers.get(pState.homeWalkerId);
         const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
         if (curW) releasePlayerStation(curW, pState);
+
+        // Bank Outlaw Pass XP with extract (+10%), retreat (-40%), or loss (30%) multiplier
+        finalizeMatchPassXp(session, pState, exitMode);
 
         const isWalkerOwner = homeW && homeW.ownerNameLower === session.acc.nameLower;
         const ownerAcc = homeW ? accounts.get(homeW.ownerNameLower) : null;
@@ -1434,7 +1598,6 @@ export function attachODNR(app, server, db = null) {
           if (dropped.length > 0 && homeW) spawnDroppedLootCrate(w, homeW.x, homeW.z, dropped, "player_wreck");
           markDirty();
         } else {
-          // Player died without respawn, disconnected, or storm consumed the world
           if (dropPos && combined.length > 0) {
             spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
           }
@@ -1467,7 +1630,7 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
-  function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "", isSplash = false) {
+  function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "", isSplash = false, attackerSession = null) {
     if (wk.destroyed) return "blast";
     const mod = (wk.blueprint.modules || []).find((m) => m.uid === modUid);
     if (!mod) return "blast";
@@ -1500,13 +1663,21 @@ export function attachODNR(app, server, db = null) {
     if (st.aliveEngineCount <= 0 && st.aliveGenCount <= 0) {
       wk.destroyed = true;
       wk.destroyedAt = Date.now();
+      wk.hornActive = false;
       wk.fallTiltX = (Math.random() < 0.5 ? 1 : -1) * (0.16 + Math.random() * 0.20);
       wk.fallTiltZ = (Math.random() < 0.5 ? 1 : -1) * (0.26 + Math.random() * 0.24);
       wk.throttle = 0; wk.helmTurn = 0; wk.helmStrafe = 0; wk.vFwd = 0; wk.vStrafe = 0;
       wk.exitTimer = null;
       wk.stationUsers.clear();
 
-      // Permanently mark this hangar walker destroyed & deduct its installed parts!
+      // Award Outlaw Pass XP to enemy attacker who finished the Walker!
+      if (attackerSession && !wk.crewIds.has(attackerSession.id)) {
+        const killerState = w.players.get(attackerSession.id);
+        if (killerState) {
+          awardMatchPassXp(w, killerState, OUTLAW_PASS.xpRewards.playerKill, `Destroyed ${wk.ownerName}'s Walker`);
+        }
+      }
+
       const ownerAcc = accounts.get(wk.ownerNameLower);
       if (ownerAcc && markHangarWalkerDestroyed(ownerAcc, wk.hangarWalkerId)) markDirty();
 
@@ -1533,7 +1704,7 @@ export function attachODNR(app, server, db = null) {
         if (ms) {
           sendJson(ms.ws, {
             type: "player_died",
-            reason: "DEFEAT! Both Engine and Generator were destroyed. Your Walker is now a phantom wreck in the Hangar until rebuilt!",
+            reason: "DEFEAT! Both Engine and Generator were destroyed. Your Walker is now a phantom wreck in the Hangar until rebuilt (permanent items safely kept)!",
             canRespawn: false
           });
         }
@@ -1547,7 +1718,7 @@ export function attachODNR(app, server, db = null) {
   // ==================== AREA SPLASH DAMAGE (MODULES & PLAYERS) ====================
   function applyProjectileSplash(
     w, impX, impY, impZ, covX, covY, covZ,
-    baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null
+    baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null, attackerSession = null
   ) {
     const radius = isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS;
     let worstSfx = "blast";
@@ -1597,7 +1768,7 @@ export function attachODNR(app, server, db = null) {
         const splashDmg = Math.round(baseDamage * 0.50 * falloff * coverMult);
         if (splashDmg < 1) continue;
 
-        const res = damageWalkerModule(w, wk, mod.uid, splashDmg, " (SPLASH)", true);
+        const res = damageWalkerModule(w, wk, mod.uid, splashDmg, " (SPLASH)", true, attackerSession);
         if (res === "destroyed") worstSfx = "destroyed";
         else if (res === "breaking" && worstSfx !== "destroyed") worstSfx = "breaking";
       }
@@ -1640,7 +1811,7 @@ export function attachODNR(app, server, db = null) {
         sendJson(ms.ws, { type: "sfx", k: "bump" });
         sendJson(ms.ws, { type: "toast", text: `Blast shockwave! (-${pDmg} HP)`, color: "#fb923c" });
       }
-      if (ps.hp <= 0) killPlayer(w, ps, "Killed by cannon blast shockwave!");
+      if (ps.hp <= 0) killPlayer(w, ps, "Killed by cannon blast shockwave!", attackerSession);
     }
 
     return worstSfx;
@@ -1660,6 +1831,19 @@ export function attachODNR(app, server, db = null) {
       if (attackerSession) {
         attackerSession.acc.profile.stats.botsDestroyed = (attackerSession.acc.profile.stats.botsDestroyed || 0) + 1;
         markDirty();
+        const atkState = w.players.get(attackerSession.id);
+        if (atkState) {
+          awardMatchPassXp(w, atkState, OUTLAW_PASS.xpRewards.fortressBot, `Destroyed ${bot.name}`);
+          // Squadmates share assist XP!
+          const wk = w.walkers.get(atkState.homeWalkerId);
+          if (wk) {
+            for (const cid of wk.crewIds) {
+              if (cid === attackerSession.id) continue;
+              const mate = w.players.get(cid);
+              if (mate) awardMatchPassXp(w, mate, OUTLAW_PASS.xpRewards.fortressBotAssist, `Fortress Bot Assist`);
+            }
+          }
+        }
       }
       const items = rollCrateItems("bot_wreck");
       spawnDroppedLootCrate(w, bot.x, bot.z, items, "bot_wreck");
@@ -1685,6 +1869,15 @@ export function attachODNR(app, server, db = null) {
       if (attackerSession) {
         sendJson(attackerSession.ws, { type: "sfx", k: "loot" });
         sendJson(attackerSession.ws, { type: "toast", text: `Defeated ${npc.name}! Loot their dropped supplies.`, color: "#4ade80" });
+        const atkState = w.players.get(attackerSession.id);
+        if (atkState) {
+          const xp = npc.role === "Knight"
+            ? OUTLAW_PASS.xpRewards.npcKnight
+            : npc.role === "Guard"
+              ? OUTLAW_PASS.xpRewards.npcGuard
+              : OUTLAW_PASS.xpRewards.npcVillager;
+          awardMatchPassXp(w, atkState, xp, npc.name);
+        }
       }
     } else if (attackerSession) {
       sendJson(attackerSession.ws, { type: "toast", text: `Hit ${npc.name} (${Math.round(npc.hp)}/${npc.maxHp} HP)`, color: "#facc15" });
@@ -1718,6 +1911,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
+    ensurePermanentPartsFloor(ownerSession.acc);
     if (dismantledDamaged) {
       avail = getFreePartInventory(p, hw.id);
       nextBp = sanitizeBlueprint(nextBp, nextBp, avail);
@@ -1786,7 +1980,6 @@ export function attachODNR(app, server, db = null) {
     for (const m of (bp.modules || [])) {
       const spec = PARTS[m.partId];
       if (!spec) continue;
-      // Preserve surviving damaged HP from the Hangar!
       moduleHps[m.uid] = Math.max(1, selHw.moduleHps?.[m.uid] ?? spec.hp);
       if (spec.category === "door") doorStates[m.uid] = false;
       if (spec.category === "cargo") { chestInventories[m.uid] = []; chestUids.push(m.uid); }
@@ -1830,6 +2023,7 @@ export function attachODNR(app, server, db = null) {
       stationUsers: new Map(), crewIds: new Set(),
       x: sp.x, y: getDesertHeight(sp.x, sp.z, w.seed), z: sp.z,
       yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0,
+      hornActive: false, hornStyle: "train",
       lastBumpAt: 0, activeCollKeys: new Set(), exitTimer: null,
       destroyed: false, destroyedAt: 0, fallTiltX: 0, fallTiltZ: 0
     };
@@ -1872,6 +2066,7 @@ export function attachODNR(app, server, db = null) {
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
         stationUid: null, stationType: null, lastFireAt: 0,
+        matchXp: 0, xpFinalized: false,
         inventory: pInv, containerSeq: 0, openContainer: null, bedClaim: null
       });
     }
@@ -1882,7 +2077,7 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "expedition_enter", walkerId, walkers: allWalkersMeta, world: worldLayoutPayload });
       sendJson(ms.ws, {
         type: "toast",
-        text: `Entered ${w.biome.name} (${w.id})! [4] Binoculars (R-Click Zoom) • [G] Extract in Beacon.`,
+        text: `Entered ${w.biome.name} (${w.id})! [Hold H] Horn • [4] Binoculars • [G] Extract (+10% Pass XP).`,
         color: "#facc15"
       });
     }
@@ -1913,6 +2108,7 @@ export function attachODNR(app, server, db = null) {
 
     for (let i = w.projectiles.length - 1; i >= 0; i--) {
       const pr = w.projectiles[i];
+      const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
       let hit = false;
 
       for (let step = 0; step < subSteps && !hit; step++) {
@@ -1923,7 +2119,7 @@ export function attachODNR(app, server, db = null) {
 
         const triggerEnvHit = (exY, scale) => {
           const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
-          const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto);
+          const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker);
           if (splashSfx !== "destroyed") {
             broadcastToWorld(w, { type: "explosion", x: pr.x, y: exY, z: pr.z, scale, sfx: splashSfx });
           }
@@ -2007,10 +2203,10 @@ export function attachODNR(app, server, db = null) {
             const selfFlag = pr.shooterWalkerId === wk.id ? " (OWN CANNON BLOCKED)" : "";
             const hpSnapBefore = { ...wk.moduleHps };
             const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
-            const directSfx = damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag, false);
+            const directSfx = damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag, false, attacker);
             const splashSfx = wk.destroyed
               ? "destroyed"
-              : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore);
+              : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore, attacker);
             const finalSfx = mergeSfx(directSfx, splashSfx);
             if (finalSfx !== "destroyed") {
               broadcastToWorld(w, {
@@ -2034,10 +2230,9 @@ export function attachODNR(app, server, db = null) {
               continue;
             }
             if (pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius) {
-              const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
               const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
               const directSfx = damageBot(w, bot.id, pr.damage, attacker);
-              const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto);
+              const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker);
               const finalSfx = mergeSfx(directSfx, splashSfx);
               if (finalSfx !== "destroyed") {
                 broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 6.2, sfx: finalSfx });
@@ -2053,7 +2248,6 @@ export function attachODNR(app, server, db = null) {
           for (const npc of w.npcs.values()) {
             if (!npc.alive) continue;
             if (pr.y >= npc.y - 0.5 && pr.y <= npc.y + 3.2 && Math.hypot(pr.x - npc.x, pr.z - npc.z) <= 2.4) {
-              const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
               damageNpc(w, npc.id, pr.damage, attacker);
               triggerEnvHit(pr.y, pr.isAuto ? 2.5 : 4.2);
               break;
@@ -2254,10 +2448,29 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Step Alive Player Walkers (Strict Anti-Scrape & Min-Speed Filter for coll.ogg!)
+    // 3. Step Alive Player Walkers + Horn State [H]
     for (const wk of w.walkers.values()) {
-      if (wk.destroyed) continue;
+      if (wk.destroyed) {
+        wk.hornActive = false;
+        continue;
+      }
       if (!wk.activeCollKeys) wk.activeCollKeys = new Set();
+
+      // Check if any alive player aboard this Walker is holding [H] to blow the horn
+      let hornHeld = false;
+      for (const ps of w.players.values()) {
+        if (ps.dead || ps.onWalkerId !== wk.id) continue;
+        const psS = sessions.get(ps.id);
+        if (psS?.input?.horn) { hornHeld = true; break; }
+      }
+      wk.hornActive = hornHeld;
+      if (hornHeld) {
+        const hasMusicalHorn = (wk.blueprint.modules || []).some((m) => {
+          const sp = PARTS[m.partId];
+          return sp && sp.category === "horn" && (wk.moduleHps[m.uid] ?? sp.hp) > 0;
+        });
+        wk.hornStyle = hasMusicalHorn ? "musical" : "train";
+      }
 
       const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
       const engineOk = st.aliveEngineCount > 0 && st.maxSpeed > 0;
@@ -2374,8 +2587,8 @@ export function attachODNR(app, server, db = null) {
               sendJson(ms.ws, {
                 type: "toast",
                 text: mode === "extract"
-                  ? "EXTRACTION COMPLETE! All loot secured in your Hangar Stash!"
-                  : "Emergency Return complete! 50% of loot (common priority) saved; rare items dropped.",
+                  ? "EXTRACTION COMPLETE! All loot secured & +10% Outlaw Pass XP bonus earned!"
+                  : "Emergency Return complete! 50% of loot saved (-40% Outlaw Pass XP).",
                 color: mode === "extract" ? "#4ade80" : "#f59e0b"
               });
               exitPlayerToHangar(ms, mode, null, false);
@@ -2419,10 +2632,14 @@ export function attachODNR(app, server, db = null) {
           pState.bedClaim = null;
         } else if ((now - pState.bedClaim.startedAt) >= ODNR_CONFIG.bedClaimHoldSec * 1000) {
           const prevOwner = targetWk.bedOwners[mod.uid];
+          const isEnemyWalker = targetWk.id !== pState.homeWalkerId;
           targetWk.bedOwners[mod.uid] = pState.nameLower;
           pState.bedClaim = null;
           sendJson(ms.ws, { type: "sfx", k: "extract" });
           sendJson(ms.ws, { type: "toast", text: "Bed claimed! You will now respawn here if you die.", color: "#4ade80" });
+          if (isEnemyWalker && prevOwner !== pState.nameLower) {
+            awardMatchPassXp(w, pState, OUTLAW_PASS.xpRewards.bedClaim, "Claimed Enemy Bed");
+          }
           if (prevOwner && prevOwner !== pState.nameLower) {
             for (const os of sessions.values()) {
               if (os.acc.nameLower === prevOwner) sendJson(os.ws, { type: "toast", text: `WARNING: ${pState.name} claimed your respawn bed!`, color: "#ef4444" });
@@ -2717,6 +2934,7 @@ export function attachODNR(app, server, db = null) {
         players: playersOut,
         myInv: pState.inventory,
         maxInvSlots: ODNR_CONFIG.playerInvSlots,
+        matchXp: Math.round(pState.matchXp || 0),
         inExtractZone, exitStatus, stranded,
         cannonHud, containerView, bedClaimPct,
         regenActive: pState.regenHpLeft > 0.5
@@ -2794,7 +3012,7 @@ export function attachODNR(app, server, db = null) {
     const sid = String(nextSessionId++);
     const session = {
       id: sid, ws, acc, partyCode: null, worldId: null, walkerId: null,
-      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, jump: false, allStop: false, holdingF: false, localYaw: 0, weapon: "sniper" }
+      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, jump: false, allStop: false, holdingF: false, horn: false, localYaw: 0, weapon: "sniper" }
     };
     ws._odnrId = sid;
     sessions.set(sid, session);
@@ -2820,7 +3038,7 @@ export function attachODNR(app, server, db = null) {
         if (password.length < 4 || password.length > 32) { sendJson(ws, { type: "auth_error", message: "Password must be 4–32 characters." }); return; }
         const key = name.toLowerCase();
         if (accounts.has(key)) { sendJson(ws, { type: "auth_error", message: "Callsign already exists. Switch to Sign In." }); return; }
-        const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], wasWiped: false, profile: createFreshProfile() };
+        const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], permanentParts: {}, wasWiped: false, profile: createFreshProfile() };
         accounts.set(key, acc); markDirty(); saveAllToDb();
         spawnSession(ws, acc);
         return;
@@ -2856,6 +3074,45 @@ export function attachODNR(app, server, db = null) {
         if (s.worldId) return;
         leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s); sendProfileSync(s);
         sendJson(ws, { type: "toast", text: "Created new solo/squad lobby.", color: "#38bdf8" });
+        return;
+      }
+
+      // ==================== OUTLAW PASS CLAIM HANDLERS ====================
+      if (msg.type === "claim_pass_level") {
+        if (s.worldId) return;
+        const res = claimSinglePassLevel(s, msg.level);
+        if (!res.ok) {
+          sendJson(ws, { type: "toast", text: res.reason, color: "#f59e0b" });
+          return;
+        }
+        sendJson(ws, { type: "sfx", k: "pass_claim" });
+        sendJson(ws, {
+          type: "toast",
+          text: `Claimed Level ${res.def.level}: ${res.def.title}!`,
+          color: RARITIES[res.def.rarity]?.color || "#facc15"
+        });
+        syncPartyHangar(s);
+        return;
+      }
+
+      if (msg.type === "claim_all_pass") {
+        if (s.worldId) return;
+        if (!p.outlawPass) p.outlawPass = { xp: 0, claimedLevels: [] };
+        const prog = getOutlawPassProgress(p.outlawPass.xp);
+        let claimedCount = 0;
+        for (const def of OUTLAW_PASS.levels) {
+          if (def.level <= prog.level && !p.outlawPass.claimedLevels.includes(def.level)) {
+            const res = claimSinglePassLevel(s, def.level);
+            if (res.ok) claimedCount++;
+          }
+        }
+        if (claimedCount <= 0) {
+          sendJson(ws, { type: "toast", text: "No unlocked Outlaw Pass rewards available to claim.", color: "#94a3b8" });
+          return;
+        }
+        sendJson(ws, { type: "sfx", k: "pass_claim" });
+        sendJson(ws, { type: "toast", text: `Claimed ${claimedCount} Outlaw Pass reward(s)!`, color: "#facc15" });
+        syncPartyHangar(s);
         return;
       }
 
@@ -2984,7 +3241,6 @@ export function attachODNR(app, server, db = null) {
         const hw = p.walkers[idx];
         const wName = hw.blueprint?.name || "Walker";
 
-        // Return any stored chest items to the owner's Hangar Stash
         if (Array.isArray(hw.chestLoadout) && hw.chestLoadout.length > 0) {
           commitItemsToAccount(s.acc, hw.chestLoadout);
           hw.chestLoadout = [];
@@ -3002,6 +3258,7 @@ export function attachODNR(app, server, db = null) {
           }
         }
 
+        ensurePermanentPartsFloor(s.acc);
         p.walkers.splice(idx, 1);
         if (p.selectedWalkerId === wid) {
           p.selectedWalkerId = p.walkers[0]?.id || null;
@@ -3010,10 +3267,10 @@ export function attachODNR(app, server, db = null) {
 
         const refundParts = Object.entries(refundBucket).map(([k, q]) => `+${q} ${SCRAPS[k]?.name || k}`);
         const note = hw.destroyed
-          ? `Deleted destroyed wreck "${wName}". Fleet slot freed!`
+          ? `Deleted destroyed wreck "${wName}". Fleet slot freed (permanent items kept in inventory)!`
           : (refundParts.length > 0
-            ? `Deleted "${wName}". Intact parts returned; damaged parts refunded: ${refundParts.join(", ")}.`
-            : `Deleted "${wName}". All intact parts & chest items returned to your Hangar!`);
+            ? `Deleted "${wName}". Intact & permanent parts returned; damaged parts refunded: ${refundParts.join(", ")}.`
+            : `Deleted "${wName}". All intact & permanent parts + chest items returned to your Hangar!`);
         sendJson(ws, { type: "sfx", k: "craft" });
         sendJson(ws, { type: "toast", text: note, color: "#facc15" });
         syncPartyHangar(s);
@@ -3102,7 +3359,6 @@ export function attachODNR(app, server, db = null) {
           return;
         }
 
-        // Squad Trade: clicking Store (or +Bag) on any shared Walker Chest item moves it to WHOEVER CLICKED!
         if (from === "chest" && (to === "stash" || to === "player")) {
           if (!chestOpen) return;
           if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= selHw.chestLoadout.length) return;
@@ -3157,7 +3413,7 @@ export function attachODNR(app, server, db = null) {
         const spec = PARTS[partId];
         if (!spec) return;
         if (spec.lootOnly || !spec.craft || !isRarityCraftable(spec.rarity)) {
-          sendJson(ws, { type: "toast", text: `${spec.name} is LOOT ONLY — Golden & Legendary gear cannot be crafted!`, color: "#f59e0b" }); return;
+          sendJson(ws, { type: "toast", text: `${spec.name} cannot be crafted — unlock via Outlaw Pass or World Loot!`, color: "#f59e0b" }); return;
         }
         if (!hasScrapCost(p.hangarStash, spec.craft)) {
           sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.hangarStash, spec.craft)}`, color: "#f87171" }); return;
@@ -3266,6 +3522,7 @@ export function attachODNR(app, server, db = null) {
           strafeLeft: Boolean(msg.strafeLeft), strafeRight: Boolean(msg.strafeRight),
           sprint: Boolean(msg.sprint), jump: Boolean(msg.jump),
           allStop: Boolean(msg.allStop), holdingF: Boolean(msg.holdingF),
+          horn: Boolean(msg.horn),
           localYaw: typeof msg.localYaw === "number" && Number.isFinite(msg.localYaw) ? msg.localYaw : 0,
           weapon: String(msg.weapon || "sniper")
         };
@@ -3681,7 +3938,7 @@ export function attachODNR(app, server, db = null) {
               targetP.hp = Math.max(0, targetP.hp - dmg);
               const tms = sessions.get(targetP.id);
               if (tms) sendJson(tms.ws, { type: "toast", text: `Hit by ${pState.name} (-${dmg} HP)!`, color: "#ef4444" });
-              if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`);
+              if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`, s);
             }
           }
         }
@@ -3697,7 +3954,7 @@ export function attachODNR(app, server, db = null) {
         const now = Date.now();
         homeWk.exitTimer = { mode: "extract", startedAt: now, durationSec: ODNR_CONFIG.extractDurationSec, endsAt: now + ODNR_CONFIG.extractDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "extract" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "EXTRACTION STARTED (2:00)! Keep Walker stopped!", color: "#4ade80" }); }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "EXTRACTION STARTED (2:00)! Keep Walker stopped (+10% Pass XP)!", color: "#4ade80" }); }
         return;
       }
 
@@ -3708,7 +3965,7 @@ export function attachODNR(app, server, db = null) {
         const now = Date.now();
         homeWk.exitTimer = { mode: "retreat", startedAt: now, durationSec: ODNR_CONFIG.retreatDurationSec, endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000 };
         sendJson(ws, { type: "sfx", k: "helm" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot (common priority) will be saved!", color: "#f59e0b" }); }
+        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot saved (-40% Outlaw Pass XP)!", color: "#f59e0b" }); }
         return;
       }
     });
