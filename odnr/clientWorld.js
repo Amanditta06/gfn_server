@@ -1,9 +1,9 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Hangar Phantom Wreck & Damaged Parts Visuals • Squad-Only Ghost Parts
-// External Walker & Bot Steps (pata_ext vs pata) • Ground+Air Servo (art)
-// Rectangular Ladder Hitboxes • Long-Stride Scaled IK (No Ant Steps)
-// Persistent Fallen Walker & Bot Wrecks • Heavy FPS Optimization (Mesh Merge)
+// Animated Miniature Fortress Bots (No Smoke, Planted 4-Leg IK Idle)
+// Outlaw Musical Brass Horn • Hangar Phantom Wreck & Damaged Parts Visuals
+// Squad-Only Ghost Parts • External Steps (pata_ext vs pata) • Servo (art)
+// Persistent Fallen Walker & Bot Wrecks • Mesh Merge FPS Optimization
 // =========================================================================
 
 import * as THREE from "three";
@@ -321,6 +321,138 @@ function disposeSprite(sp) {
   sp.material.dispose();
 }
 
+const UP_Y = new THREE.Vector3(0, 1, 0);
+const tmpDir = new THREE.Vector3();
+const tmpQuat = new THREE.Quaternion();
+
+function orientSegment(group, pA, pB) {
+  tmpDir.subVectors(pB, pA);
+  const len = Math.max(0.01, tmpDir.length());
+  group.position.copy(pA);
+  tmpDir.multiplyScalar(1 / len);
+  tmpQuat.setFromUnitVectors(UP_Y, tmpDir);
+  group.quaternion.copy(tmpQuat);
+  group.scale.set(1, len, 1);
+}
+
+// ==================== ANIMATED MINIATURE FORTRESS BOT (NO SMOKE, PLANTED 4-LEG IK) ====================
+const vMiniHip = new THREE.Vector3();
+const vMiniDiff = new THREE.Vector3();
+const vMiniHoriz = new THREE.Vector3();
+const vMiniKnee = new THREE.Vector3();
+
+function buildAnimatedMiniFortressBot(parent, botStyle = "epic", uidSeed = "") {
+  const rMat = getRarityGlowMat(botStyle);
+  const body = new THREE.Group();
+  body.rotation.order = "YXZ";
+  body.position.set(0, 0.54, 0);
+
+  // Faithful scaled-down under-chassis & hip sockets (identical proportions & colors to Fortress Bot!)
+  addPart(body, UNIT_BOX, MAT_DARK, 0, 0.11, 0, 0.28, 0.24, 0.42);
+  addPart(body, UNIT_BOX, MAT_IRON, 0, 0.22, 0, 0.44, 0.08, 0.56);
+  addPart(body, UNIT_CYL, MAT_COPPER, 0, -0.02, 0, 0.075, 0.34, 0.075, Math.PI * 0.5, 0, 0);
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addPart(body, UNIT_CYL, MAT_BRASS, sx * 0.17, 0, sz * 0.21, 0.052, 0.08, 0.052, 0, 0, Math.PI * 0.5);
+      addPart(body, UNIT_SPH, MAT_COPPER, sx * 0.20, 0, sz * 0.21, 0.048, 0.048, 0.048);
+    }
+  }
+
+  // Faithful scaled-down Fortress Bot hull, twin cannons & smokestack (ZERO smoke!)
+  addPart(body, UNIT_BOX, MAT_STEEL,     0, 0.27, 0, 0.84, 0.06, 1.02);
+  addPart(body, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.43, 0, 0.74, 0.28, 0.88);
+  addPart(body, UNIT_BOX, MAT_DARK,      0, 0.59, 0, 0.64, 0.06, 0.76);
+  addPart(body, UNIT_BOX, MAT_RUST,      0, 0.55, 0, 0.76, 0.028, 0.90);
+  addPart(body, UNIT_BOX, rMat,          0, 0.44, -0.445, 0.38, 0.046, 0.024);
+
+  // Twin roof turrets & barrels
+  for (const sx of [-1, 1]) {
+    addPart(body, UNIT_CYL, MAT_WW2_GUN, sx * 0.18, 0.65, -0.17, 0.085, 0.09, 0.085);
+    addPart(body, UNIT_CYL, MAT_WW2_GUN, sx * 0.18, 0.66, -0.32, 0.022, 0.26, 0.022, Math.PI * 0.5, 0, 0);
+  }
+
+  // Miniature smokestack with rarity ring (decorative only — no smoke particles)
+  addPart(body, UNIT_CYL, MAT_DARK, 0, 0.75, 0.24, 0.048, 0.28, 0.048);
+  addPart(body, UNIT_CYL, rMat,     0, 0.85, 0.24, 0.058, 0.036, 0.058);
+
+  parent.add(body);
+
+  // 4 Articulated Mini Spider Legs — feet remain 100% planted on the deck while body crouches & looks around!
+  const legs = [];
+  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const upper = new THREE.Group();
+    addPart(upper, UNIT_BOX, MAT_IRON, 0, 0.5, 0, 0.052, 1.0, 0.052);
+    addPart(upper, UNIT_CYL, MAT_BRASS, 0, 0.5, 0.030, 0.014, 0.82, 0.014);
+
+    const knee = new THREE.Group();
+    addPart(knee, UNIT_SPH, MAT_BRASS, 0, 0, 0, 0.060, 0.060, 0.060);
+    addPart(knee, UNIT_CYL, MAT_DARK, 0, 0, 0, 0.034, 0.085, 0.034, 0, 0, Math.PI * 0.5);
+
+    const lower = new THREE.Group();
+    addPart(lower, UNIT_CYL, MAT_DARK, 0, 0.5, 0, 0.026, 1.0, 0.026);
+    addPart(lower, UNIT_BOX, MAT_IRON, 0, 0.62, 0, 0.042, 0.42, 0.042);
+
+    const footLocal = new THREE.Vector3(dx * 0.52, 0, dz * 0.54);
+    const footPad = new THREE.Group();
+    footPad.position.copy(footLocal);
+    addPart(footPad, UNIT_CYL, MAT_BRASS, 0, 0.018, 0, 0.088, 0.036, 0.088);
+    addPart(footPad, UNIT_BOX, MAT_DARK,  0, 0.012, 0, 0.18, 0.022, 0.032);
+    addPart(footPad, UNIT_BOX, MAT_DARK,  0, 0.012, 0, 0.032, 0.022, 0.18);
+
+    parent.add(upper, knee, lower, footPad);
+    legs.push({
+      upper, knee, lower, footPad,
+      hipLocal: new THREE.Vector3(dx * 0.20, 0, dz * 0.21),
+      footLocal
+    });
+  }
+
+  let hash = 0;
+  for (let i = 0; i < uidSeed.length; i++) hash = (hash * 31 + uidSeed.charCodeAt(i)) % 628;
+  const anim = { body, legs, L1: 0.46, L2: 0.50, phase: hash * 0.01 };
+  animateMiniFortressBot(anim, 0);
+  return anim;
+}
+
+function animateMiniFortressBot(anim, nowMs) {
+  if (!anim) return;
+  const t = nowMs * 0.001 + anim.phase;
+
+  // Gently bobs/crouches up & down and looks side to side while staying planted in place!
+  const crouch = Math.sin(t * 1.45) * 0.075 + Math.sin(t * 0.62) * 0.035;
+  const lookYaw = Math.sin(t * 0.78) * 0.34 + Math.sin(t * 0.31) * 0.14;
+  const tiltPitch = Math.sin(t * 1.10) * 0.045;
+  const tiltRoll = Math.cos(t * 0.85) * 0.035;
+
+  anim.body.position.set(0, 0.54 + crouch, 0);
+  anim.body.rotation.set(tiltPitch, lookYaw, tiltRoll);
+  anim.body.quaternion.setFromEuler(anim.body.rotation);
+
+  const L1 = anim.L1, L2 = anim.L2;
+  for (let i = 0; i < anim.legs.length; i++) {
+    const leg = anim.legs[i];
+    vMiniHip.copy(leg.hipLocal).applyQuaternion(anim.body.quaternion).add(anim.body.position);
+    vMiniDiff.subVectors(leg.footLocal, vMiniHip);
+
+    const horizLen = Math.max(0.01, Math.hypot(vMiniDiff.x, vMiniDiff.z));
+    const dy = vMiniDiff.y;
+    const dist = Math.max(0.16, Math.min(L1 + L2 - 0.015, Math.hypot(horizLen, dy)));
+    const alpha = Math.atan2(dy, horizLen);
+    const cosBeta = Math.max(-1, Math.min(1, (L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist)));
+    const theta = alpha + Math.acos(cosBeta);
+
+    vMiniHoriz.set(vMiniDiff.x / horizLen, 0, vMiniDiff.z / horizLen);
+    vMiniKnee.copy(vMiniHip)
+      .addScaledVector(vMiniHoriz, L1 * Math.cos(theta))
+      .addScaledVector(UP_Y, L1 * Math.sin(theta));
+
+    orientSegment(leg.upper, vMiniHip, vMiniKnee);
+    leg.knee.position.copy(vMiniKnee);
+    orientSegment(leg.lower, vMiniKnee, leg.footLocal);
+  }
+}
+
 // ==================== HEAVY FPS OPTIMIZER: MERGE STATIC WORLD MESHES BY MATERIAL ====================
 function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos) {
   stagingGroup.updateMatrixWorld(true);
@@ -506,6 +638,30 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       hitBox = addPart(mg, UNIT_BOX, MAT_HITBOX_INVIS, 0, -len * 0.46, 0, 1.40, len + 1.45, 0.52);
     }
     if (hitBox) hitBox.userData.isInvisHitbox = true;
+  } else if (spec.category === "horn") {
+    // Outlaw Musical Brass Calliope Horn
+    addPart(mg, UNIT_BOX, MAT_DARK,   0, 0.07, 0, 0.88, 0.14, 0.82);
+    addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.26, 0.04, 0.72, 0.28, 0.54);
+    addPart(mg, UNIT_BOX, MAT_BRASS,  0, 0.41, 0.04, 0.76, 0.06, 0.58);
+    addPart(mg, UNIT_TOR, MAT_COPPER, 0.40, 0.28, 0.04, 0.13, 0.13, 0.13, 0, Math.PI * 0.5, 0);
+
+    const hornPipes = new THREE.Group();
+    const pipeSpecs = [
+      { x: -0.24, h: 0.48, z: -0.08 },
+      { x: -0.08, h: 0.68, z: -0.06 },
+      { x:  0.08, h: 0.58, z: -0.06 },
+      { x:  0.24, h: 0.42, z: -0.08 }
+    ];
+    for (const ps of pipeSpecs) {
+      addPart(hornPipes, UNIT_CYL,  MAT_BRASS,  ps.x, 0.44 + ps.h * 0.5, ps.z, 0.055, ps.h, 0.055);
+      addPart(hornPipes, UNIT_CONE, MAT_BRASS,  ps.x, 0.44 + ps.h + 0.09, ps.z - 0.04, 0.115, 0.20, 0.115, Math.PI - 0.28, 0, 0);
+      addPart(hornPipes, UNIT_CYL,  rMat,       ps.x, 0.44 + ps.h * 0.72, ps.z, 0.066, 0.05, 0.066);
+    }
+    mg.add(hornPipes);
+    mg.userData.hornPipes = hornPipes;
+  } else if (spec.category === "cosmetic") {
+    // Animated Miniature Fortress Bot (Epic Purple or Golden — no smoke!)
+    mg.userData.miniBotAnim = buildAnimatedMiniFortressBot(mg, spec.botStyle || spec.rarity, mod.uid || "mb");
   } else if (spec.category === "engine") {
     addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.28, 0, 2.35, 0.55, 2.55);
     addPart(mg, UNIT_CYL, MAT_IRON, 0, 1.35, 0.1, 0.94, 2.30, 0.94, Math.PI * 0.5, 0, 0);
@@ -616,7 +772,7 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     UNIT_SPH,
     new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.72 })
   );
-  dmgBeacon.position.set(0, spec.category === "panel" ? 0.35 : 2.1, 0);
+  dmgBeacon.position.set(0, spec.category === "panel" ? 0.35 : (spec.category === "horn" || spec.category === "cosmetic") ? 1.55 : 2.1, 0);
   dmgBeacon.scale.setScalar(0.32);
   dmgBeacon.visible = false;
   mg.add(dmgBeacon);
@@ -712,20 +868,6 @@ function buildIKLegVisual() {
   root.add(footPad);
 
   return { root, upperGroup, kneeJoint, lowerGroup, footPad };
-}
-
-const UP_Y = new THREE.Vector3(0, 1, 0);
-const tmpDir = new THREE.Vector3();
-const tmpQuat = new THREE.Quaternion();
-
-function orientSegment(group, pA, pB) {
-  tmpDir.subVectors(pB, pA);
-  const len = Math.max(0.01, tmpDir.length());
-  group.position.copy(pA);
-  tmpDir.multiplyScalar(1 / len);
-  tmpQuat.setFromUnitVectors(UP_Y, tmpDir);
-  group.quaternion.copy(tmpQuat);
-  group.scale.set(1, len, 1);
 }
 
 function createSpiderIKSet(parentScene) {
@@ -1456,9 +1598,11 @@ export function createItemPreview3D(previewCanvas) {
   const holder = new THREE.Group();
   scene.add(holder);
   let active = false;
+  let previewMiniBotAnim = null;
 
   function setItem(itemId) {
     while (holder.children.length > 0) holder.remove(holder.children[0]);
+    previewMiniBotAnim = null;
     const def = ITEMS[itemId];
     if (!def) { active = false; return; }
     active = true;
@@ -1497,7 +1641,14 @@ export function createItemPreview3D(previewCanvas) {
         holder.add(leg.root);
       } else {
         const mini = buildDetailedModuleMesh({ uid: "prev", partId: pt.id }, pt, "preview");
-        mini.scale.setScalar(0.42);
+        const sc = (pt.category === "horn" || pt.category === "cosmetic") ? 0.96 : 0.42;
+        mini.scale.setScalar(sc);
+        if (pt.category === "cosmetic") {
+          mini.position.y = -0.32;
+          previewMiniBotAnim = mini.userData.miniBotAnim || null;
+        } else if (pt.category === "horn") {
+          mini.position.y = -0.26;
+        }
         holder.add(mini);
       }
     }
@@ -1507,6 +1658,7 @@ export function createItemPreview3D(previewCanvas) {
   function tick(dt) {
     if (!active) return;
     holder.rotation.y += dt * 1.15;
+    if (previewMiniBotAnim) animateMiniFortressBot(previewMiniBotAnim, performance.now());
     renderer.render(scene, camera);
   }
 
@@ -2415,7 +2567,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
 
-  // ==================== HANGAR RENDER (PHANTOM WRECK + PERSISTENT DAMAGE) ====================
+  // ==================== HANGAR RENDER (PHANTOM WRECK + ANIMATED MINI-BOTS + DAMAGE) ====================
   function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
 
@@ -2451,6 +2603,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (entry.group.userData.flywheel && !broken) {
         entry.group.userData.flywheel.rotation.z += dt * 3.5;
       }
+      if (entry.group.userData.miniBotAnim && !broken) {
+        animateMiniFortressBot(entry.group.userData.miniBotAnim, nowMs);
+      }
       if (entry.group.userData.dmgBeacon) {
         if (!isDestroyed && curHp < maxHp) {
           entry.group.userData.dmgBeacon.visible = true;
@@ -2477,7 +2632,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM PARTS) ====================
+  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM + ANIMATED MINI-BOTS + HORN PULSE) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -2551,6 +2706,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       );
 
       const doors = ws.doorStates || {};
+      const hornPlaying = Boolean(ws.hornActive && ws.hornStyle === "musical");
 
       for (const entry of wk.moduleGroups.values()) {
         const ud = entry.group.userData;
@@ -2558,7 +2714,6 @@ export function createWorld3D(canvas, callbacks = {}) {
         const curHp = hps[entry.mod.uid] ?? maxHp;
         const broken = curHp <= 0;
 
-        // Destroyed (0 HP) phantom pieces are ONLY visible to the Walker's own squad; invisible to everyone else!
         if (broken && !isMySquadWalker) {
           entry.group.visible = false;
           continue;
@@ -2566,6 +2721,17 @@ export function createWorld3D(canvas, callbacks = {}) {
         entry.group.visible = true;
         setModuleGhostVisual(entry.group, broken);
 
+        if (ud.miniBotAnim && !broken) {
+          animateMiniFortressBot(ud.miniBotAnim, nowMs);
+        }
+        if (ud.hornPipes) {
+          if (hornPlaying && !broken) {
+            const vib = 1 + Math.sin(nowMs * 0.032) * 0.06;
+            ud.hornPipes.scale.set(1, vib, 1);
+          } else {
+            ud.hornPipes.scale.set(1, 1, 1);
+          }
+        }
         if (ud.dmgBeacon) {
           if (curHp < maxHp && (isMySquadWalker || !broken)) {
             ud.dmgBeacon.visible = true;
