@@ -1,6 +1,7 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// 3D Spatial OGG Audio (/odnr/sfx) • Persistent Fallen Walker & Bot Wrecks
+// 3D Spatial OGG Audio (/odnr/sfx • no-cache) • Velocity-Based Collision (coll)
+// Silent Handheld Gun Impacts • Persistent Fallen Walker & Bot Wrecks
 // 2700x2700 Biomes • True NPC Line-of-Sight & Ramp Physics • Bot Respawn
 // =========================================================================
 
@@ -615,14 +616,15 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
-  function emitSfx3D(w, k, x, y, z) {
+  function emitSfx3D(w, k, x, y, z, vol = 1.0) {
     if (!w) return;
     broadcastToWorld(w, {
       type: "sfx3d",
       k,
       x: Math.round(x * 10) / 10,
       y: Math.round(y * 10) / 10,
-      z: Math.round(z * 10) / 10
+      z: Math.round(z * 10) / 10,
+      vol: Math.round(Math.max(0.05, Math.min(1.5, vol)) * 100) / 100
     });
   }
 
@@ -781,7 +783,7 @@ export function attachODNR(app, server, db = null) {
     return n;
   }
 
-  // --- ISOLATED HTTP ROUTES (INCLUDING /odnr/sfx/:file FOR CUSTOM .OGG SOUNDS) ---
+  // --- ISOLATED HTTP ROUTES (INCLUDING /odnr/sfx/:file WITH no-cache) ---
   app.get("/odnr", (req, res) => { res.set("Cache-Control", "no-store"); res.sendFile(path.join(__dirname, "index.html")); });
   app.get("/odnr/", (req, res) => { res.set("Cache-Control", "no-store"); res.sendFile(path.join(__dirname, "index.html")); });
   app.get("/odnr/health", (req, res) => {
@@ -1074,7 +1076,6 @@ export function attachODNR(app, server, db = null) {
         w.players.delete(session.id);
         if (homeW) {
           homeW.crewIds.delete(session.id);
-          // Only remove intact Walkers when empty; DESTROYED Walkers remain fallen in the world until match end!
           if (homeW.crewIds.size === 0 && !homeW.destroyed) {
             const leftover = collectWalkerChestItems(homeW);
             if (leftover.length > 0) spawnDroppedLootCrate(w, homeW.x, homeW.z, leftover, "player_wreck");
@@ -1093,7 +1094,6 @@ export function attachODNR(app, server, db = null) {
     sendPartySync(session);
   }
 
-  // Returns "destroyed" | "breaking" | "blast" so caller plays the exact right 3D sound without duplicates!
   function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "") {
     if (wk.destroyed) return "blast";
     const mod = (wk.blueprint.modules || []).find((m) => m.uid === modUid);
@@ -1125,7 +1125,6 @@ export function attachODNR(app, server, db = null) {
 
     const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
     if (st.aliveEngineCount <= 0 && st.aliveGenCount <= 0) {
-      // Collapse Walker to the ground and leave its wreckage until the end of the match!
       wk.destroyed = true;
       wk.destroyedAt = Date.now();
       wk.fallTiltX = (Math.random() < 0.5 ? 1 : -1) * (0.16 + Math.random() * 0.20);
@@ -1168,7 +1167,6 @@ export function attachODNR(app, server, db = null) {
     return nextHp <= 0 ? "breaking" : "blast";
   }
 
-  // Returns "destroyed" | "blast" — destroyed Bot Walkers collapse and stay on the ground until match end!
   function damageBot(w, botId, dmg, attackerSession) {
     const bot = w.bots.get(botId);
     if (!bot || !bot.alive) return "blast";
@@ -1348,7 +1346,7 @@ export function attachODNR(app, server, db = null) {
     ensureLoop();
   }
 
-  // ==================== AUTHORITATIVE BALLISTICS WITH 3D BLAST / BREAKING / DESTROYED ====================
+  // ==================== AUTHORITATIVE BALLISTICS (CANNONS & AUTOCANNONS) ====================
   function stepWorldProjectiles(w, dt) {
     const subSteps = 4;
     const sdt = dt / subSteps;
@@ -1410,7 +1408,6 @@ export function attachODNR(app, server, db = null) {
         }
         if (hit) break;
 
-        // Player Walkers (Intact module-exact OBB, or fallen wreck hull)
         for (const wk of w.walkers.values()) {
           if (Math.hypot(pr.x - wk.x, pr.z - wk.z) > wk.footprint.collisionRadius + 3.0) continue;
 
@@ -1443,7 +1440,7 @@ export function attachODNR(app, server, db = null) {
               broadcastToWorld(w, {
                 type: "explosion", x: pr.x, y: pr.y, z: pr.z,
                 scale: pr.isAuto ? 2.6 : 5.0,
-                sfx: sfxKind // "breaking" if piece broke, "blast" otherwise!
+                sfx: sfxKind
               });
             }
             hit = true; break;
@@ -1513,7 +1510,6 @@ export function attachODNR(app, server, db = null) {
       broadcastToWorld(w, { type: "toast", text: `LETHAL ${w.biome.stormName} HAS ARRIVED! Taking heavy damage — extract now!`, color: "#ef4444" });
     }
 
-    // GRADUAL FORTRESS BOT RESPAWN (Counts only ALIVE bots; fallen wrecks remain!)
     if (!w.stormActive && now >= w.nextBotRespawnAt) {
       if (countAliveBots(w) < ODNR_CONFIG.maxWorldBots) {
         trySpawnDistantBot(w, now);
@@ -1523,7 +1519,6 @@ export function attachODNR(app, server, db = null) {
 
     stepWorldProjectiles(w, dt);
 
-    // Finish Autocannon reloads
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       for (const cs of Object.values(wk.cannonState)) {
@@ -1613,7 +1608,6 @@ export function attachODNR(app, server, db = null) {
           if (Math.random() < 0.62) {
             const dmg = npc.role === "Knight" ? 12 : 9;
             targetP.hp = Math.max(0, targetP.hp - dmg);
-            emitSfx3D(w, "blast", targetP.wx, targetP.wy + 1.35, targetP.wz);
             const tms = sessions.get(targetP.id);
             if (tms) {
               sendJson(tms.ws, { type: "toast", text: `${npc.name} shot you (-${dmg} HP)!`, color: "#f97316" });
@@ -1681,7 +1675,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Step Alive Player Walkers
+    // 3. Step Alive Player Walkers (With True Impact vs Scrape Detection for coll.ogg!)
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
 
@@ -1699,34 +1693,75 @@ export function attachODNR(app, server, db = null) {
       wk.x += vx * dt; wk.z += vz * dt;
 
       const wRad = wk.footprint.collisionRadius;
-      let collided = false;
-      const resolveCircle = (cx, cz, cr) => {
+      let bestImpact = null;
+
+      // Uses relative normal speed AND impact angle (vNormal / vTot >= 0.42, ~25°)
+      // so fast glancing scrapes NEVER trigger collision audio, while slow direct bumps play quietly!
+      const registerImpact = (hitX, hitZ, nx, nz, ovx = 0, ovz = 0, otherWalker = null) => {
+        const rvx = vx - ovx;
+        const rvz = vz - ovz;
+        const vTot = Math.hypot(rvx, rvz);
+        if (vTot < 1.8) return;
+        const vNormal = -(rvx * nx + rvz * nz);
+        if (vNormal < 1.8 || (vNormal / vTot) < 0.42) return;
+
+        if (!bestImpact || vNormal > bestImpact.vNormal) {
+          const normFactor = Math.max(0, Math.min(1, (vNormal - 1.6) / 24.0));
+          const volScale = 0.12 + normFactor * 0.88;
+          bestImpact = { vNormal, volScale, x: hitX, y: wk.y + 4.5, z: hitZ, otherWalker };
+        }
+      };
+
+      const resolveCircle = (cx, cz, cr, ovx = 0, ovz = 0, otherWalker = null) => {
         const dx = wk.x - cx, dz = wk.z - cz, md = wRad + cr;
         if (dx * dx + dz * dz < md * md) {
           const d = Math.hypot(dx, dz) || 0.001, nx = dx / d, nz = dz / d;
+          registerImpact(cx + nx * cr, cz + nz * cr, nx, nz, ovx, ovz, otherWalker);
           wk.x = cx + nx * md; wk.z = cz + nz * md;
-          if (vx * nx + vz * nz < 0) { wk.vFwd *= 0.62; wk.vStrafe *= 0.62; }
-          collided = true;
+          if ((vx - ovx) * nx + (vz - ovz) * nz < 0) { wk.vFwd *= 0.62; wk.vStrafe *= 0.62; }
         }
       };
 
       if (k) {
         const kr = resolveKingdomWallCollision(wk.x, wk.z, wk.y, k, wRad);
-        if (kr.hit) { wk.x = kr.x; wk.z = kr.z; wk.vFwd *= 0.62; wk.vStrafe *= 0.62; collided = true; }
+        if (kr.hit) {
+          const pd = Math.hypot(kr.x - wk.x, kr.z - wk.z) || 0.001;
+          const nx = (kr.x - wk.x) / pd, nz = (kr.z - wk.z) / pd;
+          registerImpact(wk.x - nx * wRad, wk.z - nz * wRad, nx, nz);
+          wk.x = kr.x; wk.z = kr.z; wk.vFwd *= 0.62; wk.vStrafe *= 0.62;
+        }
         const rr = resolveKingdomRampCollision(wk.x, wk.z, wk.y, k, Math.min(wRad, 4.5));
-        if (rr.hit) { wk.x = rr.x; wk.z = rr.z; collided = true; }
+        if (rr.hit) {
+          const pd = Math.hypot(rr.x - wk.x, rr.z - wk.z) || 0.001;
+          const nx = (rr.x - wk.x) / pd, nz = (rr.z - wk.z) / pd;
+          registerImpact(wk.x - nx * 4.5, wk.z - nz * 4.5, nx, nz);
+          wk.x = rr.x; wk.z = rr.z;
+        }
       }
 
       for (const o of w.obstacles) resolveCircle(o.x, o.z, o.radius);
       for (const b of w.buildings) resolveCircle(b.x, b.z, b.radius);
       for (const rt of w.radioTowers) resolveCircle(rt.x, rt.z, rt.radius);
       for (const wr of w.wrecks) resolveCircle(wr.x, wr.z, wr.radius);
-      for (const bot of w.bots.values()) resolveCircle(bot.x, bot.z, bot.alive ? bot.radius : bot.radius * 0.85);
-      for (const other of w.walkers.values()) { if (other.id !== wk.id) resolveCircle(other.x, other.z, other.footprint.collisionRadius * (other.destroyed ? 0.85 : 0.92)); }
+      for (const bot of w.bots.values()) {
+        const bvx = bot.alive ? (-Math.sin(bot.yaw)) * (bot.vFwd || 0) : 0;
+        const bvz = bot.alive ? (-Math.cos(bot.yaw)) * (bot.vFwd || 0) : 0;
+        resolveCircle(bot.x, bot.z, bot.alive ? bot.radius : bot.radius * 0.85, bvx, bvz);
+      }
+      for (const other of w.walkers.values()) {
+        if (other.id === wk.id) continue;
+        const ovx = other.destroyed ? 0 : ((-Math.sin(other.yaw)) * other.vFwd + (Math.cos(other.yaw)) * other.vStrafe);
+        const ovz = other.destroyed ? 0 : ((-Math.cos(other.yaw)) * other.vFwd + (-Math.sin(other.yaw)) * other.vStrafe);
+        resolveCircle(other.x, other.z, other.footprint.collisionRadius * (other.destroyed ? 0.85 : 0.92), ovx, ovz, other);
+      }
 
-      if (collided && (now - wk.lastBumpAt) > 650 && Math.hypot(wk.vFwd, wk.vStrafe) > 2.5) {
-        wk.lastBumpAt = now;
-        for (const cid of wk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "sfx", k: "bump" }); }
+      if (bestImpact && (now - wk.lastBumpAt) > 700) {
+        const otherOk = !bestImpact.otherWalker || (now - bestImpact.otherWalker.lastBumpAt) > 700;
+        if (otherOk) {
+          wk.lastBumpAt = now;
+          if (bestImpact.otherWalker) bestImpact.otherWalker.lastBumpAt = now;
+          emitSfx3D(w, "coll", bestImpact.x, bestImpact.y, bestImpact.z, bestImpact.volScale);
+        }
       }
 
       const rDist = Math.hypot(wk.x, wk.z);
@@ -1941,7 +1976,6 @@ export function attachODNR(app, server, db = null) {
           for (const o of w.obstacles) { const dx = pState.wx - o.x, dz = pState.wz - o.z, md = o.radius + 0.7; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = o.x + (dx / d) * md; pState.wz = o.z + (dz / d) * md; } }
           for (const rt of w.radioTowers) { const dx = pState.wx - rt.x, dz = pState.wz - rt.z, md = rt.radius * 0.65; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = rt.x + (dx / d) * md; pState.wz = rt.z + (dz / d) * md; } }
           for (const wr of w.wrecks) { const dx = pState.wx - wr.x, dz = pState.wz - wr.z, md = wr.radius * 0.78; if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; pState.wx = wr.x + (dx / d) * md; pState.wz = wr.z + (dz / d) * md; } }
-          // Fallen destroyed bot & walker hulls stay solid on the ground
           for (const bot of w.bots.values()) {
             if (bot.alive) continue;
             const dx = pState.wx - bot.x, dz = pState.wz - bot.z, md = bot.radius * 0.68;
@@ -1970,7 +2004,6 @@ export function attachODNR(app, server, db = null) {
     const walkersOut = [];
     for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
-    // Send BOTH alive and fallen destroyed bots so wrecks remain visible on the ground!
     const botsOut = [];
     for (const b of w.bots.values()) {
       botsOut.push({
@@ -2764,45 +2797,27 @@ export function attachODNR(app, server, db = null) {
         if (now - pState.lastFireAt < (isSniper ? 950 : 320)) return;
         pState.lastFireAt = now;
 
-        // 3D positional gunshot heard across the world!
+        // 3D positional gunshot only — handheld guns produce NO impact blast sound!
         emitSfx3D(w, isSniper ? "snaiper" : "pistol", pState.wx, pState.wy + 1.65, pState.wz);
 
         const range = isSniper ? 460 : 120;
         const dmg = isSniper ? 48 : 20;
-        let hitEmitted = false;
 
         if (msg.botId && w.bots.has(msg.botId)) {
           const bot = w.bots.get(msg.botId);
-          if (bot.alive && Math.hypot(bot.x - pState.wx, bot.z - pState.wz) <= range) {
-            const sfxKind = damageBot(w, bot.id, dmg, s);
-            if (sfxKind !== "destroyed") emitSfx3D(w, "blast", bot.x, bot.y + ODNR_CONFIG.deckHeight + 1.5, bot.z);
-            hitEmitted = true;
-          }
+          if (bot.alive && Math.hypot(bot.x - pState.wx, bot.z - pState.wz) <= range) damageBot(w, bot.id, dmg, s);
         } else if (msg.npcId && w.npcs.has(msg.npcId)) {
           const npc = w.npcs.get(msg.npcId);
-          if (npc.alive && Math.hypot(npc.x - pState.wx, npc.z - pState.wz) <= range) {
-            damageNpc(w, npc.id, dmg, s);
-            emitSfx3D(w, "blast", npc.x, npc.y + 1.5, npc.z);
-            hitEmitted = true;
-          }
+          if (npc.alive && Math.hypot(npc.x - pState.wx, npc.z - pState.wz) <= range) damageNpc(w, npc.id, dmg, s);
         } else if (msg.playerId && w.players.has(msg.playerId)) {
           const targetP = w.players.get(msg.playerId);
           if (targetP && !targetP.dead && targetP.id !== pState.id && targetP.homeWalkerId !== pState.homeWalkerId) {
             if (Math.hypot(targetP.wx - pState.wx, targetP.wz - pState.wz) <= range) {
               targetP.hp = Math.max(0, targetP.hp - dmg);
-              emitSfx3D(w, "blast", targetP.wx, targetP.wy + 1.4, targetP.wz);
               const tms = sessions.get(targetP.id);
               if (tms) sendJson(tms.ws, { type: "toast", text: `Hit by ${pState.name} (-${dmg} HP)!`, color: "#ef4444" });
               if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`);
-              hitEmitted = true;
             }
-          }
-        }
-
-        // Play 3D bullet impact "blast" on walls/ground/obstacles if client reported impact point!
-        if (!hitEmitted && msg.hitPos && Number.isFinite(msg.hitPos.x) && Number.isFinite(msg.hitPos.y) && Number.isFinite(msg.hitPos.z)) {
-          if (Math.hypot(msg.hitPos.x - pState.wx, msg.hitPos.z - pState.wz) <= range + 10) {
-            emitSfx3D(w, "blast", msg.hitPos.x, msg.hitPos.y, msg.hitPos.z);
           }
         }
         return;
@@ -2839,15 +2854,13 @@ export function attachODNR(app, server, db = null) {
         if (s.worldId) {
           const w = getWorldById(s.worldId);
           const ps = w?.players.get(s.id);
-          exitPlayerToHangar(s, "lose", ps ? { x: opsPos(ps).x, z: opsPos(ps).z } : null, true);
+          exitPlayerToHangar(s, "lose", ps ? { x: ps.wx, z: ps.wz } : null, true);
         }
         leaveParty(s); sessions.delete(ws._odnrId); markDirty();
         if (sessions.size === 0) saveAllToDb();
       }
     });
   });
-
-  function opsPos(ps) { return { x: ps.wx, z: ps.wz }; }
 
   setInterval(async () => {
     const now = Date.now();
