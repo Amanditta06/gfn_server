@@ -1,6 +1,6 @@
 // =========================================================================
 // odnr/clientNet.js — WebSocket Client & 3D Spatial OGG Audio Engine
-// True HRTF 3D Panning & Distance Attenuation • Tracking 3D Loops (art.ogg)
+// True HRTF 3D Panning & Distance Attenuation • Dynamic Pitch 3D Loops (art)
 // =========================================================================
 
 const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
@@ -281,8 +281,8 @@ export const SFX = (() => {
     playSynth(c, k, gSynth);
   }
 
-  // Start a looping 3D spatial sound that tracks a moving world position (e.g. art.ogg on a stepping leg)
-  function startLoop3D(rawKey, x, y, z, volScale = 1.0) {
+  // Start a looping 3D spatial sound with dynamic pitch (playbackRate) & volume
+  function startLoop3D(rawKey, x, y, z, volScale = 1.0, playbackRate = 1.0) {
     const c = ensure();
     if (!c) return null;
     const k = KEY_ALIASES[rawKey] || rawKey;
@@ -299,14 +299,19 @@ export const SFX = (() => {
 
     const panner = createPanner(c, x, y, z, cfg);
     const g = c.createGain();
-    const baseVol = Math.max(0.01, Math.min(1.5, (cfg?.vol ?? 0.55) * volScale));
+    const cfgVol = cfg?.vol ?? 0.55;
+    const initVol = Math.max(0.01, Math.min(1.5, cfgVol * volScale));
+    const initRate = Math.max(0.25, Math.min(2.0, Number(playbackRate) || 1.0));
     const t = c.currentTime;
+
     g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(baseVol, t + 0.04);
+    g.gain.linearRampToValueAtTime(initVol, t + 0.045);
 
     const src = c.createBufferSource();
     src.buffer = buf;
     src.loop = true;
+    src.playbackRate.setValueAtTime(initRate, t);
+
     src.connect(g);
     g.connect(panner);
     panner.connect(master);
@@ -314,7 +319,7 @@ export const SFX = (() => {
 
     let stopped = false;
     const handle = {
-      update(nx, ny, nz) {
+      update(nx, ny, nz, targetRate = null, targetVol = null) {
         if (stopped || !actx) return;
         const dSq =
           (nx - listenerPose.x) ** 2 +
@@ -325,6 +330,15 @@ export const SFX = (() => {
           return;
         }
         setPannerPos(panner, actx, nx, ny, nz);
+        const now = actx.currentTime;
+        if (targetRate !== null && Number.isFinite(targetRate)) {
+          const clampedRate = Math.max(0.25, Math.min(2.0, targetRate));
+          src.playbackRate.setTargetAtTime(clampedRate, now, 0.06);
+        }
+        if (targetVol !== null && Number.isFinite(targetVol)) {
+          const clampedVol = Math.max(0.01, Math.min(1.5, cfgVol * targetVol));
+          g.gain.setTargetAtTime(clampedVol, now, 0.06);
+        }
       },
       stop() {
         if (stopped) return;
@@ -335,8 +349,8 @@ export const SFX = (() => {
         try {
           g.gain.cancelScheduledValues(now);
           g.gain.setValueAtTime(Math.max(0.001, g.gain.value), now);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
-          src.stop(now + 0.06);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+          src.stop(now + 0.07);
         } catch (e) {}
       }
     };
