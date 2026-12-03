@@ -357,7 +357,7 @@ export const PARTS = {
 // ==================== OUTLAW PASS (20-LEVEL SEASON BATTLE PASS) ====================
 export const OUTLAW_PASS = {
   name: "Outlaw Pass",
-  xpPerLevel: 500,
+  xpPerLevel: 2000,
   maxLevel: 20,
   extractBonusMult: 1.10,   // +10% bonus XP on clean Beacon extraction
   retreatPenaltyMult: 0.60, // -40% XP penalty on Emergency Retreat
