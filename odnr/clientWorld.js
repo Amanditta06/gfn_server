@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Heavy FPS Optimization (Static Mesh Merging + Material Cache + Disposal)
+// Persistent Fallen Walker & Bot Wrecks • Wind Shelter/Cabin Detector
+// Heavy FPS Optimization (Static Mesh Merging) • 3D Audio Listener Pose
 // 2700x2700 3-Biome World • Exact Cliff Ramp • Binoculars & Sniper Zoom FOV
-// Furnished Open-Interior Buildings • Red/White Towers • Hostile NPCs
 // =========================================================================
 
 import * as THREE from "three";
@@ -198,7 +198,7 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// Shared Materials + Cached Solid Color Materials (Eliminates Material Duplication!)
+// Shared Materials + Cached Solid Color Materials
 const MAT_IRON       = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#9098a3", roughness: 0.56, metalness: 0.65 });
 const MAT_STEEL      = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#cbd5e1", roughness: 0.44, metalness: 0.74 });
 const MAT_DARK       = new THREE.MeshStandardMaterial({ color: "#1f1d1b", roughness: 0.68, metalness: 0.55 });
@@ -292,7 +292,6 @@ function disposeSprite(sp) {
 }
 
 // ==================== HEAVY FPS OPTIMIZER: MERGE STATIC WORLD MESHES BY MATERIAL ====================
-// Collapses ~3,500 static meshes (buildings, furniture, walls, towers, rocks, trees) into ~18 draw calls!
 function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos) {
   stagingGroup.updateMatrixWorld(true);
   const buckets = new Map();
@@ -314,7 +313,6 @@ function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos) {
       const cnt = g.attributes.position.count;
       g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
     }
-    // Strip extraneous attributes so every geometry in the same material bucket merges cleanly
     for (const attrName of Object.keys(g.attributes)) {
       if (attrName !== "position" && attrName !== "normal" && attrName !== "uv") {
         g.deleteAttribute(attrName);
@@ -730,10 +728,10 @@ const vKneeW = new THREE.Vector3();
 const vDiff = new THREE.Vector3();
 const vHoriz = new THREE.Vector3();
 
-function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb = null) {
+function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb = null, isCollapsed = false) {
   walkerRoot.updateMatrixWorld(true);
   const anyPair = [false, false];
-  if (!isHangar) {
+  if (!isHangar && !isCollapsed) {
     for (const l of ikSet.legs) if (l.stepT < 1) anyPair[l.def.pair] = true;
   }
   const spdMag = Math.hypot(vx, vz);
@@ -744,6 +742,15 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
 
     if (isHangar) {
       leg.curFoot.set(vIdealW.x, 0, vIdealW.z);
+      leg.stepT = 1;
+    } else if (isCollapsed) {
+      if (!leg.initialized) {
+        leg.curFoot.set(vIdealW.x, getDesertHeight(vIdealW.x, vIdealW.z, worldSeed), vIdealW.z);
+        leg.initialized = true;
+      } else {
+        // Splay legs outward on the ground as the hull crashes down
+        leg.curFoot.y = getDesertHeight(leg.curFoot.x, leg.curFoot.z, worldSeed);
+      }
       leg.stepT = 1;
     } else {
       const lead = Math.min(0.28, spdMag * 0.015);
@@ -799,6 +806,7 @@ function solveIKSet(ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar, onStepCb
 // ==================== FORTRESS BOT WALKER ====================
 function buildFortressBotVisual(bot) {
   const root = new THREE.Group();
+  root.rotation.order = "YXZ";
   buildTallUnderChassis(root);
   const deckH = ODNR_CONFIG.deckHeight;
   const rCol = bot.smokeColor || "#a855f7";
@@ -1045,7 +1053,6 @@ function buildFurnishedWorldBuilding(b, bMats) {
     if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
   }
 
-  // Interior Furniture
   if (b.kind === "castle_keep") {
     addPart(bg, UNIT_BOX, MAT_BANNER, 0, 0.16, 1.2, 3.4, 0.06, d - 4.0);
     addPart(bg, UNIT_BOX, bMats.stoneMat, 0, 0.45, -hd + 3.0, 5.5, 0.65, 3.4);
@@ -1125,7 +1132,6 @@ function buildCliffKingdomStructure(k, bMats, worldSeed) {
     }
   }
 
-  // Grand Medieval Gatehouse
   const gateGroup = new THREE.Group();
   const gx = k.cx + Math.cos(k.rampAngle) * wallR;
   const gz = k.cz + Math.sin(k.rampAngle) * wallR;
@@ -1145,7 +1151,6 @@ function buildCliffKingdomStructure(k, bMats, worldSeed) {
   }
   kg.add(gateGroup);
 
-  // Exact Planar Paved Stone Access Ramp matching `getDesertHeight` + Solid Parapet Walls!
   const dirX = Math.cos(k.rampAngle), dirZ = Math.sin(k.rampAngle);
   const rStart = k.rampStartR, rEnd = k.rampEndR;
   const rMid = (rStart + rEnd) * 0.5;
@@ -1160,10 +1165,8 @@ function buildCliffKingdomStructure(k, bMats, worldSeed) {
   rampGroup.position.set(k.cx + dirX * rMid, yMid, k.cz + dirZ * rMid);
   rampGroup.rotation.y = Math.PI * 0.5 - k.rampAngle;
 
-  // Solid deep stone ramp foundation + cobblestone top flush with physics surface!
   addPart(rampGroup, UNIT_BOX, bMats.stoneMat,      0, -1.65, 0, k.rampHalfW * 1.82, 3.2, slopeLen, -pitch, 0, 0);
   addPart(rampGroup, UNIT_BOX, bMats.roadCobbleMat, 0,  0.04, 0, k.rampHalfW * 1.72, 0.22, slopeLen, -pitch, 0, 0);
-  // Solid Stone Parapet Side Walls matching `resolveKingdomRampCollision`!
   for (const side of [-1, 1]) {
     addPart(rampGroup, UNIT_BOX, bMats.stoneMat, side * (k.rampHalfW * 0.88), 0.72, 0, 1.25, 2.2, slopeLen, -pitch, 0, 0);
   }
@@ -1244,6 +1247,83 @@ function buildRedWhiteIronTower(rt) {
   }
 
   return g;
+}
+
+// ==================== WIND SHELTER / ENCLOSURE DETECTOR ====================
+// Returns 0.0 (wide open outdoors) .. 1.0 (fully enclosed room, castle walls, or Walker cabin!)
+function rayHitsBox2D(ox, oz, dx, dz, maxD, b) {
+  let tmin = 0, tmax = maxD;
+  if (Math.abs(dx) < 1e-6) {
+    if (ox < b.minX || ox > b.maxX) return false;
+  } else {
+    let t1 = (b.minX - ox) / dx, t2 = (b.maxX - ox) / dx;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  if (Math.abs(dz) < 1e-6) {
+    if (oz < b.minZ || oz > b.maxZ) return false;
+  } else {
+    let t1 = (b.minZ - oz) / dz, t2 = (b.maxZ - oz) / dz;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  return tmin >= 0 && tmin <= maxD;
+}
+
+function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
+  if (!wk || wk.destroyed) return 0;
+  const headY = ly + 1.65;
+  const ts = ODNR_CONFIG.deckTileSize;
+  let hasRoof = false;
+
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const dirBlock = [0, 0, 0, 0];
+
+  for (const entry of wk.moduleGroups.values()) {
+    const spec = entry.spec;
+    const mod = entry.mod;
+    const curHp = liveHps ? (liveHps[mod.uid] ?? spec.hp) : spec.hp;
+    if (curHp <= 0) continue;
+
+    const b = entry.localBox;
+    if (!b) continue;
+
+    // Overhead roof / upper floor check
+    if (spec.category === "roof" || spec.category === "panel") {
+      if (
+        b.maxY >= ly + 2.2 && b.minY <= ly + 4.4 &&
+        lx >= b.minX - 0.35 && lx <= b.maxX + 0.35 &&
+        lz >= b.minZ - 0.35 && lz <= b.maxZ + 0.35
+      ) {
+        hasRoof = true;
+      }
+      continue;
+    }
+
+    // Walls & Doors blocking cardinal wind around the player on this floor
+    if (spec.category === "wall" || spec.category === "door") {
+      if (headY < b.minY - 0.2 || headY > b.maxY + 0.35) continue;
+      const isOpenDoor = spec.category === "door" && Boolean(liveDoors && liveDoors[mod.uid]);
+      const strength = isOpenDoor ? 0.38 : 1.0;
+
+      for (let d = 0; d < 4; d++) {
+        if (dirBlock[d] >= strength) continue;
+        if (rayHitsBox2D(lx, lz, dirs[d][0], dirs[d][1], ts * 2.1, b)) {
+          dirBlock[d] = strength;
+        }
+      }
+    }
+  }
+
+  const wallSum = dirBlock[0] + dirBlock[1] + dirBlock[2] + dirBlock[3]; // 0..4
+  if (hasRoof) {
+    // Fully walled + roofed cabin = ~0.92; open porch with roof = ~0.28
+    return Math.min(0.94, 0.26 + (wallSum / 4) * 0.68);
+  }
+  // Open-top walled courtyard on deck: 4 walls without roof still muffles ~0.58
+  return Math.min(0.62, (wallSum / 4) * 0.58);
 }
 
 // ==================== 3D MINIATURE ITEM PREVIEW RENDERER ====================
@@ -1434,7 +1514,10 @@ export function createWorld3D(canvas, callbacks = {}) {
   const deckH = ODNR_CONFIG.deckHeight;
   let activeWorldSeed = "DEFAULT";
   let activeBiome = BIOMES.desert;
-  let zoomMode = "none"; // "none" | "sniper" | "binoculars"
+  let worldBuildings = [];
+  let worldKingdom = null;
+
+  let zoomMode = "none";
   let targetFov = 62;
 
   const expWalkers = new Map();
@@ -1606,6 +1689,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     if (expWalkers.has(meta.id)) removeExpeditionWalker(meta.id);
 
     const root = new THREE.Group();
+    root.rotation.order = "YXZ";
     const coreChassis = new THREE.Group();
     const deckGroup = new THREE.Group();
     const smokeGroup = new THREE.Group();
@@ -1633,7 +1717,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       mg.position.set(p.lx, deckH + (spec.category === "panel" ? 0 : p.ly), p.lz);
       mg.rotation.set(0, getModuleRotRad(mod), 0);
       deckGroup.add(mg);
-      moduleGroups.set(mod.uid, { group: mg, mod, spec });
+      // Pre-cache local AABB for zero-allocation wind-shelter cabin detection
+      const localBox = getPartLocalBox(mod);
+      moduleGroups.set(mod.uid, { group: mg, mod, spec, localBox });
       if (spec.category === "engine") engineStacks.push(new THREE.Vector3(p.lx, deckH + p.ly + 4.3, p.lz + 0.35));
     }
     if (engineStacks.length === 0) engineStacks.push(new THREE.Vector3(0, deckH + 4.0, 2));
@@ -1641,7 +1727,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     expWalkers.set(meta.id, {
       id: meta.id, ownerName: meta.ownerName, blueprint: meta.blueprint,
       root, deckGroup, playersGroup, ik, moduleGroups, engineStacks, smokeMat, smokePuffs,
-      x: 0, y: 0, z: 0, yaw: 0
+      x: 0, y: 0, z: 0, yaw: 0,
+      destroyed: false, collapseT: 0, fallTiltX: 0, fallTiltZ: 0
     });
   }
 
@@ -1762,10 +1849,12 @@ export function createWorld3D(canvas, callbacks = {}) {
   function loadProceduralWorld(worldData) {
     activeWorldSeed = worldData.worldSeed || "DEFAULT";
     activeBiome = worldData.biome || BIOMES.desert;
+    worldBuildings = Array.isArray(worldData.buildings) ? worldData.buildings : [];
+    worldKingdom = worldData.kingdom || null;
+
     const bMats = getBiomeMaterials(activeBiome);
     stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
 
-    // Cleanly dispose previous world's merged geometries & sprites to keep RAM low
     while (desertGroup.children.length > 0) desertGroup.remove(desertGroup.children[0]);
     for (const g of worldDisposableGeos) g.dispose();
     worldDisposableGeos.length = 0;
@@ -1781,7 +1870,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const n of npcEntries.values()) { npcsGroup.remove(n.root); disposeSprite(n.tag); }
     npcEntries.clear();
 
-    // 1. Sculpted 2700x2700 Terrain Mesh (1 mesh)
     const size = ODNR_CONFIG.worldHalfSize * 2;
     const tGeo = new THREE.PlaneGeometry(size, size, 168, 168);
     tGeo.rotateX(-Math.PI * 0.5);
@@ -1820,10 +1908,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     terrainMesh.updateMatrix();
     desertGroup.add(terrainMesh);
 
-    // 2. Stage ALL static world structures into a temporary group, then MERGE by material!
     const staging = new THREE.Group();
 
-    // Extraction Beacons
     for (const ex of (worldData.extractions || [])) {
       const ringGeo = new THREE.RingGeometry(ex.radius - 1.8, ex.radius, 40);
       const ring = new THREE.Mesh(ringGeo, MAT_EXTRACT_RG);
@@ -1844,7 +1930,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       worldDisposableSprites.push(lbl);
     }
 
-    // Roads
     for (const rd of (worldData.roads || [])) {
       const dx = rd.x2 - rd.x1, dz = rd.z2 - rd.z1;
       const len = Math.hypot(dx, dz);
@@ -1854,7 +1939,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       addPart(staging, UNIT_BOX, mat, mx, rd.y, mz, rd.width || 6.0, 0.16, len, 0, rotY, 0);
     }
 
-    // High Cliff Kingdom Curtain Wall, Gatehouse, Exact Ramp & Cranes
     if (k) {
       const kStruct = buildCliffKingdomStructure(k, bMats, activeWorldSeed);
       kStruct.traverse((o) => { if (o.isSprite) worldDisposableSprites.push(o); });
@@ -1862,7 +1946,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
     for (const cr of (worldData.cranes || [])) staging.add(buildDecorativeCrane(cr));
 
-    // Village Signs & Furnished Open-Interior Buildings
     for (const v of (worldData.villages || [])) {
       const vy = v.y !== undefined ? v.y : getDesertHeight(v.x, v.z, activeWorldSeed);
       const lbl = makeNameTag(`${v.name.toUpperCase()}`, "#facc15", 13, 2.1);
@@ -1871,11 +1954,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       worldDisposableSprites.push(lbl);
     }
     for (const b of (worldData.buildings || [])) staging.add(buildFurnishedWorldBuilding(b, bMats));
-
-    // Red-and-White Iron Lattice Radio Towers
     for (const rt of (worldData.radioTowers || [])) staging.add(buildRedWhiteIronTower(rt));
 
-    // Fallen Ancient Walker Wreckages
     for (const wr of (worldData.wrecks || [])) {
       const wg = new THREE.Group();
       wg.position.set(wr.x, wr.y + 1.2, wr.z);
@@ -1889,7 +1969,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       staging.add(wg);
     }
 
-    // Biome-Themed Rocks, Trees & Scrap Pillars
     for (const obs of (worldData.obstacles || [])) {
       const og = new THREE.Group();
       og.position.set(obs.x, obs.y, obs.z);
@@ -1924,35 +2003,50 @@ export function createWorld3D(canvas, callbacks = {}) {
       staging.add(og);
     }
 
-    // Bake all static geometry into ~18 merged WebGL draw calls!
     bakeStaticGroupInto(staging, desertGroup, worldDisposableGeos);
 
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
   }
 
-  // ==================== SYNC BOTS, KINGDOM NPCS, PLAYERS & RAYCASTS ====================
+  // ==================== SYNC BOTS (KEEPS FALLEN WRECKS ON THE GROUND!), NPCS & PLAYERS ====================
   function syncBots(botsList) {
     const seen = new Set();
+    const nowWall = Date.now();
     for (const b of (botsList || [])) {
       seen.add(b.id);
       let entry = botEntries.get(b.id);
-      if (!b.alive) {
-        if (entry) {
-          botsGroup.remove(entry.root); scene.remove(entry.ik.group);
-          disposeSprite(entry.tag); if (entry.smokeMat) entry.smokeMat.dispose();
-          botEntries.delete(b.id);
-        }
-        continue;
-      }
       if (!entry) {
         const built = buildFortressBotVisual(b);
         botsGroup.add(built.root);
         const ik = createSpiderIKSet(scene);
-        entry = { ...built, ik, x: b.x, y: b.y, z: b.z, yaw: b.yaw, tx: b.x, ty: b.y, tz: b.z, tyaw: b.yaw, vFwd: b.vFwd, hp: b.hp, maxHp: b.maxHp, name: b.name, smokeColor: b.smokeColor };
+        const alreadyDown = !b.alive && b.destroyedAt && (nowWall - b.destroyedAt) > 2500;
+        entry = {
+          ...built, ik,
+          x: b.x, y: b.y, z: b.z, yaw: b.yaw,
+          tx: b.x, ty: b.y, tz: b.z, tyaw: b.yaw,
+          vFwd: b.vFwd, hp: b.hp, maxHp: b.maxHp,
+          name: b.name, smokeColor: b.smokeColor,
+          alive: Boolean(b.alive),
+          collapseT: alreadyDown ? 1 : 0,
+          fallTiltX: b.fallTiltX || 0.24,
+          fallTiltZ: b.fallTiltZ || 0.34
+        };
+        if (!entry.alive) {
+          entry.tag.visible = false;
+          entry.root.traverse((o) => { if (o.isMesh) delete o.userData.botId; });
+        }
         botEntries.set(b.id, entry);
       } else {
         entry.tx = b.x; entry.ty = b.y; entry.tz = b.z; entry.tyaw = b.yaw; entry.vFwd = b.vFwd;
-        if (entry.hp !== b.hp) {
+        entry.fallTiltX = b.fallTiltX || entry.fallTiltX;
+        entry.fallTiltZ = b.fallTiltZ || entry.fallTiltZ;
+
+        if (entry.alive && !b.alive) {
+          // Just destroyed: keep visual and let it crash to the ground!
+          entry.alive = false;
+          entry.tag.visible = false;
+          entry.root.traverse((o) => { if (o.isMesh) delete o.userData.botId; });
+        } else if (entry.alive && entry.hp !== b.hp) {
           entry.hp = b.hp;
           entry.root.remove(entry.tag);
           disposeSprite(entry.tag);
@@ -2083,7 +2177,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (ud.playerId && ud.playerId !== localPlayerId) {
         return { kind: "player", playerId: ud.playerId, distance: h.distance };
       }
-      if (ud.modUid) {
+      if (ud.modUid && !ud.walkerDestroyed) {
         if (ud.category === "panel" && !allowPanels) continue;
         const maxD = (ud.category === "ladder" && isOnGround) ? 11.5 : 7.6;
         if (h.distance <= maxD) {
@@ -2094,6 +2188,22 @@ export function createWorld3D(canvas, callbacks = {}) {
         }
       }
       if (ud.botId) return { kind: "bot", botId: ud.botId, distance: h.distance };
+    }
+    return null;
+  }
+
+  // Exact world surface impact point for Sniper / Pistol bullet blast 3D audio!
+  function raycastGunImpact(maxDist = 460) {
+    raycaster.setFromCamera(CENTER_NDC, camera);
+    raycaster.far = maxDist;
+    const hits = raycaster.intersectObjects([desertGroup, expWalkersGroup, cratesGroup], true);
+    for (const h of hits) {
+      if (h.object.isSprite || h.distance < 1.2) continue;
+      return {
+        x: Math.round(h.point.x * 10) / 10,
+        y: Math.round(h.point.y * 10) / 10,
+        z: Math.round(h.point.z * 10) / 10
+      };
     }
     return null;
   }
@@ -2156,6 +2266,48 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
+  // ==================== WIND SHELTER COMPUTATION (BUILDINGS, KINGDOM WALLS & WALKER CABIN) ====================
+  function computeWindShelter(eyePos, myEntry, frame) {
+    let shelter = 0;
+
+    // 1. Inside Kingdom stone walls?
+    if (worldKingdom) {
+      const kd = Math.hypot(eyePos.x - worldKingdom.cx, eyePos.z - worldKingdom.cz);
+      if (kd <= worldKingdom.wallR + 1.0 && eyePos.y >= worldKingdom.topY - 2.0 && eyePos.y <= worldKingdom.topY + 12.0) {
+        shelter = Math.max(shelter, 0.56);
+      }
+    }
+
+    // 2. Inside any furnished village house, workshop, tower, tavern, or Castle Keep?
+    for (let i = 0; i < worldBuildings.length; i++) {
+      const b = worldBuildings[i];
+      const dx = eyePos.x - b.x, dz = eyePos.z - b.z;
+      const maxR = b.radius + 1.0;
+      if (dx * dx + dz * dz > maxR * maxR) continue;
+      if (eyePos.y < b.y - 0.5 || eyePos.y > b.y + b.h + 0.4) continue;
+
+      const c = Math.cos(b.rotY || 0), s = Math.sin(b.rotY || 0);
+      const mx = dx * c - dz * s;
+      const mz = dx * s + dz * c;
+      if (Math.abs(mx) <= b.w * 0.5 + 0.15 && Math.abs(mz) <= b.d * 0.5 + 0.15) {
+        // Slightly less muffled right in the open doorway, deeply muffled further inside
+        const nearDoor = mz > (b.d * 0.5 - 1.3) && Math.abs(mx) < (b.doorW || 2.6) * 0.6;
+        shelter = Math.max(shelter, nearDoor ? 0.65 : 0.92);
+        break;
+      }
+    }
+
+    // 3. Aboard a Walker: distinguish enclosed cabin areas vs open decks!
+    if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
+      const wk = expWalkers.get(myEntry.onWalkerId);
+      const ws = (frame?.walkers || []).find((w) => w.id === myEntry.onWalkerId);
+      const wShelter = computeWalkerCabinShelter(wk, myEntry.lx, myEntry.ly, myEntry.lz, ws?.moduleHps, ws?.doorStates);
+      shelter = Math.max(shelter, wShelter);
+    }
+
+    return shelter;
+  }
+
   function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
 
@@ -2179,7 +2331,6 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
 
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
-    // Smooth optical zoom FOV + extended view distance for Binoculars / Sniper
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
       camera.updateProjectionMatrix();
@@ -2195,20 +2346,52 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     const s = 1 - Math.exp(-16 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
+    const nowWall = Date.now();
 
-    // 1. Update All Walkers
+    // 1. Update All Walkers (Alive + Collapsed Wrecks staying on ground!)
     for (const ws of (frame.walkers || [])) {
       const wk = expWalkers.get(ws.id);
       if (!wk) continue;
 
       wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
+
+      if (ws.destroyed) {
+        if (!wk.destroyed) {
+          wk.destroyed = true;
+          wk.fallTiltX = ws.fallTiltX || 0.24;
+          wk.fallTiltZ = ws.fallTiltZ || 0.34;
+          if (ws.destroyedAt && (nowWall - ws.destroyedAt) > 2500) wk.collapseT = 1;
+          wk.deckGroup.traverse((o) => { if (o.isMesh) o.userData.walkerDestroyed = true; });
+        }
+        wk.collapseT = Math.min(1, wk.collapseT + dt * 0.85);
+        const drop = Math.min(1, wk.collapseT * wk.collapseT);
+        wk.root.position.set(ws.x, ws.y - drop * (deckH * 0.66), ws.z);
+        wk.root.rotation.set(wk.fallTiltX * drop, ws.yaw, wk.fallTiltZ * drop);
+        solveIKSet(wk.ik, wk.root, dt, 0, 0, activeWorldSeed, false, null, true);
+
+        for (const entry of wk.moduleGroups.values()) {
+          if (entry.group.userData.dmgBeacon) entry.group.userData.dmgBeacon.visible = false;
+        }
+
+        // Charred dark smoke rising from fallen wreck
+        wk.smokeMat.color.set("#18181b");
+        for (let i = 0; i < wk.smokePuffs.length; i++) {
+          const sp = wk.smokePuffs[i];
+          const st = wk.engineStacks[i % wk.engineStacks.length];
+          const cyc = ((nowMs * 0.00024 + sp.offset) % 1);
+          sp.mesh.position.set(st.x + Math.sin(cyc * 5 + i) * (1.0 + cyc * 2.6), st.y + cyc * 14.0, st.z + cyc * 1.8);
+          sp.mesh.scale.setScalar(0.85 + cyc * 2.4);
+        }
+        continue;
+      }
+
       wk.root.position.set(ws.x, ws.y, ws.z);
       wk.root.rotation.set(0, ws.yaw, 0);
 
       const wvx = (-Math.sin(ws.yaw)) * (ws.vFwd || 0) + (Math.cos(ws.yaw)) * (ws.vStrafe || 0);
       const wvz = (-Math.cos(ws.yaw)) * (ws.vFwd || 0) + (-Math.sin(ws.yaw)) * (ws.vStrafe || 0);
       const stepCb = ws.id === frame.homeWalkerId ? callbacks.onLegStep : null;
-      solveIKSet(wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false, stepCb);
+      solveIKSet(wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false, stepCb, false);
 
       const hps = ws.moduleHps || {};
       const doors = ws.doorStates || {};
@@ -2255,13 +2438,30 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
-    // 2. Update Fortress Bots
+    // 2. Update Fortress Bots (Alive + Persistent Fallen Wrecks!)
     for (const bot of botEntries.values()) {
+      if (!bot.alive) {
+        bot.collapseT = Math.min(1, bot.collapseT + dt * 0.85);
+        const drop = Math.min(1, bot.collapseT * bot.collapseT);
+        bot.root.position.set(bot.x, bot.y - drop * (deckH * 0.66), bot.z);
+        bot.root.rotation.set(bot.fallTiltX * drop, bot.yaw, bot.fallTiltZ * drop);
+        solveIKSet(bot.ik, bot.root, dt, 0, 0, activeWorldSeed, false, null, true);
+
+        bot.smokeMat.color.set("#18181b");
+        for (let i = 0; i < bot.smokePuffs.length; i++) {
+          const sp = bot.smokePuffs[i];
+          const cyc = ((nowMs * 0.00024 + sp.offset) % 1);
+          sp.mesh.position.set(bot.stackPos.x + Math.sin(cyc * 5 + i) * (1.0 + cyc * 2.4), bot.stackPos.y + cyc * 14.0, bot.stackPos.z + cyc * 1.8);
+          sp.mesh.scale.setScalar(0.85 + cyc * 2.4);
+        }
+        continue;
+      }
+
       bot.x += (bot.tx - bot.x) * s; bot.y += (bot.ty - bot.y) * s; bot.z += (bot.tz - bot.z) * s;
       bot.yaw = lerpA(bot.yaw, bot.tyaw, s);
       bot.root.position.set(bot.x, bot.y, bot.z);
       bot.root.rotation.set(0, bot.yaw, 0);
-      solveIKSet(bot.ik, bot.root, dt, (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0), activeWorldSeed, false);
+      solveIKSet(bot.ik, bot.root, dt, (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0), activeWorldSeed, false, null, false);
       for (let i = 0; i < bot.smokePuffs.length; i++) {
         const sp = bot.smokePuffs[i];
         const cyc = ((nowMs * 0.00036 + sp.offset) % 1);
@@ -2297,8 +2497,8 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     stepFX(nowMs, dt);
 
-    // 5. Camera
-    let eyeWorld = new THREE.Vector3(0, deckH + 2.15, 0);
+    // 5. Camera & 3D Audio Listener / Wind Shelter Output
+    const eyeWorld = new THREE.Vector3(0, deckH + 2.15, 0);
     let worldYaw = localYaw;
     if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
       const curWk = expWalkers.get(myEntry.onWalkerId);
@@ -2330,8 +2530,16 @@ export function createWorld3D(canvas, callbacks = {}) {
     camera.lookAt(eyeWorld.x + dirX * 200, eyeWorld.y + dirY * 200, eyeWorld.z + dirZ * 200);
     camera.updateMatrixWorld(true);
 
+    const shelter = computeWindShelter(eyeWorld, myEntry, frame);
+
     renderer.render(scene, camera);
-    return { worldYaw, aimPitch };
+    return {
+      worldYaw,
+      aimPitch,
+      camPos: { x: eyeWorld.x, y: eyeWorld.y, z: eyeWorld.z },
+      camFwd: { x: dirX, y: dirY, z: dirZ },
+      shelter
+    };
   }
 
   function resize() {
@@ -2359,6 +2567,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     removeExpeditionWalker,
     getExpeditionModuleBaseRot,
     raycastExpeditionCrosshair,
+    raycastGunImpact,
     syncBots,
     syncNpcs,
     syncPlayers,
