@@ -1,6 +1,6 @@
 // =========================================================================
 // odnr/clientNet.js — WebSocket Client & 3D Spatial OGG Audio Engine
-// True HRTF 3D Panning & Distance Attenuation • Local Muffled Wind Loop
+// True HRTF 3D Panning & Distance Attenuation • Tracking 3D Loops (art.ogg)
 // =========================================================================
 
 const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
@@ -24,6 +24,9 @@ const SFX_FILES = {
   blast:     { file: "blast.ogg",     vol: 0.95, refDist: 26, maxDist: 840,  rolloff: 1.12 },
   breaking:  { file: "breaking.ogg",  vol: 1.00, refDist: 30, maxDist: 880,  rolloff: 1.08 },
   destroyed: { file: "destroyed.ogg", vol: 1.00, refDist: 45, maxDist: 1150, rolloff: 0.92 },
+  pata:      { file: "pata.ogg",      vol: 0.82, refDist: 16, maxDist: 340,  rolloff: 1.30 },
+  art:       { file: "art.ogg",       vol: 0.55, refDist: 12, maxDist: 210,  rolloff: 1.45 },
+  coll:      { file: "coll.ogg",      vol: 1.00, refDist: 28, maxDist: 750,  rolloff: 1.10 },
   wind:      { file: "wind.ogg",      vol: 0.50 }
 };
 
@@ -31,7 +34,8 @@ const KEY_ALIASES = {
   sniper: "snaiper",
   autocannon: "acan",
   cannon: "can",
-  explode: "blast"
+  explode: "blast",
+  legStep: "pata"
 };
 
 export function createNetClient({ onOpen, onClose, onMessage }) {
@@ -71,6 +75,7 @@ export const SFX = (() => {
   let preloadStarted = false;
 
   const buffers = new Map();
+  const activeLoops3D = new Set();
 
   // Ambient Wind Loop Nodes (Local 2D + Dynamic Low-Pass Muffling)
   let windSrc = null;
@@ -165,7 +170,6 @@ export const SFX = (() => {
     return actx;
   }
 
-  // Fallback Web Audio Synth (for UI / utility actions without .ogg files)
   function tone(c, dest, type, f0, f1, dur, vol, delay = 0) {
     const t0 = c.currentTime + delay;
     const o = c.createOscillator(), g = c.createGain();
@@ -206,10 +210,23 @@ export const SFX = (() => {
     }
     else if (k === "snaiper") { noise(c, dest, 0.18, 1300, 0.28); tone(c, dest, "sawtooth", 680, 110, 0.14, 0.22); }
     else if (k === "pistol") { noise(c, dest, 0.09, 1500, 0.20); tone(c, dest, "square", 440, 120, 0.08, 0.15); }
-    else if (k === "bump") { noise(c, dest, 0.22, 110, 0.30, "lowpass"); tone(c, dest, "triangle", 85, 34, 0.18, 0.24); }
+    else if (k === "bump" || k === "coll") { noise(c, dest, 0.22, 110, 0.30, "lowpass"); tone(c, dest, "triangle", 85, 34, 0.18, 0.24); }
     else if (k === "jump") { tone(c, dest, "sine", 150, 280, 0.09, 0.11); }
     else if (k === "step") { noise(c, dest, 0.045, 420, 0.09, "lowpass"); }
-    else if (k === "legStep") { noise(c, dest, 0.09, 145, 0.17, "lowpass"); tone(c, dest, "triangle", 95, 48, 0.08, 0.12); }
+    else if (k === "pata") { noise(c, dest, 0.09, 145, 0.17, "lowpass"); tone(c, dest, "triangle", 95, 48, 0.08, 0.12); }
+  }
+
+  function setPannerPos(panner, c, x, y, z) {
+    const px = Number.isFinite(x) ? x : listenerPose.x;
+    const py = Number.isFinite(y) ? y : listenerPose.y;
+    const pz = Number.isFinite(z) ? z : listenerPose.z;
+    if (panner.positionX) {
+      panner.positionX.setValueAtTime(px, c.currentTime);
+      panner.positionY.setValueAtTime(py, c.currentTime);
+      panner.positionZ.setValueAtTime(pz, c.currentTime);
+    } else if (panner.setPosition) {
+      panner.setPosition(px, py, pz);
+    }
   }
 
   function createPanner(c, x, y, z, cfg) {
@@ -222,28 +239,17 @@ export const SFX = (() => {
     panner.coneInnerAngle = 360;
     panner.coneOuterAngle = 360;
     panner.coneOuterGain = 1;
-
-    const px = Number.isFinite(x) ? x : listenerPose.x;
-    const py = Number.isFinite(y) ? y : listenerPose.y;
-    const pz = Number.isFinite(z) ? z : listenerPose.z;
-    if (panner.positionX) {
-      panner.positionX.setValueAtTime(px, c.currentTime);
-      panner.positionY.setValueAtTime(py, c.currentTime);
-      panner.positionZ.setValueAtTime(pz, c.currentTime);
-    } else if (panner.setPosition) {
-      panner.setPosition(px, py, pz);
-    }
+    setPannerPos(panner, c, x, y, z);
     return panner;
   }
 
-  // Play a true 3D positional sound at world coordinates (x, y, z)
+  // Play a fixed 3D positional one-shot sound at world coordinates (x, y, z)
   function play3D(rawKey, x, y, z, volScale = 1.0) {
     if (muted) return;
     const c = ensure(); if (!c) return;
     const k = KEY_ALIASES[rawKey] || rawKey;
     const cfg = SFX_FILES[k];
 
-    // Cull extremely distant sounds beyond maxDistance to save CPU
     const maxD = cfg?.maxDist ?? 680;
     const distSq =
       (x - listenerPose.x) ** 2 +
@@ -259,7 +265,7 @@ export const SFX = (() => {
       const src = c.createBufferSource();
       const g = c.createGain();
       src.buffer = buf;
-      g.gain.value = Math.max(0, Math.min(1.5, (cfg?.vol ?? 0.85) * volScale));
+      g.gain.value = Math.max(0.01, Math.min(1.5, (cfg?.vol ?? 0.85) * volScale));
       src.connect(g);
       g.connect(panner);
       src.start();
@@ -269,10 +275,86 @@ export const SFX = (() => {
       return;
     }
 
-    playSynth(c, k, panner);
+    const gSynth = c.createGain();
+    gSynth.gain.value = Math.max(0.01, Math.min(1.5, volScale));
+    gSynth.connect(panner);
+    playSynth(c, k, gSynth);
   }
 
-  // Play a local UI / personal sound (uses .ogg if loaded, else synth)
+  // Start a looping 3D spatial sound that tracks a moving world position (e.g. art.ogg on a stepping leg)
+  function startLoop3D(rawKey, x, y, z, volScale = 1.0) {
+    const c = ensure();
+    if (!c) return null;
+    const k = KEY_ALIASES[rawKey] || rawKey;
+    const buf = buffers.get(k);
+    if (!buf) return null;
+
+    const cfg = SFX_FILES[k];
+    const maxD = cfg?.maxDist ?? 210;
+    const distSq =
+      (x - listenerPose.x) ** 2 +
+      (y - listenerPose.y) ** 2 +
+      (z - listenerPose.z) ** 2;
+    if (distSq > maxD * maxD) return null;
+
+    const panner = createPanner(c, x, y, z, cfg);
+    const g = c.createGain();
+    const baseVol = Math.max(0.01, Math.min(1.5, (cfg?.vol ?? 0.55) * volScale));
+    const t = c.currentTime;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(baseVol, t + 0.04);
+
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.connect(g);
+    g.connect(panner);
+    panner.connect(master);
+    src.start(t);
+
+    let stopped = false;
+    const handle = {
+      update(nx, ny, nz) {
+        if (stopped || !actx) return;
+        const dSq =
+          (nx - listenerPose.x) ** 2 +
+          (ny - listenerPose.y) ** 2 +
+          (nz - listenerPose.z) ** 2;
+        if (dSq > (maxD * 1.15) ** 2) {
+          handle.stop();
+          return;
+        }
+        setPannerPos(panner, actx, nx, ny, nz);
+      },
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        activeLoops3D.delete(handle);
+        if (!actx) return;
+        const now = actx.currentTime;
+        try {
+          g.gain.cancelScheduledValues(now);
+          g.gain.setValueAtTime(Math.max(0.001, g.gain.value), now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+          src.stop(now + 0.06);
+        } catch (e) {}
+      }
+    };
+
+    src.onended = () => {
+      activeLoops3D.delete(handle);
+      try { src.disconnect(); g.disconnect(); panner.disconnect(); } catch (e) {}
+    };
+
+    activeLoops3D.add(handle);
+    return handle;
+  }
+
+  function stopAllLoops3D() {
+    for (const h of Array.from(activeLoops3D)) h.stop();
+    activeLoops3D.clear();
+  }
+
   function play(rawKey) {
     if (muted) return;
     const c = ensure(); if (!c) return;
@@ -294,14 +376,12 @@ export const SFX = (() => {
     playSynth(c, k, synthBus);
   }
 
-  // Update 3D AudioListener pose every frame from the player's camera
   function updateListener(x, y, z, fx, fy, fz) {
     listenerPose.x = x; listenerPose.y = y; listenerPose.z = z;
     listenerPose.fx = fx; listenerPose.fy = fy; listenerPose.fz = fz;
     if (actx) applyListenerPose(actx);
   }
 
-  // Update local looping wind.ogg (50% volume outdoors, smoothly muffled indoors/walls/cabin!)
   function updateWind(active, shelterFactor = 0) {
     windActiveWanted = Boolean(active);
     lastShelter = Math.max(0, Math.min(1, Number(shelterFactor) || 0));
@@ -318,9 +398,7 @@ export const SFX = (() => {
       return;
     }
 
-    // 50% volume outside (0.50), drops smoothly down to ~0.13 when fully enclosed
     const targetVol = 0.50 * (1 - lastShelter * 0.74);
-    // Low-pass sweeps from 16,000 Hz (crisp open air) down to 440 Hz (muffled behind walls)
     const targetFreq = 16000 * Math.pow(0.0275, lastShelter);
 
     windGain.gain.setTargetAtTime(targetVol, t, 0.22);
@@ -335,5 +413,5 @@ export const SFX = (() => {
     return muted;
   }
 
-  return { play, play3D, updateListener, updateWind, toggleMute, unlock: ensure };
+  return { play, play3D, startLoop3D, stopAllLoops3D, updateListener, updateWind, toggleMute, unlock: ensure };
 })();
