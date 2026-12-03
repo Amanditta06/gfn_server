@@ -1,6 +1,7 @@
 // =========================================================================
 // odnr/clientNet.js — Outlaw Desert: No Return Network & 3D Spatial Audio
-// Stable EqualPower 3D Audio + Master Limiter (Zero Crackling / Dropouts)
+// Distance-Culled + Priority Voice-Stealing EqualPower 3D Audio + Limiter
+// Guaranteed Footsteps & Weapons • Zero Crackling / Dropouts
 // WebSocket Auto-Reconnect • OGG Audio (/odnr/sfx) • pata_ext vs pata
 // Ground+Air Joint Motor Loop (art) • Dynamic Muffled Wind • Outlaw Pass SFX
 // 3D Synthesized Locomotive Train Horn + Outlaw Musical Brass Horn (Hold H)
@@ -65,18 +66,18 @@ export function createNetClient(handlers = {}) {
 
 // ==================== 3D SPATIAL AUDIO ENGINE (OGG + PROCEDURAL SYNTH) ====================
 const OGG_PROFILES = {
-  pata:      { file: "pata.ogg",      vol: 0.65, refDist: 16, maxDist: 340, rolloff: 1.35 },
-  pata_ext:  { file: "pata.ogg",      vol: 0.85, refDist: 23, maxDist: 440, rolloff: 1.18 },
-  art:       { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210, rolloff: 1.45 },
-  coll:      { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520, rolloff: 1.15 },
-  can:       { file: "can.ogg",       vol: 0.92, refDist: 34, maxDist: 920, rolloff: 1.05 },
-  acan:      { file: "acan.ogg",      vol: 0.80, refDist: 30, maxDist: 820, rolloff: 1.08 },
-  blast:     { file: "blast.ogg",     vol: 0.92, refDist: 32, maxDist: 900, rolloff: 1.05 },
-  breaking:  { file: "breaking.ogg",  vol: 0.88, refDist: 26, maxDist: 620, rolloff: 1.15 },
-  destroyed: { file: "destroyed.ogg", vol: 0.95, refDist: 42, maxDist: 1150, rolloff: 0.95 },
-  snaiper:   { file: "snaiper.ogg",   vol: 0.85, refDist: 28, maxDist: 760, rolloff: 1.10 },
-  pistol:    { file: "pistol.ogg",    vol: 0.74, refDist: 20, maxDist: 420, rolloff: 1.25 },
-  wind:      { file: "wind.ogg",      vol: 0.26, refDist: 10, maxDist: 100, rolloff: 1.00 }
+  pata:      { file: "pata.ogg",      vol: 0.68, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2 },
+  pata_ext:  { file: "pata.ogg",      vol: 0.88, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2 },
+  art:       { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1 },
+  coll:      { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520,  rolloff: 1.15, prio: 3 },
+  can:       { file: "can.ogg",       vol: 0.94, refDist: 34, maxDist: 920,  rolloff: 1.05, prio: 4 },
+  acan:      { file: "acan.ogg",      vol: 0.84, refDist: 30, maxDist: 820,  rolloff: 1.08, prio: 4 },
+  blast:     { file: "blast.ogg",     vol: 0.92, refDist: 32, maxDist: 900,  rolloff: 1.05, prio: 3 },
+  breaking:  { file: "breaking.ogg",  vol: 0.88, refDist: 26, maxDist: 620,  rolloff: 1.15, prio: 3 },
+  destroyed: { file: "destroyed.ogg", vol: 0.96, refDist: 42, maxDist: 1150, rolloff: 0.95, prio: 4 },
+  snaiper:   { file: "snaiper.ogg",   vol: 0.88, refDist: 28, maxDist: 760,  rolloff: 1.10, prio: 4 },
+  pistol:    { file: "pistol.ogg",    vol: 0.78, refDist: 20, maxDist: 420,  rolloff: 1.25, prio: 4 },
+  wind:      { file: "wind.ogg",      vol: 0.26, refDist: 10, maxDist: 100,  rolloff: 1.00, prio: 1 }
 };
 
 // Outlaw Western Brass Melody (looped while holding [H] with Outlaw Musical Horn on deck)
@@ -114,15 +115,19 @@ function createAudioEngine() {
   let compressor = null;
   let muted = false;
   let preloadingStarted = false;
-  let activeOneShots = 0;
 
-  const MAX_ONE_SHOTS = 22;
-  const MAX_LOOPS = 8;
+  const MAX_ONE_SHOTS = 32;
+  const MAX_LOOPS = 12;
 
   const bufferCache = new Map();
   const loadingFiles = new Set();
+  const activeVoices = [];
   const activeLoops = new Set();
   const activeHorns = new Map();
+
+  // Tracked listener position for fast distance culling & voice priority
+  let hasListenerPos = false;
+  let listenerX = 0, listenerY = 0, listenerZ = 0;
 
   // Dynamic ambient wind state
   let windSource = null;
@@ -137,15 +142,15 @@ function createAudioEngine() {
       if (!AC) return null;
       ctx = new AC();
       masterGain = ctx.createGain();
-      masterGain.gain.value = muted ? 0 : 0.88;
+      masterGain.gain.value = muted ? 0 : 0.90;
 
-      // Soft limiter prevents digital clipping / driver muting when many 3D sounds stack
+      // Gentle master limiter prevents digital clipping / driver muting without pumping gunfire
       compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -10;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 8;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.16;
+      compressor.threshold.value = -6;
+      compressor.knee.value = 14;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.12;
 
       masterGain.connect(compressor);
       compressor.connect(ctx.destination);
@@ -183,6 +188,11 @@ function createAudioEngine() {
     for (const f of uniqueFiles) loadOggFile(f);
   }
 
+  function distToListener(x, y, z) {
+    if (!hasListenerPos) return 0;
+    return Math.hypot(fin(x, 0) - listenerX, fin(y, 0) - listenerY, fin(z, 0) - listenerZ);
+  }
+
   function setPannerPos(p, x, y, z) {
     if (!p || !ctx) return;
     const sx = fin(x, 0), sy = fin(y, 0), sz = fin(z, 0);
@@ -197,7 +207,6 @@ function createAudioEngine() {
 
   function makePanner(x, y, z, refDist, maxDist, rolloff) {
     const p = ctx.createPanner();
-    // equalpower avoids HRTF FIR convolution spikes & Chromium audio-thread cutouts on moving loops
     p.panningModel = "equalpower";
     p.distanceModel = "inverse";
     p.refDistance = Math.max(1, fin(refDist, 15));
@@ -208,8 +217,11 @@ function createAudioEngine() {
   }
 
   function updateListener(x, y, z, fx, fy, fz) {
-    if (!ctx || ctx.state !== "running") return;
     const sx = fin(x, 0), sy = fin(y, 0), sz = fin(z, 0);
+    listenerX = sx; listenerY = sy; listenerZ = sz;
+    hasListenerPos = true;
+
+    if (!ctx || ctx.state !== "running") return;
     let dfx = fin(fx, 0), dfy = fin(fy, 0), dfz = fin(fz, -1);
     const len = Math.hypot(dfx, dfy, dfz);
     if (len < 0.0001) { dfx = 0; dfy = 0; dfz = -1; }
@@ -283,7 +295,40 @@ function createAudioEngine() {
     }
   }
 
-  // ==================== 3D ONE-SHOT OGG AUDIO ====================
+  // ==================== 3D ONE-SHOT OGG AUDIO (CULLED + PRIORITY VOICE STEALING) ====================
+  function removeVoice(voice) {
+    const idx = activeVoices.indexOf(voice);
+    if (idx >= 0) activeVoices.splice(idx, 1);
+  }
+
+  function evictLowestPriorityVoice(incomingPrio, incomingDist) {
+    let victimIdx = -1;
+    let victimScore = Infinity;
+    const nowMs = performance.now();
+
+    for (let i = 0; i < activeVoices.length; i++) {
+      const v = activeVoices[i];
+      // Lower score = better candidate to evict (lower prio, farther away, older)
+      const agePenalty = Math.min(250, (nowMs - v.startedAt) * 0.08);
+      const score = v.prio * 1000 - v.dist - agePenalty;
+      if (score < victimScore) {
+        victimScore = score;
+        victimIdx = i;
+      }
+    }
+    if (victimIdx < 0) return false;
+
+    const victim = activeVoices[victimIdx];
+    const incomingScore = incomingPrio * 1000 - incomingDist;
+    if (incomingScore < victimScore && victim.prio > incomingPrio) {
+      return false;
+    }
+
+    activeVoices.splice(victimIdx, 1);
+    victim.evict();
+    return true;
+  }
+
   function play3D(k, x, y, z, volScale = 1.0) {
     if (muted) return;
     const c = ensureContext();
@@ -296,23 +341,75 @@ function createAudioEngine() {
       loadOggFile(prof.file);
       return;
     }
-    if (activeOneShots >= MAX_ONE_SHOTS) return;
+
+    const dist = distToListener(x, y, z);
+    // Hard distance cull: distant inaudible bots/explosions never waste voice slots or CPU!
+    if (dist > prof.maxDist) return;
+
+    const prio = prof.prio || 2;
+    if (activeVoices.length >= MAX_ONE_SHOTS) {
+      if (!evictLowestPriorityVoice(prio, dist)) return;
+    }
 
     const src = c.createBufferSource();
     src.buffer = buf;
     const g = c.createGain();
-    g.gain.value = Math.max(0.02, Math.min(1.4, prof.vol * fin(volScale, 1.0)));
-    const pan = makePanner(x, y, z, prof.refDist, prof.maxDist, prof.rolloff);
+    const baseGain = Math.max(0.02, Math.min(1.4, prof.vol * fin(volScale, 1.0)));
 
-    src.connect(g);
-    g.connect(pan);
-    pan.connect(masterGain);
+    // Smooth edge fade near maxDist so sounds never cut abruptly at the boundary
+    const edgeStart = prof.maxDist * 0.80;
+    const edgeMult = dist > edgeStart ? Math.max(0.02, 1 - (dist - edgeStart) / (prof.maxDist - edgeStart)) : 1.0;
+    g.gain.value = baseGain * edgeMult;
 
-    activeOneShots++;
-    src.onended = () => {
-      activeOneShots = Math.max(0, activeOneShots - 1);
-      try { src.disconnect(); g.disconnect(); pan.disconnect(); } catch (e) {}
+    // Own-player hand weapon shots right on camera bypass panner so they always sound crisp & centered
+    const isSelfGun = (k === "snaiper" || k === "pistol") && dist < 2.8;
+    let pan = null;
+
+    if (isSelfGun) {
+      src.connect(g);
+      g.connect(masterGain);
+    } else {
+      pan = makePanner(x, y, z, prof.refDist, prof.maxDist, prof.rolloff);
+      src.connect(g);
+      g.connect(pan);
+      pan.connect(masterGain);
+    }
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      removeVoice(voice);
+      try {
+        src.disconnect();
+        g.disconnect();
+        if (pan) pan.disconnect();
+      } catch (e) {}
     };
+
+    const voice = {
+      k,
+      prio,
+      dist,
+      startedAt: performance.now(),
+      evict() {
+        if (cleaned) return;
+        cleaned = true;
+        try {
+          const t = c.currentTime;
+          const cur = Number.isFinite(g.gain.value) ? Math.max(0.0001, g.gain.value) : 0.0001;
+          g.gain.cancelScheduledValues(t);
+          g.gain.setValueAtTime(cur, t);
+          g.gain.linearRampToValueAtTime(0.0001, t + 0.018);
+          setTimeout(() => {
+            try { src.stop(); src.disconnect(); g.disconnect(); if (pan) pan.disconnect(); } catch (e) {}
+          }, 26);
+        } catch (e) {}
+      }
+    };
+
+    activeVoices.push(voice);
+    src.onended = cleanup;
     src.start(0);
   }
 
@@ -320,11 +417,24 @@ function createAudioEngine() {
   function startLoop3D(k, x, y, z, volScale = 1.0, rate = 1.0) {
     if (muted) return null;
     const c = ensureContext();
-    if (!c || activeLoops.size >= MAX_LOOPS) return null;
+    if (!c) return null;
     const prof = OGG_PROFILES[k];
     if (!prof) return null;
     const buf = bufferCache.get(prof.file);
     if (!buf) { loadOggFile(prof.file); return null; }
+
+    const dist = distToListener(x, y, z);
+    if (dist > prof.maxDist) return null;
+
+    if (activeLoops.size >= MAX_LOOPS) {
+      let farthest = null;
+      let maxD = dist;
+      for (const l of activeLoops) {
+        if (l.lastDist > maxD) { maxD = l.lastDist; farthest = l; }
+      }
+      if (!farthest) return null;
+      farthest.stop();
+    }
 
     const src = c.createBufferSource();
     src.buffer = buf;
@@ -350,8 +460,10 @@ function createAudioEngine() {
     let lastRate = initRate;
 
     const ctrl = {
+      lastDist: dist,
       update(nx, ny, nz, nRate = 1.0, nVol = 1.0) {
         if (stopped || !ctx) return;
+        ctrl.lastDist = distToListener(nx, ny, nz);
         setPannerPos(pan, nx, ny, nz);
 
         const nowMs = performance.now();
@@ -544,7 +656,7 @@ function createAudioEngine() {
     const existing = activeHorns.get(walkerId);
     const wantStyle = style === "musical" ? "musical" : "train";
 
-    if (!active || muted) {
+    if (!active || muted || distToListener(x, y, z) > 760) {
       if (existing) {
         existing.stop();
         activeHorns.delete(walkerId);
@@ -578,6 +690,7 @@ function createAudioEngine() {
   function stopAllLoops3D() {
     for (const ctrl of Array.from(activeLoops)) ctrl.stop();
     activeLoops.clear();
+    while (activeVoices.length > 0) activeVoices.pop().evict();
     stopAllHorns();
   }
 
@@ -638,7 +751,7 @@ function createAudioEngine() {
   function toggleMute() {
     muted = !muted;
     if (masterGain && ctx) {
-      masterGain.gain.setTargetAtTime(muted ? 0 : 0.88, ctx.currentTime, 0.03);
+      masterGain.gain.setTargetAtTime(muted ? 0 : 0.90, ctx.currentTime, 0.03);
     }
     if (muted) stopAllLoops3D();
     return muted;
