@@ -1,6 +1,6 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// +20% Heavy Cannon Damage (76.8) • Metal Splash Shield & Squad-Lock Tooltips
+// Balanced Subtle Leg Speed & Turn Progression • +20% Heavy Cannon (76.8)
 // Expanded 2700x2700 Biomes • Exact Cliff Ramp Physics • True Line-of-Sight
 // Hardcore Crafting (Yellow/Red Loot-Only) • Stack Splitting • Bed & Stairs
 // =========================================================================
@@ -122,22 +122,22 @@ export const PARTS = {
   },
   legs_rare: {
     id: "legs_rare", slot: "legs", rarity: "rare", name: "Riveted Steel Legs",
-    maxWeight: 850, reqTorque: 75, maxSpeed: 23, turnRate: 0.72, hp: 520,
+    maxWeight: 850, reqTorque: 75, maxSpeed: 20.6, turnRate: 0.67, hp: 520,
     craft: { metal: 85, brass: 38, plastic: 24 }, craftQty: 1, repairMat: "metal"
   },
   legs_epic: {
     id: "legs_epic", slot: "legs", rarity: "epic", name: "Hydraulic Arachnid Legs",
-    maxWeight: 1180, reqTorque: 120, maxSpeed: 26, turnRate: 0.80, hp: 720,
+    maxWeight: 1180, reqTorque: 120, maxSpeed: 21.2, turnRate: 0.69, hp: 720,
     craft: { metal: 145, brass: 75, plastic: 48, cores: 18 }, craftQty: 1, repairMat: "metal"
   },
   legs_legendary: {
     id: "legs_legendary", slot: "legs", rarity: "legendary", name: "Gilded Piston Legs",
-    maxWeight: 1600, reqTorque: 175, maxSpeed: 29, turnRate: 0.88, hp: 980,
+    maxWeight: 1600, reqTorque: 175, maxSpeed: 21.8, turnRate: 0.71, hp: 980,
     craft: null, lootOnly: true, repairMat: "brass"
   },
   legs_mythic: {
     id: "legs_mythic", slot: "legs", rarity: "mythic", name: "Crimson Dreadnought Legs",
-    maxWeight: 2150, reqTorque: 240, maxSpeed: 33, turnRate: 0.96, hp: 1400,
+    maxWeight: 2150, reqTorque: 240, maxSpeed: 22.4, turnRate: 0.73, hp: 1400,
     craft: null, lootOnly: true, repairMat: "brass"
   },
 
