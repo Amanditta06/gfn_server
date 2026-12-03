@@ -1,9 +1,9 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
+// External Walker & Bot Louder/Longer-Range Steps (pata_ext vs pata)
 // Ground-Planted & Airborne Joint Servo Audio (art.ogg w/ Lower Ground Pitch)
 // Rectangular Ladder Hitboxes • Long-Stride Scaled IK (No Ant Steps)
-// 3D Positional Leg Step (pata.ogg) • Persistent Fallen Walker & Bot Wrecks
-// Heavy FPS Optimization (Static Mesh Merging) • Wind Shelter/Cabin Detector
+// Persistent Fallen Walker & Bot Wrecks • Heavy FPS Optimization (Mesh Merge)
 // =========================================================================
 
 import * as THREE from "three";
@@ -458,7 +458,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     addPart(mg, UNIT_BOX, MAT_PILLOW, 0, 0.58, -0.82, 1.02, 0.18, 0.45);
     if (isMetal) addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
   } else if (spec.category === "ladder") {
-    // Full rectangular invisible interaction hitbox spanning the entire ladder (boarding & interior roof)
     let hitBox = null;
     if (spec.ladderType === "interior") {
       addPart(mg, UNIT_CYL, MAT_IRON, -0.45, sh * 0.52, 0, 0.08, sh + 0.45, 0.08);
@@ -750,7 +749,7 @@ const vHoriz = new THREE.Vector3();
 
 function solveIKSet(
   ikSet, walkerRoot, dt, vx, vz, worldSeed, isHangar,
-  onStepCb = null, isCollapsed = false, maxSpeed = 18, onArtStartCb = null, camPos = null
+  onStepCb = null, isCollapsed = false, maxSpeed = 18, onArtStartCb = null, camPos = null, isExternalStep = false
 ) {
   walkerRoot.updateMatrixWorld(true);
   const anyPair = [false, false];
@@ -892,7 +891,7 @@ function solveIKSet(
     }
 
     if (justLanded && onStepCb) {
-      onStepCb(leg.curFoot.x, leg.curFoot.y, leg.curFoot.z);
+      onStepCb(leg.curFoot.x, leg.curFoot.y, leg.curFoot.z, isExternalStep);
     }
   }
 }
@@ -2421,6 +2420,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     const s = 1 - Math.exp(-16 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
     const nowWall = Date.now();
+    const localRigEntry = playerRigs.get(localPlayerId);
+    const myCurrentWalkerId = localRigEntry ? localRigEntry.onWalkerId : null;
 
     // 1. Update All Walkers (Alive + Collapsed Wrecks staying on ground!)
     for (const ws of (frame.walkers || [])) {
@@ -2464,14 +2465,15 @@ export function createWorld3D(canvas, callbacks = {}) {
 
       const wvx = (-Math.sin(ws.yaw)) * (ws.vFwd || 0) + (Math.cos(ws.yaw)) * (ws.vStrafe || 0);
       const wvz = (-Math.cos(ws.yaw)) * (ws.vFwd || 0) + (-Math.sin(ws.yaw)) * (ws.vStrafe || 0);
+      // Any walker the local player is NOT currently standing on uses the slightly louder/longer-range pata_ext profile
+      const isExternalWalker = ws.id !== myCurrentWalkerId;
       solveIKSet(
         wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false,
-        callbacks.onLegStep, false, ws.maxSpeed || 18, callbacks.onLegArtStart, lastCamPos
+        callbacks.onLegStep, false, ws.maxSpeed || 18, callbacks.onLegArtStart, lastCamPos, isExternalWalker
       );
 
       const hps = ws.moduleHps || {};
       const doors = ws.doorStates || {};
-      const myEntry = playerRigs.get(localPlayerId);
 
       for (const entry of wk.moduleGroups.values()) {
         const ud = entry.group.userData;
@@ -2497,7 +2499,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         if (ud.flywheel && !broken) ud.flywheel.rotation.z += dt * 5.0;
         if (ud.wheelGroup) ud.wheelGroup.rotation.z = -(ws.helmTurn || 0) * 2.2;
         if (ud.leverGroup) ud.leverGroup.rotation.x = -(ws.throttle || 0) * 0.35;
-        if (ud.turretYaw && myEntry && myEntry.onWalkerId === ws.id && myEntry.stationUid === entry.mod.uid) {
+        if (ud.turretYaw && localRigEntry && localRigEntry.onWalkerId === ws.id && localRigEntry.stationUid === entry.mod.uid) {
           ud.turretYaw.rotation.y = clampCannonRelativeYaw(localYaw - entry.group.rotation.y);
           ud.barrelPitch.rotation.x = Math.max(-0.35, Math.min(0.68, aimPitch));
         }
@@ -2514,7 +2516,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
-    // 2. Update Fortress Bots (Alive + Persistent Fallen Wrecks!)
+    // 2. Update Fortress Bots (Alive + Persistent Fallen Wrecks — always external pata_ext!)
     for (const bot of botEntries.values()) {
       if (!bot.alive) {
         bot.collapseT = Math.min(1, bot.collapseT + dt * 0.85);
@@ -2540,7 +2542,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       solveIKSet(
         bot.ik, bot.root, dt,
         (-Math.sin(bot.yaw)) * (bot.vFwd || 0), (-Math.cos(bot.yaw)) * (bot.vFwd || 0),
-        activeWorldSeed, false, callbacks.onLegStep, false, 12, callbacks.onLegArtStart, lastCamPos
+        activeWorldSeed, false, callbacks.onLegStep, false, 12, callbacks.onLegArtStart, lastCamPos, true
       );
       for (let i = 0; i < bot.smokePuffs.length; i++) {
         const sp = bot.smokePuffs[i];
