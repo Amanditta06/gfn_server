@@ -1,5 +1,6 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
+// Outlaw Pass (20 Levels + Claim + Live Match XP) • Hold [H] 3D Walker Horn
 // 3-Walker Hangar Fleet Main Menu • Shared Squad Chests & Private Stash/Bag
 // Persistent Damage / Phantom Wrecks • Repair, Rebuild & Permanent Delete
 // Locked Metal Door Prompt • 3D Spatial OGG Audio • Binoculars/Sniper Zoom
@@ -13,6 +14,8 @@ import {
   RARITY_ORDER,
   SCRAPS,
   SCRAP_ORDER,
+  OUTLAW_PASS,
+  getOutlawPassProgress,
   isRarityCraftable,
   getItemDef,
   computeWalkerStats,
@@ -63,7 +66,7 @@ let party = null;
 let draftBp = null;
 let draftWalkerId = null;
 let forgeDirty = false;
-let hangarArea = "fleet";       // "fleet" | "main" | "forge"
+let hangarArea = "fleet";       // "fleet" | "main" | "forge" | "pass"
 let hangarTab = "build";        // "build" | "tech" | "craft" | "ammo"
 let selectedModUid = null;
 let snapEnabled = true;
@@ -75,6 +78,7 @@ let latestExpFrame = null;
 let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
+const trackedHornWalkers = new Set();
 
 // Cached Static Offscreen Minimap & Throttles
 let minimapBaseCanvas = null;
@@ -117,7 +121,7 @@ let lastFrameMs = performance.now();
 const keys = {
   up: false, down: false, left: false, right: false,
   strafeLeft: false, strafeRight: false, sprint: false,
-  jump: false, allStop: false, holdingF: false
+  jump: false, allStop: false, holdingF: false, horn: false
 };
 
 const world = createWorld3D(canvas, {
@@ -188,6 +192,10 @@ function formatScrapCostInline(cost) {
   const entries = Object.entries(cost || {}).filter(([, q]) => q > 0);
   if (entries.length === 0) return "Free";
   return entries.map(([k, q]) => `${q} ${SCRAPS[k]?.name || k}`).join(", ");
+}
+
+function isPartPermanentOwned(partId) {
+  return Boolean(PARTS[partId]?.permanent || ((profile?.permanentParts?.[partId] || 0) > 0));
 }
 
 // ==================== AUTO POINTER RE-LOCK HELPER ====================
@@ -361,6 +369,7 @@ function hideItemPreview() {
 }
 
 function bindHoverPreview(el, itemId) {
+  if (!itemId || !getItemDef(itemId)) return;
   el.addEventListener("mouseenter", () => {
     if (!splitState) showItemPreview(itemId);
   });
@@ -432,18 +441,18 @@ function openDeleteWalkerModal(entry) {
   if (entry.destroyed) {
     bodyEl.innerHTML =
       `This will <b style="color:#fca5a5;">permanently delete</b> the destroyed phantom wreck <b>${escapeHtml(wName)}</b> and free 1 fleet slot.<br/><br/>` +
-      `Its parts were already lost when destroyed — you will not be able to rebuild this blueprint later.`;
+      `Standard parts were lost when destroyed, while any <b style="color:#fde047;">Permanent / Paid items</b> remain safe in your Hangar inventory.`;
   } else {
     const hasDamaged = (entry.damagedCount || 0) > 0;
     const hasBroken = (entry.destroyedCount || 0) > 0;
-    let extra = `All <b style="color:#86efac;">100% intact parts</b> and any items inside its Walker Chests will be returned to your Hangar.`;
+    let extra = `All <b style="color:#86efac;">100% intact parts</b>, <b style="color:#fde047;">Permanent items</b>, and any items inside its Walker Chests will be returned to your Hangar.`;
     if (hasDamaged || hasBroken) {
       extra += `<br/><br/><b style="color:#fdba74;">Damage Refund Rule:</b> `;
       if (hasDamaged) {
-        extra += `${entry.damagedCount} damaged part(s) will be dismantled and refunded as scrap proportional to remaining HP (Golden = 2× Epic scrap, Legendary = 3× Epic scrap). `;
+        extra += `${entry.damagedCount} non-permanent damaged part(s) will be dismantled and refunded as scrap proportional to remaining HP (Golden = 2× Epic scrap, Legendary = 3× Epic scrap). `;
       }
       if (hasBroken) {
-        extra += `${entry.destroyedCount} destroyed (0 HP) part(s) will be permanently lost with no refund.`;
+        extra += `${entry.destroyedCount} non-permanent destroyed (0 HP) part(s) will be permanently lost with no refund.`;
       }
     }
     bodyEl.innerHTML =
@@ -499,6 +508,7 @@ const net = createNetClient({
     document.getElementById("authSubmitBtn").disabled = true;
     SFX.updateWind(false, 0);
     SFX.stopAllLoops3D();
+    trackedHornWalkers.clear();
     if (joined) addFeed("Connection lost. Reconnecting...", "#ef4444");
   },
   onMessage: (msg) => {
@@ -558,6 +568,7 @@ const net = createNetClient({
         myPlayerState = null;
         prevOnWalkerId = msg.walkerId;
         hoveredHit = null;
+        trackedHornWalkers.clear();
         invOpen = false;
         activeContainerSeq = 0;
         closedContainerSeq = 0;
@@ -568,6 +579,7 @@ const net = createNetClient({
         priorityOptions = [];
         lastPrioSig = "";
         forgeDirty = false;
+        keys.horn = false;
         setZoom("none");
         closeSplitModal();
         closeDeleteWalkerModal();
@@ -602,7 +614,11 @@ const net = createNetClient({
       if (inExpedition) world.addExpeditionWalker(msg.walker);
     }
     else if (msg.type === "walker_removed") {
-      if (inExpedition) world.removeExpeditionWalker(msg.walkerId);
+      if (inExpedition) {
+        world.removeExpeditionWalker(msg.walkerId);
+        SFX.setWalkerHorn(msg.walkerId, false, "train", 0, 0, 0);
+        trackedHornWalkers.delete(msg.walkerId);
+      }
     }
     else if (msg.type === "container_opened") {
       const seq = Number(msg.seq) || 0;
@@ -641,6 +657,25 @@ const net = createNetClient({
         }
       }
 
+      // Sync 3D Positional Walker Horns (Train Horn or Musical Brass Melody!)
+      const seenWalkers = new Set();
+      for (const wk of (msg.walkers || [])) {
+        seenWalkers.add(wk.id);
+        trackedHornWalkers.add(wk.id);
+        SFX.setWalkerHorn(
+          wk.id,
+          Boolean(wk.hornActive && !wk.destroyed),
+          wk.hornStyle || "train",
+          wk.x, wk.y + ODNR_CONFIG.deckHeight + 2.2, wk.z
+        );
+      }
+      for (const wid of Array.from(trackedHornWalkers)) {
+        if (!seenWalkers.has(wid)) {
+          SFX.setWalkerHorn(wid, false, "train", 0, 0, 0);
+          trackedHornWalkers.delete(wid);
+        }
+      }
+
       world.syncBots(msg.bots);
       world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
@@ -670,6 +705,7 @@ const net = createNetClient({
     }
     else if (msg.type === "player_died") {
       leftMouseHeld = false;
+      keys.horn = false;
       priorityPickerOpen = false;
       setZoom("none");
       closeSplitModal();
@@ -705,6 +741,8 @@ const net = createNetClient({
         cannonSupplyOpen = false;
         priorityPickerOpen = false;
         forgeDirty = false;
+        keys.horn = false;
+        trackedHornWalkers.clear();
         setZoom("none");
         SFX.updateWind(false, 0);
         SFX.stopAllLoops3D();
@@ -721,12 +759,11 @@ const net = createNetClient({
 });
 net.connect();
 
-// ==================== HANGAR AREAS (FLEET MAIN MENU • ITEMS & LOADOUT • 3D FORGE) ====================
+// ==================== HANGAR AREAS (FLEET • ITEMS • 3D FORGE • OUTLAW PASS) ====================
 function setHangarArea(area) {
   const prevArea = hangarArea;
-  hangarArea = (area === "main" || area === "forge") ? area : "fleet";
+  hangarArea = (area === "main" || area === "forge" || area === "pass") ? area : "fleet";
 
-  // Auto-save unsaved forge edits when switching away from 3D Forge so chest capacity & parts stay in sync
   if (prevArea === "forge" && hangarArea !== "forge" && forgeDirty && canEditSelectedWalker()) {
     draftBp.name = document.getElementById("walkerNameInput").value.trim() || draftBp.name || "Walker";
     forgeDirty = false;
@@ -736,14 +773,17 @@ function setHangarArea(area) {
   const isFleet = hangarArea === "fleet";
   const isMain  = hangarArea === "main";
   const isForge = hangarArea === "forge";
+  const isPass  = hangarArea === "pass";
 
   document.getElementById("navFleetBtn").className = isFleet ? "btn btn-gold" : "btn";
   document.getElementById("navMainBtn").className  = isMain  ? "btn btn-gold" : "btn";
   document.getElementById("navForgeBtn").className = isForge ? "btn btn-gold" : "btn";
+  document.getElementById("navPassBtn").className  = isPass  ? "btn btn-gold" : "btn btn-purple";
 
   document.getElementById("hangarFleetArea").classList.toggle("hidden", !isFleet);
   document.getElementById("hangarMainArea").classList.toggle("hidden", !isMain);
   document.getElementById("hangarForgeArea").classList.toggle("hidden", !isForge);
+  document.getElementById("hangarPassArea").classList.toggle("hidden", !isPass);
   hideItemPreview();
 
   if (isForge) {
@@ -764,6 +804,7 @@ function setHangarArea(area) {
 document.getElementById("navFleetBtn").onclick = () => setHangarArea("fleet");
 document.getElementById("navMainBtn").onclick  = () => setHangarArea("main");
 document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
+document.getElementById("navPassBtn").onclick  = () => setHangarArea("pass");
 
 function showHangarScreen(area = "fleet") {
   setZoom("none");
@@ -818,7 +859,7 @@ document.getElementById("authSubmitBtn").onclick = submitAuth;
 document.getElementById("nickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 document.getElementById("passInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
 
-// ==================== SQUAD LOBBY BINDING (BOTH FLEET & LOADOUT AREAS) ====================
+// ==================== SQUAD LOBBY BINDING ====================
 function renderPartyBox() {
   const html = !party
     ? "Solo"
@@ -836,6 +877,87 @@ document.getElementById("joinPartyBtn").onclick = () => sendJoinPartyFrom("party
 document.getElementById("newPartyBtn").onclick = () => net.send({ type: "new_party" });
 document.getElementById("joinPartyBtnFleet").onclick = () => sendJoinPartyFrom("partyCodeInputFleet");
 document.getElementById("newPartyBtnFleet").onclick = () => net.send({ type: "new_party" });
+
+// ==================== HANGAR AREA 3: OUTLAW PASS (20 LEVELS) ====================
+function renderOutlawPassArea() {
+  if (!profile) return;
+  const op = profile.outlawPass || { xp: 0, claimedLevels: [] };
+  const claimedSet = new Set(op.claimedLevels || []);
+  const prog = getOutlawPassProgress(op.xp || 0);
+
+  let claimableCount = 0;
+  for (const lv of OUTLAW_PASS.levels) {
+    if (lv.level <= prog.level && !claimedSet.has(lv.level)) claimableCount++;
+  }
+
+  const navBadge = document.getElementById("passNavBadge");
+  navBadge.textContent = String(claimableCount);
+  navBadge.classList.toggle("hidden", claimableCount <= 0);
+
+  document.getElementById("passLevelTxt").textContent = `OUTLAW PASS — LEVEL ${prog.level} / ${prog.maxLevel}`;
+  document.getElementById("passXpBarFill").style.width = `${prog.pct}%`;
+  document.getElementById("passXpTxt").textContent = prog.level >= prog.maxLevel
+    ? `MAX LEVEL REACHED (${prog.xp} Total XP)`
+    : `${prog.curLevelXp} / ${prog.nextLevelXp} XP to Level ${prog.level + 1} (${prog.xp} Total XP)`;
+
+  const claimAllBtn = document.getElementById("claimAllPassBtn");
+  claimAllBtn.disabled = claimableCount <= 0;
+  claimAllBtn.textContent = claimableCount > 0 ? `Claim All (${claimableCount})` : "All Caught Up";
+
+  const grid = document.getElementById("passLevelsGrid");
+  const prevScroll = grid.scrollTop;
+  grid.innerHTML = "";
+
+  for (const lv of OUTLAW_PASS.levels) {
+    const rInfo = RARITIES[lv.rarity] || RARITIES.common;
+    const unlocked = prog.level >= lv.level;
+    const claimed = claimedSet.has(lv.level);
+    const claimable = unlocked && !claimed;
+
+    const card = document.createElement("div");
+    card.className = "pass-card" + (claimed ? " claimed" : claimable ? " claimable" : " locked");
+    card.style.borderColor = claimable ? "#facc15" : claimed ? "#22c55e" : rInfo.color;
+
+    const btnHtml = claimed
+      ? `<button class="btn btn-green btn-sm" disabled>✓ Claimed</button>`
+      : claimable
+        ? `<button class="btn btn-gold btn-sm" data-claim="${lv.level}">Claim Reward</button>`
+        : `<button class="btn btn-sm" disabled>Unlock at ${lv.level * OUTLAW_PASS.xpPerLevel} XP</button>`;
+
+    card.innerHTML = `
+      <div class="pass-card-top">
+        <span class="pass-lv-num">Level ${lv.level}</span>
+        ${lv.permanent ? `<span class="pass-perm-badge">★ Permanent</span>` : `<span style="font-size:0.6rem;font-weight:900;color:${rInfo.color};text-transform:uppercase;">${rInfo.name}</span>`}
+      </div>
+      <div class="pass-card-title" style="color:${rInfo.color};">${escapeHtml(lv.title)}</div>
+      <div class="pass-card-desc">${escapeHtml(lv.summary)}</div>
+      ${btnHtml}
+    `;
+
+    // Hover any Outlaw Pass card to inspect its 3D miniature!
+    const firstRw = lv.rewards && lv.rewards[0];
+    if (firstRw) {
+      const prevId = firstRw.kind === "part" ? `part_${firstRw.partId}` : firstRw.itemId;
+      bindHoverPreview(card, prevId);
+    }
+
+    const cBtn = card.querySelector("[data-claim]");
+    if (cBtn) {
+      cBtn.onclick = () => {
+        hideItemPreview();
+        net.send({ type: "claim_pass_level", level: lv.level });
+      };
+    }
+
+    grid.appendChild(card);
+  }
+  grid.scrollTop = prevScroll;
+}
+
+document.getElementById("claimAllPassBtn").onclick = () => {
+  hideItemPreview();
+  net.send({ type: "claim_all_pass" });
+};
 
 // ==================== HANGAR AREA 0: MAIN MENU (UP TO 3 WALKERS FLEET) ====================
 function renderFleetMainMenu() {
@@ -947,7 +1069,6 @@ function renderFleetMainMenu() {
   forgeBtn.disabled = sel.destroyed;
   craftBtn.classList.remove("hidden");
 
-  // Mutually exclusive Repair vs Rebuild button in the same slot; Delete always present for leader
   repairBtn.classList.toggle("hidden", !isLeader || !hasDamage);
   if (hasDamage) {
     repairBtn.textContent = `Repair (${formatScrapCostInline(sel.repairCost)})`;
@@ -988,7 +1109,7 @@ document.getElementById("fleetDeleteBtn").onclick = () => {
   if (sel) openDeleteWalkerModal(sel);
 };
 
-// ==================== HANGAR AREA 1: ITEMS & LOADOUT (PRIVATE STASH/BAG + SHARED SQUAD CHESTS) ====================
+// ==================== HANGAR AREA 1: ITEMS & LOADOUT ====================
 function renderMainLoadoutArea() {
   if (!profile) return;
   const sel = getSelectedFleetEntry();
@@ -1013,7 +1134,6 @@ function renderMainLoadoutArea() {
     document.getElementById("chestPanelTitle").textContent = `${sel.blueprint?.name || "Walker"} Chests (Squad Shared)`;
   }
 
-  // 1. PRIVATE INFINITE HANGAR STASH
   const stashEl = document.getElementById("stashList");
   const prevStashScroll = stashEl.scrollTop;
   stashEl.innerHTML = "";
@@ -1055,7 +1175,6 @@ function renderMainLoadoutArea() {
   }
   stashEl.scrollTop = prevStashScroll;
 
-  // 2. INDIVIDUAL DEPLOY BACKPACK
   const pLoad = profile.playerLoadout || [];
   document.getElementById("playerLoadoutCount").textContent = `${pLoad.length} / ${ODNR_CONFIG.playerInvSlots}`;
   const pListEl = document.getElementById("playerLoadoutList");
@@ -1099,7 +1218,6 @@ function renderMainLoadoutArea() {
   }
   pListEl.scrollTop = prevPScroll;
 
-  // 3. SHARED SQUAD WALKER CHESTS (ANY MEMBER CAN TAKE TO OWN BAG OR STORE TO OWN STASH!)
   const cLoad = profile.chestLoadout || [];
   document.getElementById("chestLoadoutCount").textContent = `${cLoad.length} / ${maxChestSlots}`;
   const cListEl = document.getElementById("chestLoadoutList");
@@ -1206,7 +1324,8 @@ function renderHangarAll() {
   const editable = canEditSelectedWalker();
   const isLeader = isSquadLeaderNow();
 
-  document.getElementById("hangarMeta").textContent = `${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • ${profile.credits} Cr`;
+  const passProg = getOutlawPassProgress(profile.outlawPass?.xp || 0);
+  document.getElementById("hangarMeta").textContent = `${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • Pass Lv.${passProg.level}`;
 
   const nameInput = document.getElementById("walkerNameInput");
   if (document.activeElement !== nameInput) {
@@ -1230,6 +1349,7 @@ function renderHangarAll() {
 
   renderFleetMainMenu();
   renderMainLoadoutArea();
+  renderOutlawPassArea();
 
   document.getElementById("scrapStashTxt").innerHTML = SCRAP_ORDER.map((k) => {
     const sc = SCRAPS[k];
@@ -1399,6 +1519,8 @@ function deleteSelectedPart() {
 const ARCH_CATS = new Set(["panel", "wall", "door", "fence", "roof", "stairs", "ladder", "bed"]);
 
 function formatPartSpecs(pt) {
+  if (pt.category === "horn") return "0kg • Musical Horn [Hold H]";
+  if (pt.category === "cosmetic") return "0kg • Animated Mini-Bot";
   const bits = [`${pt.weight}kg`];
   if (pt.powerOut) bits.push(`+${pt.powerOut}W`);
   else if (pt.powerUse) bits.push(`-${pt.powerUse}W`);
@@ -1436,7 +1558,7 @@ function renderCatalogTabs() {
 
     document.getElementById("catalogHint").textContent = hangarTab === "build"
       ? "Red = clipping/blocked bed • Orange = floating • Purple = outside 5×5 or 3 floors."
-      : "Max 1 Engine & 1 Generator. Stock shows parts free across your 3-Walker fleet!";
+      : "Max 1 Engine & 1 Generator. Permanent Pass cosmetics, Musical Horn & Cannons appear here!";
 
     const list = Object.values(PARTS).filter((pt) =>
       pt.slot === "deck" &&
@@ -1447,10 +1569,11 @@ function renderCatalogTabs() {
       const rCol = RARITIES[pt.rarity]?.color || "#22c55e";
       const stock = getPartStock(pt.id), used = usedCounts[pt.id] || 0, free = Math.max(0, stock - used);
       const limitBlocked = (pt.category === "engine" && st.totalEngineCount >= 1) || (pt.category === "generator" && st.totalGenCount >= 1);
+      const permBadge = isPartPermanentOwned(pt.id) ? `<span class="perm-tag">PERM</span>` : "";
 
       const chip = document.createElement("div");
       chip.className = "part-chip";
-      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong> <span style="color:${free > 0 ? "#4ade80" : "#f87171"};font-weight:800;">(${used}/${stock})</span><br/><small style="color:#cbb696;">${formatPartSpecs(pt)}</small></div>
+      chip.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(pt.name)}</strong>${permBadge} <span style="color:${free > 0 ? "#4ade80" : "#f87171"};font-weight:800;">(${used}/${stock})</span><br/><small style="color:#cbb696;">${formatPartSpecs(pt)}</small></div>
         <button class="btn btn-green btn-sm" ${free <= 0 || limitBlocked ? "disabled" : ""}>${limitBlocked ? "MAX 1" : free > 0 ? "+ Add" : "0"}</button>`;
       bindHoverPreview(chip, `part_${pt.id}`);
       if (free > 0 && !limitBlocked) chip.querySelector("button").onclick = () => spawnPartOntoWalker(pt.id);
@@ -1461,7 +1584,7 @@ function renderCatalogTabs() {
   }
 
   if (hangarTab === "ammo") {
-    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden & Legendary shells are LOOT ONLY!";
+    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden & Legendary shells are LOOT / PASS ONLY!";
     const ammos = Object.values(ITEMS).filter((it) => it.kind === "ammo");
     for (const it of ammos) {
       const rInfo = RARITIES[it.rarity] || RARITIES.common;
@@ -1471,8 +1594,8 @@ function renderCatalogTabs() {
       chip.className = "part-chip";
 
       if (!craftable) {
-        chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#fde047;">${it.dmgMult.toFixed(2)}x DMG • Raid Kingdoms, Fortress Bots &amp; wrecks</small></div>
-          <span class="loot-only-badge">LOOT ONLY</span>`;
+        chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#fde047;">${it.dmgMult.toFixed(2)}x DMG • Outlaw Pass, Kingdoms &amp; Fortress Bots</small></div>
+          <span class="loot-only-badge">LOOT / PASS</span>`;
       } else {
         const costStr = Object.entries(it.craft || {}).filter(([, q]) => q > 0).map(([k, q]) => {
           const have = profile.scraps?.[k] || 0;
@@ -1489,7 +1612,7 @@ function renderCatalogTabs() {
     return;
   }
 
-  document.getElementById("catalogHint").textContent = "Hardcore Crafting: Golden & Legendary components are WORLD LOOT ONLY!";
+  document.getElementById("catalogHint").textContent = "Hardcore Crafting: Golden/Legendary parts are World Loot & Outlaw Pass rewards!";
   for (const pt of Object.values(PARTS)) {
     const ownedTotal = (profile.partInventory && profile.partInventory[pt.id]) || 0;
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
@@ -1497,8 +1620,11 @@ function renderCatalogTabs() {
     const chip = document.createElement("div");
     chip.className = "part-chip";
 
-    if (!craftable) {
-      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#fde047;">Scavenge Castle Kingdoms, Fortress Bots &amp; wrecks</small></div>
+    if (pt.passReward) {
+      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#e9d5ff;">Permanent cosmetic/item — unlock in the Outlaw Pass!</small></div>
+        <span class="loot-only-badge" style="border-color:#c084fc;color:#e9d5ff;background:rgba(147,51,234,0.22);">OUTLAW PASS</span>`;
+    } else if (!craftable) {
+      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#fde047;">Scavenge Castle Kingdoms, Fortress Bots &amp; Outlaw Pass</small></div>
         <span class="loot-only-badge">LOOT ONLY</span>`;
     } else {
       const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
@@ -1585,6 +1711,7 @@ function openExpeditionInventory() {
   invOpen = true;
   lastInvSig = "";
   leftMouseHeld = false;
+  keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
   document.getElementById("invOverlay").classList.remove("hidden");
   updateLockUI();
@@ -1732,6 +1859,7 @@ function openCannonSupplyModal(modUid) {
   cannonSupplyModUid = modUid;
   lastCannonSupplySig = "";
   leftMouseHeld = false;
+  keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
   document.getElementById("cannonSupplyOverlay").classList.remove("hidden");
   updateLockUI();
@@ -1869,6 +1997,9 @@ function updateExpHud(f) {
   const titleEl = document.querySelector("#hudTopLeft .hud-title");
   if (titleEl) titleEl.textContent = biomeTag;
 
+  const mxp = f.matchXp || 0;
+  document.getElementById("hudMatchXpLine").textContent = `Outlaw Pass: +${mxp} XP (+10% on Extract)`;
+
   if (w) {
     const engAlive = !w.destroyed && (w.aliveEngineCount ?? 1) > 0;
     const genAlive = !w.destroyed && (w.aliveGenCount ?? 1) > 0;
@@ -1931,8 +2062,8 @@ function updateExpHud(f) {
     const isExt = f.exitStatus.mode === "extract";
     eb.classList.toggle("retreat", !isExt);
     document.getElementById("exitTimerTitle").textContent = isExt
-      ? `EXTRACTING (100% LOOT) — ${formatMMSS(f.exitStatus.remainingSec)}`
-      : `EMERGENCY RETURN (50% LOOT) — ${formatMMSS(f.exitStatus.remainingSec)}`;
+      ? `EXTRACTING (100% LOOT, +10% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`
+      : `EMERGENCY RETURN (50% LOOT, -40% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`;
     document.getElementById("exitTimerSub").textContent = "Keep Walker stopped — moving cancels!";
     const pct = Math.min(100, Math.round(((f.exitStatus.totalSec - f.exitStatus.remainingSec) / Math.max(1, f.exitStatus.totalSec)) * 100));
     const fill = document.getElementById("exitTimerFill");
@@ -2008,7 +2139,7 @@ function updateCrosshairInteraction() {
     promptEl.classList.remove("hidden");
     const extHint = (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) ? " • [G] Extract" : "";
     promptEl.textContent = onStation === "helm"
-      ? `[F] Step Off Helm (Locks Settings)${extHint}`
+      ? `[Hold H] Horn • [F] Step Off Helm (Locks Settings)${extHint}`
       : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`;
     return;
   }
@@ -2051,13 +2182,16 @@ function updateCrosshairInteraction() {
       promptEl.classList.remove("hidden");
       promptEl.textContent = owner === myNameLower
         ? "Your Respawn Bed (Active)"
-        : "[Hold F 10s] Claim Enemy Respawn Bed";
+        : "[Hold F 10s] Claim Enemy Respawn Bed (+350 Pass XP)";
     } else if (hit.category === "helm") {
       promptEl.classList.remove("hidden");
       promptEl.textContent = "[F] Take Helm Controls";
     } else if (hit.category === "cannon") {
       promptEl.classList.remove("hidden");
       promptEl.textContent = `[F] Man ${hit.name}`;
+    } else if (hit.category === "horn") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = "[Hold H] Play Outlaw Musical Horn";
     } else if (hit.category === "ladder") {
       promptEl.classList.remove("hidden");
       promptEl.textContent = hit.ladderType === "interior"
@@ -2090,7 +2224,7 @@ function updateCrosshairInteraction() {
     } else {
       document.getElementById("deckInspector").textContent = isOnGround
         ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Climb Ladder"
-        : "[Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact";
+        : "[Hold H] Horn • [Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact";
     }
   }
 }
@@ -2100,6 +2234,7 @@ document.getElementById("extractBtn").onclick = () => net.send({ type: "start_ex
 
 document.getElementById("returnWalkerBtn").onclick = () => {
   setZoom("none");
+  keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
   document.getElementById("returnWalkerOverlay").classList.remove("hidden");
   updateLockUI();
@@ -2120,6 +2255,7 @@ document.getElementById("hangarReturnBtn").onclick = () => {
     net.send({ type: "start_extract" });
   } else {
     setZoom("none");
+    keys.horn = false;
     if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
     document.getElementById("retreatOverlay").classList.remove("hidden");
     updateLockUI();
@@ -2150,7 +2286,7 @@ document.querySelectorAll(".w-slot").forEach((el) => {
 
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
-  keys.up = keys.down = keys.left = keys.right = keys.strafeLeft = keys.strafeRight = keys.sprint = keys.jump = keys.allStop = keys.holdingF = rightDragging = leftMouseHeld = false;
+  keys.up = keys.down = keys.left = keys.right = keys.strafeLeft = keys.strafeRight = keys.sprint = keys.jump = keys.allStop = keys.holdingF = keys.horn = rightDragging = leftMouseHeld = false;
 });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -2268,6 +2404,7 @@ window.addEventListener("keydown", (e) => {
   if (k === "e") keys.strafeRight = true;
   if (k === "x") keys.allStop = true;
   if (k === "f") keys.holdingF = true;
+  if (k === "h") keys.horn = true;
   if (e.key === "Shift") keys.sprint = true;
   if (e.code === "Space") {
     if (inExpedition && !isAnyModalOpen()) {
@@ -2358,6 +2495,7 @@ window.addEventListener("keyup", (e) => {
   if (k === "e") keys.strafeRight = false;
   if (k === "x") keys.allStop = false;
   if (k === "f") keys.holdingF = false;
+  if (k === "h") keys.horn = false;
   if (e.key === "Shift") keys.sprint = false;
   if (e.code === "Space") keys.jump = false;
 });
@@ -2377,6 +2515,7 @@ setInterval(() => {
     jump: keys.jump && !blocked,
     allStop: keys.allStop && !blocked,
     holdingF: keys.holdingF && !blocked,
+    horn: keys.horn && !blocked,
     localYaw,
     weapon: activeWeapon
   });
