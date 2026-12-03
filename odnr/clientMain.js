@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Binoculars [4] & Sniper [1] Zoom • Personal Minimap (Self Only)
-// Extraction Hotkey [G] • Auto Pointer Re-Lock • Throttled Raycast & Map
+// 3D Spatial OGG Audio (HRTF) • Dynamic Muffled Wind Loop (Buildings/Cabin)
+// Binoculars [4] & Sniper [1] Zoom • Personal Minimap • Hotkey [G] Extract
 // =========================================================================
 
 import {
@@ -71,10 +71,11 @@ let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
 
-// Cached Static Offscreen Minimap (Baked once per world for zero FPS impact!)
+// Cached Static Offscreen Minimap & Throttles
 let minimapBaseCanvas = null;
 let lastMinimapDrawMs = 0;
 let lastRaycastMs = 0;
+let lastWindUpdateMs = 0;
 let lastRenderedWorldYaw = 0;
 
 // Optical Zoom State ("none" | "sniper" | "binoculars")
@@ -174,7 +175,7 @@ function selectWeapon(wKey) {
   if (!["sniper", "pistol", "wrench", "binoculars"].includes(wKey)) return;
   if (activeWeapon !== wKey) {
     activeWeapon = wKey;
-    setZoom("none"); // Always exit zoom when switching tools/weapons!
+    setZoom("none");
   }
   document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
 }
@@ -192,11 +193,9 @@ function bakeMinimapBase(worldData) {
     y: ((wz + half) / (half * 2)) * size
   });
 
-  // Biome terrain base color
   g.fillStyle = worldData?.biome?.mapBg || "#7a5632";
   g.fillRect(0, 0, size, size);
 
-  // Subtle radar grid
   g.strokeStyle = "rgba(255,255,255,0.08)";
   g.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
@@ -205,21 +204,18 @@ function bakeMinimapBase(worldData) {
     g.beginPath(); g.moveTo(0, p); g.lineTo(size, p); g.stroke();
   }
 
-  // Villages (muted warm markers)
   g.fillStyle = "rgba(250, 204, 21, 0.52)";
   for (const v of (worldData?.villages || [])) {
     const pt = toMap(v.x, v.z);
     g.fillRect(pt.x - 2, pt.y - 2, 4, 4);
   }
 
-  // Red-and-white lattice towers (tiny subtle dots)
   g.fillStyle = "rgba(248, 113, 113, 0.45)";
   for (const rt of (worldData?.radioTowers || [])) {
     const pt = toMap(rt.x, rt.z);
     g.fillRect(pt.x - 1, pt.y - 1, 2, 2);
   }
 
-  // Cliff Castle Kingdom + Access Ramp
   const k = worldData?.kingdom;
   if (k) {
     const kp = toMap(k.cx, k.cz);
@@ -238,7 +234,6 @@ function bakeMinimapBase(worldData) {
     g.strokeRect(kp.x - 4.5, kp.y - 4.5, 9, 9);
   }
 
-  // 4 Extraction Beacons (green rings)
   for (const ex of (worldData?.extractions || [])) {
     const ep = toMap(ex.x, ex.z);
     g.fillStyle = "rgba(74, 222, 128, 0.32)";
@@ -247,7 +242,6 @@ function bakeMinimapBase(worldData) {
     g.beginPath(); g.arc(ep.x, ep.y, 4.5, 0, Math.PI * 2); g.fill(); g.stroke();
   }
 
-  // Cardinal N indicator
   g.fillStyle = "rgba(255,255,255,0.65)";
   g.font = "bold 9px sans-serif";
   g.textAlign = "center";
@@ -264,7 +258,6 @@ function drawMinimapSelfOnly(worldYaw) {
   minimapCtx.clearRect(0, 0, size, size);
   minimapCtx.drawImage(minimapBaseCanvas, 0, 0);
 
-  // Draw ONLY the local player (other players & bots remain hidden!)
   const px = Math.max(4, Math.min(size - 4, ((myPlayerState.wx + half) / (half * 2)) * size));
   const py = Math.max(4, Math.min(size - 4, ((myPlayerState.wz + half) / (half * 2)) * size));
 
@@ -417,6 +410,7 @@ const net = createNetClient({
   },
   onClose: () => {
     document.getElementById("authSubmitBtn").disabled = true;
+    SFX.updateWind(false, 0);
     if (joined) addFeed("Connection lost. Reconnecting...", "#ef4444");
   },
   onMessage: (msg) => {
@@ -494,6 +488,10 @@ const net = createNetClient({
         world.loadProceduralWorld(msg.world);
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
+
+        // Start local looping ambient wind.ogg at 50% volume
+        SFX.unlock();
+        SFX.updateWind(true, 0);
         updateLockUI();
       });
     }
@@ -557,11 +555,18 @@ const net = createNetClient({
       world.removeLootCrateVisual(msg.crateId);
     }
     else if (msg.type === "cannon_fired") {
-      SFX.play(msg.isAuto ? "autocannon" : "cannon");
+      // 3D positional cannon (can.ogg) or autocannon (acan.ogg) blast!
+      SFX.play3D(msg.isAuto ? "acan" : "can", msg.wx, msg.wy, msg.wz);
       world.spawnCannonShot(msg);
     }
     else if (msg.type === "explosion") {
+      // 3D positional impact: blast.ogg (hit), breaking.ogg (part broke), or destroyed.ogg (walker/bot destroyed)!
       world.spawnExplosion(msg.x, msg.y, msg.z, msg.scale || 5.5);
+      SFX.play3D(msg.sfx || "blast", msg.x, msg.y, msg.z);
+    }
+    else if (msg.type === "sfx3d") {
+      // 3D positional world sound (snaiper.ogg, pistol.ogg, blast.ogg, etc.)
+      SFX.play3D(msg.k, msg.x, msg.y, msg.z);
     }
     else if (msg.type === "player_died") {
       leftMouseHeld = false;
@@ -600,6 +605,7 @@ const net = createNetClient({
         cannonSupplyOpen = false;
         priorityPickerOpen = false;
         setZoom("none");
+        SFX.updateWind(false, 0);
         closeSplitModal();
         leftMouseHeld = false;
         if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -630,6 +636,7 @@ document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
 
 function showHangarScreen(area = "main") {
   setZoom("none");
+  SFX.updateWind(false, 0);
   for (const id of [
     "crosshair", "lockPrompt", "hudTopLeft", "minimapBox", "hudTopRight", "weaponBar",
     "helmGaugeHud", "cannonHud", "exitTimerBanner", "stormVignette",
@@ -1135,6 +1142,7 @@ document.getElementById("saveBpBtn").onclick = () => {
   net.send({ type: "save_blueprint", blueprint: draftBp });
 };
 document.getElementById("deployBtn").onclick = () => {
+  SFX.unlock();
   draftBp.name = document.getElementById("walkerNameInput").value.trim() || "Walker";
   net.send({ type: "deploy_expedition", blueprint: draftBp });
 };
@@ -1440,8 +1448,8 @@ function updateExpHud(f) {
   if (titleEl) titleEl.textContent = biomeTag;
 
   if (w) {
-    const engAlive = (w.aliveEngineCount ?? 1) > 0;
-    const genAlive = (w.aliveGenCount ?? 1) > 0;
+    const engAlive = !w.destroyed && (w.aliveEngineCount ?? 1) > 0;
+    const genAlive = !w.destroyed && (w.aliveGenCount ?? 1) > 0;
     const ve = document.getElementById("vitalEngine");
     const vg = document.getElementById("vitalGen");
     ve.classList.toggle("dead", !engAlive);
@@ -1451,8 +1459,8 @@ function updateExpHud(f) {
 
     const rInfo = Object.values(RARITIES).find((r) => r.color === w.smokeColor);
     const badge = document.getElementById("smokeBadge");
-    badge.style.color = w.smokeColor || "#4ade80";
-    badge.textContent = `● ${rInfo ? rInfo.name.toUpperCase() : "ENGINE"}`;
+    badge.style.color = w.destroyed ? "#94a3b8" : (w.smokeColor || "#4ade80");
+    badge.textContent = w.destroyed ? "● WRECKED" : `● ${rInfo ? rInfo.name.toUpperCase() : "ENGINE"}`;
 
     const spdTotal = Math.hypot(w.vFwd || 0, w.vStrafe || 0);
     const thrPct = Math.round(((w.throttle || 0) / 3) * 100);
@@ -1521,7 +1529,6 @@ function updateExpHud(f) {
     claimBox.classList.add("hidden");
   }
 
-  // Cannon / Autocannon Telemetry + Priority Picker
   const ch = f.cannonHud;
   const cHudEl = document.getElementById("cannonHud");
   cHudEl.classList.toggle("hidden", !ch);
@@ -1749,7 +1756,6 @@ canvas.addEventListener("mousedown", (e) => {
       lastAutoFireSendMs = performance.now();
       net.send({ type: "fire_cannon", localYaw, aimPitch });
     } else if (!myPlayerState || !myPlayerState.stationType) {
-      // Fresh instant raycast right at click time for crisp accuracy!
       const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
       const hitNow = world.raycastExpeditionCrosshair(isOnGround, activeWeapon === "wrench" && !isOnGround);
       hoveredHit = hitNow;
@@ -1761,11 +1767,14 @@ canvas.addEventListener("mousedown", (e) => {
           addFeed("Aim your Wrench [3] directly at a damaged or ghost Walker part to repair!", "#f59e0b");
         }
       } else if (activeWeapon === "sniper" || activeWeapon === "pistol") {
+        const hasEntity = hitNow && (hitNow.kind === "bot" || hitNow.kind === "npc" || hitNow.kind === "player");
+        const hitPos = hasEntity ? null : world.raycastGunImpact(activeWeapon === "sniper" ? 460 : 120);
         net.send({
           type: "fire_gun",
           botId: hitNow?.kind === "bot" ? hitNow.botId : "",
           npcId: hitNow?.kind === "npc" ? hitNow.npcId : "",
-          playerId: hitNow?.kind === "player" ? hitNow.playerId : ""
+          playerId: hitNow?.kind === "player" ? hitNow.playerId : "",
+          hitPos
         });
       }
     }
@@ -1801,6 +1810,7 @@ window.addEventListener("mousemove", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  SFX.unlock();
   const k = e.key.toLowerCase();
 
   // HANGAR 3D FORGE SHORTCUTS
@@ -1863,7 +1873,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (isAnyModalOpen()) return;
 
-  // DIRECT EXTRACTION HOTKEY [G] (NO NEED TO PRESS ESC!)
+  // DIRECT EXTRACTION HOTKEY [G]
   if (k === "g") {
     net.send({ type: "start_extract" });
     return;
@@ -1984,9 +1994,20 @@ function animate(nowMs) {
     }
 
     const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
-    if (camRes) lastRenderedWorldYaw = camRes.worldYaw;
+    if (camRes) {
+      lastRenderedWorldYaw = camRes.worldYaw;
+      if (camRes.camPos && camRes.camFwd) {
+        SFX.updateListener(
+          camRes.camPos.x, camRes.camPos.y, camRes.camPos.z,
+          camRes.camFwd.x, camRes.camFwd.y, camRes.camFwd.z
+        );
+      }
+      if ((nowMs - lastWindUpdateMs) >= 90) {
+        lastWindUpdateMs = nowMs;
+        SFX.updateWind(true, camRes.shelter || 0);
+      }
+    }
 
-    // Throttled hover raycast (~15 Hz) & minimap (~12 Hz) for smooth FPS!
     if ((nowMs - lastRaycastMs) >= 65) {
       lastRaycastMs = nowMs;
       updateCrosshairInteraction();
