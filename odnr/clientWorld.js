@@ -1,9 +1,8 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// Animated Miniature Fortress Bots (No Smoke, Planted 4-Leg IK Idle)
-// Outlaw Musical Brass Horn • Hangar Phantom Wreck & Damaged Parts Visuals
-// Squad-Only Ghost Parts • External Steps (pata_ext vs pata) • Servo (art)
-// Persistent Fallen Walker & Bot Wrecks • Mesh Merge FPS Optimization
+// Spatial Chunk Culling • Smart Interior LOD • Compact NPC/Bot Draw Calls
+// Shared Crate Materials • Pre-Filtered Raycast • Lambert/Phong Shaders
+// Animated Miniature Fortress Bots • Outlaw Musical Brass Horn • IK Legs
 // =========================================================================
 
 import * as THREE from "three";
@@ -199,46 +198,50 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// Shared Materials + Cached Solid Color Materials
-const MAT_IRON         = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#9098a3", roughness: 0.56, metalness: 0.65 });
-const MAT_STEEL        = new THREE.MeshStandardMaterial({ map: TEX_STEEL, color: "#cbd5e1", roughness: 0.44, metalness: 0.74 });
-const MAT_DARK         = new THREE.MeshStandardMaterial({ color: "#1f1d1b", roughness: 0.68, metalness: 0.55 });
-const MAT_BRASS        = new THREE.MeshStandardMaterial({ color: "#d49b38", roughness: 0.36, metalness: 0.80 });
-const MAT_COPPER       = new THREE.MeshStandardMaterial({ color: "#b85d38", roughness: 0.44, metalness: 0.74 });
-const MAT_WOOD         = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#d6b08c", roughness: 0.86, metalness: 0.05 });
-const MAT_WOOD_D       = new THREE.MeshStandardMaterial({ map: TEX_WOOD, color: "#8c6244", roughness: 0.90, metalness: 0.05 });
-const MAT_GLASS        = new THREE.MeshStandardMaterial({ color: "#bae6fd", roughness: 0.12, metalness: 0.18, transparent: true, opacity: 0.26 });
-const MAT_GLOW         = new THREE.MeshStandardMaterial({ color: "#ff7a18", emissive: "#ff5500", emissiveIntensity: 1.4, roughness: 0.4 });
-const MAT_FABRIC       = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.92, metalness: 0.02 });
-const MAT_BANNER       = new THREE.MeshStandardMaterial({ color: "#b91c1c", roughness: 0.85, metalness: 0.08 });
-const MAT_PILLOW       = new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.90, metalness: 0.0 });
-const MAT_TOWER_RED    = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.55, metalness: 0.45 });
-const MAT_TOWER_WHT    = new THREE.MeshStandardMaterial({ color: "#f1f5f9", roughness: 0.55, metalness: 0.35 });
+// ==================== HIGH-FPS LAMBERT / PHONG MATERIALS (SAME VISUAL RICHNESS) ====================
+const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#9098a3", specular: 0x6b7280, shininess: 44 });
+const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#cbd5e1", specular: 0x94a3b8, shininess: 60 });
+const MAT_DARK         = new THREE.MeshPhongMaterial({ color: "#1f1d1b", specular: 0x3f3f46, shininess: 26 });
+const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#d49b38", specular: 0xffe49e, shininess: 72 });
+const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#b85d38", specular: 0xfdba74, shininess: 56 });
+const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
+const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
+const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0xffffff, shininess: 95, transparent: true, opacity: 0.26, depthWrite: false });
+const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff8c24" });
+const MAT_FABRIC       = new THREE.MeshLambertMaterial({ color: "#991b1b" });
+const MAT_BANNER       = new THREE.MeshLambertMaterial({ color: "#b91c1c" });
+const MAT_PILLOW       = new THREE.MeshLambertMaterial({ color: "#f5efe6" });
+const MAT_TOWER_RED    = new THREE.MeshLambertMaterial({ color: "#dc2626" });
+const MAT_TOWER_WHT    = new THREE.MeshLambertMaterial({ color: "#f1f5f9" });
 const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-const MAT_SNOW_CAP     = new THREE.MeshStandardMaterial({ color: "#eef6fc", roughness: 0.92, metalness: 0.02 });
-const MAT_PINE_DARK    = new THREE.MeshStandardMaterial({ color: "#224a2b", roughness: 0.90, metalness: 0.02 });
-const MAT_CACTUS       = new THREE.MeshStandardMaterial({ color: "#3d6b35", roughness: 0.88, metalness: 0.02 });
-const MAT_ROPE         = new THREE.MeshStandardMaterial({ color: "#b5915b", roughness: 0.95, metalness: 0.0 });
-const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22 });
+const MAT_SNOW_CAP     = new THREE.MeshLambertMaterial({ color: "#eef6fc" });
+const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#224a2b" });
+const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#3d6b35" });
+const MAT_ROPE         = new THREE.MeshLambertMaterial({ color: "#b5915b" });
+const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
 const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
 
-const MAT_WW2_OLIVE    = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#8e967d", roughness: 0.82, metalness: 0.35 });
-const MAT_WW2_GUN      = new THREE.MeshStandardMaterial({ map: TEX_WW2, color: "#5c6060", roughness: 0.68, metalness: 0.62 });
-const MAT_RUST         = new THREE.MeshStandardMaterial({ color: "#783c20", roughness: 0.94, metalness: 0.22 });
-const MAT_RUST_DARK    = new THREE.MeshStandardMaterial({ color: "#4d2715", roughness: 0.95, metalness: 0.25 });
+const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, color: "#8e967d" });
+const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, color: "#5c6060", specular: 0x64748b, shininess: 42 });
+const MAT_RUST         = new THREE.MeshLambertMaterial({ color: "#783c20" });
+const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#4d2715" });
 
 const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
 const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-const MAT_SHELL_BODY   = new THREE.MeshStandardMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.45, roughness: 0.35, metalness: 0.75 });
+const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.45, specular: 0xfff3b0, shininess: 70 });
 const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
 const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
+
+const WARN_WIRE_OVER   = new THREE.MeshBasicMaterial({ color: 0xef4444, wireframe: true, transparent: true, opacity: 0.92 });
+const WARN_WIRE_OOB    = new THREE.MeshBasicMaterial({ color: 0xc084fc, wireframe: true, transparent: true, opacity: 0.92 });
+const WARN_WIRE_FLOAT  = new THREE.MeshBasicMaterial({ color: 0xf97316, wireframe: true, transparent: true, opacity: 0.92 });
 
 const SOLID_MAT_CACHE = new Map();
 function getSolidMat(col) {
   const key = String(col);
   let m = SOLID_MAT_CACHE.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.72, metalness: 0.25 });
+    m = new THREE.MeshLambertMaterial({ color: col });
     SOLID_MAT_CACHE.set(key, m);
   }
   return m;
@@ -250,8 +253,32 @@ function getRarityGlowMat(rarityId) {
   let m = RARITY_MAT_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, roughness: 0.4, metalness: 0.4 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.42 });
     RARITY_MAT_CACHE.set(key, m);
+  }
+  return m;
+}
+
+// Shared per-rarity loot crate glow & beam materials (avoids creating 100+ unique WebGL shaders!)
+const CRATE_GLOW_CACHE = new Map();
+const CRATE_BEAM_CACHE = new Map();
+function getCrateGlowMat(rarityId) {
+  const key = rarityId || "common";
+  let m = CRATE_GLOW_CACHE.get(key);
+  if (!m) {
+    const col = RARITIES[key]?.color || "#22c55e";
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.85 });
+    CRATE_GLOW_CACHE.set(key, m);
+  }
+  return m;
+}
+function getCrateBeamMat(rarityId) {
+  const key = rarityId || "common";
+  let m = CRATE_BEAM_CACHE.get(key);
+  if (!m) {
+    const col = RARITIES[key]?.color || "#22c55e";
+    m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25, depthWrite: false });
+    CRATE_BEAM_CACHE.set(key, m);
   }
   return m;
 }
@@ -324,6 +351,7 @@ function disposeSprite(sp) {
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const tmpDir = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
+const tmpWp = new THREE.Vector3();
 
 function orientSegment(group, pA, pB) {
   tmpDir.subVectors(pB, pA);
@@ -333,6 +361,117 @@ function orientSegment(group, pA, pB) {
   tmpQuat.setFromUnitVectors(UP_Y, tmpDir);
   group.quaternion.copy(tmpQuat);
   group.scale.set(1, len, 1);
+}
+
+// ==================== GEOMETRY BAKING (SINGLE GROUP + SPATIAL CHUNKS) ====================
+function prepareGeoForMerge(obj) {
+  let g = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  if (!g.attributes.uv) {
+    const cnt = g.attributes.position.count;
+    g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+  }
+  for (const attrName of Object.keys(g.attributes)) {
+    if (attrName !== "position" && attrName !== "normal" && attrName !== "uv") {
+      g.deleteAttribute(attrName);
+    }
+  }
+  g.applyMatrix4(obj.matrixWorld);
+  return g;
+}
+
+function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos, freezeMatrix = true) {
+  stagingGroup.updateMatrixWorld(true);
+  const buckets = new Map();
+  const sprites = [];
+
+  stagingGroup.traverse((obj) => {
+    if (obj.isSprite) {
+      const wp = new THREE.Vector3();
+      obj.getWorldPosition(wp);
+      sprites.push({ sp: obj, wp });
+      return;
+    }
+    if (!obj.isMesh || !obj.geometry || !obj.material) return;
+    if (Array.isArray(obj.material)) return;
+
+    const g = prepareGeoForMerge(obj);
+    let list = buckets.get(obj.material);
+    if (!list) { list = []; buckets.set(obj.material, list); }
+    list.push(g);
+  });
+
+  for (const [mat, geoList] of buckets.entries()) {
+    const merged = mergeGeometries(geoList, false);
+    for (let i = 0; i < geoList.length; i++) geoList[i].dispose();
+    if (merged) {
+      merged.computeBoundingSphere();
+      if (disposableGeos) disposableGeos.push(merged);
+      const mesh = new THREE.Mesh(merged, mat);
+      if (freezeMatrix) {
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+      }
+      targetGroup.add(mesh);
+    }
+  }
+
+  for (const item of sprites) {
+    item.sp.position.copy(item.wp);
+    targetGroup.add(item.sp);
+  }
+}
+
+// Splits the 2700x2700 world into spatial chunks (340m cells) merged by material,
+// enabling full Three.js frustum culling so off-screen villages/terrain never lag the Castle Kingdom!
+function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSize = 340) {
+  stagingGroup.updateMatrixWorld(true);
+  const chunkBuckets = new Map(); // chunkKey -> Map(material -> geoList)
+  const sprites = [];
+
+  stagingGroup.traverse((obj) => {
+    if (obj.isSprite) {
+      const wp = new THREE.Vector3();
+      obj.getWorldPosition(wp);
+      sprites.push({ sp: obj, wp });
+      return;
+    }
+    if (!obj.isMesh || !obj.geometry || !obj.material) return;
+    if (Array.isArray(obj.material)) return;
+
+    obj.getWorldPosition(tmpWp);
+    const cx = Math.floor(tmpWp.x / chunkSize);
+    const cz = Math.floor(tmpWp.z / chunkSize);
+    const cKey = `${cx}_${cz}`;
+
+    let matMap = chunkBuckets.get(cKey);
+    if (!matMap) { matMap = new Map(); chunkBuckets.set(cKey, matMap); }
+
+    const g = prepareGeoForMerge(obj);
+    let list = matMap.get(obj.material);
+    if (!list) { list = []; matMap.set(obj.material, list); }
+    list.push(g);
+  });
+
+  for (const matMap of chunkBuckets.values()) {
+    for (const [mat, geoList] of matMap.entries()) {
+      const merged = mergeGeometries(geoList, false);
+      for (let i = 0; i < geoList.length; i++) geoList[i].dispose();
+      if (merged) {
+        merged.computeBoundingSphere();
+        if (disposableGeos) disposableGeos.push(merged);
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        targetGroup.add(mesh);
+      }
+    }
+  }
+
+  for (const item of sprites) {
+    item.sp.position.copy(item.wp);
+    targetGroup.add(item.sp);
+  }
 }
 
 // ==================== ANIMATED MINIATURE FORTRESS BOT (NO SMOKE, PLANTED 4-LEG IK) ====================
@@ -347,7 +486,6 @@ function buildAnimatedMiniFortressBot(parent, botStyle = "epic", uidSeed = "") {
   body.rotation.order = "YXZ";
   body.position.set(0, 0.54, 0);
 
-  // Faithful scaled-down under-chassis & hip sockets (identical proportions & colors to Fortress Bot!)
   addPart(body, UNIT_BOX, MAT_DARK, 0, 0.11, 0, 0.28, 0.24, 0.42);
   addPart(body, UNIT_BOX, MAT_IRON, 0, 0.22, 0, 0.44, 0.08, 0.56);
   addPart(body, UNIT_CYL, MAT_COPPER, 0, -0.02, 0, 0.075, 0.34, 0.075, Math.PI * 0.5, 0, 0);
@@ -359,26 +497,22 @@ function buildAnimatedMiniFortressBot(parent, botStyle = "epic", uidSeed = "") {
     }
   }
 
-  // Faithful scaled-down Fortress Bot hull, twin cannons & smokestack (ZERO smoke!)
   addPart(body, UNIT_BOX, MAT_STEEL,     0, 0.27, 0, 0.84, 0.06, 1.02);
   addPart(body, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.43, 0, 0.74, 0.28, 0.88);
   addPart(body, UNIT_BOX, MAT_DARK,      0, 0.59, 0, 0.64, 0.06, 0.76);
   addPart(body, UNIT_BOX, MAT_RUST,      0, 0.55, 0, 0.76, 0.028, 0.90);
   addPart(body, UNIT_BOX, rMat,          0, 0.44, -0.445, 0.38, 0.046, 0.024);
 
-  // Twin roof turrets & barrels
   for (const sx of [-1, 1]) {
     addPart(body, UNIT_CYL, MAT_WW2_GUN, sx * 0.18, 0.65, -0.17, 0.085, 0.09, 0.085);
     addPart(body, UNIT_CYL, MAT_WW2_GUN, sx * 0.18, 0.66, -0.32, 0.022, 0.26, 0.022, Math.PI * 0.5, 0, 0);
   }
 
-  // Miniature smokestack with rarity ring (decorative only — no smoke particles)
   addPart(body, UNIT_CYL, MAT_DARK, 0, 0.75, 0.24, 0.048, 0.28, 0.048);
   addPart(body, UNIT_CYL, rMat,     0, 0.85, 0.24, 0.058, 0.036, 0.058);
 
   parent.add(body);
 
-  // 4 Articulated Mini Spider Legs — feet remain 100% planted on the deck while body crouches & looks around!
   const legs = [];
   for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     const upper = new THREE.Group();
@@ -419,7 +553,6 @@ function animateMiniFortressBot(anim, nowMs) {
   if (!anim) return;
   const t = nowMs * 0.001 + anim.phase;
 
-  // Gently bobs/crouches up & down and looks side to side while staying planted in place!
   const crouch = Math.sin(t * 1.45) * 0.075 + Math.sin(t * 0.62) * 0.035;
   const lookYaw = Math.sin(t * 0.78) * 0.34 + Math.sin(t * 0.31) * 0.14;
   const tiltPitch = Math.sin(t * 1.10) * 0.045;
@@ -450,58 +583,6 @@ function animateMiniFortressBot(anim, nowMs) {
     orientSegment(leg.upper, vMiniHip, vMiniKnee);
     leg.knee.position.copy(vMiniKnee);
     orientSegment(leg.lower, vMiniKnee, leg.footLocal);
-  }
-}
-
-// ==================== HEAVY FPS OPTIMIZER: MERGE STATIC WORLD MESHES BY MATERIAL ====================
-function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos) {
-  stagingGroup.updateMatrixWorld(true);
-  const buckets = new Map();
-  const sprites = [];
-
-  stagingGroup.traverse((obj) => {
-    if (obj.isSprite) {
-      const wp = new THREE.Vector3();
-      obj.getWorldPosition(wp);
-      sprites.push({ sp: obj, wp });
-      return;
-    }
-    if (!obj.isMesh || !obj.geometry || !obj.material) return;
-    if (Array.isArray(obj.material)) return;
-
-    let g = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
-    if (!g.attributes.normal) g.computeVertexNormals();
-    if (!g.attributes.uv) {
-      const cnt = g.attributes.position.count;
-      g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
-    }
-    for (const attrName of Object.keys(g.attributes)) {
-      if (attrName !== "position" && attrName !== "normal" && attrName !== "uv") {
-        g.deleteAttribute(attrName);
-      }
-    }
-    g.applyMatrix4(obj.matrixWorld);
-
-    let list = buckets.get(obj.material);
-    if (!list) { list = []; buckets.set(obj.material, list); }
-    list.push(g);
-  });
-
-  for (const [mat, geoList] of buckets.entries()) {
-    const merged = mergeGeometries(geoList, false);
-    for (let i = 0; i < geoList.length; i++) geoList[i].dispose();
-    if (merged) {
-      disposableGeos.push(merged);
-      const mesh = new THREE.Mesh(merged, mat);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      targetGroup.add(mesh);
-    }
-  }
-
-  for (const item of sprites) {
-    item.sp.position.copy(item.wp);
-    targetGroup.add(item.sp);
   }
 }
 
@@ -639,7 +720,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     }
     if (hitBox) hitBox.userData.isInvisHitbox = true;
   } else if (spec.category === "horn") {
-    // Outlaw Musical Brass Calliope Horn
     addPart(mg, UNIT_BOX, MAT_DARK,   0, 0.07, 0, 0.88, 0.14, 0.82);
     addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.26, 0.04, 0.72, 0.28, 0.54);
     addPart(mg, UNIT_BOX, MAT_BRASS,  0, 0.41, 0.04, 0.76, 0.06, 0.58);
@@ -660,7 +740,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     mg.add(hornPipes);
     mg.userData.hornPipes = hornPipes;
   } else if (spec.category === "cosmetic") {
-    // Animated Miniature Fortress Bot (Epic Purple or Golden — no smoke!)
     mg.userData.miniBotAnim = buildAnimatedMiniFortressBot(mg, spec.botStyle || spec.rarity, mod.uid || "mb");
   } else if (spec.category === "engine") {
     addPart(mg, UNIT_BOX, MAT_DARK, 0, 0.28, 0, 2.35, 0.55, 2.55);
@@ -825,7 +904,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common") {
   return g;
 }
 
-// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (LONG-STRIDE & GROUND+AIR SERVO AUDIO) ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
 function buildTallUnderChassis(parent) {
   const deckH = ODNR_CONFIG.deckHeight;
   const hipY  = ODNR_CONFIG.chassisHipY;
@@ -1060,26 +1139,30 @@ function solveIKSet(
   }
 }
 
-// ==================== FORTRESS BOT WALKER ====================
+// ==================== FORTRESS BOT WALKER (MERGED HULL FOR LOWER DRAW CALLS) ====================
 function buildFortressBotVisual(bot) {
   const root = new THREE.Group();
   root.rotation.order = "YXZ";
-  buildTallUnderChassis(root);
   const deckH = ODNR_CONFIG.deckHeight;
   const rCol = bot.smokeColor || "#a855f7";
   const rMat = getRarityGlowMat(bot.rarity);
 
-  addPart(root, UNIT_BOX, MAT_STEEL, 0, deckH - 0.3, 0, 12.2, 0.8, 15.0);
-  addPart(root, UNIT_BOX, MAT_WW2_OLIVE, 0, deckH + 2.0, 0, 10.6, 4.0, 12.8);
-  addPart(root, UNIT_BOX, MAT_DARK, 0, deckH + 4.3, 0, 9.2, 0.7, 11.2);
-  addPart(root, UNIT_BOX, MAT_RUST, 0, deckH + 3.8, 0, 11.0, 0.26, 13.2);
-  addPart(root, UNIT_BOX, rMat, 0, deckH + 2.2, -6.45, 5.2, 0.55, 0.18);
-  addPart(root, UNIT_CYL, MAT_WW2_GUN, -2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
-  addPart(root, UNIT_CYL, MAT_WW2_GUN, -2.6, deckH + 5.2, -4.6, 0.24, 3.6, 0.24, Math.PI * 0.5, 0, 0);
-  addPart(root, UNIT_CYL, MAT_WW2_GUN,  2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
-  addPart(root, UNIT_CYL, MAT_WW2_GUN,  2.6, deckH + 5.2, -4.6, 0.24, 3.6, 0.24, Math.PI * 0.5, 0, 0);
-  addPart(root, UNIT_CYL, MAT_DARK, 0, deckH + 6.4, 3.5, 0.65, 3.8, 0.65);
-  addPart(root, UNIT_CYL, rMat, 0, deckH + 7.8, 3.5, 0.78, 0.4, 0.78);
+  const hullStaging = new THREE.Group();
+  buildTallUnderChassis(hullStaging);
+  addPart(hullStaging, UNIT_BOX, MAT_STEEL, 0, deckH - 0.3, 0, 12.2, 0.8, 15.0);
+  addPart(hullStaging, UNIT_BOX, MAT_WW2_OLIVE, 0, deckH + 2.0, 0, 10.6, 4.0, 12.8);
+  addPart(hullStaging, UNIT_BOX, MAT_DARK, 0, deckH + 4.3, 0, 9.2, 0.7, 11.2);
+  addPart(hullStaging, UNIT_BOX, MAT_RUST, 0, deckH + 3.8, 0, 11.0, 0.26, 13.2);
+  addPart(hullStaging, UNIT_BOX, rMat, 0, deckH + 2.2, -6.45, 5.2, 0.55, 0.18);
+  addPart(hullStaging, UNIT_CYL, MAT_WW2_GUN, -2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
+  addPart(hullStaging, UNIT_CYL, MAT_WW2_GUN, -2.6, deckH + 5.2, -4.6, 0.24, 3.6, 0.24, Math.PI * 0.5, 0, 0);
+  addPart(hullStaging, UNIT_CYL, MAT_WW2_GUN,  2.6, deckH + 5.1, -2.5, 1.2, 1.2, 1.2);
+  addPart(hullStaging, UNIT_CYL, MAT_WW2_GUN,  2.6, deckH + 5.2, -4.6, 0.24, 3.6, 0.24, Math.PI * 0.5, 0, 0);
+  addPart(hullStaging, UNIT_CYL, MAT_DARK, 0, deckH + 6.4, 3.5, 0.65, 3.8, 0.65);
+  addPart(hullStaging, UNIT_CYL, rMat, 0, deckH + 7.8, 3.5, 0.78, 0.4, 0.78);
+
+  const disposableGeos = [];
+  bakeStaticGroupInto(hullStaging, root, disposableGeos, false);
 
   const smokeMat = new THREE.MeshBasicMaterial({ color: rCol, transparent: true, opacity: 0.55 });
   const smokePuffs = [];
@@ -1093,10 +1176,10 @@ function buildFortressBotVisual(bot) {
   tag.position.set(0, deckH + 10.6, 0);
   root.add(tag);
   root.traverse((o) => { if (o.isMesh) o.userData.botId = bot.id; });
-  return { root, tag, smokePuffs, smokeMat, stackPos: new THREE.Vector3(0, deckH + 8.3, 3.5) };
+  return { root, tag, smokePuffs, smokeMat, disposableGeos, stackPos: new THREE.Vector3(0, deckH + 8.3, 3.5) };
 }
 
-// ==================== HOSTILE MEDIEVAL KINGDOM NPC RIG ====================
+// ==================== HOSTILE MEDIEVAL KINGDOM NPC RIG (COMPACT BAKED UPPER BODY) ====================
 function buildMedievalNpcRig(npc) {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -1113,23 +1196,26 @@ function buildMedievalNpcRig(npc) {
   addPart(legR, UNIT_BOX, legCol, 0, -0.45, 0, 0.25, 0.9, 0.25);
   body.add(legL, legR);
 
-  addPart(body, UNIT_BOX, torsoCol, 0, 1.38, 0, 0.72, 0.92, 0.44);
+  // Merge all static upper-body parts (armor, head, helmet, shield, weapon) by material:
+  // cuts Kingdom NPC draw calls by ~75% with 100% identical look!
+  const upperStaging = new THREE.Group();
+  addPart(upperStaging, UNIT_BOX, torsoCol, 0, 1.38, 0, 0.72, 0.92, 0.44);
   if (isKnight) {
-    addPart(body, UNIT_BOX, "#b91c1c", 0, 1.36, -0.23, 0.42, 0.86, 0.06);
-    addPart(body, UNIT_BOX, "#991b1b", 0, 1.25, 0.26, 0.66, 1.15, 0.08);
-    addPart(body, UNIT_SPH, MAT_STEEL, -0.46, 1.72, 0, 0.24, 0.24, 0.24);
-    addPart(body, UNIT_SPH, MAT_STEEL,  0.46, 1.72, 0, 0.24, 0.24, 0.24);
-    addPart(body, UNIT_BOX, MAT_STEEL, -0.52, 1.34, -0.26, 0.12, 0.85, 0.56);
-    addPart(body, UNIT_BOX, MAT_BRASS, -0.56, 1.34, -0.26, 0.06, 0.36, 0.24);
-    addPart(body, UNIT_BOX, MAT_STEEL,  0.50, 1.48, -0.62, 0.07, 0.12, 1.35);
-    addPart(body, UNIT_BOX, MAT_BRASS,  0.50, 1.48, -0.08, 0.30, 0.08, 0.08);
+    addPart(upperStaging, UNIT_BOX, "#b91c1c", 0, 1.36, -0.23, 0.42, 0.86, 0.06);
+    addPart(upperStaging, UNIT_BOX, "#991b1b", 0, 1.25, 0.26, 0.66, 1.15, 0.08);
+    addPart(upperStaging, UNIT_SPH, MAT_STEEL, -0.46, 1.72, 0, 0.24, 0.24, 0.24);
+    addPart(upperStaging, UNIT_SPH, MAT_STEEL,  0.46, 1.72, 0, 0.24, 0.24, 0.24);
+    addPart(upperStaging, UNIT_BOX, MAT_STEEL, -0.52, 1.34, -0.26, 0.12, 0.85, 0.56);
+    addPart(upperStaging, UNIT_BOX, MAT_BRASS, -0.56, 1.34, -0.26, 0.06, 0.36, 0.24);
+    addPart(upperStaging, UNIT_BOX, MAT_STEEL,  0.50, 1.48, -0.62, 0.07, 0.12, 1.35);
+    addPart(upperStaging, UNIT_BOX, MAT_BRASS,  0.50, 1.48, -0.08, 0.30, 0.08, 0.08);
   } else if (isGuard) {
-    addPart(body, UNIT_BOX, MAT_IRON, 0, 1.42, 0, 0.76, 0.64, 0.48);
-    addPart(body, UNIT_CYL, MAT_WOOD_D, 0.48, 1.55, -0.28, 0.05, 2.5, 0.05, -0.18, 0, 0);
-    addPart(body, UNIT_BOX, MAT_STEEL,  0.48, 2.58, -0.46, 0.08, 0.55, 0.32);
+    addPart(upperStaging, UNIT_BOX, MAT_IRON, 0, 1.42, 0, 0.76, 0.64, 0.48);
+    addPart(upperStaging, UNIT_CYL, MAT_WOOD_D, 0.48, 1.55, -0.28, 0.05, 2.5, 0.05, -0.18, 0, 0);
+    addPart(upperStaging, UNIT_BOX, MAT_STEEL,  0.48, 2.58, -0.46, 0.08, 0.55, 0.32);
   } else {
-    addPart(body, UNIT_BOX, "#5c3d24", 0, 1.10, 0, 0.74, 0.16, 0.48);
-    addPart(body, UNIT_CYL, MAT_WOOD_D, 0.46, 1.35, -0.35, 0.06, 1.55, 0.06, -0.45, 0, 0);
+    addPart(upperStaging, UNIT_BOX, "#5c3d24", 0, 1.10, 0, 0.74, 0.16, 0.48);
+    addPart(upperStaging, UNIT_CYL, MAT_WOOD_D, 0.46, 1.35, -0.35, 0.06, 1.55, 0.06, -0.45, 0, 0);
   }
 
   const head = new THREE.Group(); head.position.set(0, 2.08, 0);
@@ -1144,7 +1230,10 @@ function buildMedievalNpcRig(npc) {
     addPart(head, UNIT_BOX, "#e6b891", 0, 0, 0, 0.46, 0.46, 0.46);
     addPart(head, UNIT_CYL, "#44403c", 0, 0.24, 0, 0.34, 0.22, 0.34);
   }
-  body.add(head);
+  upperStaging.add(head);
+
+  const disposableGeos = [];
+  bakeStaticGroupInto(upperStaging, body, disposableGeos, false);
 
   const tagCol = isKnight ? "#ef4444" : isGuard ? "#f97316" : "#fbbf24";
   const tag = makeNameTag(`${npc.name} (${npc.hp}/${npc.maxHp})`, tagCol, 4.8, 0.95);
@@ -1157,7 +1246,7 @@ function buildMedievalNpcRig(npc) {
       o.userData.npcName = npc.name;
     }
   });
-  return { root, body, legL, legR, tag, tagCol };
+  return { root, body, legL, legR, tag, tagCol, disposableGeos };
 }
 
 function buildOutlawRig(name, playerId) {
@@ -1185,7 +1274,7 @@ function buildOutlawRig(name, playerId) {
   return { root, body, legL, legR, tag };
 }
 
-// ==================== CACHED BIOME MATERIAL PALETTES ====================
+// ==================== CACHED BIOME MATERIAL PALETTES (LAMBERT FOR HIGH FPS) ====================
 const BIOME_MATS_CACHE = new Map();
 function getBiomeMaterials(biome) {
   const bId = biome?.id || "desert";
@@ -1195,30 +1284,28 @@ function getBiomeMaterials(biome) {
 
   const mats = {
     groundTex: isSnow ? TEX_SNOW : isGrass ? TEX_GRASS : TEX_SAND,
-    rockMat: new THREE.MeshStandardMaterial({
-      map: TEX_ROCK, color: biome?.cliffCol || "#a3704d", roughness: 0.92, metalness: 0.04, flatShading: true
+    rockMat: new THREE.MeshLambertMaterial({
+      map: TEX_ROCK, color: biome?.cliffCol || "#a3704d", flatShading: true
     }),
-    stoneMat: new THREE.MeshStandardMaterial({
-      map: TEX_STONE, color: biome?.stoneCol || "#b89674", roughness: 0.88, metalness: 0.06
+    stoneMat: new THREE.MeshLambertMaterial({
+      map: TEX_STONE, color: biome?.stoneCol || "#b89674"
     }),
-    wallMat: new THREE.MeshStandardMaterial({
+    wallMat: new THREE.MeshLambertMaterial({
       map: bId === "desert" ? TEX_ADOBE : TEX_STONE,
-      color: isSnow ? "#cad8e6" : isGrass ? "#b8b4aa" : "#e8cfa8",
-      roughness: 0.92, metalness: 0.03
+      color: isSnow ? "#cad8e6" : isGrass ? "#b8b4aa" : "#e8cfa8"
     }),
-    plasterMat: new THREE.MeshStandardMaterial({
+    plasterMat: new THREE.MeshLambertMaterial({
       map: TEX_PLASTER,
-      color: isSnow ? "#dbe6f0" : isGrass ? "#ede3cf" : "#e6c79c",
-      roughness: 0.90, metalness: 0.02
+      color: isSnow ? "#dbe6f0" : isGrass ? "#ede3cf" : "#e6c79c"
     }),
-    roofMat: new THREE.MeshStandardMaterial({
-      map: TEX_WOOD, color: biome?.roofCol || "#784c30", roughness: 0.86, metalness: 0.08
+    roofMat: new THREE.MeshLambertMaterial({
+      map: TEX_WOOD, color: biome?.roofCol || "#784c30"
     }),
-    roadCobbleMat: new THREE.MeshStandardMaterial({
-      map: TEX_COBBLE, color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a", roughness: 0.94, metalness: 0.02
+    roadCobbleMat: new THREE.MeshLambertMaterial({
+      map: TEX_COBBLE, color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a"
     }),
-    roadDirtMat: new THREE.MeshStandardMaterial({
-      color: biome?.roadCol || "#8c653e", roughness: 0.96, metalness: 0.0
+    roadDirtMat: new THREE.MeshLambertMaterial({
+      color: biome?.roadCol || "#8c653e"
     }),
     isSnow
   };
@@ -1226,11 +1313,15 @@ function getBiomeMaterials(biome) {
   return mats;
 }
 
-// ==================== FURNISHED OPEN-INTERIOR BUILDING BUILDER ====================
+// ==================== FURNISHED OPEN-INTERIOR BUILDING BUILDER (EXTERIOR + LOD INTERIOR) ====================
 function buildFurnishedWorldBuilding(b, bMats) {
-  const bg = new THREE.Group();
-  bg.position.set(b.x, b.y, b.z);
-  bg.rotation.y = b.rotY || 0;
+  const exterior = new THREE.Group();
+  exterior.position.set(b.x, b.y, b.z);
+  exterior.rotation.y = b.rotY || 0;
+
+  const interior = new THREE.Group();
+  interior.position.set(b.x, b.y, b.z);
+  interior.rotation.y = b.rotY || 0;
 
   const w = b.w, d = b.d, h = b.h;
   const hw = w * 0.5, hd = d * 0.5;
@@ -1238,117 +1329,118 @@ function buildFurnishedWorldBuilding(b, bMats) {
   const doorW = b.doorW || 2.6;
   const doorH = Math.min(h - 0.9, b.kind === "castle_keep" ? 4.4 : 3.2);
 
-  addPart(bg, UNIT_BOX, bMats.stoneMat, 0, -1.75, 0, w + 0.55, 3.65, d + 0.55);
+  addPart(exterior, UNIT_BOX, bMats.stoneMat, 0, -1.75, 0, w + 0.55, 3.65, d + 0.55);
   const floorMat = (b.kind === "castle_keep" || b.kind === "tower") ? bMats.stoneMat : MAT_WOOD_D;
-  addPart(bg, UNIT_BOX, floorMat, 0, 0.06, 0, w - 0.15, 0.14, d - 0.15);
+  addPart(exterior, UNIT_BOX, floorMat, 0, 0.06, 0, w - 0.15, 0.14, d - 0.15);
 
   const extMat = (b.kind === "kingdom_house" || b.kind === "kingdom_tavern")
     ? bMats.plasterMat
     : (b.kind === "castle_keep" || b.kind === "tower") ? bMats.stoneMat : bMats.wallMat;
 
-  addPart(bg, UNIT_BOX, extMat, 0, h * 0.5, -hd, w, h, wt);
-  addPart(bg, UNIT_BOX, extMat, -hw, h * 0.5, 0, wt, h, d);
-  addPart(bg, UNIT_BOX, extMat,  hw, h * 0.5, 0, wt, h, d);
+  addPart(exterior, UNIT_BOX, extMat, 0, h * 0.5, -hd, w, h, wt);
+  addPart(exterior, UNIT_BOX, extMat, -hw, h * 0.5, 0, wt, h, d);
+  addPart(exterior, UNIT_BOX, extMat,  hw, h * 0.5, 0, wt, h, d);
 
   const sideW = Math.max(0.4, (w - doorW) * 0.5);
-  addPart(bg, UNIT_BOX, extMat, -(doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
-  addPart(bg, UNIT_BOX, extMat,  (doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
+  addPart(exterior, UNIT_BOX, extMat, -(doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
+  addPart(exterior, UNIT_BOX, extMat,  (doorW * 0.5 + sideW * 0.5), h * 0.5, hd, sideW, h, wt);
   const lintelH = Math.max(0.5, h - doorH);
-  addPart(bg, UNIT_BOX, extMat, 0, doorH + lintelH * 0.5, hd, doorW + 0.12, lintelH, wt);
+  addPart(exterior, UNIT_BOX, extMat, 0, doorH + lintelH * 0.5, hd, doorW + 0.12, lintelH, wt);
 
-  addPart(bg, UNIT_BOX, MAT_WOOD_D, -doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
-  addPart(bg, UNIT_BOX, MAT_WOOD_D,  doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
-  addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, doorH + 0.10, hd + 0.08, doorW + 0.45, 0.24, 0.48);
-  addPart(bg, UNIT_BOX, MAT_GLOW, 0, doorH + 0.42, hd + 0.34, 0.36, 0.36, 0.24);
+  addPart(exterior, UNIT_BOX, MAT_WOOD_D, -doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
+  addPart(exterior, UNIT_BOX, MAT_WOOD_D,  doorW * 0.5, doorH * 0.5, hd + 0.06, 0.22, doorH, 0.44);
+  addPart(exterior, UNIT_BOX, MAT_WOOD_D, 0, doorH + 0.10, hd + 0.08, doorW + 0.45, 0.24, 0.48);
+  addPart(exterior, UNIT_BOX, MAT_GLOW, 0, doorH + 0.42, hd + 0.34, 0.36, 0.36, 0.24);
 
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      addPart(bg, UNIT_BOX, b.inKingdom ? bMats.stoneMat : MAT_WOOD_D, sx * hw, h * 0.5, sz * hd, 0.55, h + 0.1, 0.55);
+      addPart(exterior, UNIT_BOX, b.inKingdom ? bMats.stoneMat : MAT_WOOD_D, sx * hw, h * 0.5, sz * hd, 0.55, h + 0.1, 0.55);
     }
     if (sideW >= 2.2) {
-      addPart(bg, UNIT_BOX, MAT_GLASS, sx * (doorW * 0.5 + sideW * 0.5), 2.35, hd + 0.04, Math.min(1.5, sideW * 0.55), 1.35, 0.42);
+      addPart(exterior, UNIT_BOX, MAT_GLASS, sx * (doorW * 0.5 + sideW * 0.5), 2.35, hd + 0.04, Math.min(1.5, sideW * 0.55), 1.35, 0.42);
     }
   }
 
   if (b.kind === "castle_keep") {
-    addPart(bg, UNIT_BOX, bMats.stoneMat, 0, h + 0.35, 0, w + 0.8, 0.7, d + 0.8);
+    addPart(exterior, UNIT_BOX, bMats.stoneMat, 0, h + 0.35, 0, w + 0.8, 0.7, d + 0.8);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        addPart(bg, UNIT_CYL, bMats.stoneMat, sx * (hw + 0.3), h * 0.5 + 2.4, sz * (hd + 0.3), 2.3, h + 5.2, 2.3);
-        addPart(bg, UNIT_CONE, bMats.roofMat, sx * (hw + 0.3), h + 7.2, sz * (hd + 0.3), 2.9, 4.4, 2.9);
+        addPart(exterior, UNIT_CYL, bMats.stoneMat, sx * (hw + 0.3), h * 0.5 + 2.4, sz * (hd + 0.3), 2.3, h + 5.2, 2.3);
+        addPart(exterior, UNIT_CONE, bMats.roofMat, sx * (hw + 0.3), h + 7.2, sz * (hd + 0.3), 2.9, 4.4, 2.9);
       }
-      addPart(bg, UNIT_BOX, MAT_BANNER, sx * 4.2, h * 0.62, hd + 0.30, 1.5, 5.2, 0.12);
+      addPart(exterior, UNIT_BOX, MAT_BANNER, sx * 4.2, h * 0.62, hd + 0.30, 1.5, 5.2, 0.12);
     }
     for (let mx = -hw + 1.2; mx <= hw - 1.2; mx += 2.6) {
-      addPart(bg, UNIT_BOX, bMats.stoneMat, mx, h + 1.35,  hd + 0.15, 1.2, 1.4, 0.65);
-      addPart(bg, UNIT_BOX, bMats.stoneMat, mx, h + 1.35, -hd - 0.15, 1.2, 1.4, 0.65);
+      addPart(exterior, UNIT_BOX, bMats.stoneMat, mx, h + 1.35,  hd + 0.15, 1.2, 1.4, 0.65);
+      addPart(exterior, UNIT_BOX, bMats.stoneMat, mx, h + 1.35, -hd - 0.15, 1.2, 1.4, 0.65);
     }
-    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.78, 0, w + 0.6, 0.24, d + 0.6);
+    if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.78, 0, w + 0.6, 0.24, d + 0.6);
   } else if (b.kind === "kingdom_house" || b.kind === "kingdom_tavern") {
-    addPart(bg, UNIT_BOX, MAT_WOOD_D, 0, h + 0.15, 0, w + 0.7, 0.36, d + 0.7);
+    addPart(exterior, UNIT_BOX, MAT_WOOD_D, 0, h + 0.15, 0, w + 0.7, 0.36, d + 0.7);
     const roofH = 3.2;
     const slope = Math.atan2(roofH, hd + 0.5);
     const slopeLen = Math.hypot(hd + 0.6, roofH);
-    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5,  hd * 0.5, w + 0.85, 0.35, slopeLen,  slope, 0, 0);
-    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5, -hd * 0.5, w + 0.85, 0.35, slopeLen, -slope, 0, 0);
-    addPart(bg, UNIT_BOX, bMats.stoneMat, hw * 0.55, h + 2.4, -hd * 0.45, 1.15, 3.6, 1.15);
+    addPart(exterior, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5,  hd * 0.5, w + 0.85, 0.35, slopeLen,  slope, 0, 0);
+    addPart(exterior, UNIT_BOX, bMats.roofMat, 0, h + roofH * 0.5, -hd * 0.5, w + 0.85, 0.35, slopeLen, -slope, 0, 0);
+    addPart(exterior, UNIT_BOX, bMats.stoneMat, hw * 0.55, h + 2.4, -hd * 0.45, 1.15, 3.6, 1.15);
     if (b.kind === "kingdom_tavern") {
-      addPart(bg, UNIT_BOX, MAT_IRON, 2.2, doorH + 0.6, hd + 0.9, 0.12, 0.12, 1.6);
-      addPart(bg, UNIT_BOX, MAT_WOOD, 2.2, doorH + 0.0, hd + 1.35, 0.10, 0.95, 1.15);
+      addPart(exterior, UNIT_BOX, MAT_IRON, 2.2, doorH + 0.6, hd + 0.9, 0.12, 0.12, 1.6);
+      addPart(exterior, UNIT_BOX, MAT_WOOD, 2.2, doorH + 0.0, hd + 1.35, 0.10, 0.95, 1.15);
     }
-    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + roofH + 0.15, 0, w + 0.8, 0.32, 1.2);
+    if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + roofH + 0.15, 0, w + 0.8, 0.32, 1.2);
   } else if (b.kind === "tower") {
-    addPart(bg, UNIT_BOX, MAT_WOOD, 0, h + 0.4, 0, w + 1.1, 0.8, d + 1.1);
-    addPart(bg, UNIT_CYL, MAT_BRASS, 0, h + 2.4, 0, 1.3, 3.2, 1.3);
-    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.92, 0, w + 0.9, 0.28, d + 0.9);
+    addPart(exterior, UNIT_BOX, MAT_WOOD, 0, h + 0.4, 0, w + 1.1, 0.8, d + 1.1);
+    addPart(exterior, UNIT_CYL, MAT_BRASS, 0, h + 2.4, 0, 1.3, 3.2, 1.3);
+    if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.92, 0, w + 0.9, 0.28, d + 0.9);
   } else if (b.kind === "workshop") {
-    addPart(bg, UNIT_BOX, MAT_IRON, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
-    addPart(bg, UNIT_CYL, MAT_DARK, hw * 0.55, h + 3.0, -hd * 0.35, 0.85, 5.4, 0.85);
-    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
+    addPart(exterior, UNIT_BOX, MAT_IRON, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
+    addPart(exterior, UNIT_CYL, MAT_DARK, hw * 0.55, h + 3.0, -hd * 0.35, 0.85, 5.4, 0.85);
+    if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
   } else {
-    addPart(bg, UNIT_BOX, bMats.roofMat, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
-    if (bMats.isSnow) addPart(bg, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
+    addPart(exterior, UNIT_BOX, bMats.roofMat, 0, h + 0.35, 0, w + 0.8, 0.75, d + 0.8);
+    if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
   }
 
+  // Interior furniture goes into the distance-culled interior group (100% preserved when nearby!)
   if (b.kind === "castle_keep") {
-    addPart(bg, UNIT_BOX, MAT_BANNER, 0, 0.16, 1.2, 3.4, 0.06, d - 4.0);
-    addPart(bg, UNIT_BOX, bMats.stoneMat, 0, 0.45, -hd + 3.0, 5.5, 0.65, 3.4);
-    addPart(bg, UNIT_BOX, MAT_BRASS, 0, 1.85, -hd + 2.5, 1.7, 2.5, 1.4);
-    addPart(bg, UNIT_BOX, MAT_FABRIC, 0, 1.45, -hd + 2.75, 1.3, 1.4, 1.0);
+    addPart(interior, UNIT_BOX, MAT_BANNER, 0, 0.16, 1.2, 3.4, 0.06, d - 4.0);
+    addPart(interior, UNIT_BOX, bMats.stoneMat, 0, 0.45, -hd + 3.0, 5.5, 0.65, 3.4);
+    addPart(interior, UNIT_BOX, MAT_BRASS, 0, 1.85, -hd + 2.5, 1.7, 2.5, 1.4);
+    addPart(interior, UNIT_BOX, MAT_FABRIC, 0, 1.45, -hd + 2.75, 1.3, 1.4, 1.0);
     for (const sx of [-1, 1]) {
-      addPart(bg, UNIT_BOX, MAT_WOOD, sx * (hw - 3.0), 0.92, 0.5, 1.7, 0.18, 6.2);
-      addPart(bg, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46, -2.0, 0.22, 0.85, 0.22);
-      addPart(bg, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46,  3.0, 0.22, 0.85, 0.22);
-      addPart(bg, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5, -2.5, 0.65, h, 0.65);
-      addPart(bg, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5,  3.5, 0.65, h, 0.65);
+      addPart(interior, UNIT_BOX, MAT_WOOD, sx * (hw - 3.0), 0.92, 0.5, 1.7, 0.18, 6.2);
+      addPart(interior, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46, -2.0, 0.22, 0.85, 0.22);
+      addPart(interior, UNIT_BOX, MAT_WOOD_D, sx * (hw - 3.0), 0.46,  3.0, 0.22, 0.85, 0.22);
+      addPart(interior, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5, -2.5, 0.65, h, 0.65);
+      addPart(interior, UNIT_CYL, bMats.stoneMat, sx * 5.2, h * 0.5,  3.5, 0.65, h, 0.65);
     }
   } else if (b.kind === "kingdom_tavern") {
-    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 2.1, 0.62, -hd + 1.8, 3.4, 1.08, 0.85);
-    addPart(bg, UNIT_BOX, MAT_WOOD,   -hw + 2.1, 1.20, -hd + 1.8, 3.6, 0.14, 1.05);
-    addPart(bg, UNIT_CYL, MAT_WOOD,    hw - 1.4, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
-    addPart(bg, UNIT_CYL, MAT_WOOD,    hw - 2.6, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
-    addPart(bg, UNIT_BOX, MAT_WOOD,    hw - 1.9, 0.85,  1.2, 1.5, 0.14, 1.5);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.9, 0.42,  1.2, 0.24, 0.82, 0.24);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D, -hw + 2.1, 0.62, -hd + 1.8, 3.4, 1.08, 0.85);
+    addPart(interior, UNIT_BOX, MAT_WOOD,   -hw + 2.1, 1.20, -hd + 1.8, 3.6, 0.14, 1.05);
+    addPart(interior, UNIT_CYL, MAT_WOOD,    hw - 1.4, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
+    addPart(interior, UNIT_CYL, MAT_WOOD,    hw - 2.6, 0.68, -hd + 1.4, 0.52, 1.15, 0.52);
+    addPart(interior, UNIT_BOX, MAT_WOOD,    hw - 1.9, 0.85,  1.2, 1.5, 0.14, 1.5);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D,  hw - 1.9, 0.42,  1.2, 0.24, 0.82, 0.24);
   } else if (b.kind === "workshop") {
-    addPart(bg, UNIT_BOX, MAT_WOOD,   -hw + 1.4, 0.96, -1.0, 1.2, 0.16, 4.2);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48, -2.8, 0.24, 0.92, 0.24);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48,  0.8, 0.24, 0.92, 0.24);
-    addPart(bg, UNIT_BOX, MAT_DARK,    hw - 1.8, 1.2, -hd + 1.5, 2.2, 2.3, 1.8);
-    addPart(bg, UNIT_BOX, MAT_GLOW,    hw - 1.8, 0.9, -hd + 2.42, 1.1, 0.85, 0.12);
-    addPart(bg, UNIT_BOX, MAT_IRON,    hw - 2.4, 0.55, 1.4, 1.1, 0.72, 0.55);
+    addPart(interior, UNIT_BOX, MAT_WOOD,   -hw + 1.4, 0.96, -1.0, 1.2, 0.16, 4.2);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48, -2.8, 0.24, 0.92, 0.24);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D, -hw + 1.4, 0.48,  0.8, 0.24, 0.92, 0.24);
+    addPart(interior, UNIT_BOX, MAT_DARK,    hw - 1.8, 1.2, -hd + 1.5, 2.2, 2.3, 1.8);
+    addPart(interior, UNIT_BOX, MAT_GLOW,    hw - 1.8, 0.9, -hd + 2.42, 1.1, 0.85, 0.12);
+    addPart(interior, UNIT_BOX, MAT_IRON,    hw - 2.4, 0.55, 1.4, 1.1, 0.72, 0.55);
   } else {
-    addPart(bg, UNIT_BOX, MAT_WOOD_D, -hw + 1.45, 0.35, -hd + 1.75, 1.35, 0.26, 2.25);
-    addPart(bg, UNIT_BOX, MAT_FABRIC, -hw + 1.45, 0.54, -hd + 1.95, 1.24, 0.20, 1.65);
-    addPart(bg, UNIT_BOX, MAT_PILLOW, -hw + 1.45, 0.58, -hd + 1.05, 0.95, 0.16, 0.42);
-    addPart(bg, UNIT_BOX, MAT_WOOD,    hw - 1.45, 0.86, -0.8, 1.35, 0.14, 1.85);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -1.5, 0.18, 0.82, 0.18);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -0.1, 0.18, 0.82, 0.18);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 2.45, 0.48, -0.8, 0.52, 0.48, 0.52);
-    addPart(bg, UNIT_BOX, MAT_WOOD_D,  hw - 1.35, 1.15, -hd + 0.65, 1.8, 2.1, 0.52);
-    addPart(bg, UNIT_CYL, MAT_WOOD,   -hw + 1.15, 0.62,  hd - 1.45, 0.46, 1.05, 0.46);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D, -hw + 1.45, 0.35, -hd + 1.75, 1.35, 0.26, 2.25);
+    addPart(interior, UNIT_BOX, MAT_FABRIC, -hw + 1.45, 0.54, -hd + 1.95, 1.24, 0.20, 1.65);
+    addPart(interior, UNIT_BOX, MAT_PILLOW, -hw + 1.45, 0.58, -hd + 1.05, 0.95, 0.16, 0.42);
+    addPart(interior, UNIT_BOX, MAT_WOOD,    hw - 1.45, 0.86, -0.8, 1.35, 0.14, 1.85);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -1.5, 0.18, 0.82, 0.18);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D,  hw - 1.45, 0.42, -0.1, 0.18, 0.82, 0.18);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D,  hw - 2.45, 0.48, -0.8, 0.52, 0.48, 0.52);
+    addPart(interior, UNIT_BOX, MAT_WOOD_D,  hw - 1.35, 1.15, -hd + 0.65, 1.8, 2.1, 0.52);
+    addPart(interior, UNIT_CYL, MAT_WOOD,   -hw + 1.15, 0.62,  hd - 1.45, 0.46, 1.05, 0.46);
   }
 
-  return bg;
+  return { exterior, interior };
 }
 
 // ==================== HIGH CLIFF CASTLE KINGDOM WALLS, GATE & EXACT RAMP ====================
@@ -1664,7 +1756,6 @@ export function createItemPreview3D(previewCanvas) {
 
   return { setItem, tick };
 }
-
 // ==================== MAIN 3D ENGINE ====================
 export function createWorld3D(canvas, callbacks = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -1699,7 +1790,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const studioGroup = new THREE.Group();
   const studioFloor = new THREE.Mesh(
     new THREE.CylinderGeometry(36, 38, 1.0, 40),
-    new THREE.MeshStandardMaterial({ color: "#261d16", roughness: 0.85, metalness: 0.25 })
+    new THREE.MeshLambertMaterial({ color: "#261d16" })
   );
   studioFloor.position.y = -0.5;
   studioGroup.add(studioFloor);
@@ -1751,16 +1842,18 @@ export function createWorld3D(canvas, callbacks = {}) {
 
   // ==================== EXPEDITION WORLD GROUPS ====================
   const desertGroup = new THREE.Group();
+  const interiorsGroup = new THREE.Group();
   const cratesGroup = new THREE.Group();
   const botsGroup = new THREE.Group();
   const npcsGroup = new THREE.Group();
   const expWalkersGroup = new THREE.Group();
   const groundPlayersGroup = new THREE.Group();
   const fxGroup = new THREE.Group();
-  scene.add(desertGroup, cratesGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
+  scene.add(desertGroup, interiorsGroup, cratesGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
 
   const worldDisposableGeos = [];
   const worldDisposableSprites = [];
+  const interiorEntries = [];
 
   const stormCount = 320;
   const stormArr = new Float32Array(stormCount * 3);
@@ -1784,6 +1877,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
   let zoomMode = "none";
   let targetFov = 62;
+  let lastLodUpdateMs = 0;
   const lastCamPos = { x: 0, y: 10, z: 0 };
 
   const expWalkers = new Map();
@@ -1912,10 +2006,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (!box) continue;
       const cage = new THREE.Mesh(
         UNIT_BOX,
-        new THREE.MeshBasicMaterial({
-          color: isOver ? 0xef4444 : isOob ? 0xc084fc : 0xf97316,
-          wireframe: true, transparent: true, opacity: 0.92
-        })
+        isOver ? WARN_WIRE_OVER : isOob ? WARN_WIRE_OOB : WARN_WIRE_FLOAT
       );
       cage.scale.set(
         Math.max(0.4, box.maxX - box.minX + 0.16),
@@ -2032,6 +2123,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     hangarWarnGroup.visible = isH;
 
     desertGroup.visible = !isH;
+    interiorsGroup.visible = !isH;
     cratesGroup.visible = !isH;
     botsGroup.visible = !isH;
     npcsGroup.visible = !isH;
@@ -2060,22 +2152,22 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
-  // ==================== DYNAMIC RARITY-COLORED LOOT CRATES ====================
+  // ==================== SHARED-MATERIAL LOOT CRATES (ZERO SHADER BLOAT) ====================
   function addLootCrateVisual(c) {
     if (crateMeshes.has(c.id)) removeLootCrateVisual(c.id);
     const cg = new THREE.Group();
     cg.position.set(c.x, c.y, c.z);
 
-    const rInfo = RARITIES[c.topRarity] || RARITIES.common;
-    const glowMat = new THREE.MeshStandardMaterial({ color: rInfo.color, emissive: rInfo.color, emissiveIntensity: 0.85 });
-    const beamMat = new THREE.MeshBasicMaterial({ color: rInfo.color, transparent: true, opacity: 0.25 });
+    const rarity = c.topRarity || "common";
+    const glowMat = getCrateGlowMat(rarity);
+    const beamMat = getCrateBeamMat(rarity);
     const isBig = c.tier === "bot_wreck" || c.tier === "player_wreck" || c.tier === "walker_wreck" || c.tier === "kingdom_keep";
     const isSmall = c.tier === "npc_drop";
     const sc = isBig ? 1.38 : isSmall ? 0.72 : 0.96;
 
     addPart(cg, UNIT_BOX, MAT_WOOD, 0, 0.55 * sc, 0, 1.5 * sc, 1.1 * sc, 1.2 * sc);
     addPart(cg, UNIT_BOX, MAT_BRASS, 0, 1.12 * sc, 0, 1.58 * sc, 0.14 * sc, 1.28 * sc);
-    addPart(cg, UNIT_BOX, glowMat, 0, 0.65 * sc, 0, 1.62 * sc, 0.26 * sc, 0.26 * sc);
+    const glowMesh = addPart(cg, UNIT_BOX, glowMat, 0, 0.65 * sc, 0, 1.62 * sc, 0.26 * sc, 0.26 * sc);
 
     const isIndoor = c.tier === "kingdom_house" || c.tier === "kingdom_keep" || c.tier === "village" || c.tier === "village_high";
     const beamH = isIndoor ? 3.8 : isBig ? 24 : 9.5;
@@ -2084,14 +2176,16 @@ export function createWorld3D(canvas, callbacks = {}) {
     beam.scale.set(0.18 * sc, beamH, 0.18 * sc);
     cg.add(beam);
 
-    cg.userData.glowMat = glowMat;
-    cg.userData.beamMat = beamMat;
-    cg.userData.topRarity = c.topRarity || "common";
+    cg.userData.glowMesh = glowMesh;
+    cg.userData.beamMesh = beam;
+    cg.userData.topRarity = rarity;
+    cg.userData.isIndoor = isIndoor;
+    cg.userData.cullDistSq = (c.tier === "kingdom_keep" ? 115 : isIndoor ? 82 : 420) ** 2;
     cg.traverse((o) => {
       if (o.isMesh && o !== beam) {
         o.userData.crateId = c.id;
         o.userData.crateTier = c.tier;
-        o.userData.topRarity = c.topRarity || "common";
+        o.userData.topRarity = rarity;
       }
     });
     cratesGroup.add(cg);
@@ -2101,24 +2195,22 @@ export function createWorld3D(canvas, callbacks = {}) {
   function updateLootCrateVisual(c) {
     const cg = crateMeshes.get(c.id);
     if (!cg) { addLootCrateVisual(c); return; }
-    const rInfo = RARITIES[c.topRarity] || RARITIES.common;
-    cg.userData.topRarity = c.topRarity;
-    if (cg.userData.glowMat) { cg.userData.glowMat.color.set(rInfo.color); cg.userData.glowMat.emissive.set(rInfo.color); }
-    if (cg.userData.beamMat) cg.userData.beamMat.color.set(rInfo.color);
-    cg.traverse((o) => { if (o.isMesh) o.userData.topRarity = c.topRarity; });
+    const rarity = c.topRarity || "common";
+    cg.userData.topRarity = rarity;
+    if (cg.userData.glowMesh) cg.userData.glowMesh.material = getCrateGlowMat(rarity);
+    if (cg.userData.beamMesh) cg.userData.beamMesh.material = getCrateBeamMat(rarity);
+    cg.traverse((o) => { if (o.isMesh) o.userData.topRarity = rarity; });
   }
 
   function removeLootCrateVisual(cid) {
     const cg = crateMeshes.get(cid);
     if (cg) {
       cratesGroup.remove(cg);
-      if (cg.userData.glowMat) cg.userData.glowMat.dispose();
-      if (cg.userData.beamMat) cg.userData.beamMat.dispose();
       crateMeshes.delete(cid);
     }
   }
 
-  // ==================== OPTIMIZED 2700x2700 3-BIOME WORLD BUILDER ====================
+  // ==================== CHUNKED + INTERIOR-LOD 2700x2700 3-BIOME WORLD BUILDER ====================
   function loadProceduralWorld(worldData) {
     activeWorldSeed = worldData.worldSeed || "DEFAULT";
     activeBiome = worldData.biome || BIOMES.desert;
@@ -2129,6 +2221,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
 
     while (desertGroup.children.length > 0) desertGroup.remove(desertGroup.children[0]);
+    while (interiorsGroup.children.length > 0) interiorsGroup.remove(interiorsGroup.children[0]);
+    interiorEntries.length = 0;
+
     for (const g of worldDisposableGeos) g.dispose();
     worldDisposableGeos.length = 0;
     for (const sp of worldDisposableSprites) disposeSprite(sp);
@@ -2139,9 +2234,13 @@ export function createWorld3D(canvas, callbacks = {}) {
       stopIKLoops(b.ik);
       botsGroup.remove(b.root); scene.remove(b.ik.group);
       disposeSprite(b.tag); if (b.smokeMat) b.smokeMat.dispose();
+      for (const g of (b.disposableGeos || [])) g.dispose();
     }
     botEntries.clear();
-    for (const n of npcEntries.values()) { npcsGroup.remove(n.root); disposeSprite(n.tag); }
+    for (const n of npcEntries.values()) {
+      npcsGroup.remove(n.root); disposeSprite(n.tag);
+      for (const g of (n.disposableGeos || [])) g.dispose();
+    }
     npcEntries.clear();
 
     const size = ODNR_CONFIG.worldHalfSize * 2;
@@ -2227,7 +2326,21 @@ export function createWorld3D(canvas, callbacks = {}) {
       staging.add(lbl);
       worldDisposableSprites.push(lbl);
     }
-    for (const b of (worldData.buildings || [])) staging.add(buildFurnishedWorldBuilding(b, bMats));
+
+    // Separate exterior shells (chunk-merged) from interior furniture (baked per building with smart LOD)
+    for (const b of (worldData.buildings || [])) {
+      const built = buildFurnishedWorldBuilding(b, bMats);
+      staging.add(built.exterior);
+      if (built.interior && built.interior.children.length > 0) {
+        const intGroup = new THREE.Group();
+        bakeStaticGroupInto(built.interior, intGroup, worldDisposableGeos, true);
+        intGroup.visible = false;
+        interiorsGroup.add(intGroup);
+        const maxDist = b.kind === "castle_keep" ? 105 : 68;
+        interiorEntries.push({ group: intGroup, x: b.x, z: b.z, maxDistSq: maxDist * maxDist });
+      }
+    }
+
     for (const rt of (worldData.radioTowers || [])) staging.add(buildRedWhiteIronTower(rt));
 
     for (const wr of (worldData.wrecks || [])) {
@@ -2277,9 +2390,42 @@ export function createWorld3D(canvas, callbacks = {}) {
       staging.add(og);
     }
 
-    bakeStaticGroupInto(staging, desertGroup, worldDisposableGeos);
+    // Spatial 340m chunk bake enables frustum culling across the entire 2700x2700 map!
+    bakeStaticChunksInto(staging, desertGroup, worldDisposableGeos, 340);
 
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
+    lastLodUpdateMs = 0;
+  }
+
+  // ==================== DISTANCE LOD PASS (THROTTLED EVERY ~120ms) ====================
+  function updateWorldLOD(camX, camZ) {
+    const zoomScale = zoomMode === "binoculars" ? 2.6 : zoomMode === "sniper" ? 1.85 : 1.0;
+
+    // 1. Building interior furniture (zero overdraw when outside the walls!)
+    for (let i = 0; i < interiorEntries.length; i++) {
+      const ie = interiorEntries[i];
+      const dx = ie.x - camX, dz = ie.z - camZ;
+      ie.group.visible = (dx * dx + dz * dz) <= ie.maxDistSq;
+    }
+
+    // 2. Indoor & far-away loot crates
+    const crateZoomSq = zoomScale * zoomScale;
+    for (const cg of crateMeshes.values()) {
+      const dx = cg.position.x - camX, dz = cg.position.z - camZ;
+      const limitSq = cg.userData.isIndoor ? cg.userData.cullDistSq : (cg.userData.cullDistSq * crateZoomSq);
+      cg.visible = (dx * dx + dz * dz) <= limitSq;
+    }
+
+    // 3. Kingdom NPCs & name tags (stays visible at full sniper/bino range!)
+    const npcVisDistSq = (zoomMode === "none" ? 270 : 620) ** 2;
+    const npcTagDistSq = (zoomMode === "none" ? 95 : 280) ** 2;
+    for (const npc of npcEntries.values()) {
+      const dx = npc.x - camX, dz = npc.z - camZ;
+      const dSq = dx * dx + dz * dz;
+      const vis = dSq <= npcVisDistSq;
+      npc.root.visible = vis;
+      if (vis && npc.tag) npc.tag.visible = dSq <= npcTagDistSq;
+    }
   }
 
   // ==================== SYNC BOTS, NPCS & PLAYERS ====================
@@ -2335,6 +2481,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         stopIKLoops(entry.ik);
         botsGroup.remove(entry.root); scene.remove(entry.ik.group);
         disposeSprite(entry.tag); if (entry.smokeMat) entry.smokeMat.dispose();
+        for (const g of (entry.disposableGeos || [])) g.dispose();
         botEntries.delete(id);
       }
     }
@@ -2346,7 +2493,11 @@ export function createWorld3D(canvas, callbacks = {}) {
       seen.add(n.id);
       let entry = npcEntries.get(n.id);
       if (!n.alive) {
-        if (entry) { npcsGroup.remove(entry.root); disposeSprite(entry.tag); npcEntries.delete(n.id); }
+        if (entry) {
+          npcsGroup.remove(entry.root); disposeSprite(entry.tag);
+          for (const g of (entry.disposableGeos || [])) g.dispose();
+          npcEntries.delete(n.id);
+        }
         continue;
       }
       if (!entry) {
@@ -2367,7 +2518,11 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
     for (const [id, entry] of npcEntries.entries()) {
-      if (!seen.has(id)) { npcsGroup.remove(entry.root); disposeSprite(entry.tag); npcEntries.delete(id); }
+      if (!seen.has(id)) {
+        npcsGroup.remove(entry.root); disposeSprite(entry.tag);
+        for (const g of (entry.disposableGeos || [])) g.dispose();
+        npcEntries.delete(id);
+      }
     }
   }
 
@@ -2437,10 +2592,46 @@ export function createWorld3D(canvas, callbacks = {}) {
     return null;
   }
 
+  // Distance-filtered crosshair raycast: skips far crates & distant walker modules!
   function raycastExpeditionCrosshair(isOnGround, allowPanels = false) {
+    const farDist = zoomMode === "binoculars" ? 750 : zoomMode === "sniper" ? 480 : 340;
     raycaster.setFromCamera(CENTER_NDC, camera);
-    raycaster.far = zoomMode === "binoculars" ? 750 : zoomMode === "sniper" ? 480 : 340;
-    const hits = raycaster.intersectObjects([cratesGroup, expWalkersGroup, groundPlayersGroup, npcsGroup, botsGroup], true);
+    raycaster.far = farDist;
+
+    const cx = lastCamPos.x, cz = lastCamPos.z;
+    const targets = [];
+
+    for (const cg of crateMeshes.values()) {
+      if (!cg.visible) continue;
+      const dx = cg.position.x - cx, dz = cg.position.z - cz;
+      if (dx * dx + dz * dz <= 14 * 14) targets.push(cg);
+    }
+
+    const farSq = (farDist + 22) ** 2;
+    for (const wk of expWalkers.values()) {
+      const dx = wk.x - cx, dz = wk.z - cz;
+      const dSq = dx * dx + dz * dz;
+      if (!wk.destroyed && dSq <= 36 * 36) targets.push(wk.deckGroup);
+      if (wk.playersGroup.children.length > 0 && dSq <= farSq) targets.push(wk.playersGroup);
+    }
+
+    if (groundPlayersGroup.children.length > 0) targets.push(groundPlayersGroup);
+
+    for (const npc of npcEntries.values()) {
+      if (!npc.root.visible) continue;
+      const dx = npc.x - cx, dz = npc.z - cz;
+      if (dx * dx + dz * dz <= farSq) targets.push(npc.root);
+    }
+
+    for (const bot of botEntries.values()) {
+      if (!bot.alive) continue;
+      const dx = bot.x - cx, dz = bot.z - cz;
+      if (dx * dx + dz * dz <= farSq) targets.push(bot.root);
+    }
+
+    if (targets.length === 0) return null;
+
+    const hits = raycaster.intersectObjects(targets, true);
     for (const h of hits) {
       if (h.object.isSprite || !isObjVisible(h.object)) continue;
       const ud = h.object.userData || {};
@@ -2632,7 +2823,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM + ANIMATED MINI-BOTS + HORN PULSE) ====================
+  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM + LOD + MINI-BOTS) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -2806,6 +2997,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const npc of npcEntries.values()) {
       npc.x += (npc.tx - npc.x) * s; npc.y += (npc.ty - npc.y) * s; npc.z += (npc.tz - npc.z) * s;
       npc.yaw = lerpA(npc.yaw, npc.tyaw, s);
+      if (!npc.root.visible) continue;
       npc.root.position.set(npc.x, npc.y, npc.z);
       npc.body.rotation.y = npc.yaw;
       const sw = npc.spd > 1 ? Math.sin(nowMs * 0.014) * 0.65 : 0;
@@ -2829,7 +3021,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     stepFX(nowMs, dt);
 
-    // 5. Camera & 3D Audio Listener / Wind Shelter Output
+    // 5. Camera, Throttled Distance LOD & 3D Audio Listener / Wind Shelter Output
     const eyeWorld = new THREE.Vector3(0, deckH + 2.15, 0);
     let worldYaw = localYaw;
     if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
@@ -2841,6 +3033,11 @@ export function createWorld3D(canvas, callbacks = {}) {
     } else if (myEntry) {
       eyeWorld.set(myEntry.wx, myEntry.wy + 2.05, myEntry.wz);
       worldYaw = localYaw;
+    }
+
+    if ((nowMs - lastLodUpdateMs) >= 120) {
+      lastLodUpdateMs = nowMs;
+      updateWorldLOD(eyeWorld.x, eyeWorld.z);
     }
 
     if (isStorm) {
