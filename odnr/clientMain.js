@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// 3D Spatial OGG Audio (HRTF) • Ground+Air Joint Motor Loop (art w/ Pitch)
-// Leg Step (pata) • Strict Velocity Collision (coll) • Silent Gun Impacts
-// Dynamic Muffled Wind Loop • Binoculars [4] & Sniper [1] Zoom • Minimap
+// 3D Spatial OGG Audio (HRTF) • External Walker/Bot Steps (pata_ext vs pata)
+// Ground+Air Joint Motor Loop (art w/ Pitch) • Strict Velocity Collision (coll)
+// Silent Gun Impacts • Dynamic Muffled Wind Loop • Binoculars/Sniper Zoom
 // =========================================================================
 
 import {
@@ -122,7 +122,9 @@ const world = createWorld3D(canvas, {
     if (m) { m.lx = lx; m.ly = ly; m.lz = lz; m.rotRad = rotRad; }
     renderEngineeringSpecs();
   },
-  onLegStep: (x, y, z) => { if (inExpedition) SFX.play3D("pata", x, y, z); },
+  onLegStep: (x, y, z, isExternal = false) => {
+    if (inExpedition) SFX.play3D(isExternal ? "pata_ext" : "pata", x, y, z);
+  },
   onLegArtStart: (x, y, z, vol = 1.0, rate = 1.0) => (inExpedition ? SFX.startLoop3D("art", x, y, z, vol, rate) : null)
 });
 
