@@ -1,6 +1,7 @@
 // =========================================================================
 // odnr/clientNet.js — WebSocket Client & 3D Spatial OGG Audio Engine
 // True HRTF 3D Panning & Distance Attenuation • Dynamic Pitch 3D Loops (art)
+// Separate External Walker / Bot Footstep Profile (pata_ext)
 // =========================================================================
 
 const FALLBACK_RENDER_HOST = "gfn-server-1.onrender.com";
@@ -15,7 +16,7 @@ export const WS_URL = isSameBackendHost
 
 const ASSET_BASE = isSameBackendHost ? "" : `https://${FALLBACK_RENDER_HOST}`;
 
-// Exact .ogg files inside odnr/sfx/
+// Exact .ogg files inside odnr/sfx/ (pata & pata_ext share the same decoded pata.ogg buffer)
 const SFX_FILES = {
   acan:      { file: "acan.ogg",      vol: 0.86, refDist: 24, maxDist: 780,  rolloff: 1.15 },
   can:       { file: "can.ogg",       vol: 0.96, refDist: 30, maxDist: 900,  rolloff: 1.08 },
@@ -25,6 +26,7 @@ const SFX_FILES = {
   breaking:  { file: "breaking.ogg",  vol: 1.00, refDist: 30, maxDist: 880,  rolloff: 1.08 },
   destroyed: { file: "destroyed.ogg", vol: 1.00, refDist: 45, maxDist: 1150, rolloff: 0.92 },
   pata:      { file: "pata.ogg",      vol: 0.82, refDist: 16, maxDist: 340,  rolloff: 1.30 },
+  pata_ext:  { file: "pata.ogg",      vol: 1.00, refDist: 23, maxDist: 440,  rolloff: 1.15 },
   art:       { file: "art.ogg",       vol: 0.55, refDist: 12, maxDist: 210,  rolloff: 1.45 },
   coll:      { file: "coll.ogg",      vol: 1.00, refDist: 28, maxDist: 750,  rolloff: 1.10 },
   wind:      { file: "wind.ogg",      vol: 0.50 }
@@ -133,19 +135,30 @@ export const SFX = (() => {
     if (preloadStarted || !c) return;
     preloadStarted = true;
 
-    await Promise.all(Object.entries(SFX_FILES).map(async ([key, cfg]) => {
-      try {
-        const res = await fetch(`${ASSET_BASE}/odnr/sfx/${encodeURIComponent(cfg.file)}`, {
-          cache: "no-cache"
-        });
-        if (!res.ok) return;
-        const arr = await res.arrayBuffer();
-        const decoded = await c.decodeAudioData(arr);
-        buffers.set(key, decoded);
-        if (key === "wind" && windActiveWanted) ensureWindNodes(c);
-      } catch (e) {
-        // Fallback synth handles missing or undecodable audio gracefully
+    const decodedByFile = new Map();
+    const loadFile = (fileName) => {
+      if (!decodedByFile.has(fileName)) {
+        decodedByFile.set(fileName, (async () => {
+          try {
+            const res = await fetch(`${ASSET_BASE}/odnr/sfx/${encodeURIComponent(fileName)}`, {
+              cache: "no-cache"
+            });
+            if (!res.ok) return null;
+            const arr = await res.arrayBuffer();
+            return await c.decodeAudioData(arr);
+          } catch (e) {
+            return null;
+          }
+        })());
       }
+      return decodedByFile.get(fileName);
+    };
+
+    await Promise.all(Object.entries(SFX_FILES).map(async ([key, cfg]) => {
+      const decoded = await loadFile(cfg.file);
+      if (!decoded) return;
+      buffers.set(key, decoded);
+      if (key === "wind" && windActiveWanted) ensureWindNodes(c);
     }));
   }
 
@@ -213,7 +226,7 @@ export const SFX = (() => {
     else if (k === "bump" || k === "coll") { noise(c, dest, 0.22, 110, 0.30, "lowpass"); tone(c, dest, "triangle", 85, 34, 0.18, 0.24); }
     else if (k === "jump") { tone(c, dest, "sine", 150, 280, 0.09, 0.11); }
     else if (k === "step") { noise(c, dest, 0.045, 420, 0.09, "lowpass"); }
-    else if (k === "pata") { noise(c, dest, 0.09, 145, 0.17, "lowpass"); tone(c, dest, "triangle", 95, 48, 0.08, 0.12); }
+    else if (k === "pata" || k === "pata_ext") { noise(c, dest, 0.09, 145, 0.17, "lowpass"); tone(c, dest, "triangle", 95, 48, 0.08, 0.12); }
   }
 
   function setPannerPos(panner, c, x, y, z) {
