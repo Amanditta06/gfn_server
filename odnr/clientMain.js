@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// 3D Spatial OGG Audio (HRTF) • External Walker/Bot Steps (pata_ext vs pata)
-// Ground+Air Joint Motor Loop (art w/ Pitch) • Strict Velocity Collision (coll)
+// Locked Metal Door Prompt • 3D Spatial OGG Audio (HRTF) • pata_ext vs pata
+// Ground+Air Joint Motor Loop (art w/ Pitch) • Strict Velocity Collision
 // Silent Gun Impacts • Dynamic Muffled Wind Loop • Binoculars/Sniper Zoom
 // =========================================================================
 
@@ -1618,9 +1618,12 @@ function updateCrosshairInteraction() {
       promptEl.classList.remove("hidden");
       promptEl.textContent = `${hit.name} DESTROYED (Ghost) — Use Wrench [3]`;
     } else if (hit.category === "door") {
+      const isMetalLocked = PARTS[hit.partId]?.material === "metal" && hit.walkerId !== latestExpFrame?.homeWalkerId;
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
       promptEl.classList.remove("hidden");
-      promptEl.textContent = isOpen ? "[F] Close Door" : "[F] Open Door";
+      promptEl.textContent = isMetalLocked
+        ? "Locked (Metal Door — Squad Only)"
+        : (isOpen ? "[F] Close Door" : "[F] Open Door");
     } else if (hit.category === "cargo") {
       promptEl.classList.remove("hidden");
       promptEl.textContent = "[F] Open Walker Loot Chest (30 Slots)";
