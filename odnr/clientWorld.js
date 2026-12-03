@@ -1,9 +1,9 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
+// Ground-Planted & Airborne Joint Servo Audio (art.ogg w/ Lower Ground Pitch)
 // Rectangular Ladder Hitboxes • Long-Stride Scaled IK (No Ant Steps)
-// 3D Positional Leg Step (pata.ogg) & Tracking Joint Motor Loop (art.ogg)
-// Persistent Fallen Walker & Bot Wrecks • Wind Shelter/Cabin Detector
-// Heavy FPS Optimization (Static Mesh Merging) • 3D Audio Listener Pose
+// 3D Positional Leg Step (pata.ogg) • Persistent Fallen Walker & Bot Wrecks
+// Heavy FPS Optimization (Static Mesh Merging) • Wind Shelter/Cabin Detector
 // =========================================================================
 
 import * as THREE from "three";
@@ -642,7 +642,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common") {
   return g;
 }
 
-// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (LONG-STRIDE & 3D AUDIO) ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (LONG-STRIDE & GROUND+AIR SERVO AUDIO) ====================
 function buildTallUnderChassis(parent) {
   const deckH = ODNR_CONFIG.deckHeight;
   const hipY  = ODNR_CONFIG.chassisHipY;
@@ -722,6 +722,9 @@ function createSpiderIKSet(parentScene) {
       curFoot: new THREE.Vector3(def.dirX * 9.8, 0, def.dirZ * 8.2),
       stepStart: new THREE.Vector3(),
       stepEnd: new THREE.Vector3(),
+      prevDiff: new THREE.Vector3(),
+      hasPrevDiff: false,
+      groundArtSpd: 0,
       stepT: 1,
       initialized: false,
       artLoop: null
@@ -734,6 +737,8 @@ function stopIKLoops(ikSet) {
   if (!ikSet) return;
   for (const leg of ikSet.legs) {
     if (leg.artLoop) { leg.artLoop.stop(); leg.artLoop = null; }
+    leg.groundArtSpd = 0;
+    leg.hasPrevDiff = false;
   }
 }
 
@@ -772,6 +777,7 @@ function solveIKSet(
   const triggerDist = 3.6 * overRatio;
   const forceDist   = 6.8 * overRatio;
   const liftH       = 2.0 + (overRatio - 1.0) * 1.15;
+  const emaAlpha    = 1 - Math.exp(-12 * dt);
 
   for (const leg of ikSet.legs) {
     vHipW.copy(leg.hipLocal); walkerRoot.localToWorld(vHipW);
@@ -842,14 +848,42 @@ function solveIKSet(
     orientSegment(leg.vis.lowerGroup, vKneeW, leg.curFoot);
     leg.vis.footPad.position.copy(leg.curFoot);
 
-    // 3D tracking robotic servo loop (art.ogg) following the moving knee joint + 3D thump (pata.ogg) on footfall
-    if (!isHangar && !isCollapsed && leg.stepT < 1) {
+    // Measure joint articulation velocity while planted (detects rotation starts, slow launches & slow braking!)
+    let instJointSpd = 0;
+    if (!isHangar && !isCollapsed && leg.hasPrevDiff) {
+      const rawSpd = vDiff.distanceTo(leg.prevDiff) / Math.max(0.005, dt);
+      if (rawSpd < 55) instJointSpd = rawSpd;
+    }
+    leg.prevDiff.copy(vDiff);
+    leg.hasPrevDiff = !isHangar && !isCollapsed;
+    leg.groundArtSpd += (instJointSpd - leg.groundArtSpd) * emaAlpha;
+
+    // 3D tracking robotic servo loop (art.ogg):
+    // - Airborne stepping leg: normal pitch (1.0x), full volume (1.0)
+    // - Ground-planted articulating leg (load-bearing): deeper pitch (0.64x–0.74x), volume scaled to joint speed
+    const isStepping = !isHangar && !isCollapsed && leg.stepT < 1;
+    const isGroundArt = !isHangar && !isCollapsed && leg.stepT >= 1 && (
+      leg.artLoop ? leg.groundArtSpd > 0.16 : leg.groundArtSpd > 0.30
+    );
+
+    if (isStepping || isGroundArt) {
       const inRange = !camPos || (
         (vKneeW.x - camPos.x) ** 2 + (vKneeW.y - camPos.y) ** 2 + (vKneeW.z - camPos.z) ** 2
       ) <= 210 * 210;
+
       if (inRange) {
-        if (!leg.artLoop && onArtStartCb) leg.artLoop = onArtStartCb(vKneeW.x, vKneeW.y, vKneeW.z);
-        else if (leg.artLoop) leg.artLoop.update(vKneeW.x, vKneeW.y, vKneeW.z);
+        const targetRate = isStepping
+          ? 1.0
+          : (0.64 + Math.min(1, leg.groundArtSpd / 14.0) * 0.10);
+        const targetVol = isStepping
+          ? 1.0
+          : (0.36 + Math.min(1, leg.groundArtSpd / 10.0) * 0.44);
+
+        if (!leg.artLoop && onArtStartCb) {
+          leg.artLoop = onArtStartCb(vKneeW.x, vKneeW.y, vKneeW.z, targetVol, targetRate);
+        } else if (leg.artLoop) {
+          leg.artLoop.update(vKneeW.x, vKneeW.y, vKneeW.z, targetRate, targetVol);
+        }
       } else if (leg.artLoop) {
         leg.artLoop.stop(); leg.artLoop = null;
       }
