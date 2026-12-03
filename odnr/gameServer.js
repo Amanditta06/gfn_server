@@ -795,7 +795,7 @@ export function attachODNR(app, server, db = null) {
   app.get("/odnr/sfx/:file", (req, res) => {
     const file = path.basename(String(req.params.file || ""));
     if (!ALLOWED_AUDIO_EXT.test(file)) return res.status(404).end();
-    res.set("Cache-Control", "public, max-age=86400");
+    res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(__dirname, "sfx", file), (err) => {
       if (err && !res.headersSent) res.status(404).end();
     });
