@@ -130,7 +130,9 @@ export const SFX = (() => {
 
     await Promise.all(Object.entries(SFX_FILES).map(async ([key, cfg]) => {
       try {
-        const res = await fetch(`${ASSET_BASE}/odnr/sfx/${encodeURIComponent(cfg.file)}`);
+        const res = await fetch(`${ASSET_BASE}/odnr/sfx/${encodeURIComponent(cfg.file)}`, {
+          cache: "no-cache"
+        });
         if (!res.ok) return;
         const arr = await res.arrayBuffer();
         const decoded = await c.decodeAudioData(arr);
