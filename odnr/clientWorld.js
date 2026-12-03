@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
-// External Walker & Bot Louder/Longer-Range Steps (pata_ext vs pata)
-// Ground-Planted & Airborne Joint Servo Audio (art.ogg w/ Lower Ground Pitch)
+// Hangar Phantom Wreck & Damaged Parts Visuals • Squad-Only Ghost Parts
+// External Walker & Bot Steps (pata_ext vs pata) • Ground+Air Servo (art)
 // Rectangular Ladder Hitboxes • Long-Stride Scaled IK (No Ant Steps)
 // Persistent Fallen Walker & Bot Wrecks • Heavy FPS Optimization (Mesh Merge)
 // =========================================================================
@@ -264,6 +264,34 @@ function addPart(parent, geo, colOrMat, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz 
   if (rx || ry || rz) m.rotation.set(rx, ry, rz);
   parent.add(m);
   return m;
+}
+
+function isObjVisible(obj) {
+  let cur = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+function captureGroupOrigMats(group) {
+  const list = [];
+  group.traverse((o) => {
+    if (o.isMesh && !o.userData.isInvisHitbox) {
+      list.push({ mesh: o, mat: o.material });
+    }
+  });
+  group.userData.origMats = list;
+  group.userData.isGhost = false;
+}
+
+function setGroupGhostVisual(group, isGhost) {
+  if (!group || group.userData.isGhost === isGhost) return;
+  group.userData.isGhost = isGhost;
+  for (const item of (group.userData.origMats || [])) {
+    item.mesh.material = isGhost ? MAT_GHOST : item.mat;
+  }
 }
 
 function makeNameTag(text, borderCol = "#facc15", w = 4.6, h = 1.0) {
@@ -759,8 +787,6 @@ function solveIKSet(
 
   const spdMag = Math.hypot(vx, vz);
 
-  // Leg step cadence accelerates smoothly with throttle up to 18 u/s, then caps so it never looks like ant steps.
-  // Higher-tier engines/legs compensate by widening the stride and extending IK leg reach!
   const BASE_SPD_CAP = 18.0;
   const rateSpd = Math.min(spdMag, BASE_SPD_CAP);
   const rate = Math.min(3.8, Math.max(1.85, rateSpd * 0.21));
@@ -847,7 +873,6 @@ function solveIKSet(
     orientSegment(leg.vis.lowerGroup, vKneeW, leg.curFoot);
     leg.vis.footPad.position.copy(leg.curFoot);
 
-    // Measure joint articulation velocity while planted (detects rotation starts, slow launches & slow braking!)
     let instJointSpd = 0;
     if (!isHangar && !isCollapsed && leg.hasPrevDiff) {
       const rawSpd = vDiff.distanceTo(leg.prevDiff) / Math.max(0.005, dt);
@@ -857,9 +882,6 @@ function solveIKSet(
     leg.hasPrevDiff = !isHangar && !isCollapsed;
     leg.groundArtSpd += (instJointSpd - leg.groundArtSpd) * emaAlpha;
 
-    // 3D tracking robotic servo loop (art.ogg):
-    // - Airborne stepping leg: normal pitch (1.0x), full volume (1.0)
-    // - Ground-planted articulating leg (load-bearing): deeper pitch (0.64x–0.74x), volume scaled to joint speed
     const isStepping = !isHangar && !isCollapsed && leg.stepT < 1;
     const isGroundArt = !isHangar && !isCollapsed && leg.stepT >= 1 && (
       leg.artLoop ? leg.groundArtSpd > 0.16 : leg.groundArtSpd > 0.30
@@ -1558,10 +1580,13 @@ export function createWorld3D(canvas, callbacks = {}) {
   const hangarWarnGroup = new THREE.Group();
   const hangarSmokeGroup = new THREE.Group();
   buildTallUnderChassis(hangarChassis);
+  captureGroupOrigMats(hangarChassis);
   hangarRoot.add(hangarChassis, hangarDeckGroup, hangarWarnGroup, hangarSmokeGroup);
   scene.add(hangarRoot);
 
   const hangarIK = createSpiderIKSet(scene);
+  captureGroupOrigMats(hangarIK.group);
+
   const hangarSmokeMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.52 });
   const hangarSmokePuffs = [];
   const hangarEngineStacks = [];
@@ -1756,7 +1781,12 @@ export function createWorld3D(canvas, callbacks = {}) {
     hangarModuleGroups.clear();
     hangarEngineStacks.length = 0;
 
-    for (const mod of (blueprint?.modules || [])) {
+    if (!blueprint) {
+      selectedUid = null;
+      return;
+    }
+
+    for (const mod of (blueprint.modules || [])) {
       const spec = PARTS[mod.partId];
       if (!spec) continue;
       const p = getModulePos(mod);
@@ -2239,7 +2269,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const CENTER_NDC = new THREE.Vector2(0, 0);
 
   function pickHangarModule(clientX, clientY) {
-    if (transformControls.dragging) return null;
+    if (transformControls.dragging || !hangarRoot.visible) return null;
     const rect = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
@@ -2249,6 +2279,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     raycaster.far = 260;
     const hits = raycaster.intersectObjects(hangarDeckGroup.children, true);
     for (const h of hits) {
+      if (!isObjVisible(h.object)) continue;
       if (h.object.userData && h.object.userData.modUid) return h.object.userData.modUid;
     }
     return null;
@@ -2259,7 +2290,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     raycaster.far = zoomMode === "binoculars" ? 750 : zoomMode === "sniper" ? 480 : 340;
     const hits = raycaster.intersectObjects([cratesGroup, expWalkersGroup, groundPlayersGroup, npcsGroup, botsGroup], true);
     for (const h of hits) {
-      if (h.object.isSprite) continue;
+      if (h.object.isSprite || !isObjVisible(h.object)) continue;
       const ud = h.object.userData || {};
       if (ud.crateId && h.distance <= 11.5) {
         return { kind: "crate", crateId: ud.crateId, tier: ud.crateTier, topRarity: ud.topRarity, distance: h.distance };
@@ -2343,7 +2374,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
-  // ==================== WIND SHELTER COMPUTATION (BUILDINGS, KINGDOM WALLS & WALKER CABIN) ====================
+  // ==================== WIND SHELTER COMPUTATION ====================
   function computeWindShelter(eyePos, myEntry, frame) {
     let shelter = 0;
 
@@ -2384,25 +2415,69 @@ export function createWorld3D(canvas, callbacks = {}) {
   function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
 
-  function renderHangar(nowMs, dt, smokeColorHex) {
+  // ==================== HANGAR RENDER (PHANTOM WRECK + PERSISTENT DAMAGE) ====================
+  function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
+
+    const hasWalker = hangarState ? hangarState.hasWalker !== false : true;
+    const isDestroyed = Boolean(hangarState?.destroyed);
+    const liveHps = hangarState?.moduleHps || null;
+
+    if (!hasWalker) {
+      hangarRoot.visible = false;
+      hangarIK.group.visible = false;
+      hangarWarnGroup.visible = false;
+      renderer.render(scene, camera);
+      return;
+    }
+
+    hangarRoot.visible = true;
+    hangarIK.group.visible = true;
+    hangarWarnGroup.visible = !isDestroyed;
+    hangarSmokeGroup.visible = !isDestroyed;
+
     solveIKSet(hangarIK, hangarRoot, dt, 0, 0, activeWorldSeed, true);
+    setGroupGhostVisual(hangarChassis, isDestroyed);
+    setGroupGhostVisual(hangarIK.group, isDestroyed);
+
     for (const entry of hangarModuleGroups.values()) {
-      setModuleGhostVisual(entry.group, false);
-      if (entry.group.userData.flywheel) entry.group.userData.flywheel.rotation.z += dt * 3.5;
-      if (entry.group.userData.dmgBeacon) entry.group.userData.dmgBeacon.visible = false;
+      const maxHp = entry.spec.hp || 100;
+      const curHp = isDestroyed ? 0 : (liveHps ? (liveHps[entry.mod.uid] ?? maxHp) : maxHp);
+      const broken = isDestroyed || curHp <= 0;
+
+      entry.group.visible = true;
+      setModuleGhostVisual(entry.group, broken);
+
+      if (entry.group.userData.flywheel && !broken) {
+        entry.group.userData.flywheel.rotation.z += dt * 3.5;
+      }
+      if (entry.group.userData.dmgBeacon) {
+        if (!isDestroyed && curHp < maxHp) {
+          entry.group.userData.dmgBeacon.visible = true;
+          entry.group.userData.dmgBeacon.material.color.setHex(broken ? 0xef4444 : 0xf97316);
+          const pulse = 0.25 + Math.abs(Math.sin(nowMs * (broken ? 0.012 : 0.005))) * 0.25;
+          entry.group.userData.dmgBeacon.scale.setScalar(broken ? pulse + 0.16 : pulse);
+        } else {
+          entry.group.userData.dmgBeacon.visible = false;
+        }
+      }
       if (entry.group.userData.doorLeaf) entry.group.userData.doorLeaf.rotation.y = 0;
     }
-    if (smokeColorHex) hangarSmokeMat.color.set(smokeColorHex);
-    const st = hangarEngineStacks[0];
-    for (const sp of hangarSmokePuffs) {
-      const cyc = ((nowMs * 0.00042 + sp.offset) % 1);
-      sp.mesh.position.set(st.x + Math.sin(cyc * 5) * 0.8, st.y + cyc * 11.5, st.z);
-      sp.mesh.scale.setScalar(0.5 + cyc * 1.6);
+
+    if (!isDestroyed && hangarEngineStacks.length > 0) {
+      if (smokeColorHex) hangarSmokeMat.color.set(smokeColorHex);
+      const st = hangarEngineStacks[0];
+      for (const sp of hangarSmokePuffs) {
+        const cyc = ((nowMs * 0.00042 + sp.offset) % 1);
+        sp.mesh.position.set(st.x + Math.sin(cyc * 5) * 0.8, st.y + cyc * 11.5, st.z);
+        sp.mesh.scale.setScalar(0.5 + cyc * 1.6);
+      }
     }
+
     renderer.render(scene, camera);
   }
 
+  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM PARTS) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -2429,6 +2504,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (!wk) continue;
 
       wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
+      const isMySquadWalker = ws.id === frame.homeWalkerId;
+      const hps = ws.moduleHps || {};
 
       if (ws.destroyed) {
         if (!wk.destroyed) {
@@ -2446,6 +2523,8 @@ export function createWorld3D(canvas, callbacks = {}) {
         solveIKSet(wk.ik, wk.root, dt, 0, 0, activeWorldSeed, false, null, true);
 
         for (const entry of wk.moduleGroups.values()) {
+          const curHp = hps[entry.mod.uid] ?? (entry.spec.hp || 100);
+          entry.group.visible = curHp > 0 || isMySquadWalker;
           if (entry.group.userData.dmgBeacon) entry.group.userData.dmgBeacon.visible = false;
         }
 
@@ -2465,14 +2544,12 @@ export function createWorld3D(canvas, callbacks = {}) {
 
       const wvx = (-Math.sin(ws.yaw)) * (ws.vFwd || 0) + (Math.cos(ws.yaw)) * (ws.vStrafe || 0);
       const wvz = (-Math.cos(ws.yaw)) * (ws.vFwd || 0) + (-Math.sin(ws.yaw)) * (ws.vStrafe || 0);
-      // Any walker the local player is NOT currently standing on uses the slightly louder/longer-range pata_ext profile
       const isExternalWalker = ws.id !== myCurrentWalkerId;
       solveIKSet(
         wk.ik, wk.root, dt, wvx, wvz, activeWorldSeed, false,
         callbacks.onLegStep, false, ws.maxSpeed || 18, callbacks.onLegArtStart, lastCamPos, isExternalWalker
       );
 
-      const hps = ws.moduleHps || {};
       const doors = ws.doorStates || {};
 
       for (const entry of wk.moduleGroups.values()) {
@@ -2480,10 +2557,17 @@ export function createWorld3D(canvas, callbacks = {}) {
         const maxHp = entry.spec.hp || 100;
         const curHp = hps[entry.mod.uid] ?? maxHp;
         const broken = curHp <= 0;
+
+        // Destroyed (0 HP) phantom pieces are ONLY visible to the Walker's own squad; invisible to everyone else!
+        if (broken && !isMySquadWalker) {
+          entry.group.visible = false;
+          continue;
+        }
+        entry.group.visible = true;
         setModuleGhostVisual(entry.group, broken);
 
         if (ud.dmgBeacon) {
-          if (curHp < maxHp) {
+          if (curHp < maxHp && (isMySquadWalker || !broken)) {
             ud.dmgBeacon.visible = true;
             ud.dmgBeacon.material.color.setHex(broken ? 0xef4444 : 0xf97316);
             const pulse = 0.25 + Math.abs(Math.sin(nowMs * (broken ? 0.012 : 0.005))) * 0.25;
@@ -2516,7 +2600,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
-    // 2. Update Fortress Bots (Alive + Persistent Fallen Wrecks — always external pata_ext!)
+    // 2. Update Fortress Bots
     for (const bot of botEntries.values()) {
       if (!bot.alive) {
         bot.collapseT = Math.min(1, bot.collapseT + dt * 0.85);
