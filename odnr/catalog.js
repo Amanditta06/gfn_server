@@ -1,5 +1,6 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
+// +20% Heavy Cannon Damage (76.8) • Metal Splash Shield & Squad-Lock Tooltips
 // Expanded 2700x2700 Biomes • Exact Cliff Ramp Physics • True Line-of-Sight
 // Hardcore Crafting (Yellow/Red Loot-Only) • Stack Splitting • Bed & Stairs
 // =========================================================================
@@ -276,27 +277,27 @@ export const PARTS = {
 
   cannon_common: {
     id: "cannon_common", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "common",
-    name: "WW2 75mm Field Cannon", damage: 64, range: 240, reloadSec: 2.3, projSpeed: 155,
+    name: "WW2 75mm Field Cannon", damage: 76.8, range: 240, reloadSec: 2.3, projSpeed: 155,
     weight: 45, powerUse: 10, hp: 160, craft: { metal: 36, wood: 16, brass: 10 }, craftQty: 1, repairMat: "metal"
   },
   cannon_rare: {
     id: "cannon_rare", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "rare",
-    name: "WW2 88mm Rifled Gun", damage: 64, range: 290, reloadSec: 2.1, projSpeed: 185,
+    name: "WW2 88mm Rifled Gun", damage: 76.8, range: 290, reloadSec: 2.1, projSpeed: 185,
     weight: 62, powerUse: 16, hp: 220, craft: { metal: 68, brass: 42, plastic: 18 }, craftQty: 1, repairMat: "metal"
   },
   cannon_epic: {
     id: "cannon_epic", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "epic",
-    name: "WW2 105mm Siege Howitzer", damage: 64, range: 345, reloadSec: 1.85, projSpeed: 215,
+    name: "WW2 105mm Siege Howitzer", damage: 76.8, range: 345, reloadSec: 1.85, projSpeed: 215,
     weight: 84, powerUse: 24, hp: 300, craft: { metal: 120, brass: 76, plastic: 32, cores: 20 }, craftQty: 1, repairMat: "metal"
   },
   cannon_legendary: {
     id: "cannon_legendary", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "legendary",
-    name: "WW2 128mm Naval Turret", damage: 64, range: 410, reloadSec: 1.6, projSpeed: 250,
+    name: "WW2 128mm Naval Turret", damage: 76.8, range: 410, reloadSec: 1.6, projSpeed: 250,
     weight: 108, powerUse: 34, hp: 400, craft: null, lootOnly: true, repairMat: "brass"
   },
   cannon_mythic: {
     id: "cannon_mythic", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "mythic",
-    name: "Crimson 155mm Dreadnought", damage: 64, range: 480, reloadSec: 1.35, projSpeed: 290,
+    name: "Crimson 155mm Dreadnought", damage: 76.8, range: 480, reloadSec: 1.35, projSpeed: 290,
     weight: 140, powerUse: 48, hp: 520, craft: null, lootOnly: true, repairMat: "brass"
   },
 
@@ -384,34 +385,40 @@ for (const rKey of RARITY_ORDER) {
     name: `${r.name} Heavy Naval Shell`, dmgMult: r.ammoDmgMult, maxStack: 25,
     craft: craftable ? AMMO_CRAFT_HEAVY[rKey] : null, craftQty: 8, lootOnly: !craftable,
     previewShape: "ammo_heavy",
-    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Fits any Heavy Cannon.${!craftable ? " Loot-only!" : ""}`
+    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, full blast splash). Fits any Heavy Cannon.${!craftable ? " Loot-only!" : ""}`
   };
   ITEMS[`ammo_auto_${rKey}`] = {
     id: `ammo_auto_${rKey}`, kind: "ammo", caliber: "auto", rarity: rKey,
     name: `${r.name} Autocannon Shell`, dmgMult: r.ammoDmgMult, maxStack: 50,
     craft: craftable ? AMMO_CRAFT_AUTO[rKey] : null, craftQty: 18, lootOnly: !craftable,
     previewShape: "ammo_auto",
-    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage). Rapid-fire high-velocity rounds.${!craftable ? " Loot-only!" : ""}`
+    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, tight splash). Rapid-fire high-velocity rounds.${!craftable ? " Loot-only!" : ""}`
   };
 }
 
 function buildPartTooltip(pt) {
   const rName = RARITIES[pt.rarity]?.name || "Basic";
   const tag = pt.lootOnly ? " Loot-only component!" : "";
+  const metalBlastNote = pt.material === "metal" ? " Blocks 100% of blast splash behind it." : "";
   if (pt.slot === "legs") return `${rName} 4-Leg Chassis. Max load ${pt.maxWeight}kg, Speed ${pt.maxSpeed} u/s, requires ${pt.reqTorque} Nm torque.${tag}`;
   if (pt.category === "engine") return `${rName} Steam Engine (${pt.torque} Nm, ${pt.weight}kg, -${pt.powerUse}W). Emits ${rName} smoke.${tag}`;
   if (pt.category === "generator") return `${rName} Power Generator (+${pt.powerOut}W, ${pt.weight}kg). Powers machinery & cannons.${tag}`;
   if (pt.category === "cannon") {
     return pt.cannonType === "auto"
-      ? `${rName} Autocannon (${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
-      : `${rName} Heavy Cannon (${pt.projSpeed} u/s, ${pt.range}m range, -${pt.powerUse}W).${tag}`;
+      ? `${rName} Autocannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
+      : `${rName} Heavy Cannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, wide splash, -${pt.powerUse}W).${tag}`;
+  }
+  if (pt.category === "door") {
+    return pt.material === "metal"
+      ? `Armored Metal Door (${pt.hp} HP, ${pt.weight}kg). Squad-only lock — enemies cannot open it!${metalBlastNote}`
+      : `Wood Door Wall (${pt.hp} HP, ${pt.weight}kg). Can be opened by any player.`;
   }
   if (pt.category === "bed") return `Respawn Bed (${pt.hp} HP). Lets you respawn aboard your Walker when killed if intact and unclaimed.`;
   if (pt.category === "cargo") return `Walker Loot Chest (30 slots, ${pt.hp} HP). Stores loot, repair scrap, and reserve shells.`;
   if (pt.category === "helm") return `Ship's Helm (${pt.hp} HP, -${pt.powerUse}W). Locks autonomous throttle, rudder, and lateral strafe.`;
-  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP). Smooth ramp connecting floors; open storage space underneath.`;
-  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP). Prevents accidental falls while allowing you to jump over.`;
-  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg). Extract to install in 3D Forge.${tag}`;
+  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP). Smooth ramp connecting floors; open storage space underneath.${metalBlastNote}`;
+  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP). Prevents accidental falls while allowing you to jump over.${metalBlastNote}`;
+  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg).${metalBlastNote} Extract to install in 3D Forge.${tag}`;
 }
 
 for (const pt of Object.values(PARTS)) {
@@ -1185,7 +1192,6 @@ function getTerrainFeatures(worldSeed = "DEFAULT") {
   const hSeed = hashSeed(worldSeed);
   const rng = mulberry32(hashSeed(worldSeed + "|TERRAIN_FEAT_V4"));
 
-  // High Stone Cliff Kingdom spread nicely on the larger 2700x2700 map
   const kAng = rng() * Math.PI * 2;
   const kRad = 450 + rng() * 210;
   const cx = Math.round(Math.cos(kAng) * kRad);
@@ -1213,7 +1219,6 @@ function getTerrainFeatures(worldSeed = "DEFAULT") {
     rampHalfW: 15.0
   };
 
-  // 8 Flattened Village Pads well spaced across the expanded map (zero floating buildings!)
   const villagePads = [];
   for (let v = 0; v < 8; v++) {
     const ang = (v / 8) * Math.PI * 2 + (rng() - 0.5) * 0.35;
@@ -1241,7 +1246,6 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
   const feat = getTerrainFeatures(worldSeed);
   let y = getRawTerrainHeight(x, z, feat.hSeed);
 
-  // 1. Gently level village pads
   for (let i = 0; i < feat.villagePads.length; i++) {
     const vp = feat.villagePads[i];
     const d = Math.hypot(x - vp.x, z - vp.z);
@@ -1251,7 +1255,6 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
     }
   }
 
-  // 2. High Cliff Kingdom Plateau + Exact Planar Stone Access Ramp
   const k = feat.kingdom;
   const dx = x - k.cx, dz = z - k.cz;
   const dist = Math.hypot(dx, dz);
@@ -1278,7 +1281,6 @@ export function getDesertHeight(x, z, worldSeed = "DEFAULT") {
       const endBlend = along <= k.rampEndR ? 1 : (1 - smoothstep((along - k.rampEndR) / 10));
       const w = latBlend * startBlend * endBlend;
 
-      // Blend cleanly to exact planar rampTargetY so physics & stone ramp mesh match 100%!
       cliffY = cliffY * (1 - w) + rampTargetY * w;
     }
     y = cliffY;
@@ -1294,7 +1296,6 @@ export function generateProceduralDesertWorld(worldSeed) {
   const k = feat.kingdom;
   const rng = mulberry32(hashSeed(worldSeed + "|WORLD_LAYOUT_V4"));
 
-  // 1. 4 Extraction Beacons (Center + 3 Outer spread across 680-960m)
   const extractions = [
     { id: "ext_center", name: "Central Spire Beacon", x: 0, z: 0, y: getDesertHeight(0, 0, worldSeed), radius: ODNR_CONFIG.extractionRadius }
   ];
@@ -1324,7 +1325,6 @@ export function generateProceduralDesertWorld(worldSeed) {
   let crateSeq = 1;
   let bldSeq = 1;
 
-  // 2. HIGH CLIFF MEDIEVAL CASTLE KINGDOM
   const kingdomNames = {
     desert: "Citadel of Sunspire",
     grassland: "Highstone Crown Keep",
@@ -1421,7 +1421,6 @@ export function generateProceduralDesertWorld(worldSeed) {
     });
   }
 
-  // 3. 8 BIOME VILLAGES SPREAD ACROSS THE 2700x2700 WORLD
   const villageNamesByBiome = {
     desert:    ["Rusthollow", "Brasswell", "Cinderwatch", "Gearford", "Iron Mesa", "Dusthaven", "Sunreach", "Boiler Gorge"],
     grassland: ["Oakridge", "Millbrook", "Briarhold", "Greenford", "Meadowrest", "Stonehaven", "Ashvale", "Timbercreek"],
@@ -1462,7 +1461,6 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 4. 14 RED-AND-WHITE IRON LATTICE TOWERS (INTACT & BROKEN)
   for (let t = 0; t < 14; t++) {
     let tx = 0, tz = 0, ok = false;
     for (let tries = 0; tries < 25; tries++) {
@@ -1492,7 +1490,6 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 5. 12 FALLEN ANCIENT WALKER WRECKAGES SPREAD OUT
   const wrecks = [];
   for (let wk = 0; wk < 12; wk++) {
     const ang = (wk / 12) * Math.PI * 2 + rng() * 0.45;
@@ -1510,14 +1507,13 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 6. 118 ROCKS, BIOME TREES & SCRAP PILLARS SPREAD ACROSS THE BIGGER MAP
   const obstacles = [];
   for (let i = 0; i < 118; i++) {
     const ang = rng() * Math.PI * 2, rad = 110 + rng() * 1080;
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
     if (Math.hypot(x - k.cx, z - k.cz) < 160) continue;
     if (extractions.some((e) => Math.hypot(x - e.x, z - e.z) < 68)) continue;
-    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, z - vp.z) < 66)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, vp.z - z) < 66)) continue;
     if (wrecks.some((wk) => Math.hypot(x - wk.x, z - wk.z) < wk.radius + 16)) continue;
     if (radioTowers.some((rt) => Math.hypot(x - rt.x, z - rt.z) < 18)) continue;
 
@@ -1536,7 +1532,6 @@ export function generateProceduralDesertWorld(worldSeed) {
     }
   }
 
-  // 7. INITIAL FORTRESS BOTS (Starts with 2, gradually respawns up to maxWorldBots = 3!)
   const botSpawns = [];
   const botNames = ["Ironclad Warden", "Brass Citadel", "Dreadnought Marauder"];
   const baseAng = rng() * Math.PI * 2;
