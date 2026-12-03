@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Area Splash Damage (Wood Reduced / Metal 100% Block / 60% Smaller Auto)
-// Player Shockwave Splash • Squad-Only Metal Doors • Smooth Stairs Ramp Fix
-// Strict Anti-Scrape Collision (coll.ogg) • 3D Spatial OGG Audio (/odnr/sfx)
+// 3-Walker Hangar Fleet • Persistent Damage/Phantom Wrecks • Repair/Rebuild
+// Proportional Dismantle Refunds (Golden=2x Epic / Legendary=3x Epic)
+// Squad-Shared Walker Chests & Trading • Area Splash • Squad Metal Doors
 // =========================================================================
 
 import path from "path";
@@ -57,6 +57,7 @@ const SPRINT_SPEED = 17.5;
 const JUMP_VEL = 10.6;
 const GRAVITY = 26.0;
 const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_HANGAR_WALKERS = 3;
 
 // Collision audio tuning: ignores slow bumps (< 6.5 u/s) & glancing scrapes (< 65% head-on)
 const COLL_MIN_NORMAL_SPEED = 6.5;
@@ -148,8 +149,7 @@ function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
 }
 
 // Raycast cover check inside a Walker's local space from explosion point to target point.
-// Returns 0.0 (metal wall/structure blocks 100%), 0.35 (wood structure reduces splash),
-// 0.65 (non-structural module partial cover), or 1.0 (unobstructed).
+// Returns 0.0 (metal blocks 100%), 0.35 (wood reduces splash), 0.65 (module cover), 1.0 (open).
 function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) {
   const mods = wk.blueprint.modules || [];
   let mult = 1.0;
@@ -172,8 +172,8 @@ function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) 
       const isOpen = Boolean(wk.doorStates[m.uid]);
       if (testModuleCollision(px, py, pz, m, 0.05, 0.05, isOpen, true, true)) {
         if (STRUCTURE_CATS.has(spec.category)) {
-          if (spec.material === "metal") return 0; // Metal blocks 100% of splash behind it
-          if (0.35 < mult) mult = 0.35;            // Wood structure heavily dampens splash
+          if (spec.material === "metal") return 0;
+          if (0.35 < mult) mult = 0.35;
         } else if (0.65 < mult) {
           mult = 0.65;
         }
@@ -183,6 +183,7 @@ function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) 
   return mult;
 }
 
+// ==================== FLEET, REPAIR, REBUILD & REFUND HELPERS ====================
 function createStarterLoadout() {
   return [
     { itemId: "ammo_heavy_common", qty: 15 },
@@ -194,19 +195,30 @@ function createStarterLoadout() {
   ];
 }
 
-function createFreshProfile() {
+function createStarterWalkerEntry(id = "hw_1") {
   return {
-    credits: 250,
-    hangarStash: createStarterHangarStash(),
-    playerLoadout: createStarterLoadout(),
+    id,
+    blueprint: createStarterBlueprint(),
     chestLoadout: [
       { itemId: "scrap_metal", qty: 12 },
       { itemId: "scrap_wood", qty: 12 },
       { itemId: "ammo_heavy_common", qty: 15 },
       { itemId: "ammo_auto_common", qty: 30 }
     ],
+    moduleHps: {},
+    destroyed: false
+  };
+}
+
+function createFreshProfile() {
+  const starterHw = createStarterWalkerEntry("hw_1");
+  return {
+    credits: 250,
+    hangarStash: createStarterHangarStash(),
+    playerLoadout: createStarterLoadout(),
     partInventory: createStarterPartInventory(),
-    blueprint: createStarterBlueprint(),
+    walkers: [starterHw],
+    selectedWalkerId: starterHw.id,
     stats: { expeditions: 0, extracted: 0, botsDestroyed: 0 }
   };
 }
@@ -249,12 +261,173 @@ function formatMissingScraps(stash, cost) {
   return miss.join(", ");
 }
 
-function ensureInventoryCoversBlueprint(inv, blueprint, legacyUnlocked = []) {
+function getEquivalentCraftCost(spec) {
+  if (!spec) return {};
+  if (spec.craft) return { ...spec.craft };
+  // Non-craftable (Golden = 2x Epic craft cost, Legendary = 3x Epic craft cost)
+  const epicMatch = Object.values(PARTS).find((pt) =>
+    pt.rarity === "epic" &&
+    pt.slot === spec.slot &&
+    pt.category === spec.category &&
+    (spec.category !== "cannon" || pt.cannonType === spec.cannonType) &&
+    pt.craft
+  );
+  if (!epicMatch || !epicMatch.craft) return { metal: 40, brass: 20 };
+  const mult = spec.rarity === "mythic" ? 3 : 2;
+  const out = {};
+  for (const [k, q] of Object.entries(epicMatch.craft)) {
+    if (q > 0) out[k] = q * mult;
+  }
+  return out;
+}
+
+function getWalkerRepairInfo(hw) {
+  if (!hw || hw.destroyed) return { damagedCount: 0, destroyedCount: 0, cost: {} };
+  let damagedCount = 0, destroyedCount = 0;
+  const cost = {};
+  for (const m of (hw.blueprint?.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec) continue;
+    const hp = hw.moduleHps?.[m.uid] ?? spec.hp;
+    if (hp >= spec.hp) continue;
+    if (hp <= 0) destroyedCount++;
+    else damagedCount++;
+    const mat = spec.repairMat || "metal";
+    const units = Math.max(1, Math.ceil((spec.hp - Math.max(0, hp)) / 35));
+    cost[mat] = (cost[mat] || 0) + units;
+  }
+  return { damagedCount, destroyedCount, cost };
+}
+
+function getUsedPartsAcrossActiveWalkers(walkers, excludeWalkerId = null) {
+  const used = {};
+  for (const hw of (walkers || [])) {
+    if (!hw || hw.destroyed || hw.id === excludeWalkerId) continue;
+    const c = countBlueprintParts(hw.blueprint);
+    for (const [pid, q] of Object.entries(c)) used[pid] = (used[pid] || 0) + q;
+  }
+  return used;
+}
+
+function getFreePartInventory(profile, excludeWalkerId = null) {
+  const usedOther = getUsedPartsAcrossActiveWalkers(profile?.walkers || [], excludeWalkerId);
+  const free = {};
+  for (const [pid, owned] of Object.entries(profile?.partInventory || {})) {
+    free[pid] = Math.max(0, (owned || 0) - (usedOther[pid] || 0));
+  }
+  return free;
+}
+
+function getRebuildMissingParts(profile, hw) {
+  if (!hw || !hw.destroyed) return [];
+  const free = getFreePartInventory(profile, hw.id);
+  const req = countBlueprintParts(hw.blueprint);
+  const missing = [];
+  for (const [pid, need] of Object.entries(req)) {
+    const have = free[pid] || 0;
+    if (have < need) missing.push(`${PARTS[pid]?.name || pid} (${have}/${need})`);
+  }
+  return missing;
+}
+
+function getSelectedHangarWalker(profile) {
+  if (!profile || !Array.isArray(profile.walkers) || profile.walkers.length === 0) return null;
+  const found = profile.walkers.find((w) => w.id === profile.selectedWalkerId);
+  if (found) return found;
+  profile.selectedWalkerId = profile.walkers[0].id;
+  return profile.walkers[0];
+}
+
+function commitItemsToAccount(acc, items) {
+  if (!acc || !Array.isArray(items)) return;
+  const p = acc.profile;
+  for (const it of items) {
+    if (!it || it.qty <= 0) continue;
+    const def = getItemDef(it.itemId);
+    if (!def) continue;
+    if (def.kind === "part" && def.partId && PARTS[def.partId]) {
+      p.partInventory[def.partId] = (p.partInventory[def.partId] || 0) + it.qty;
+    } else {
+      p.hangarStash[it.itemId] = (p.hangarStash[it.itemId] || 0) + it.qty;
+    }
+  }
+}
+
+function enforceWalkerChestCapacity(ownerAcc, hw) {
+  if (!ownerAcc || !hw) return 0;
+  if (!Array.isArray(hw.chestLoadout)) hw.chestLoadout = [];
+  const chestCount = (hw.blueprint?.modules || []).filter((m) => PARTS[m.partId]?.category === "cargo").length;
+  const maxSlots = chestCount * ODNR_CONFIG.chestInvSlots;
+  let returnedSlots = 0;
+  while (hw.chestLoadout.length > maxSlots) {
+    const popped = hw.chestLoadout.pop();
+    if (popped && popped.qty > 0) {
+      commitItemsToAccount(ownerAcc, [popped]);
+      returnedSlots++;
+    }
+  }
+  return returnedSlots;
+}
+
+// Handles dismantling a damaged or destroyed module (on Delete Walker or removing a damaged part in 3D Forge):
+// - 0 HP: deducts part from inventory (0 refund)
+// - 0 < HP < maxHP: deducts part from inventory & refunds proportional scrap (Golden=2x Epic, Legendary=3x Epic)
+function dismantleDamagedOrDestroyedModule(ownerAcc, partId, curHp, refundBucket = null) {
+  const spec = PARTS[partId];
+  if (!spec || !ownerAcc) return;
+  const p = ownerAcc.profile;
+  if ((p.partInventory[partId] || 0) > 0) {
+    p.partInventory[partId] = Math.max(0, p.partInventory[partId] - 1);
+  }
+  if (curHp <= 0) return;
+
+  const ratio = Math.max(0, Math.min(1, curHp / Math.max(1, spec.hp)));
+  const eqCost = getEquivalentCraftCost(spec);
+  for (const [k, q] of Object.entries(eqCost)) {
+    if (!q || !SCRAPS[k]) continue;
+    const amt = Math.max(1, Math.round(q * ratio));
+    const itemId = SCRAPS[k].itemId;
+    p.hangarStash[itemId] = (p.hangarStash[itemId] || 0) + amt;
+    if (refundBucket) refundBucket[k] = (refundBucket[k] || 0) + amt;
+  }
+}
+
+function markHangarWalkerDestroyed(ownerAcc, hangarWalkerId) {
+  if (!ownerAcc || !hangarWalkerId) return false;
+  const p = ownerAcc.profile;
+  const hw = (p.walkers || []).find((w) => w.id === hangarWalkerId);
+  if (!hw || hw.destroyed) return false;
+
+  const used = countBlueprintParts(hw.blueprint);
+  for (const [pid, qty] of Object.entries(used)) {
+    p.partInventory[pid] = Math.max(0, (p.partInventory[pid] || 0) - qty);
+  }
+  hw.destroyed = true;
+  hw.moduleHps = {};
+  hw.chestLoadout = [];
+  return true;
+}
+
+function saveLiveDamageToHangarWalker(ownerAcc, hangarWalkerId, liveModuleHps) {
+  if (!ownerAcc || !hangarWalkerId || !liveModuleHps) return;
+  const hw = (ownerAcc.profile.walkers || []).find((w) => w.id === hangarWalkerId);
+  if (!hw || hw.destroyed) return;
+  const nextHps = {};
+  for (const m of (hw.blueprint?.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec) continue;
+    const hp = liveModuleHps[m.uid] ?? spec.hp;
+    if (hp < spec.hp) nextHps[m.uid] = Math.max(0, Math.round(hp));
+  }
+  hw.moduleHps = nextHps;
+}
+
+function ensureInventoryCoversActiveWalkers(inv, walkers, legacyUnlocked = []) {
   const clean = { ...createStarterPartInventory(), ...(inv || {}) };
   for (const pid of (legacyUnlocked || [])) {
     if (PARTS[pid] && (clean[pid] || 0) < 1) clean[pid] = 1;
   }
-  const used = countBlueprintParts(blueprint);
+  const used = getUsedPartsAcrossActiveWalkers(walkers || []);
   for (const [pid, qty] of Object.entries(used)) {
     if (PARTS[pid] && (clean[pid] || 0) < qty) clean[pid] = qty;
   }
@@ -276,9 +449,9 @@ function reapplyPaidLedger(acc) {
   }
 }
 
-function sanitizeBlueprint(incoming, currentBp, partInventory) {
+function sanitizeBlueprint(incoming, currentBp, availableInventory) {
   if (!incoming || typeof incoming !== "object") return currentBp;
-  const legsId = (PARTS[incoming.legsId] && PARTS[incoming.legsId].slot === "legs" && (partInventory[incoming.legsId] || 0) >= 1)
+  const legsId = (PARTS[incoming.legsId] && PARTS[incoming.legsId].slot === "legs" && (availableInventory[incoming.legsId] || 0) >= 1)
     ? incoming.legsId
     : currentBp.legsId || "legs_common";
 
@@ -294,7 +467,7 @@ function sanitizeBlueprint(incoming, currentBp, partInventory) {
     const spec = PARTS[m?.partId];
     if (!spec || spec.slot !== "deck") continue;
 
-    const owned = partInventory[m.partId] || 0;
+    const owned = availableInventory[m.partId] || 0;
     const used = usedCounts[m.partId] || 0;
     if (used >= owned) continue;
 
@@ -430,21 +603,6 @@ function rollCrateItems(tier) {
     if (Math.random() < 0.5) add(Math.random() < 0.5 ? "food_common" : "med_common", 1);
   }
   return slots;
-}
-
-function commitItemsToAccount(acc, items) {
-  if (!acc || !Array.isArray(items)) return;
-  const p = acc.profile;
-  for (const it of items) {
-    if (!it || it.qty <= 0) continue;
-    const def = getItemDef(it.itemId);
-    if (!def) continue;
-    if (def.kind === "part" && def.partId && PARTS[def.partId]) {
-      p.partInventory[def.partId] = (p.partInventory[def.partId] || 0) + it.qty;
-    } else {
-      p.hangarStash[it.itemId] = (p.hangarStash[it.itemId] || 0) + it.qty;
-    }
-  }
 }
 
 function findSafeDeckPoint(wk, preferredUid = null) {
@@ -805,7 +963,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 10, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 11, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -842,21 +1000,62 @@ export function attachODNR(app, server, db = null) {
             }
           }
         }
-        pr.playerLoadout = Array.isArray(a.profile?.playerLoadout) ? a.profile.playerLoadout.slice(0, ODNR_CONFIG.playerInvSlots) : base.playerLoadout;
-        pr.chestLoadout = Array.isArray(a.profile?.chestLoadout) ? a.profile.chestLoadout : base.chestLoadout;
+        pr.playerLoadout = Array.isArray(a.profile?.playerLoadout)
+          ? a.profile.playerLoadout.slice(0, ODNR_CONFIG.playerInvSlots)
+          : base.playerLoadout;
 
-        const loadedBp = a.profile?.blueprint;
-        const hasPanels = Array.isArray(loadedBp?.modules) && loadedBp.modules.some((m) => PARTS[m.partId]?.category === "panel");
-        pr.blueprint = (loadedBp?.legsId && hasPanels) ? loadedBp : createStarterBlueprint();
-        pr.partInventory = ensureInventoryCoversBlueprint(a.profile?.partInventory, pr.blueprint, a.profile?.unlockedParts);
-        pr.blueprint = sanitizeBlueprint(pr.blueprint, pr.blueprint, pr.partInventory);
+        // Migrate legacy single-blueprint accounts cleanly into 3-slot fleet
+        let walkers = [];
+        if (Array.isArray(a.profile?.walkers)) {
+          for (let i = 0; i < a.profile.walkers.length && i < MAX_HANGAR_WALKERS; i++) {
+            const rawW = a.profile.walkers[i];
+            if (!rawW || !rawW.blueprint) continue;
+            walkers.push({
+              id: sanitizeText(rawW.id || `hw_${i + 1}`, 24) || `hw_${i + 1}`,
+              blueprint: rawW.blueprint,
+              chestLoadout: Array.isArray(rawW.chestLoadout) ? rawW.chestLoadout : [],
+              moduleHps: (rawW.moduleHps && typeof rawW.moduleHps === "object") ? rawW.moduleHps : {},
+              destroyed: Boolean(rawW.destroyed)
+            });
+          }
+        } else {
+          const loadedBp = a.profile?.blueprint;
+          const hasPanels = Array.isArray(loadedBp?.modules) && loadedBp.modules.some((m) => PARTS[m.partId]?.category === "panel");
+          const bp = (loadedBp?.legsId && hasPanels) ? loadedBp : createStarterBlueprint();
+          walkers = [{
+            id: "hw_1",
+            blueprint: bp,
+            chestLoadout: Array.isArray(a.profile?.chestLoadout) ? a.profile.chestLoadout : base.walkers[0].chestLoadout,
+            moduleHps: {},
+            destroyed: false
+          }];
+        }
+
+        pr.walkers = walkers;
+        pr.selectedWalkerId = walkers.some((w) => w.id === a.profile?.selectedWalkerId)
+          ? a.profile.selectedWalkerId
+          : (walkers[0]?.id || null);
+
+        pr.partInventory = ensureInventoryCoversActiveWalkers(a.profile?.partInventory, pr.walkers, a.profile?.unlockedParts);
+
+        // Sanitize each active walker against remaining free parts
+        for (const hw of pr.walkers) {
+          if (hw.destroyed) continue;
+          const avail = getFreePartInventory(pr, hw.id);
+          hw.blueprint = sanitizeBlueprint(hw.blueprint, hw.blueprint, avail);
+        }
+
         pr.stats = Object.assign(base.stats, a.profile?.stats || {});
+        delete pr.blueprint;
+        delete pr.chestLoadout;
 
-        accounts.set(a.nameLower, {
+        const accObj = {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
           paidLedger: Array.isArray(a.paidLedger) ? a.paidLedger : [],
           wasWiped: Boolean(a.wasWiped), profile: pr
-        });
+        };
+        for (const hw of pr.walkers) enforceWalkerChestCapacity(accObj, hw);
+        accounts.set(a.nameLower, accObj);
       }
       if ((now - seasonStartedAt) >= SEASON_MS) performMonthlyWipe(now);
       console.log(`[ODNR] Loaded Season #${seasonId} (${accounts.size} outlaws).`);
@@ -925,6 +1124,26 @@ export function attachODNR(app, server, db = null) {
     return p;
   }
 
+  function getPartyLeaderSession(session) {
+    const party = session.partyCode ? parties.get(session.partyCode) : null;
+    if (!party) return session;
+    return sessions.get(party.leaderId) || session;
+  }
+
+  function syncPartyHangar(partyOrSession) {
+    const party = partyOrSession?.members
+      ? partyOrSession
+      : (partyOrSession?.partyCode ? parties.get(partyOrSession.partyCode) : null);
+    if (!party) {
+      if (partyOrSession && !partyOrSession.worldId) sendProfileSync(partyOrSession);
+      return;
+    }
+    for (const mid of party.members) {
+      const ms = sessions.get(mid);
+      if (ms && !ms.worldId) sendProfileSync(ms);
+    }
+  }
+
   function sendPartySync(session) {
     const party = session.partyCode ? parties.get(session.partyCode) : null;
     if (!party) return;
@@ -933,11 +1152,14 @@ export function attachODNR(app, server, db = null) {
       const ms = sessions.get(mid);
       if (ms) members.push({ id: ms.id, name: ms.acc.name, isLeader: party.leaderId === ms.id });
     }
-    const payload = {
-      type: "party_sync", code: party.code, leaderId: party.leaderId,
-      isLeader: party.leaderId === session.id, maxSize: ODNR_CONFIG.maxSquadSize, members
-    };
-    for (const mid of party.members) { const ms = sessions.get(mid); if (ms) sendJson(ms.ws, payload); }
+    for (const mid of party.members) {
+      const ms = sessions.get(mid);
+      if (!ms) continue;
+      sendJson(ms.ws, {
+        type: "party_sync", code: party.code, leaderId: party.leaderId,
+        isLeader: party.leaderId === ms.id, maxSize: ODNR_CONFIG.maxSquadSize, members
+      });
+    }
   }
 
   function leaveParty(session) {
@@ -948,13 +1170,49 @@ export function attachODNR(app, server, db = null) {
     party.members.delete(session.id);
     if (party.members.size === 0) { parties.delete(party.code); return; }
     if (party.leaderId === session.id) party.leaderId = party.members.values().next().value;
-    for (const mid of party.members) { const ms = sessions.get(mid); if (ms) sendPartySync(ms); }
+    for (const mid of party.members) {
+      const ms = sessions.get(mid);
+      if (ms) { sendPartySync(ms); if (!ms.worldId) sendProfileSync(ms); }
+    }
+  }
+
+  function buildFleetPayloadForProfile(leaderProfile) {
+    return (leaderProfile.walkers || []).map((hw) => {
+      const availForHw = hw.destroyed ? null : getFreePartInventory(leaderProfile, hw.id);
+      const st = computeWalkerStats(hw.blueprint, null, availForHw);
+      const rep = getWalkerRepairInfo(hw);
+      const rebuildMissing = hw.destroyed ? getRebuildMissingParts(leaderProfile, hw) : [];
+      const maxChestSlots = st.chestCount * ODNR_CONFIG.chestInvSlots;
+      return {
+        id: hw.id,
+        blueprint: hw.blueprint,
+        chestLoadout: hw.chestLoadout || [],
+        maxChestSlots,
+        moduleHps: hw.moduleHps || {},
+        destroyed: Boolean(hw.destroyed),
+        walkerStats: st,
+        damagedCount: rep.damagedCount,
+        destroyedCount: rep.destroyedCount,
+        repairCost: rep.cost,
+        rebuildMissing
+      };
+    });
   }
 
   function sendProfileSync(session) {
     const p = session.acc.profile;
+    const leaderS = getPartyLeaderSession(session);
+    const isSquadLeader = leaderS.id === session.id;
+    const leaderP = leaderS.acc.profile;
     const daysLeft = Math.max(0, Math.ceil((seasonStartedAt + SEASON_MS - Date.now()) / 86400000));
-    const st = computeWalkerStats(p.blueprint, null, p.partInventory);
+
+    const fleet = buildFleetPayloadForProfile(leaderP);
+    const selHw = getSelectedHangarWalker(leaderP);
+    const selEntry = fleet.find((f) => f.id === selHw?.id) || fleet[0] || null;
+    const otherUsedParts = isSquadLeader && selHw
+      ? getUsedPartsAcrossActiveWalkers(p.walkers, selHw.id)
+      : getUsedPartsAcrossActiveWalkers(p.walkers, null);
+
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
@@ -962,16 +1220,21 @@ export function attachODNR(app, server, db = null) {
       scraps: getScrapCountsFromStash(p.hangarStash),
       hangarStash: p.hangarStash,
       playerLoadout: p.playerLoadout,
-      chestLoadout: p.chestLoadout,
-      maxChestSlots: Math.max(1, st.chestCount) * ODNR_CONFIG.chestInvSlots,
       partInventory: p.partInventory,
-      blueprint: p.blueprint,
-      walkerStats: st,
+      otherUsedParts,
+      isSquadLeader,
+      fleetOwnerName: leaderS.acc.name,
+      fleet,
+      selectedWalkerId: selEntry ? selEntry.id : null,
+      chestLoadout: selEntry ? selEntry.chestLoadout : [],
+      maxChestSlots: selEntry ? selEntry.maxChestSlots : 0,
+      blueprint: selEntry ? selEntry.blueprint : null,
+      walkerStats: selEntry ? selEntry.walkerStats : null,
       stats: p.stats
     });
   }
 
-  // ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
+// ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -1144,6 +1407,8 @@ export function attachODNR(app, server, db = null) {
         if (curW) releasePlayerStation(curW, pState);
 
         const isWalkerOwner = homeW && homeW.ownerNameLower === session.acc.nameLower;
+        const ownerAcc = homeW ? accounts.get(homeW.ownerNameLower) : null;
+
         let combined = [...pState.inventory];
         if (isWalkerOwner && homeW && !homeW.destroyed && (exitMode === "extract" || exitMode === "retreat" || clearChestsToo)) {
           const chestAll = collectWalkerChestItems(homeW);
@@ -1152,22 +1417,39 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (exitMode === "extract") {
+          if (homeW && !homeW.destroyed) {
+            homeW.safelyExtracted = true;
+            if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
+          }
           commitItemsToAccount(session.acc, combined);
           session.acc.profile.stats.extracted = (session.acc.profile.stats.extracted || 0) + 1;
           markDirty();
         } else if (exitMode === "retreat") {
+          if (homeW && !homeW.destroyed) {
+            homeW.safelyExtracted = true;
+            if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
+          }
           const { saved, dropped } = splitEmergencyRetreatLoot(combined);
           commitItemsToAccount(session.acc, saved);
           if (dropped.length > 0 && homeW) spawnDroppedLootCrate(w, homeW.x, homeW.z, dropped, "player_wreck");
           markDirty();
-        } else if (dropPos && combined.length > 0) {
-          spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
+        } else {
+          // Player died without respawn, disconnected, or storm consumed the world
+          if (dropPos && combined.length > 0) {
+            spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
+          }
+          if (homeW && !homeW.safelyExtracted && isWalkerOwner && ownerAcc) {
+            if (markHangarWalkerDestroyed(ownerAcc, homeW.hangarWalkerId)) markDirty();
+          }
         }
 
         w.players.delete(session.id);
         if (homeW) {
           homeW.crewIds.delete(session.id);
           if (homeW.crewIds.size === 0 && !homeW.destroyed) {
+            if (!homeW.safelyExtracted && ownerAcc) {
+              if (markHangarWalkerDestroyed(ownerAcc, homeW.hangarWalkerId)) markDirty();
+            }
             const leftover = collectWalkerChestItems(homeW);
             if (leftover.length > 0) spawnDroppedLootCrate(w, homeW.x, homeW.z, leftover, "player_wreck");
             w.walkers.delete(homeW.id);
@@ -1181,7 +1463,7 @@ export function attachODNR(app, server, db = null) {
     session.worldId = null;
     session.walkerId = null;
     sendJson(session.ws, { type: "hangar_enter" });
-    sendProfileSync(session);
+    syncPartyHangar(session);
     sendPartySync(session);
   }
 
@@ -1224,6 +1506,10 @@ export function attachODNR(app, server, db = null) {
       wk.exitTimer = null;
       wk.stationUsers.clear();
 
+      // Permanently mark this hangar walker destroyed & deduct its installed parts!
+      const ownerAcc = accounts.get(wk.ownerNameLower);
+      if (ownerAcc && markHangarWalkerDestroyed(ownerAcc, wk.hangarWalkerId)) markDirty();
+
       const droppedAll = collectWalkerChestItems(wk);
       clearWalkerChests(wk);
       for (const cid of wk.crewIds) {
@@ -1247,7 +1533,7 @@ export function attachODNR(app, server, db = null) {
         if (ms) {
           sendJson(ms.ws, {
             type: "player_died",
-            reason: "DEFEAT! Both Engine and Generator were destroyed. Your Walker collapsed and dropped all loot!",
+            reason: "DEFEAT! Both Engine and Generator were destroyed. Your Walker is now a phantom wreck in the Hangar until rebuilt!",
             canRespawn: false
           });
         }
@@ -1259,10 +1545,6 @@ export function attachODNR(app, server, db = null) {
   }
 
   // ==================== AREA SPLASH DAMAGE (MODULES & PLAYERS) ====================
-  // - Heavy cannons: 5.5u radius; Autocannons: 2.2u radius (60% less distance).
-  // - Adjacent modules take up to 50% base damage, falling off smoothly with distance.
-  // - Cover behind wood structures reduces splash further (0.35x); metal structures block 100% (0x).
-  // - Players (any squad) take light shockwave damage to keep them alert, also blocked 100% by metal walls.
   function applyProjectileSplash(
     w, impX, impY, impZ, covX, covY, covZ,
     baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null
@@ -1270,7 +1552,6 @@ export function attachODNR(app, server, db = null) {
     const radius = isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS;
     let worstSfx = "blast";
 
-    // 1. Splash on nearby Walker modules
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       if (Math.hypot(impX - wk.x, impZ - wk.z) > wk.footprint.collisionRadius + radius + 2.0) continue;
@@ -1322,7 +1603,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 2. Light shockwave splash on nearby Players (same squad or enemy)
     const maxPlayerSplash = isAuto
       ? Math.min(6, baseDamage * 0.10)
       : Math.min(13, baseDamage * 0.14);
@@ -1411,6 +1691,44 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  function applyBlueprintEditToHangarWalker(ownerSession, hw, incomingBp) {
+    const p = ownerSession.acc.profile;
+    const oldMods = hw.blueprint.modules || [];
+    const oldHps = hw.moduleHps || {};
+
+    let avail = getFreePartInventory(p, hw.id);
+    let nextBp = sanitizeBlueprint(incomingBp, hw.blueprint, avail);
+
+    const nextUidMap = new Map();
+    for (const nm of (nextBp.modules || [])) nextUidMap.set(nm.uid, nm.partId);
+
+    const nextHps = {};
+    const refundBucket = {};
+    let dismantledDamaged = false;
+
+    for (const om of oldMods) {
+      const spec = PARTS[om.partId];
+      if (!spec) continue;
+      const oldHp = oldHps[om.uid] ?? spec.hp;
+      if (nextUidMap.get(om.uid) === om.partId) {
+        if (oldHp < spec.hp) nextHps[om.uid] = oldHp;
+      } else if (oldHp < spec.hp) {
+        dismantleDamagedOrDestroyedModule(ownerSession.acc, om.partId, oldHp, refundBucket);
+        dismantledDamaged = true;
+      }
+    }
+
+    if (dismantledDamaged) {
+      avail = getFreePartInventory(p, hw.id);
+      nextBp = sanitizeBlueprint(nextBp, nextBp, avail);
+    }
+
+    hw.blueprint = nextBp;
+    hw.moduleHps = nextHps;
+    const returned = enforceWalkerChestCapacity(ownerSession.acc, hw);
+    return { returned, refundBucket };
+  }
+
   function deployPartyToWorld(leaderSession, incomingBp = null) {
     const party = getOrCreatePartyForSession(leaderSession);
     if (party.leaderId !== leaderSession.id) {
@@ -1418,14 +1736,35 @@ export function attachODNR(app, server, db = null) {
       return;
     }
 
-    const inv = leaderSession.acc.profile.partInventory;
+    const leaderP = leaderSession.acc.profile;
+    const selHw = getSelectedHangarWalker(leaderP);
+    if (!selHw) {
+      sendJson(leaderSession.ws, { type: "toast", text: "No Walker selected! Create a Walker in Main Menu first.", color: "#ef4444" });
+      return;
+    }
+    if (selHw.destroyed) {
+      sendJson(leaderSession.ws, { type: "toast", text: "Cannot deploy: this Walker is DESTROYED (Phantom)! Rebuild it or select another Walker.", color: "#ef4444" });
+      return;
+    }
+
     if (incomingBp) {
-      leaderSession.acc.profile.blueprint = sanitizeBlueprint(incomingBp, leaderSession.acc.profile.blueprint, inv);
+      applyBlueprintEditToHangarWalker(leaderSession, selHw, incomingBp);
       markDirty();
     }
 
-    const bp = leaderSession.acc.profile.blueprint;
-    const wStats = computeWalkerStats(bp, null, inv);
+    const rep = getWalkerRepairInfo(selHw);
+    if (rep.destroyedCount > 0) {
+      sendJson(leaderSession.ws, {
+        type: "toast",
+        text: `Cannot deploy: ${rep.destroyedCount} destroyed (0 HP) part(s) must be repaired first!`,
+        color: "#ef4444"
+      });
+      return;
+    }
+
+    const bp = selHw.blueprint;
+    const availInv = getFreePartInventory(leaderP, selHw.id);
+    const wStats = computeWalkerStats(bp, null, availInv);
     if (!wStats.canDeploy) {
       sendJson(leaderSession.ws, { type: "toast", text: `Cannot deploy: ${wStats.issues[0]}`, color: "#ef4444" });
       return;
@@ -1447,7 +1786,8 @@ export function attachODNR(app, server, db = null) {
     for (const m of (bp.modules || [])) {
       const spec = PARTS[m.partId];
       if (!spec) continue;
-      moduleHps[m.uid] = spec.hp;
+      // Preserve surviving damaged HP from the Hangar!
+      moduleHps[m.uid] = Math.max(1, selHw.moduleHps?.[m.uid] ?? spec.hp);
       if (spec.category === "door") doorStates[m.uid] = false;
       if (spec.category === "cargo") { chestInventories[m.uid] = []; chestUids.push(m.uid); }
       if (spec.category === "bed") {
@@ -1465,8 +1805,8 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    const leaderChestItems = JSON.parse(JSON.stringify(leaderSession.acc.profile.chestLoadout || []));
-    leaderSession.acc.profile.chestLoadout = [];
+    const leaderChestItems = JSON.parse(JSON.stringify(selHw.chestLoadout || []));
+    selHw.chestLoadout = [];
     let ci = 0;
     for (const it of leaderChestItems) {
       if (!it || it.qty <= 0 || !ITEMS[it.itemId]) continue;
@@ -1480,7 +1820,11 @@ export function attachODNR(app, server, db = null) {
     }
 
     const walkerObj = {
-      id: walkerId, ownerName: leaderSession.acc.name, ownerNameLower: leaderSession.acc.nameLower,
+      id: walkerId,
+      hangarWalkerId: selHw.id,
+      safelyExtracted: false,
+      ownerName: leaderSession.acc.name,
+      ownerNameLower: leaderSession.acc.nameLower,
       blueprint: JSON.parse(JSON.stringify(bp)),
       footprint, moduleHps, doorStates, bedOwners, chestInventories, cannonState,
       stationUsers: new Map(), crewIds: new Set(),
@@ -1932,7 +2276,6 @@ export function attachODNR(app, server, db = null) {
       const touchedCollKeys = new Set();
       let bestImpact = null;
 
-      // Only fires on NEW contact with a direct head-on component (>= 65%) and real speed (>= 6.5 u/s).
       const registerImpact = (collKey, hitX, hitZ, nx, nz, ovx = 0, ovz = 0, otherWalker = null) => {
         if (collKey && wk.activeCollKeys.has(collKey)) return;
         const rvx = vx - ovx;
@@ -2021,6 +2364,10 @@ export function attachODNR(app, server, db = null) {
           }
         } else if (now >= wk.exitTimer.endsAt) {
           const mode = wk.exitTimer.mode; wk.exitTimer = null;
+          wk.safelyExtracted = true;
+          const ownerAcc = accounts.get(wk.ownerNameLower);
+          if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
+
           for (const cid of Array.from(wk.crewIds)) {
             const ms = sessions.get(cid);
             if (ms) {
@@ -2038,7 +2385,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (Smooth Stairs Ramp Clearance Enabled!)
+    // 4. Step Players
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -2125,7 +2472,6 @@ export function attachODNR(app, server, db = null) {
           const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
           const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
 
-          // Evaluate collision at stepped-up ramp height if grounded so walls under a stair lip never snag
           const stepYAt = (tx, tz) => {
             if (!pState.grounded) return pState.ly;
             const fy = getWalkerFloorHeightAt(tx, pState.ly, tz, curW.blueprint, curW.moduleHps);
@@ -2494,40 +2840,210 @@ export function attachODNR(app, server, db = null) {
       const p = s.acc.profile;
 
       if (msg.type === "join_party") {
+        if (s.worldId) return;
         const code = String(msg.code || "").trim().toUpperCase();
         const targetParty = parties.get(code);
         if (!targetParty) { sendJson(ws, { type: "toast", text: "Squad code not found.", color: "#ef4444" }); return; }
         if (targetParty.members.size >= ODNR_CONFIG.maxSquadSize) { sendJson(ws, { type: "toast", text: "Squad full (max 4).", color: "#ef4444" }); return; }
         leaveParty(s); targetParty.members.add(s.id); s.partyCode = code;
-        for (const mid of targetParty.members) { const ms = sessions.get(mid); if (ms) sendPartySync(ms); }
+        sendPartySync(s);
+        syncPartyHangar(targetParty);
         sendJson(ws, { type: "toast", text: `Joined squad [${code}]!`, color: "#4ade80" });
         return;
       }
 
       if (msg.type === "new_party") {
-        leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s);
+        if (s.worldId) return;
+        leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s); sendProfileSync(s);
         sendJson(ws, { type: "toast", text: "Created new solo/squad lobby.", color: "#38bdf8" });
         return;
       }
 
+      // ==================== HANGAR 3-WALKER FLEET HANDLERS ====================
+      if (msg.type === "select_walker") {
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can select a Walker!", color: "#f59e0b" });
+          return;
+        }
+        const wid = String(msg.walkerId || "");
+        const hw = (p.walkers || []).find((w) => w.id === wid);
+        if (!hw) return;
+        p.selectedWalkerId = hw.id;
+        markDirty();
+        syncPartyHangar(s);
+        return;
+      }
+
+      if (msg.type === "create_walker") {
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can create a Walker!", color: "#f59e0b" });
+          return;
+        }
+        if ((p.walkers || []).length >= MAX_HANGAR_WALKERS) {
+          sendJson(ws, { type: "toast", text: `Fleet full (max ${MAX_HANGAR_WALKERS} Walkers)! Delete one to free a slot.`, color: "#ef4444" });
+          return;
+        }
+        const free = getFreePartInventory(p);
+        const freeLeg = Object.values(PARTS).find((pt) => pt.slot === "legs" && (free[pt.id] || 0) >= 1);
+        if (!freeLeg) {
+          sendJson(ws, { type: "toast", text: "Need a spare set of Walker Legs to create another Walker! Craft or loot another chassis.", color: "#f87171" });
+          return;
+        }
+
+        const modules = [];
+        const starterPanelId = (free.panel_wood || 0) >= 1 ? "panel_wood" : ((free.panel_iron || 0) >= 1 ? "panel_iron" : null);
+        if (starterPanelId) {
+          modules.push({ uid: `p_c_${Date.now().toString(36)}`, partId: starterPanelId, lx: 0, ly: 0, lz: 0, rotRad: 0 });
+        }
+
+        const newId = `hw_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+        const newHw = {
+          id: newId,
+          blueprint: {
+            name: `Desert Walker #${(p.walkers || []).length + 1}`,
+            legsId: freeLeg.id,
+            modules
+          },
+          chestLoadout: [],
+          moduleHps: {},
+          destroyed: false
+        };
+        if (!Array.isArray(p.walkers)) p.walkers = [];
+        p.walkers.push(newHw);
+        p.selectedWalkerId = newId;
+        markDirty();
+        sendJson(ws, { type: "sfx", k: "craft" });
+        sendJson(ws, { type: "toast", text: `Created "${newHw.blueprint.name}"! Open 3D Forge to build it.`, color: "#4ade80" });
+        syncPartyHangar(s);
+        return;
+      }
+
+      if (msg.type === "repair_walker") {
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can repair this Walker!", color: "#f59e0b" });
+          return;
+        }
+        const wid = String(msg.walkerId || p.selectedWalkerId || "");
+        const hw = (p.walkers || []).find((w) => w.id === wid);
+        if (!hw || hw.destroyed) return;
+        const rep = getWalkerRepairInfo(hw);
+        if (rep.damagedCount === 0 && rep.destroyedCount === 0) {
+          sendJson(ws, { type: "toast", text: `${hw.blueprint.name} is already at 100% HP!`, color: "#94a3b8" });
+          return;
+        }
+        if (!hasScrapCost(p.hangarStash, rep.cost)) {
+          sendJson(ws, { type: "toast", text: `Missing scrap to repair: ${formatMissingScraps(p.hangarStash, rep.cost)}`, color: "#f87171" });
+          return;
+        }
+        spendScrapCost(p.hangarStash, rep.cost);
+        hw.moduleHps = {};
+        markDirty();
+        sendJson(ws, { type: "sfx", k: "repair" });
+        sendJson(ws, { type: "toast", text: `${hw.blueprint.name} fully repaired to 100% HP!`, color: "#4ade80" });
+        syncPartyHangar(s);
+        return;
+      }
+
+      if (msg.type === "rebuild_walker") {
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can rebuild this Walker!", color: "#f59e0b" });
+          return;
+        }
+        const wid = String(msg.walkerId || p.selectedWalkerId || "");
+        const hw = (p.walkers || []).find((w) => w.id === wid);
+        if (!hw || !hw.destroyed) return;
+        const missing = getRebuildMissingParts(p, hw);
+        if (missing.length > 0) {
+          const preview = missing.slice(0, 3).join(", ") + (missing.length > 3 ? ` (+${missing.length - 3} more)` : "");
+          sendJson(ws, { type: "toast", text: `Cannot rebuild — missing spare parts: ${preview}`, color: "#f87171" });
+          return;
+        }
+        hw.destroyed = false;
+        hw.moduleHps = {};
+        hw.chestLoadout = [];
+        markDirty();
+        sendJson(ws, { type: "sfx", k: "craft" });
+        sendJson(ws, { type: "toast", text: `${hw.blueprint.name} REBUILT and ready for deployment!`, color: "#4ade80" });
+        syncPartyHangar(s);
+        return;
+      }
+
+      if (msg.type === "delete_walker") {
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can delete this Walker!", color: "#f59e0b" });
+          return;
+        }
+        const wid = String(msg.walkerId || p.selectedWalkerId || "");
+        const idx = (p.walkers || []).findIndex((w) => w.id === wid);
+        if (idx < 0) return;
+        const hw = p.walkers[idx];
+        const wName = hw.blueprint?.name || "Walker";
+
+        // Return any stored chest items to the owner's Hangar Stash
+        if (Array.isArray(hw.chestLoadout) && hw.chestLoadout.length > 0) {
+          commitItemsToAccount(s.acc, hw.chestLoadout);
+          hw.chestLoadout = [];
+        }
+
+        const refundBucket = {};
+        if (!hw.destroyed) {
+          for (const m of (hw.blueprint?.modules || [])) {
+            const spec = PARTS[m.partId];
+            if (!spec) continue;
+            const curHp = hw.moduleHps?.[m.uid] ?? spec.hp;
+            if (curHp < spec.hp) {
+              dismantleDamagedOrDestroyedModule(s.acc, m.partId, curHp, refundBucket);
+            }
+          }
+        }
+
+        p.walkers.splice(idx, 1);
+        if (p.selectedWalkerId === wid) {
+          p.selectedWalkerId = p.walkers[0]?.id || null;
+        }
+        markDirty();
+
+        const refundParts = Object.entries(refundBucket).map(([k, q]) => `+${q} ${SCRAPS[k]?.name || k}`);
+        const note = hw.destroyed
+          ? `Deleted destroyed wreck "${wName}". Fleet slot freed!`
+          : (refundParts.length > 0
+            ? `Deleted "${wName}". Intact parts returned; damaged parts refunded: ${refundParts.join(", ")}.`
+            : `Deleted "${wName}". All intact parts & chest items returned to your Hangar!`);
+        sendJson(ws, { type: "sfx", k: "craft" });
+        sendJson(ws, { type: "toast", text: note, color: "#facc15" });
+        syncPartyHangar(s);
+        return;
+      }
+
+      // ==================== HANGAR SHARED CHEST & PRIVATE STASH/BAG ====================
       if (msg.type === "hangar_transfer") {
         if (s.worldId) return;
         const from = String(msg.from || ""), to = String(msg.to || "");
         const itemId = String(msg.itemId || ""), slotIdx = parseInt(msg.slotIdx, 10);
         const qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
-        const st = computeWalkerStats(p.blueprint, null, p.partInventory);
-        const maxChestSlots = Math.max(1, st.chestCount) * ODNR_CONFIG.chestInvSlots;
 
-        if (from === "stash" && (to === "player" || to === "chest")) {
+        const leaderS = getPartyLeaderSession(s);
+        const selHw = getSelectedHangarWalker(leaderS.acc.profile);
+        const chestOpen = Boolean(selHw && !selHw.destroyed);
+        const chestCount = chestOpen
+          ? (selHw.blueprint?.modules || []).filter((m) => PARTS[m.partId]?.category === "cargo").length
+          : 0;
+        const maxChestSlots = chestCount * ODNR_CONFIG.chestInvSlots;
+        if (selHw && !Array.isArray(selHw.chestLoadout)) selHw.chestLoadout = [];
+
+        if (from === "stash" && to === "player") {
           const have = p.hangarStash[itemId] || 0;
           if (have <= 0 || !ITEMS[itemId]) return;
           const move = Math.min(have, qtyReq);
-          const targetArr = to === "player" ? p.playerLoadout : p.chestLoadout;
-          const limit = to === "player" ? ODNR_CONFIG.playerInvSlots : maxChestSlots;
-          const leftover = addItemToSlots(targetArr, itemId, move, limit);
+          const leftover = addItemToSlots(p.playerLoadout, itemId, move, ODNR_CONFIG.playerInvSlots);
           const moved = move - leftover;
           if (moved <= 0) {
-            sendJson(ws, { type: "toast", text: to === "player" ? "Player backpack full (10 slots)!" : `Walker chests full (${limit} slots)!`, color: "#f59e0b" });
+            sendJson(ws, { type: "toast", text: "Your backpack is full (10 slots)!", color: "#f59e0b" });
             return;
           }
           p.hangarStash[itemId] -= moved;
@@ -2536,14 +3052,77 @@ export function attachODNR(app, server, db = null) {
           return;
         }
 
-        if ((from === "player" || from === "chest") && to === "stash") {
-          const srcArr = from === "player" ? p.playerLoadout : p.chestLoadout;
-          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= srcArr.length) return;
-          const id = srcArr[slotIdx].itemId;
-          const moved = removeSlotQty(srcArr, slotIdx, qtyReq);
+        if (from === "stash" && to === "chest") {
+          if (!chestOpen || maxChestSlots <= 0) {
+            sendJson(ws, { type: "toast", text: "Selected Walker has no active Loot Chests (or is destroyed)!", color: "#f59e0b" });
+            return;
+          }
+          const have = p.hangarStash[itemId] || 0;
+          if (have <= 0 || !ITEMS[itemId]) return;
+          const move = Math.min(have, qtyReq);
+          const leftover = addItemToSlots(selHw.chestLoadout, itemId, move, maxChestSlots);
+          const moved = move - leftover;
+          if (moved <= 0) {
+            sendJson(ws, { type: "toast", text: `Walker chests full (${maxChestSlots} slots)!`, color: "#f59e0b" });
+            return;
+          }
+          p.hangarStash[itemId] -= moved;
+          if (p.hangarStash[itemId] <= 0) delete p.hangarStash[itemId];
+          markDirty(); syncPartyHangar(s);
+          return;
+        }
+
+        if (from === "player" && to === "stash") {
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= p.playerLoadout.length) return;
+          const id = p.playerLoadout[slotIdx].itemId;
+          const moved = removeSlotQty(p.playerLoadout, slotIdx, qtyReq);
           if (moved > 0) {
             p.hangarStash[id] = (p.hangarStash[id] || 0) + moved;
             markDirty(); sendProfileSync(s);
+          }
+          return;
+        }
+
+        if (from === "player" && to === "chest") {
+          if (!chestOpen || maxChestSlots <= 0) {
+            sendJson(ws, { type: "toast", text: "Selected Walker has no active Loot Chests!", color: "#f59e0b" });
+            return;
+          }
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= p.playerLoadout.length) return;
+          const id = p.playerLoadout[slotIdx].itemId;
+          const avail = Math.min(qtyReq, p.playerLoadout[slotIdx].qty);
+          const leftover = addItemToSlots(selHw.chestLoadout, id, avail, maxChestSlots);
+          const moved = avail - leftover;
+          if (moved <= 0) {
+            sendJson(ws, { type: "toast", text: `Walker chests full (${maxChestSlots} slots)!`, color: "#f59e0b" });
+            return;
+          }
+          removeSlotQty(p.playerLoadout, slotIdx, moved);
+          markDirty(); syncPartyHangar(s);
+          return;
+        }
+
+        // Squad Trade: clicking Store (or +Bag) on any shared Walker Chest item moves it to WHOEVER CLICKED!
+        if (from === "chest" && (to === "stash" || to === "player")) {
+          if (!chestOpen) return;
+          if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= selHw.chestLoadout.length) return;
+          const id = selHw.chestLoadout[slotIdx].itemId;
+          const avail = Math.min(qtyReq, selHw.chestLoadout[slotIdx].qty);
+          if (to === "stash") {
+            const moved = removeSlotQty(selHw.chestLoadout, slotIdx, avail);
+            if (moved > 0) {
+              p.hangarStash[id] = (p.hangarStash[id] || 0) + moved;
+              markDirty(); syncPartyHangar(s);
+            }
+          } else {
+            const leftover = addItemToSlots(p.playerLoadout, id, avail, ODNR_CONFIG.playerInvSlots);
+            const moved = avail - leftover;
+            if (moved <= 0) {
+              sendJson(ws, { type: "toast", text: "Your backpack is full (10 slots)!", color: "#f59e0b" });
+              return;
+            }
+            removeSlotQty(selHw.chestLoadout, slotIdx, moved);
+            markDirty(); syncPartyHangar(s);
           }
           return;
         }
@@ -2553,14 +3132,23 @@ export function attachODNR(app, server, db = null) {
       if (msg.type === "hangar_split") {
         if (s.worldId) return;
         const target = String(msg.target || ""), slotIdx = parseInt(msg.slotIdx, 10), qtyReq = parseInt(msg.qty, 10);
-        const st = computeWalkerStats(p.blueprint, null, p.partInventory);
-        const maxChestSlots = Math.max(1, st.chestCount) * ODNR_CONFIG.chestInvSlots;
-        const arr = target === "player" ? p.playerLoadout : target === "chest" ? p.chestLoadout : null;
-        const limit = target === "player" ? ODNR_CONFIG.playerInvSlots : maxChestSlots;
-        if (!arr) return;
-        const res = splitSlotInArray(arr, slotIdx, qtyReq, limit);
-        if (!res.ok) { sendJson(ws, { type: "toast", text: res.reason, color: "#f59e0b" }); return; }
-        markDirty(); sendProfileSync(s);
+        if (target === "player") {
+          const res = splitSlotInArray(p.playerLoadout, slotIdx, qtyReq, ODNR_CONFIG.playerInvSlots);
+          if (!res.ok) { sendJson(ws, { type: "toast", text: res.reason, color: "#f59e0b" }); return; }
+          markDirty(); sendProfileSync(s);
+          return;
+        }
+        if (target === "chest") {
+          const leaderS = getPartyLeaderSession(s);
+          const selHw = getSelectedHangarWalker(leaderS.acc.profile);
+          if (!selHw || selHw.destroyed) return;
+          const chestCount = (selHw.blueprint?.modules || []).filter((m) => PARTS[m.partId]?.category === "cargo").length;
+          const maxChestSlots = chestCount * ODNR_CONFIG.chestInvSlots;
+          const res = splitSlotInArray(selHw.chestLoadout, slotIdx, qtyReq, maxChestSlots);
+          if (!res.ok) { sendJson(ws, { type: "toast", text: res.reason, color: "#f59e0b" }); return; }
+          markDirty(); syncPartyHangar(s);
+          return;
+        }
         return;
       }
 
@@ -2580,7 +3168,7 @@ export function attachODNR(app, server, db = null) {
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
         sendJson(ws, { type: "toast", text: `Crafted +${addQty} ${spec.name} (Stock: ${p.partInventory[partId]})`, color: "#4ade80" });
-        sendProfileSync(s);
+        syncPartyHangar(s);
         return;
       }
 
@@ -2605,11 +3193,32 @@ export function attachODNR(app, server, db = null) {
       }
 
       if (msg.type === "save_blueprint") {
-        p.blueprint = sanitizeBlueprint(msg.blueprint, p.blueprint, p.partInventory);
+        if (s.worldId) return;
+        if (getPartyLeaderSession(s).id !== s.id) {
+          sendJson(ws, { type: "toast", text: "Only the squad leader can edit & save the Walker!", color: "#f59e0b" });
+          return;
+        }
+        const wid = String(msg.walkerId || p.selectedWalkerId || "");
+        const hw = (p.walkers || []).find((w) => w.id === wid) || getSelectedHangarWalker(p);
+        if (!hw) return;
+        if (hw.destroyed) {
+          sendJson(ws, { type: "toast", text: "Cannot edit a destroyed Walker! Rebuild or Delete it first.", color: "#ef4444" });
+          return;
+        }
+
+        const { returned, refundBucket } = applyBlueprintEditToHangarWalker(s, hw, msg.blueprint);
         markDirty();
         sendJson(ws, { type: "sfx", k: "craft" });
         sendJson(ws, { type: "toast", text: "Walker blueprint saved!", color: "#facc15" });
-        sendProfileSync(s);
+        if (returned > 0) {
+          sendJson(ws, { type: "toast", text: `${returned} chest stack(s) exceeded capacity and returned safely to your Hangar Stash!`, color: "#38bdf8" });
+        }
+        const refEntries = Object.entries(refundBucket);
+        if (refEntries.length > 0) {
+          const txt = refEntries.map(([k, q]) => `+${q} ${SCRAPS[k]?.name || k}`).join(", ");
+          sendJson(ws, { type: "toast", text: `Removed damaged parts refunded: ${txt}`, color: "#4ade80" });
+        }
+        syncPartyHangar(s);
         return;
       }
 
@@ -2815,7 +3424,6 @@ export function attachODNR(app, server, db = null) {
         if ((curWk.moduleHps[modUid] ?? spec.hp) <= 0) return;
         const mp = getModulePos(mod);
         if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
-        // Metal doors can ONLY be opened/closed by members of that Walker's squad!
         if (spec.material === "metal" && !curWk.crewIds.has(s.id) && pState.homeWalkerId !== curWk.id) {
           sendJson(ws, { type: "sfx", k: "bump" });
           sendJson(ws, { type: "toast", text: "Locked! Only this Walker's squad can open metal doors.", color: "#ef4444" });
@@ -3055,7 +3663,6 @@ export function attachODNR(app, server, db = null) {
         if (now - pState.lastFireAt < (isSniper ? 950 : 320)) return;
         pState.lastFireAt = now;
 
-        // 3D positional gunshot only — handheld guns produce NO impact blast sound!
         emitSfx3D(w, isSniper ? "snaiper" : "pistol", pState.wx, pState.wy + 1.65, pState.wz);
 
         const range = isSniper ? 460 : 120;
