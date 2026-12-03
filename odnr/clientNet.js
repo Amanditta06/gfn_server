@@ -66,8 +66,8 @@ export function createNetClient(handlers = {}) {
 
 // ==================== 3D SPATIAL AUDIO ENGINE (OGG + PROCEDURAL SYNTH) ====================
 const OGG_PROFILES = {
-  pata:      { file: "pata.ogg",      vol: 0.68, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2 },
-  pata_ext:  { file: "pata.ogg",      vol: 0.88, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2 },
+  pata:      { file: "pata.ogg",      vol: 0.38, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2 },
+  pata_ext:  { file: "pata.ogg",      vol: 0.78, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2 },
   art:       { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1 },
   coll:      { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520,  rolloff: 1.15, prio: 3 },
   can:       { file: "can.ogg",       vol: 0.94, refDist: 34, maxDist: 920,  rolloff: 1.05, prio: 4 },
