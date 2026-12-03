@@ -1,7 +1,8 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// 3D Spatial OGG Audio (HRTF) • Dynamic Muffled Wind Loop (Buildings/Cabin)
-// Binoculars [4] & Sniper [1] Zoom • Personal Minimap • Hotkey [G] Extract
+// 3D Spatial OGG Audio (HRTF) • Leg Step (pata) & Joint Motor Loop (art)
+// Velocity-Scaled Collision (coll) • Silent Handheld Gun Impacts
+// Dynamic Muffled Wind Loop • Binoculars [4] & Sniper [1] Zoom • Minimap
 // =========================================================================
 
 import {
@@ -121,7 +122,8 @@ const world = createWorld3D(canvas, {
     if (m) { m.lx = lx; m.ly = ly; m.lz = lz; m.rotRad = rotRad; }
     renderEngineeringSpecs();
   },
-  onLegStep: () => { if (inExpedition) SFX.play("legStep"); }
+  onLegStep: (x, y, z) => { if (inExpedition) SFX.play3D("pata", x, y, z); },
+  onLegArtStart: (x, y, z) => (inExpedition ? SFX.startLoop3D("art", x, y, z) : null)
 });
 
 const itemPreview3D = createItemPreview3D(document.getElementById("itemPreviewCanvas"));
@@ -411,6 +413,7 @@ const net = createNetClient({
   onClose: () => {
     document.getElementById("authSubmitBtn").disabled = true;
     SFX.updateWind(false, 0);
+    SFX.stopAllLoops3D();
     if (joined) addFeed("Connection lost. Reconnecting...", "#ef4444");
   },
   onMessage: (msg) => {
@@ -489,7 +492,6 @@ const net = createNetClient({
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
 
-        // Start local looping ambient wind.ogg at 50% volume
         SFX.unlock();
         SFX.updateWind(true, 0);
         updateLockUI();
@@ -555,18 +557,15 @@ const net = createNetClient({
       world.removeLootCrateVisual(msg.crateId);
     }
     else if (msg.type === "cannon_fired") {
-      // 3D positional cannon (can.ogg) or autocannon (acan.ogg) blast!
       SFX.play3D(msg.isAuto ? "acan" : "can", msg.wx, msg.wy, msg.wz);
       world.spawnCannonShot(msg);
     }
     else if (msg.type === "explosion") {
-      // 3D positional impact: blast.ogg (hit), breaking.ogg (part broke), or destroyed.ogg (walker/bot destroyed)!
       world.spawnExplosion(msg.x, msg.y, msg.z, msg.scale || 5.5);
       SFX.play3D(msg.sfx || "blast", msg.x, msg.y, msg.z);
     }
     else if (msg.type === "sfx3d") {
-      // 3D positional world sound (snaiper.ogg, pistol.ogg, blast.ogg, etc.)
-      SFX.play3D(msg.k, msg.x, msg.y, msg.z);
+      SFX.play3D(msg.k, msg.x, msg.y, msg.z, msg.vol ?? 1.0);
     }
     else if (msg.type === "player_died") {
       leftMouseHeld = false;
@@ -606,6 +605,7 @@ const net = createNetClient({
         priorityPickerOpen = false;
         setZoom("none");
         SFX.updateWind(false, 0);
+        SFX.stopAllLoops3D();
         closeSplitModal();
         leftMouseHeld = false;
         if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -637,6 +637,7 @@ document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
 function showHangarScreen(area = "main") {
   setZoom("none");
   SFX.updateWind(false, 0);
+  SFX.stopAllLoops3D();
   for (const id of [
     "crosshair", "lockPrompt", "hudTopLeft", "minimapBox", "hudTopRight", "weaponBar",
     "helmGaugeHud", "cannonHud", "exitTimerBanner", "stormVignette",
@@ -1767,14 +1768,11 @@ canvas.addEventListener("mousedown", (e) => {
           addFeed("Aim your Wrench [3] directly at a damaged or ghost Walker part to repair!", "#f59e0b");
         }
       } else if (activeWeapon === "sniper" || activeWeapon === "pistol") {
-        const hasEntity = hitNow && (hitNow.kind === "bot" || hitNow.kind === "npc" || hitNow.kind === "player");
-        const hitPos = hasEntity ? null : world.raycastGunImpact(activeWeapon === "sniper" ? 460 : 120);
         net.send({
           type: "fire_gun",
           botId: hitNow?.kind === "bot" ? hitNow.botId : "",
           npcId: hitNow?.kind === "npc" ? hitNow.npcId : "",
-          playerId: hitNow?.kind === "player" ? hitNow.playerId : "",
-          hitPos
+          playerId: hitNow?.kind === "player" ? hitNow.playerId : ""
         });
       }
     }
