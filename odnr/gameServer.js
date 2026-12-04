@@ -1,9 +1,10 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Outlaw Pass (20 Levels + XP Weights + Extract/Retreat Multipliers)
-// Permanent Items Floor (Survives Wipes, Death & Walker Loss) • Horns [H]
+// Chromium Unique Class • Bertha-X 420mm World Prop & Two-Handed Carry
+// Tank Armor (Epic) Blast Shielding • New Tank Alloy & Tungsten Resources
+// Outlaw Pass (20 Levels, 2000 XP/Lv) • Permanent Items • Horns [H]
 // 3-Walker Hangar Fleet • Persistent Damage/Phantom Wrecks • Repair/Rebuild
-// Squad-Shared Walker Chests & Trading • Area Splash • Squad Metal Doors
+// Squad-Shared Walker Chests & Trading • Area Splash • Squad Armored Doors
 // =========================================================================
 
 import path from "path";
@@ -57,7 +58,10 @@ const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
 const SPRINT_SPEED = 17.5;
+const CARRY_WALK_SPEED = 5.4;    // Reduced movement while carrying Bertha-X with two hands
+const CARRY_SPRINT_SPEED = 7.6;  // Reduced sprint while carrying Bertha-X with two hands
 const JUMP_VEL = 10.6;
+const CARRY_JUMP_VEL = 8.4;
 const GRAVITY = 26.0;
 const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_HANGAR_WALKERS = 3;
@@ -68,8 +72,9 @@ const COLL_MIN_HEADON_RATIO = 0.65;
 const COLL_COOLDOWN_MS = 900;
 
 // Splash / area damage tuning
-const HEAVY_SPLASH_RADIUS = 5.5;
-const AUTO_SPLASH_RADIUS  = HEAVY_SPLASH_RADIUS * 0.40; // 60% less splash distance (2.2u)
+const HEAVY_SPLASH_RADIUS  = 5.5;
+const AUTO_SPLASH_RADIUS   = HEAVY_SPLASH_RADIUS * 0.40; // 60% less splash distance (2.2u)
+const BERTHA_SPLASH_RADIUS = HEAVY_SPLASH_RADIUS * 3.0;  // 3x heavy splash distance (16.5u)
 const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
 
 const ALLOWED_CLIENT_FILES = new Set([
@@ -152,11 +157,13 @@ function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
 }
 
 // Raycast cover check inside a Walker's local space from explosion point to target point.
-// Returns 0.0 (metal blocks 100%), 0.35 (wood reduces splash), 0.65 (module cover), 1.0 (open).
-function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) {
+// - Tank Armor ("tank") stops 100% of ALL blast splash — including Bertha-X 420mm!
+// - Bertha-X penetrates standard wood & metal walls (returns 1.0 unless blocked by Tank Armor).
+// - Standard shells: metal blocks 100% (0), wood reduces (0.35), module cover (0.65), open (1.0).
+function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap, isBertha = false) {
   const mods = wk.blueprint.modules || [];
   let mult = 1.0;
-  const steps = 12;
+  const steps = isBertha ? 16 : 12;
 
   for (let s = 1; s < steps; s++) {
     const t = s / steps;
@@ -175,9 +182,12 @@ function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap) 
       const isOpen = Boolean(wk.doorStates[m.uid]);
       if (testModuleCollision(px, py, pz, m, 0.05, 0.05, isOpen, true, true)) {
         if (STRUCTURE_CATS.has(spec.category)) {
-          if (spec.material === "metal") return 0;
-          if (0.35 < mult) mult = 0.35;
-        } else if (0.65 < mult) {
+          if (spec.material === "tank") return 0;
+          if (!isBertha) {
+            if (spec.material === "metal") return 0;
+            if (0.35 < mult) mult = 0.35;
+          }
+        } else if (!isBertha && 0.65 < mult) {
           mult = 0.65;
         }
       }
@@ -281,20 +291,22 @@ function formatMissingScraps(stash, cost) {
 function getEquivalentCraftCost(spec) {
   if (!spec) return {};
   if (spec.craft) return { ...spec.craft };
-  // Non-craftable (Golden = 2x Epic craft cost, Legendary = 3x Epic craft cost)
+  // Non-craftable (Golden = 2x Epic, Legendary = 3x Epic, Chromium = 4x Epic + Tungsten)
+  const targetCannonType = spec.cannonType === "bertha" ? "heavy" : spec.cannonType;
   const epicMatch = Object.values(PARTS).find((pt) =>
     pt.rarity === "epic" &&
     pt.slot === spec.slot &&
     pt.category === spec.category &&
-    (spec.category !== "cannon" || pt.cannonType === spec.cannonType) &&
+    (spec.category !== "cannon" || pt.cannonType === targetCannonType) &&
     pt.craft
   );
   if (!epicMatch || !epicMatch.craft) return { metal: 40, brass: 20 };
-  const mult = spec.rarity === "mythic" ? 3 : 2;
+  const mult = spec.rarity === "chromium" ? 4 : spec.rarity === "mythic" ? 3 : 2;
   const out = {};
   for (const [k, q] of Object.entries(epicMatch.craft)) {
     if (q > 0) out[k] = q * mult;
   }
+  if (spec.rarity === "chromium") out.tungsten = (out.tungsten || 0) + 24;
   return out;
 }
 
@@ -386,10 +398,6 @@ function enforceWalkerChestCapacity(ownerAcc, hw) {
   return returnedSlots;
 }
 
-// Handles dismantling a damaged or destroyed module (on Delete Walker or removing a damaged part in 3D Forge):
-// - Permanent/paid copies NEVER disappear (they return intact to hangar inventory with no scrap exploit).
-// - Non-permanent 0 HP: deducts part (0 refund).
-// - Non-permanent 0 < HP < maxHP: deducts part & refunds proportional scrap (Golden=2x Epic, Legendary=3x Epic).
 function dismantleDamagedOrDestroyedModule(ownerAcc, partId, curHp, refundBucket = null) {
   const spec = PARTS[partId];
   if (!spec || !ownerAcc) return;
@@ -397,7 +405,6 @@ function dismantleDamagedOrDestroyedModule(ownerAcc, partId, curHp, refundBucket
   const permFloor = ownerAcc.permanentParts?.[partId] || 0;
   const curOwned = p.partInventory[partId] || 0;
 
-  // Protected permanent item: keep in hangar inventory intact (do not deduct & do not allow infinite scrap farming)
   if (permFloor > 0 && curOwned <= permFloor) {
     ensurePermanentPartsFloor(ownerAcc);
     return;
@@ -429,7 +436,6 @@ function markHangarWalkerDestroyed(ownerAcc, hangarWalkerId) {
   for (const [pid, qty] of Object.entries(used)) {
     p.partInventory[pid] = Math.max(0, (p.partInventory[pid] || 0) - qty);
   }
-  // Permanent/paid items always return to Hangar inventory in full quantity!
   ensurePermanentPartsFloor(ownerAcc);
 
   hw.destroyed = true;
@@ -537,16 +543,17 @@ function sanitizeBlueprint(incoming, currentBp, availableInventory) {
 }
 
 // ==================== RANDOMIZED LOOT CRATE GENERATOR ====================
+// Bertha-X is worldPropOnly (never in crates); Tank Armor structural parts are crafted from new alloys!
 const DROP_PARTS_BY_RARITY = {
-  rare: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
-  epic: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "epic").map((p) => `part_${p.id}`),
-  legendary: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "legendary").map((p) => `part_${p.id}`),
-  mythic: Object.values(PARTS).filter((p) => !p.passReward && p.rarity === "mythic").map((p) => `part_${p.id}`)
+  rare: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
+  epic: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "epic" && !["panel", "wall", "door", "roof", "fence", "stairs", "bed"].includes(p.category)).map((p) => `part_${p.id}`),
+  legendary: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "legendary").map((p) => `part_${p.id}`),
+  mythic: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "mythic").map((p) => `part_${p.id}`)
 };
 
 function pickRandom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
-function rollCrateItems(tier) {
+function rollCrateItems(tier, npcRole = null) {
   const slots = [];
   const add = (id, qty) => { if (qty > 0 && ITEMS[id]) addItemToSlots(slots, id, qty, 30); };
 
@@ -559,13 +566,31 @@ function rollCrateItems(tier) {
     if (Math.random() < 0.28) add("med_common", 1);
     if (Math.random() < 0.35) add("scrap_brass", 1 + Math.floor(Math.random() * 3));
     if (Math.random() < 0.25) add(Math.random() < 0.5 ? "ammo_heavy_common" : "ammo_auto_common", 4 + Math.floor(Math.random() * 6));
+
+    // Armored Citadel Knights drop Tank Armor materials & very rarely a 420mm Chromium shell!
+    if (npcRole === "Knight") {
+      if (Math.random() < 0.45) add("scrap_tank_steel", 2 + Math.floor(Math.random() * 4));
+      if (Math.random() < 0.22) add("scrap_tungsten", 1 + Math.floor(Math.random() * 2));
+      if (Math.random() < 0.065) add("ammo_bertha_chromium", Math.random() < 0.25 ? 2 : 1);
+    } else if (npcRole === "Guard" && Math.random() < 0.22) {
+      add("scrap_tank_steel", 1 + Math.floor(Math.random() * 3));
+    }
     return slots;
   }
 
+  // Royal chests directly beside the Castle Throne: ONLY crates that hold Bertha-X 420mm shells!
   if (tier === "kingdom_keep") {
     add("scrap_metal", 10 + Math.floor(Math.random() * 10));
     add("scrap_brass", 7 + Math.floor(Math.random() * 8));
+    add("scrap_tank_steel", 6 + Math.floor(Math.random() * 8));
+    if (Math.random() < 0.72) add("scrap_tungsten", 2 + Math.floor(Math.random() * 4));
     if (Math.random() < 0.65) add("scrap_cores", 2 + Math.floor(Math.random() * 4));
+
+    // Rare Bertha-X 420mm Chromium shells (few per chest, turns crate beam Chromium light grey!)
+    if (Math.random() < 0.42) {
+      add("ammo_bertha_chromium", 1 + Math.floor(Math.random() * 3)); // 1 to 3 shells
+    }
+
     const ammoR = Math.random() < 0.08 ? "mythic" : Math.random() < 0.28 ? "legendary" : Math.random() < 0.65 ? "epic" : "rare";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoR}` : `ammo_auto_${ammoR}`, 10 + Math.floor(Math.random() * 12));
     if (Math.random() < 0.65) add(Math.random() < 0.30 ? "med_legendary" : "med_epic", 1);
@@ -583,6 +608,8 @@ function rollCrateItems(tier) {
     add("scrap_metal", 7 + Math.floor(Math.random() * 9));
     add("scrap_wood", 6 + Math.floor(Math.random() * 7));
     add("scrap_brass", 4 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.55) add("scrap_tank_steel", 4 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.34) add("scrap_tungsten", 1 + Math.floor(Math.random() * 3));
     if (Math.random() < 0.45) add("scrap_cores", 1 + Math.floor(Math.random() * 3));
     const ammoR = Math.random() < 0.05 ? "mythic" : Math.random() < 0.18 ? "legendary" : Math.random() < 0.48 ? "epic" : "rare";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoR}` : `ammo_auto_${ammoR}`, 8 + Math.floor(Math.random() * 11));
@@ -600,6 +627,8 @@ function rollCrateItems(tier) {
   if (tier === "bot_wreck") {
     add("scrap_metal", 16 + Math.floor(Math.random() * 14));
     add("scrap_brass", 10 + Math.floor(Math.random() * 12));
+    add("scrap_tank_steel", 10 + Math.floor(Math.random() * 10));
+    add("scrap_tungsten", 3 + Math.floor(Math.random() * 5));
     add("scrap_cores", 4 + Math.floor(Math.random() * 6));
     const ammoR = Math.random() < 0.22 ? "mythic" : Math.random() < 0.60 ? "legendary" : "epic";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoR}` : `ammo_auto_${ammoR}`, 12 + Math.floor(Math.random() * 14));
@@ -614,6 +643,8 @@ function rollCrateItems(tier) {
     add("scrap_wood", 6 + Math.floor(Math.random() * 8));
     add("scrap_brass", 4 + Math.floor(Math.random() * 7));
     add("scrap_plastic", 4 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.52) add("scrap_tank_steel", 3 + Math.floor(Math.random() * 6));
+    if (Math.random() < 0.28) add("scrap_tungsten", 1 + Math.floor(Math.random() * 3));
     if (Math.random() < 0.45) add("scrap_cores", 1 + Math.floor(Math.random() * 3));
     const ammoRar = Math.random() < 0.10 ? "legendary" : Math.random() < 0.30 ? "epic" : Math.random() < 0.65 ? "rare" : "common";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoRar}` : `ammo_auto_${ammoRar}`, 8 + Math.floor(Math.random() * 12));
@@ -629,6 +660,7 @@ function rollCrateItems(tier) {
     add("scrap_wood", 5 + Math.floor(Math.random() * 7));
     add("scrap_plastic", 2 + Math.floor(Math.random() * 5));
     if (Math.random() < 0.5) add("scrap_brass", 2 + Math.floor(Math.random() * 4));
+    if (Math.random() < 0.26) add("scrap_tank_steel", 2 + Math.floor(Math.random() * 4));
     const ammoR = Math.random() < 0.25 ? "rare" : "common";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoR}` : `ammo_auto_${ammoR}`, 6 + Math.floor(Math.random() * 10));
     if (Math.random() < 0.55) add(Math.random() < 0.35 ? "food_rare" : "food_common", 1 + Math.floor(Math.random() * 2));
@@ -728,6 +760,21 @@ function serializeCratePublic(c) {
     tier: c.tier,
     x: c.x, y: c.y, z: c.z,
     topRarity: c.topRarity || getHighestRarityOfItems(c.items)
+  };
+}
+
+function serializeWorldPropPublic(pr) {
+  return {
+    id: pr.id,
+    partId: pr.partId,
+    x: Math.round(pr.x * 100) / 100,
+    y: Math.round(pr.y * 100) / 100,
+    z: Math.round(pr.z * 100) / 100,
+    rotY: Math.round((pr.rotY || 0) * 1000) / 1000,
+    onWalkerId: pr.onWalkerId || null,
+    lx: Math.round((pr.lx || 0) * 100) / 100,
+    ly: Math.round((pr.ly || 0) * 100) / 100,
+    lz: Math.round((pr.lz || 0) * 100) / 100
   };
 }
 
@@ -832,6 +879,27 @@ export function attachODNR(app, server, db = null) {
       crates.set(c.id, { ...c, items, topRarity: getHighestRarityOfItems(items) });
     }
 
+    // Rare Bertha-X 420mm interactive world prop placed beside one of the Castle's cranes (no crate, no beam!)
+    const worldProps = new Map();
+    let propSeq = 1;
+    if (gen.cranes && gen.cranes.length > 0 && Math.random() < (ODNR_CONFIG.berthaSpawnChance ?? 0.28)) {
+      const cr = pickRandom(gen.cranes);
+      const toCx = gen.kingdom.cx - cr.x;
+      const toCz = gen.kingdom.cz - cr.z;
+      const len = Math.hypot(toCx, toCz) || 1;
+      const bx = Math.round((cr.x + (toCx / len) * 3.8) * 10) / 10;
+      const bz = Math.round((cr.z + (toCz / len) * 3.8) * 10) / 10;
+      const by = getDesertHeight(bx, bz, seed);
+      const pid = `prop_bertha_${propSeq++}`;
+      worldProps.set(pid, {
+        id: pid,
+        partId: "cannon_bertha_chromium",
+        x: bx, y: by, z: bz,
+        rotY: cr.rotY || 0,
+        onWalkerId: null, lx: 0, ly: 0, lz: 0
+      });
+    }
+
     const bots = new Map();
     for (const bs of gen.botSpawns) {
       bots.set(bs.id, {
@@ -880,6 +948,8 @@ export function attachODNR(app, server, db = null) {
       obstacles: gen.obstacles,
       crates,
       crateSeq: gen.initialCrates.length + 10,
+      worldProps,
+      propSeq,
       bots,
       botSeq: gen.botSpawns.length + 1,
       nextBotRespawnAt: now + 45000 + Math.random() * 20000,
@@ -976,7 +1046,7 @@ export function attachODNR(app, server, db = null) {
     }
 
     activeWorld = createWorldInstance(now);
-    console.log(`[ODNR] Lazily generated ${activeWorld.biome.name} world ${activeWorld.id} (${activeWorld.seed}).`);
+    console.log(`[ODNR] Lazily generated ${activeWorld.biome.name} world ${activeWorld.id} (${activeWorld.seed}). Bertha-X spawned: ${activeWorld.worldProps.size > 0}`);
     return activeWorld;
   }
 
@@ -1004,7 +1074,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 12, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 13, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -1138,7 +1208,7 @@ export function attachODNR(app, server, db = null) {
     res.json({
       status: "ok", game: "Outlaw Desert: No Return",
       seasonId, online: sessions.size,
-      activeWorld: activeWorld ? { id: activeWorld.id, biome: activeWorld.biome.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined, bots: countAliveBots(activeWorld) } : null,
+      activeWorld: activeWorld ? { id: activeWorld.id, biome: activeWorld.biome.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined, bots: countAliveBots(activeWorld), berthaProps: activeWorld.worldProps.size } : null,
       closingWorld: closingWorld ? { id: closingWorld.id, biome: closingWorld.biome.id, players: closingWorld.players.size, storm: closingWorld.stormActive } : null
     });
   });
@@ -1387,7 +1457,7 @@ export function attachODNR(app, server, db = null) {
     return { ok: true, def };
   }
 
-  // ==================== CRATES, PLAYER SPAWNS & FAR-AWAY BOT RESPAWNS ====================
+  // ==================== CRATES, HEAVY WORLD PROPS (BERTHA-X), SPAWNS & BOTS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -1413,6 +1483,52 @@ export function attachODNR(app, server, db = null) {
     } else {
       crate.topRarity = getHighestRarityOfItems(crate.items);
       broadcastToWorld(w, { type: "crate_updated", crate: serializeCratePublic(crate) });
+    }
+  }
+
+  function dropPlayerCarriedProp(w, pState, forceGround = false) {
+    if (!w || !pState || !pState.carryingPartId) return null;
+    const partId = pState.carryingPartId;
+    pState.carryingPartId = null;
+
+    const curW = (!forceGround && pState.onWalkerId) ? w.walkers.get(pState.onWalkerId) : null;
+    const onIntactWalker = Boolean(curW && !curW.destroyed);
+
+    const pid = `prop_drop_${w.propSeq++}`;
+    let prop;
+    if (onIntactWalker) {
+      const c = Math.cos(curW.yaw), sn = Math.sin(curW.yaw);
+      const wx = curW.x + pState.lx * c + pState.lz * sn;
+      const wz = curW.z - pState.lx * sn + pState.lz * c;
+      const wy = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
+      prop = {
+        id: pid, partId,
+        x: wx, y: wy, z: wz,
+        rotY: wrapAngle(curW.yaw + pState.yaw),
+        onWalkerId: curW.id,
+        lx: pState.lx, ly: pState.ly, lz: pState.lz,
+        localRotY: pState.yaw
+      };
+    } else {
+      const gx = pState.wx, gz = pState.wz;
+      prop = {
+        id: pid, partId,
+        x: gx, y: getDesertHeight(gx, gz, w.seed), z: gz,
+        rotY: pState.yaw || 0,
+        onWalkerId: null, lx: 0, ly: 0, lz: 0, localRotY: 0
+      };
+    }
+    w.worldProps.set(pid, prop);
+    return prop;
+  }
+
+  function detachWalkerPropsToGround(w, walkerId) {
+    if (!w || !walkerId) return;
+    for (const pr of w.worldProps.values()) {
+      if (pr.onWalkerId === walkerId) {
+        pr.onWalkerId = null;
+        pr.y = getDesertHeight(pr.x, pr.z, w.seed);
+      }
     }
   }
 
@@ -1539,7 +1655,13 @@ export function attachODNR(app, server, db = null) {
     pState.hp = 0; pState.dead = true;
     pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null;
 
-    // Award Outlaw Pass XP to enemy killer
+    // If player dies while carrying Bertha-X, it drops directly onto the ground/deck where they died!
+    if (pState.carryingPartId) {
+      const droppedName = PARTS[pState.carryingPartId]?.name || "Heavy Weapon";
+      dropPlayerCarriedProp(w, pState, false);
+      if (ms) sendJson(ms.ws, { type: "toast", text: `You dropped ${droppedName} where you fell!`, color: "#d4dce6" });
+    }
+
     if (killerSession && killerSession.id !== pState.id) {
       const killerState = w.players.get(killerSession.id);
       if (killerState && killerState.homeWalkerId !== pState.homeWalkerId) {
@@ -1567,7 +1689,6 @@ export function attachODNR(app, server, db = null) {
         const curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
         if (curW) releasePlayerStation(curW, pState);
 
-        // Bank Outlaw Pass XP with extract (+10%), retreat (-40%), or loss (30%) multiplier
         finalizeMatchPassXp(session, pState, exitMode);
 
         const isWalkerOwner = homeW && homeW.ownerNameLower === session.acc.nameLower;
@@ -1581,6 +1702,22 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (exitMode === "extract") {
+          // Clean Extraction Beacon: secure carried Bertha-X AND any Bertha-X placed on the extracting Walker's deck!
+          if (pState.carryingPartId) {
+            addItemToSlots(combined, `part_${pState.carryingPartId}`, 1, 999);
+            sendJson(session.ws, { type: "toast", text: `EXTRACTED UNIQUE CHROMIUM: ${PARTS[pState.carryingPartId]?.name || "Bertha-X"}!`, color: "#d4dce6" });
+            pState.carryingPartId = null;
+          }
+          if (isWalkerOwner && homeW && !homeW.destroyed) {
+            for (const [pid, pr] of Array.from(w.worldProps.entries())) {
+              if (pr.onWalkerId === homeW.id) {
+                addItemToSlots(combined, `part_${pr.partId}`, 1, 999);
+                w.worldProps.delete(pid);
+                sendJson(session.ws, { type: "toast", text: `EXTRACTED FROM DECK: ${PARTS[pr.partId]?.name || "Bertha-X"} [CHROMIUM]!`, color: "#d4dce6" });
+              }
+            }
+          }
+
           if (homeW && !homeW.destroyed) {
             homeW.safelyExtracted = true;
             if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
@@ -1589,7 +1726,13 @@ export function attachODNR(app, server, db = null) {
           session.acc.profile.stats.extracted = (session.acc.profile.stats.extracted || 0) + 1;
           markDirty();
         } else if (exitMode === "retreat") {
+          // Emergency retreat drops highest-tier / carried Chromium prop on the ground!
+          if (pState.carryingPartId) {
+            dropPlayerCarriedProp(w, pState, true);
+            sendJson(session.ws, { type: "toast", text: "Emergency Return dropped your carried Chromium weapon on the ground!", color: "#f97316" });
+          }
           if (homeW && !homeW.destroyed) {
+            detachWalkerPropsToGround(w, homeW.id);
             homeW.safelyExtracted = true;
             if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
           }
@@ -1598,6 +1741,7 @@ export function attachODNR(app, server, db = null) {
           if (dropped.length > 0 && homeW) spawnDroppedLootCrate(w, homeW.x, homeW.z, dropped, "player_wreck");
           markDirty();
         } else {
+          if (pState.carryingPartId) dropPlayerCarriedProp(w, pState, true);
           if (dropPos && combined.length > 0) {
             spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
           }
@@ -1610,6 +1754,7 @@ export function attachODNR(app, server, db = null) {
         if (homeW) {
           homeW.crewIds.delete(session.id);
           if (homeW.crewIds.size === 0 && !homeW.destroyed) {
+            detachWalkerPropsToGround(w, homeW.id);
             if (!homeW.safelyExtracted && ownerAcc) {
               if (markHangarWalkerDestroyed(ownerAcc, homeW.hangarWalkerId)) markDirty();
             }
@@ -1670,7 +1815,8 @@ export function attachODNR(app, server, db = null) {
       wk.exitTimer = null;
       wk.stationUsers.clear();
 
-      // Award Outlaw Pass XP to enemy attacker who finished the Walker!
+      detachWalkerPropsToGround(w, wk.id);
+
       if (attackerSession && !wk.crewIds.has(attackerSession.id)) {
         const killerState = w.players.get(attackerSession.id);
         if (killerState) {
@@ -1685,6 +1831,7 @@ export function attachODNR(app, server, db = null) {
       clearWalkerChests(wk);
       for (const cid of wk.crewIds) {
         const ps = w.players.get(cid);
+        if (ps && ps.carryingPartId) dropPlayerCarriedProp(w, ps, true);
         if (ps && ps.inventory.length > 0) {
           for (const it of ps.inventory) addItemToSlots(droppedAll, it.itemId, it.qty, 999);
           ps.inventory = [];
@@ -1715,14 +1862,18 @@ export function attachODNR(app, server, db = null) {
     return nextHp <= 0 ? "breaking" : "blast";
   }
 
-  // ==================== AREA SPLASH DAMAGE (MODULES & PLAYERS) ====================
+  // ==================== AREA SPLASH DAMAGE (WALKERS, BOTS, NPCS & PLAYERS) ====================
+  // Bertha-X: 3x radius (16.5u), 3x player damage, penetrates houses & metal walls (ONLY Tank Armor stops it!),
+  // hits Walkers/Bots even from ground impacts below them, and self-damages if fired too close!
   function applyProjectileSplash(
     w, impX, impY, impZ, covX, covY, covZ,
-    baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null, attackerSession = null
+    baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null,
+    attackerSession = null, isBertha = false, directHitBotId = null
   ) {
-    const radius = isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS;
-    let worstSfx = "blast";
+    const radius = isBertha ? BERTHA_SPLASH_RADIUS : (isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS);
+    let worstSfx = isBertha ? "bertha_blast" : "blast";
 
+    // 1. Splash against Walker modules (including from ground explosions underneath the Walker!)
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       if (Math.hypot(impX - wk.x, impZ - wk.z) > wk.footprint.collisionRadius + radius + 2.0) continue;
@@ -1761,22 +1912,58 @@ export function attachODNR(app, server, db = null) {
         const midY = (box.minY + box.maxY) * 0.5;
         const midZ = (box.minZ + box.maxZ) * 0.5;
 
-        const coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, midX, midY, midZ, mod.uid, hpSnap);
+        const coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, midX, midY, midZ, mod.uid, hpSnap, isBertha);
         if (coverMult <= 0) continue;
 
         const falloff = Math.max(0, 1 - (dist / radius));
-        const splashDmg = Math.round(baseDamage * 0.50 * falloff * coverMult);
+        const splashDmg = Math.round(baseDamage * (isBertha ? 0.55 : 0.50) * falloff * coverMult);
         if (splashDmg < 1) continue;
 
-        const res = damageWalkerModule(w, wk, mod.uid, splashDmg, " (SPLASH)", true, attackerSession);
+        const res = damageWalkerModule(w, wk, mod.uid, splashDmg, isBertha ? " (420mm BLAST)" : " (SPLASH)", true, attackerSession);
         if (res === "destroyed") worstSfx = "destroyed";
-        else if (res === "breaking" && worstSfx !== "destroyed") worstSfx = "breaking";
+        else if (res === "breaking" && worstSfx !== "destroyed" && !isBertha) worstSfx = "breaking";
       }
     }
 
-    const maxPlayerSplash = isAuto
-      ? Math.min(6, baseDamage * 0.10)
-      : Math.min(13, baseDamage * 0.14);
+    // 2. Splash against Fortress Bots (so ground hits below or beside a Bot deal Bertha-X splash!)
+    if (!attackerSession || true) {
+      for (const bot of w.bots.values()) {
+        if (!bot.alive || (directHitBotId && bot.id === directHitBotId)) continue;
+        const horiz = Math.max(0, Math.hypot(impX - bot.x, impZ - bot.z) - bot.radius * 0.65);
+        const vert = Math.max(0, Math.abs(impY - (bot.y + ODNR_CONFIG.deckHeight)) - 2.6);
+        const dist = Math.hypot(horiz, vert);
+        if (dist >= radius) continue;
+
+        const falloff = Math.max(0, 1 - (dist / radius));
+        const botSplashDmg = Math.round(baseDamage * (isBertha ? 0.60 : 0.45) * falloff);
+        if (botSplashDmg < 1) continue;
+
+        const res = damageBot(w, bot.id, botSplashDmg, attackerSession);
+        if (res === "destroyed") worstSfx = "destroyed";
+        else if (attackerSession && isBertha && bot.alive) {
+          sendJson(attackerSession.ws, { type: "toast", text: `420mm Blast hit ${bot.name} (-${botSplashDmg} HP)!`, color: "#d4dce6" });
+        }
+      }
+    }
+
+    // 3. Splash against Kingdom NPCs (Bertha-X penetrates building walls!)
+    for (const npc of w.npcs.values()) {
+      if (!npc.alive) continue;
+      const dist = Math.hypot(impX - npc.x, impY - (npc.y + 1.0), impZ - npc.z);
+      if (dist >= radius) continue;
+      let cover = 1.0;
+      if (!isBertha && !hasWorldLineOfSight(covX, covY, covZ, npc.x, npc.y + 1.25, npc.z, w)) cover = 0.25;
+      const falloff = Math.max(0, 1 - (dist / radius));
+      const npcDmg = Math.round((isBertha ? 75 : isAuto ? 10 : 24) * falloff * cover);
+      if (npcDmg >= 1) damageNpc(w, npc.id, npcDmg, attackerSession);
+    }
+
+    // 4. Splash against Players (Bertha-X deals 3x player damage & penetrates scenario walls + metal, stopped ONLY by Tank Armor!)
+    const maxPlayerSplash = isBertha
+      ? 39
+      : isAuto
+        ? Math.min(6, baseDamage * 0.10)
+        : Math.min(13, baseDamage * 0.14);
 
     for (const ps of w.players.values()) {
       if (ps.dead) continue;
@@ -1793,9 +1980,9 @@ export function attachODNR(app, server, db = null) {
           const covLz = rCovX * sn + rCovZ * c;
           const covLy = covY - (wk.y + ODNR_CONFIG.deckHeight);
           const hpSnap = (wk.id === directHitWkId && directHpSnap) ? directHpSnap : wk.moduleHps;
-          coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, ps.lx, ps.ly + 1.0, ps.lz, null, hpSnap);
+          coverMult = getWalkerSplashCover(wk, covLx, covLy, covLz, ps.lx, ps.ly + 1.0, ps.lz, null, hpSnap, isBertha);
         }
-      } else if (!hasWorldLineOfSight(covX, covY, covZ, ps.wx, ps.wy + 1.25, ps.wz, w)) {
+      } else if (!isBertha && !hasWorldLineOfSight(covX, covY, covZ, ps.wx, ps.wy + 1.25, ps.wz, w)) {
         coverMult = 0.25;
       }
 
@@ -1809,9 +1996,23 @@ export function attachODNR(app, server, db = null) {
       const ms = sessions.get(ps.id);
       if (ms) {
         sendJson(ms.ws, { type: "sfx", k: "bump" });
-        sendJson(ms.ws, { type: "toast", text: `Blast shockwave! (-${pDmg} HP)`, color: "#fb923c" });
+        const selfHit = attackerSession && attackerSession.id === ps.id;
+        sendJson(ms.ws, {
+          type: "toast",
+          text: isBertha
+            ? (selfHit ? `BERTHA-X SELF-BLAST! (-${pDmg} HP)` : `420mm BERTHA-X SHOCKWAVE! (-${pDmg} HP)`)
+            : `Blast shockwave! (-${pDmg} HP)`,
+          color: isBertha ? "#ef4444" : "#fb923c"
+        });
       }
-      if (ps.hp <= 0) killPlayer(w, ps, "Killed by cannon blast shockwave!", attackerSession);
+      if (ps.hp <= 0) {
+        const selfKill = attackerSession && attackerSession.id === ps.id;
+        killPlayer(
+          w, ps,
+          selfKill ? "Vaporized by your own Bertha-X 420mm blast!" : (isBertha ? "Obliterated by a Bertha-X 420mm mortar blast!" : "Killed by cannon blast shockwave!"),
+          selfKill ? null : attackerSession
+        );
+      }
     }
 
     return worstSfx;
@@ -1834,7 +2035,6 @@ export function attachODNR(app, server, db = null) {
         const atkState = w.players.get(attackerSession.id);
         if (atkState) {
           awardMatchPassXp(w, atkState, OUTLAW_PASS.xpRewards.fortressBot, `Destroyed ${bot.name}`);
-          // Squadmates share assist XP!
           const wk = w.walkers.get(atkState.homeWalkerId);
           if (wk) {
             for (const cid of wk.crewIds) {
@@ -1864,7 +2064,7 @@ export function attachODNR(app, server, db = null) {
     npc.hp = Math.max(0, npc.hp - dmg);
     if (npc.hp <= 0) {
       npc.alive = false;
-      const items = rollCrateItems("npc_drop");
+      const items = rollCrateItems("npc_drop", npc.role);
       spawnDroppedLootCrate(w, npc.x, npc.z, items, "npc_drop");
       if (attackerSession) {
         sendJson(attackerSession.ws, { type: "sfx", k: "loot" });
@@ -1990,9 +2190,10 @@ export function attachODNR(app, server, db = null) {
       }
       if (spec.category === "cannon") {
         cannonState[m.uid] = {
-          caliber: spec.caliber || (spec.cannonType === "auto" ? "auto" : "heavy"),
+          caliber: spec.caliber || (spec.cannonType === "auto" ? "auto" : spec.cannonType === "bertha" ? "bertha" : "heavy"),
           isAuto: spec.cannonType === "auto",
-          reserve: { common: 0, rare: 0, epic: 0, legendary: 0, mythic: 0 },
+          isBertha: spec.cannonType === "bertha",
+          reserve: { common: 0, rare: 0, epic: 0, legendary: 0, mythic: 0, chromium: 0 },
           mag: [], priorityRarity: null, reloadEndAt: 0, lastShotAt: 0
         };
       }
@@ -2043,7 +2244,8 @@ export function attachODNR(app, server, db = null) {
       villages: w.villages, buildings: w.buildings,
       roads: w.roads, cranes: w.cranes, radioTowers: w.radioTowers,
       wrecks: w.wrecks, obstacles: w.obstacles,
-      crates: Array.from(w.crates.values()).map(serializeCratePublic)
+      crates: Array.from(w.crates.values()).map(serializeCratePublic),
+      worldProps: Array.from(w.worldProps.values()).map(serializeWorldPropPublic)
     };
 
     for (const ms of squadSessions) {
@@ -2065,6 +2267,7 @@ export function attachODNR(app, server, db = null) {
         fallPeakY: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly,
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
+        carryingPartId: null,
         stationUid: null, stationType: null, lastFireAt: 0,
         matchXp: 0, xpFinalized: false,
         inventory: pInv, containerSeq: 0, openContainer: null, bedClaim: null
@@ -2084,7 +2287,7 @@ export function attachODNR(app, server, db = null) {
     ensureLoop();
   }
 
-  // ==================== AUTHORITATIVE BALLISTICS WITH COVER-AWARE SPLASH ====================
+  // ==================== AUTHORITATIVE BALLISTICS WITH BERTHA-X 420MM SPLASH ====================
   function stepWorldProjectiles(w, dt) {
     const subSteps = 4;
     const sdt = dt / subSteps;
@@ -2100,15 +2303,17 @@ export function attachODNR(app, server, db = null) {
       };
     };
 
-    const mergeSfx = (a, b) => (
+    const mergeSfx = (a, b, isBertha = false) => (
       (a === "destroyed" || b === "destroyed") ? "destroyed"
-        : (a === "breaking" || b === "breaking") ? "breaking"
-          : "blast"
+        : isBertha ? "bertha_blast"
+          : (a === "breaking" || b === "breaking") ? "breaking"
+            : "blast"
     );
 
     for (let i = w.projectiles.length - 1; i >= 0; i--) {
       const pr = w.projectiles[i];
       const attacker = pr.shooterSessionId ? sessions.get(pr.shooterSessionId) : null;
+      const isBertha = Boolean(pr.isBertha);
       let hit = false;
 
       for (let step = 0; step < subSteps && !hit; step++) {
@@ -2119,9 +2324,14 @@ export function attachODNR(app, server, db = null) {
 
         const triggerEnvHit = (exY, scale) => {
           const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
-          const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker);
+          const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker, isBertha, null);
           if (splashSfx !== "destroyed") {
-            broadcastToWorld(w, { type: "explosion", x: pr.x, y: exY, z: pr.z, scale, sfx: splashSfx });
+            broadcastToWorld(w, {
+              type: "explosion", x: pr.x, y: exY, z: pr.z,
+              scale: isBertha ? 13.5 : scale,
+              sfx: isBertha ? "bertha_blast" : splashSfx,
+              isBertha
+            });
           }
           hit = true;
         };
@@ -2196,7 +2406,7 @@ export function attachODNR(app, server, db = null) {
             const hp = wk.moduleHps[mod.uid] ?? (PARTS[mod.partId]?.hp || 100);
             if (hp <= 0) continue;
             const isOpen = Boolean(wk.doorStates[mod.uid]);
-            if (testModuleCollision(lx, ly, lz, mod, 0.22, 0.22, isOpen, true, true)) { hitMod = mod; break; }
+            if (testModuleCollision(lx, ly, lz, mod, isBertha ? 0.34 : 0.22, isBertha ? 0.34 : 0.22, isOpen, true, true)) { hitMod = mod; break; }
           }
 
           if (hitMod) {
@@ -2206,13 +2416,14 @@ export function attachODNR(app, server, db = null) {
             const directSfx = damageWalkerModule(w, wk, hitMod.uid, pr.damage, selfFlag, false, attacker);
             const splashSfx = wk.destroyed
               ? "destroyed"
-              : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore, attacker);
-            const finalSfx = mergeSfx(directSfx, splashSfx);
+              : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore, attacker, isBertha, null);
+            const finalSfx = mergeSfx(directSfx, splashSfx, isBertha);
             if (finalSfx !== "destroyed") {
               broadcastToWorld(w, {
                 type: "explosion", x: pr.x, y: pr.y, z: pr.z,
-                scale: pr.isAuto ? 2.6 : 5.0,
-                sfx: finalSfx
+                scale: isBertha ? 13.5 : (pr.isAuto ? 2.6 : 5.0),
+                sfx: finalSfx,
+                isBertha
               });
             }
             hit = true; break;
@@ -2232,13 +2443,22 @@ export function attachODNR(app, server, db = null) {
             if (pr.y >= bot.y + 4.0 && pr.y <= bot.y + ODNR_CONFIG.deckHeight + 7.5 && Math.hypot(pr.x - bot.x, pr.z - bot.z) <= bot.radius) {
               const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
               const directSfx = damageBot(w, bot.id, pr.damage, attacker);
-              const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker);
-              const finalSfx = mergeSfx(directSfx, splashSfx);
+              const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker, isBertha, bot.id);
+              const finalSfx = mergeSfx(directSfx, splashSfx, isBertha);
               if (finalSfx !== "destroyed") {
-                broadcastToWorld(w, { type: "explosion", x: pr.x, y: pr.y, z: pr.z, scale: pr.isAuto ? 3.2 : 6.2, sfx: finalSfx });
+                broadcastToWorld(w, {
+                  type: "explosion", x: pr.x, y: pr.y, z: pr.z,
+                  scale: isBertha ? 14.0 : (pr.isAuto ? 3.2 : 6.2),
+                  sfx: finalSfx,
+                  isBertha
+                });
               }
               if (attacker && bot.alive && !pr.isAuto) {
-                sendJson(attacker.ws, { type: "toast", text: `Direct Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`, color: "#facc15" });
+                sendJson(attacker.ws, {
+                  type: "toast",
+                  text: isBertha ? `420mm DIRECT HIT on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)` : `Direct Hit on ${bot.name}! (${Math.round(bot.hp)}/${bot.maxHp} HP)`,
+                  color: isBertha ? "#d4dce6" : "#facc15"
+                });
               }
               hit = true; break;
             }
@@ -2441,10 +2661,10 @@ export function attachODNR(app, server, db = null) {
         w.projectiles.push({
           x: startX, y: startY, z: startZ,
           vx: -Math.sin(aimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(aimYaw) * cp * speed,
-          gravity: 26, damage: 55, age: 0, maxAge: 4.2, isBot: true, isAuto: false,
+          gravity: 26, damage: 55, age: 0, maxAge: 4.2, isBot: true, isAuto: false, isBertha: false,
           shooterWalkerId: null, shooterModUid: null, shooterSessionId: null
         });
-        broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false });
+        broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false, isBertha: false });
       }
     }
 
@@ -2456,7 +2676,6 @@ export function attachODNR(app, server, db = null) {
       }
       if (!wk.activeCollKeys) wk.activeCollKeys = new Set();
 
-      // Check if any alive player aboard this Walker is holding [H] to blow the horn
       let hornHeld = false;
       for (const ps of w.players.values()) {
         if (ps.dead || ps.onWalkerId !== wk.id) continue;
@@ -2598,11 +2817,32 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players
+    // Update any heavy world props (Bertha-X) resting on a moving Walker deck
+    for (const pr of w.worldProps.values()) {
+      if (!pr.onWalkerId) continue;
+      const wk = w.walkers.get(pr.onWalkerId);
+      if (!wk || wk.destroyed) {
+        pr.onWalkerId = null;
+        pr.y = getDesertHeight(pr.x, pr.z, w.seed);
+      } else {
+        const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+        pr.x = wk.x + pr.lx * c + pr.lz * sn;
+        pr.z = wk.z - pr.lx * sn + pr.lz * c;
+        pr.y = wk.y + ODNR_CONFIG.deckHeight + pr.ly;
+        pr.rotY = wrapAngle(wk.yaw + (pr.localRotY || 0));
+      }
+    }
+
+    // 4. Step Players (reduced speed & jump while carrying Bertha-X with two hands!)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
       const inp = ms.input || {};
+      const carrying = Boolean(pState.carryingPartId);
+      const baseWalk = carrying ? CARRY_WALK_SPEED : WALK_SPEED;
+      const baseSprint = carrying ? CARRY_SPRINT_SPEED : SPRINT_SPEED;
+      const jumpImpulse = carrying ? CARRY_JUMP_VEL : JUMP_VEL;
+
       let curW = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
       if (curW && curW.destroyed) {
         releasePlayerStation(curW, pState);
@@ -2628,7 +2868,7 @@ export function attachODNR(app, server, db = null) {
         const alive = targetWk && !targetWk.destroyed && mod && (targetWk.moduleHps[mod.uid] ?? PARTS[mod.partId]?.hp) > 0;
         const mp = mod ? getModulePos(mod) : null;
         const close = targetWk && mp && pState.onWalkerId === targetWk.id && Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) <= 5.5;
-        if (!alive || !close || !inp.holdingF) {
+        if (!alive || !close || !inp.holdingF || carrying) {
           pState.bedClaim = null;
         } else if ((now - pState.bedClaim.startedAt) >= ODNR_CONFIG.bedClaimHoldSec * 1000) {
           const prevOwner = targetWk.bedOwners[mod.uid];
@@ -2664,11 +2904,11 @@ export function attachODNR(app, server, db = null) {
       } else if (curW) {
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-        const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
+        const spd = inp.sprint ? baseSprint : baseWalk;
         const lyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
 
         if (inp.jump && pState.grounded) {
-          pState.vy = JUMP_VEL; pState.grounded = false;
+          pState.vy = jumpImpulse; pState.grounded = false;
           pState.fallPeakY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
         }
         pState.vy -= GRAVITY * dt;
@@ -2733,10 +2973,10 @@ export function attachODNR(app, server, db = null) {
       } else {
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-        const spd = inp.sprint ? SPRINT_SPEED : WALK_SPEED;
+        const spd = inp.sprint ? baseSprint : baseWalk;
         const wyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
 
-        if (inp.jump && pState.grounded) { pState.vy = JUMP_VEL; pState.grounded = false; pState.fallPeakY = pState.wy; }
+        if (inp.jump && pState.grounded) { pState.vy = jumpImpulse; pState.grounded = false; pState.fallPeakY = pState.wy; }
         let inputVx = 0, inputVz = 0;
         if (fwd !== 0 || str !== 0) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
@@ -2817,6 +3057,9 @@ export function attachODNR(app, server, db = null) {
     const walkersOut = [];
     for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
+    const worldPropsOut = [];
+    for (const pr of w.worldProps.values()) worldPropsOut.push(serializeWorldPropPublic(pr));
+
     const botsOut = [];
     for (const b of w.bots.values()) {
       botsOut.push({
@@ -2847,6 +3090,7 @@ export function attachODNR(app, server, db = null) {
         wx: Math.round(ps.wx * 100) / 100, wy: Math.round(ps.wy * 100) / 100, wz: Math.round(ps.wz * 100) / 100,
         yaw: Math.round(ps.yaw * 1000) / 1000, spd: Math.round(ps.spd),
         hp: Math.round(ps.hp), weapon: ps.weapon,
+        carryingPartId: ps.carryingPartId || null,
         stationUid: ps.stationUid, stationType: ps.stationType
       });
     }
@@ -2880,14 +3124,20 @@ export function attachODNR(app, server, db = null) {
           const curShellRarity = cs.isAuto
             ? (cs.mag[0] || peekNextReserveShell(cs.reserve, cs.priorityRarity) || null)
             : (peekNextReserveShell(cs.reserve, cs.priorityRarity) || null);
+          const reloadTotalMs = Math.round((cSpec.reloadSec || 2.0) * 1000);
+          const reloadingMs = cs.isAuto
+            ? (cs.reloadEndAt > now ? (cs.reloadEndAt - now) : 0)
+            : ((cs.lastShotAt + reloadTotalMs) > now ? ((cs.lastShotAt + reloadTotalMs) - now) : 0);
           cannonHud = {
-            modUid: pState.stationUid, name: cSpec.name, caliber: cs.caliber, isAuto: cs.isAuto,
+            modUid: pState.stationUid, name: cSpec.name, caliber: cs.caliber,
+            isAuto: cs.isAuto, isBertha: Boolean(cs.isBertha),
             magCount: cs.mag.length, maxMag: cSpec.magSize || 15,
             reserveCount: countReserveShells(cs.reserve), maxReserve: ODNR_CONFIG.cannonMaxReserveAmmo,
             currentShellRarity: curShellRarity, priorityRarity: cs.priorityRarity,
             availableRarities: availRarities,
             availableSupply: getSupplyAmmoSummary(pState, onWk, cs.caliber),
-            reloadingMs: cs.reloadEndAt > now ? (cs.reloadEndAt - now) : 0
+            reloadingMs,
+            reloadTotalMs
           };
         }
       }
@@ -2929,6 +3179,7 @@ export function attachODNR(app, server, db = null) {
         worldTimerSec: stormCountdownSec,
         homeWalkerId: pState.homeWalkerId,
         walkers: walkersOut,
+        worldProps: worldPropsOut,
         bots: botsOut,
         npcs: npcsOut,
         players: playersOut,
@@ -3150,7 +3401,9 @@ export function attachODNR(app, server, db = null) {
         }
 
         const modules = [];
-        const starterPanelId = (free.panel_wood || 0) >= 1 ? "panel_wood" : ((free.panel_iron || 0) >= 1 ? "panel_iron" : null);
+        const starterPanelId = (free.panel_wood || 0) >= 1
+          ? "panel_wood"
+          : ((free.panel_iron || 0) >= 1 ? "panel_iron" : ((free.panel_tank || 0) >= 1 ? "panel_tank" : null));
         if (starterPanelId) {
           modules.push({ uid: `p_c_${Date.now().toString(36)}`, partId: starterPanelId, lx: 0, ly: 0, lz: 0, rotRad: 0 });
         }
@@ -3433,7 +3686,7 @@ export function attachODNR(app, server, db = null) {
         const def = ITEMS[itemId];
         if (!def || def.kind !== "ammo") return;
         if (def.lootOnly || !def.craft || !isRarityCraftable(def.rarity)) {
-          sendJson(ws, { type: "toast", text: `${def.name} is LOOT ONLY — Golden & Legendary shells cannot be crafted!`, color: "#f59e0b" }); return;
+          sendJson(ws, { type: "toast", text: `${def.name} is LOOT ONLY — cannot be crafted!`, color: "#f59e0b" }); return;
         }
         if (!hasScrapCost(p.hangarStash, def.craft)) {
           sendJson(ws, { type: "toast", text: `Missing scrap: ${formatMissingScraps(p.hangarStash, def.craft)}`, color: "#f87171" }); return;
@@ -3498,7 +3751,7 @@ export function attachODNR(app, server, db = null) {
         const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
         if (!bedInfo) { sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Return to Hangar.", color: "#ef4444" }); return; }
         const safePt = findSafeDeckPoint(bedInfo.walker, bedInfo.bedUid);
-        pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0;
+        pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0; pState.carryingPartId = null;
         pState.onWalkerId = bedInfo.walker.id;
         pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
         pState.vy = 0; pState.grounded = true;
@@ -3529,9 +3782,52 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
+      // ==================== HEAVY TWO-HANDED PROP PICKUP [F] & DROP [X] ====================
+      if (msg.type === "pickup_world_prop") {
+        if (pState.stationType) {
+          sendJson(ws, { type: "toast", text: "Leave your station first!", color: "#f59e0b" }); return;
+        }
+        if (pState.carryingPartId) {
+          sendJson(ws, { type: "toast", text: "Hands full! Press [X] to drop what you are carrying first.", color: "#f59e0b" }); return;
+        }
+        const propId = String(msg.propId || "");
+        const prop = w.worldProps.get(propId);
+        if (!prop) return;
+        const dist = Math.hypot(pState.wx - prop.x, pState.wz - prop.z);
+        const vDist = Math.abs(pState.wy - prop.y);
+        if (dist > 7.5 || vDist > 4.2) {
+          sendJson(ws, { type: "toast", text: "Move closer to lift it!", color: "#f59e0b" }); return;
+        }
+        w.worldProps.delete(propId);
+        pState.carryingPartId = prop.partId;
+        pState.openContainer = null;
+        pState.bedClaim = null;
+        const pName = PARTS[prop.partId]?.name || "Chromium Weapon";
+        sendJson(ws, { type: "sfx", k: "heavy_pickup" });
+        sendJson(ws, {
+          type: "toast",
+          text: `Lifted ${pName} [CHROMIUM]! Carry it aboard your Walker & press [X] to set it down (or hold during Extraction).`,
+          color: "#d4dce6"
+        });
+        return;
+      }
+
+      if (msg.type === "drop_carried_item") {
+        if (!pState.carryingPartId) return;
+        const pName = PARTS[pState.carryingPartId]?.name || "Chromium Weapon";
+        const dropped = dropPlayerCarriedProp(w, pState, false);
+        if (dropped) {
+          sendJson(ws, { type: "sfx", k: "heavy_drop" });
+          const where = dropped.onWalkerId ? "on the Walker deck" : "on the ground";
+          sendJson(ws, { type: "toast", text: `Set down ${pName} ${where}.`, color: "#d4dce6" });
+        }
+        return;
+      }
+
       if (msg.type === "return_to_walker") {
         if (!homeWk || pState.onWalkerId) return;
         if (Math.hypot(pState.wx - homeWk.x, pState.wz - homeWk.z) < ODNR_CONFIG.strandedReturnDist) return;
+        if (pState.carryingPartId) dropPlayerCarriedProp(w, pState, true);
         if (pState.inventory.length > 0) {
           spawnDroppedLootCrate(w, pState.wx, pState.wz, pState.inventory, "player_wreck");
           pState.inventory = [];
@@ -3550,6 +3846,7 @@ export function attachODNR(app, server, db = null) {
       }
 
       if (msg.type === "use_item") {
+        if (pState.carryingPartId) { sendJson(ws, { type: "toast", text: "Press [X] to drop Bertha-X before using items!", color: "#f59e0b" }); return; }
         const idx = parseInt(msg.slotIdx, 10);
         if (!Number.isInteger(idx) || idx < 0 || idx >= pState.inventory.length) return;
         const def = getItemDef(pState.inventory[idx].itemId);
@@ -3603,6 +3900,10 @@ export function attachODNR(app, server, db = null) {
       }
 
       if (msg.type === "open_container") {
+        if (pState.carryingPartId) {
+          sendJson(ws, { type: "toast", text: "Hands full! Press [X] to drop Bertha-X before opening chests or crates.", color: "#f59e0b" });
+          return;
+        }
         const kind = String(msg.kind || ""), id = String(msg.id || "");
         if (kind === "crate") {
           const cr = w.crates.get(id);
@@ -3625,7 +3926,7 @@ export function attachODNR(app, server, db = null) {
       if (msg.type === "close_container") { pState.openContainer = null; return; }
 
       if (msg.type === "container_transfer") {
-        if (!pState.openContainer) return;
+        if (!pState.openContainer || pState.carryingPartId) return;
         const dir = String(msg.dir || ""), slotIdx = parseInt(msg.slotIdx, 10), qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
         let containerArr = null, containerMax = 30, crateObj = null;
         if (pState.openContainer.kind === "crate") {
@@ -3662,7 +3963,7 @@ export function attachODNR(app, server, db = null) {
       }
 
       if (msg.type === "start_bed_claim") {
-        if (!curWk) return;
+        if (!curWk || pState.carryingPartId) return;
         const modUid = String(msg.modUid || "");
         const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
         if (!mod || PARTS[mod.partId]?.category !== "bed") return;
@@ -3681,9 +3982,9 @@ export function attachODNR(app, server, db = null) {
         if ((curWk.moduleHps[modUid] ?? spec.hp) <= 0) return;
         const mp = getModulePos(mod);
         if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
-        if (spec.material === "metal" && !curWk.crewIds.has(s.id) && pState.homeWalkerId !== curWk.id) {
+        if ((spec.material === "metal" || spec.material === "tank") && !curWk.crewIds.has(s.id) && pState.homeWalkerId !== curWk.id) {
           sendJson(ws, { type: "sfx", k: "bump" });
-          sendJson(ws, { type: "toast", text: "Locked! Only this Walker's squad can open metal doors.", color: "#ef4444" });
+          sendJson(ws, { type: "toast", text: "Locked! Only this Walker's squad can open armored doors.", color: "#ef4444" });
           return;
         }
         curWk.doorStates[modUid] = !curWk.doorStates[modUid];
@@ -3694,6 +3995,9 @@ export function attachODNR(app, server, db = null) {
 
       if (msg.type === "repair_module") {
         if (!curWk) return;
+        if (pState.carryingPartId) {
+          sendJson(ws, { type: "toast", text: "Hands full! Press [X] to drop Bertha-X before repairing.", color: "#f59e0b" }); return;
+        }
         const now = Date.now();
         if (now - pState.lastFireAt < 380) return;
         const modUid = String(msg.modUid || "");
@@ -3768,6 +4072,10 @@ export function attachODNR(app, server, db = null) {
           if (prev === "helm") sendJson(ws, { type: "toast", text: "Stepped off Helm — throttle, turn & strafe remain locked!", color: "#facc15" });
           return;
         }
+        if (pState.carryingPartId) {
+          sendJson(ws, { type: "toast", text: "Hands full! Press [X] to drop Bertha-X before taking Helm or Cannon.", color: "#f59e0b" });
+          return;
+        }
         const modUid = String(msg.modUid || "");
         const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
         const spec = mod ? PARTS[mod.partId] : null;
@@ -3781,7 +4089,7 @@ export function attachODNR(app, server, db = null) {
         curWk.stationUsers.set(modUid, s.id);
         pState.stationUid = modUid; pState.stationType = spec.category;
         const rot = getModuleRotRad(mod);
-        const standBack = spec.category === "cannon" ? 1.38 : 1.05;
+        const standBack = spec.cannonType === "bertha" ? 1.65 : (spec.category === "cannon" ? 1.38 : 1.05);
         pState.lx = mp.lx + Math.sin(rot) * standBack; pState.ly = mp.ly; pState.lz = mp.lz + Math.cos(rot) * standBack;
         pState.yaw = rot;
         sendJson(ws, { type: "sfx", k: "helm" });
@@ -3855,6 +4163,7 @@ export function attachODNR(app, server, db = null) {
         if (st.aliveGenCount <= 0 || st.powerOut < st.powerUse) { sendJson(ws, { type: "toast", text: "Generator offline! Repair Generator to fire.", color: "#ef4444" }); return; }
 
         const now = Date.now();
+        const isBertha = Boolean(cs.isBertha);
         let shellRarity = null;
         if (cs.isAuto) {
           if (cs.reloadEndAt > now) return;
@@ -3873,28 +4182,43 @@ export function attachODNR(app, server, db = null) {
             sendJson(ws, { type: "sfx", k: "reload" });
           }
         } else {
-          if (now - pState.lastFireAt < (spec.reloadSec || 2.2) * 1000) return;
+          const reloadMs = Math.round((spec.reloadSec || 2.2) * 1000);
+          if (now - cs.lastShotAt < reloadMs) return;
           shellRarity = popNextReserveShell(cs.reserve, cs.priorityRarity);
-          if (!shellRarity) { sendJson(ws, { type: "toast", text: "No Heavy shells in cannon reserve! Press [V] to supply ammo.", color: "#f87171" }); return; }
+          if (!shellRarity) {
+            sendJson(ws, {
+              type: "toast",
+              text: isBertha ? "No 420mm Bertha-X Chromium shells loaded! Press [V] to supply." : "No Heavy shells in cannon reserve! Press [V] to supply ammo.",
+              color: "#f87171"
+            });
+            return;
+          }
+          cs.lastShotAt = now;
           pState.lastFireAt = now;
         }
 
         const baseRot = getModuleRotRad(mod);
         const reqLocalYaw = Number(msg.localYaw) || baseRot;
         const clampedLocalYaw = baseRot + clampCannonRelativeYaw(reqLocalYaw - baseRot);
-        const worldAimYaw = wrapAngle(curWk.yaw + clampedLocalYaw);
-        const aimPitch = Math.max(-0.35, Math.min(0.68, Number(msg.aimPitch) || 0));
+        let worldAimYaw = wrapAngle(curWk.yaw + clampedLocalYaw);
+        let aimPitch = Math.max(-0.35, Math.min(isBertha ? 0.92 : 0.68, Number(msg.aimPitch) || 0));
+
+        // Bertha-X 420mm has wild random inaccuracy at long distances!
+        if (isBertha && spec.spreadRad) {
+          worldAimYaw = wrapAngle(worldAimYaw + (Math.random() - 0.5) * 2 * spec.spreadRad);
+          aimPitch = Math.max(-0.35, Math.min(1.05, aimPitch + (Math.random() - 0.5) * 1.45 * spec.spreadRad));
+        }
 
         const mp = getModulePos(mod);
         const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
         const wx = curWk.x + mp.lx * c + mp.lz * sn;
         const wz = curWk.z - mp.lx * sn + mp.lz * c;
-        const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.38;
+        const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + (isBertha ? 1.55 : 1.38);
 
         const speed = spec.projSpeed || (cs.isAuto ? 245 : 155);
-        const maxAge = Math.min(5.5, (spec.range || 260) / Math.max(80, speed) + 0.6);
-        const gravity = cs.isAuto ? 17 : 25;
-        const dmgMult = RARITIES[shellRarity]?.ammoDmgMult || 1.0;
+        const maxAge = isBertha ? 8.5 : Math.min(5.5, (spec.range || 260) / Math.max(80, speed) + 0.6);
+        const gravity = spec.gravity || (cs.isAuto ? 17 : 25);
+        const dmgMult = isBertha ? 1.0 : (RARITIES[shellRarity]?.ammoDmgMult || 1.0);
         const finalDmg = Math.round((spec.damage || 16) * dmgMult);
         const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
 
@@ -3902,18 +4226,19 @@ export function attachODNR(app, server, db = null) {
           x: wx, y: wy, z: wz,
           vx: -Math.sin(worldAimYaw) * cp * speed, vy: sp * speed, vz: -Math.cos(worldAimYaw) * cp * speed,
           gravity, damage: finalDmg, age: 0, maxAge,
-          isBot: false, isAuto: cs.isAuto, shellRarity,
+          isBot: false, isAuto: cs.isAuto, isBertha, shellRarity,
           shooterWalkerId: curWk.id, shooterModUid: mod.uid, shooterSessionId: s.id
         });
 
         broadcastToWorld(w, {
           type: "cannon_fired", wx, wy, wz, aimYaw: worldAimYaw, aimPitch, speed, gravity,
-          isBot: false, isAuto: cs.isAuto, shellRarity
+          isBot: false, isAuto: cs.isAuto, isBertha, shellRarity
         });
         return;
       }
 
       if (msg.type === "fire_gun") {
+        if (pState.carryingPartId) return;
         if (pState.weapon !== "sniper" && pState.weapon !== "pistol") return;
         const now = Date.now();
         const isSniper = pState.weapon === "sniper";
