@@ -1,7 +1,9 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
+// Bertha-X 420mm Siege Mortar (Mounted, World Prop & Two-Handed Carry)
+// Epic Tank Armor (Military Olive, Dark Grey Trim & Raw Iron Walk Surfaces)
 // Spatial Chunk Culling • Smart Interior LOD • Compact NPC/Bot Draw Calls
-// Shared Crate Materials • Pre-Filtered Raycast • Lambert/Phong Shaders
+// Shared Crate Materials (incl. Chromium Light Grey) • Pre-Filtered Raycast
 // Animated Miniature Fortress Bots • Outlaw Musical Brass Horn • IK Legs
 // =========================================================================
 
@@ -117,6 +119,58 @@ const TEX_STEEL = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
+// Military Tank Armor Texture (Rolled Olive-Drab War Tank Plating with Heavy Weld Seams & Bolts)
+const TEX_TANK_ARMOR = makeProcTex(128, (g, s) => {
+  g.fillStyle = "#48543c";
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 160; i++) {
+    g.fillStyle = i % 2 === 0 ? "rgba(32,38,26,0.28)" : "rgba(116,132,96,0.16)";
+    g.fillRect((i * 37) % s, (i * 71) % s, 10, 7);
+  }
+  // Welded armor plate grid
+  g.strokeStyle = "rgba(22,26,20,0.68)";
+  g.lineWidth = 4;
+  g.strokeRect(3, 3, s - 6, s - 6);
+  g.beginPath(); g.moveTo(0, s / 2); g.lineTo(s, s / 2); g.stroke();
+  g.beginPath(); g.moveTo(s / 2, 0); g.lineTo(s / 2, s); g.stroke();
+  // Heavy recessed hex bolts
+  for (const bx of [12, 54, 74, 116]) {
+    for (const by of [12, 54, 74, 116]) {
+      g.fillStyle = "#1e231c";
+      g.beginPath(); g.arc(bx, by, 3.6, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#6c7662";
+      g.beginPath(); g.arc(bx - 0.8, by - 0.8, 1.9, 0, Math.PI * 2); g.fill();
+    }
+  }
+}, 1, 1);
+
+// Raw Forged Iron Tread Texture (for Tank Armor walkable floors, roofs & stair steps)
+const TEX_RAW_IRON = makeProcTex(128, (g, s) => {
+  g.fillStyle = "#4b4f54";
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 220; i++) {
+    g.fillStyle = i % 2 === 0 ? "rgba(24,26,30,0.26)" : "rgba(150,158,166,0.16)";
+    g.fillRect((i * 43) % s, (i * 67) % s, 6, 4);
+  }
+  // Industrial diamond-plate tread marks
+  g.strokeStyle = "rgba(200,208,216,0.24)";
+  g.lineWidth = 2;
+  for (let y = 8; y < s; y += 16) {
+    for (let x = 8; x < s; x += 16) {
+      g.beginPath();
+      if (((x + y) / 16) % 2 === 0) {
+        g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4);
+      } else {
+        g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4);
+      }
+      g.stroke();
+    }
+  }
+  g.strokeStyle = "rgba(18,20,24,0.55)";
+  g.lineWidth = 3;
+  g.strokeRect(1.5, 1.5, s - 3, s - 3);
+}, 1, 1);
+
 const TEX_ROCK = makeProcTex(128, (g, s) => {
   g.fillStyle = "#875333";
   g.fillRect(0, 0, s, s);
@@ -198,7 +252,7 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// ==================== HIGH-FPS LAMBERT / PHONG MATERIALS (SAME VISUAL RICHNESS) ====================
+// ==================== HIGH-FPS LAMBERT / PHONG MATERIALS (INCL. TANK ARMOR & CHROMIUM) ====================
 const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#9098a3", specular: 0x6b7280, shininess: 44 });
 const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#cbd5e1", specular: 0x94a3b8, shininess: 60 });
 const MAT_DARK         = new THREE.MeshPhongMaterial({ color: "#1f1d1b", specular: 0x3f3f46, shininess: 26 });
@@ -206,6 +260,17 @@ const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#d49b38", specula
 const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#b85d38", specular: 0xfdba74, shininess: 56 });
 const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
 const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
+
+// Military Tank Armor Palette (Olive-Green Armor + Dark Grey Details + Raw Iron Walkable Surfaces)
+const MAT_TANK         = new THREE.MeshPhongMaterial({ map: TEX_TANK_ARMOR, color: "#92a47c", specular: 0x4b5642, shininess: 28 });
+const MAT_TANK_TRIM    = new THREE.MeshPhongMaterial({ color: "#2d3238", specular: 0x525a64, shininess: 36 });
+const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#787e85", specular: 0x9ca3af, shininess: 46 });
+
+// Unique Chromium Alloy Palette (for Bertha-X 420mm)
+const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#d4dce6", emissive: "#475569", emissiveIntensity: 0.16, specular: 0xffffff, shininess: 110 });
+const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#525861", specular: 0xd4dce6, shininess: 76 });
+const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#090a0c" });
+
 const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0xffffff, shininess: 95, transparent: true, opacity: 0.26, depthWrite: false });
 const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff8c24" });
 const MAT_FABRIC       = new THREE.MeshLambertMaterial({ color: "#991b1b" });
@@ -253,13 +318,13 @@ function getRarityGlowMat(rarityId) {
   let m = RARITY_MAT_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.42 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: key === "chromium" ? 0.55 : 0.42 });
     RARITY_MAT_CACHE.set(key, m);
   }
   return m;
 }
 
-// Shared per-rarity loot crate glow & beam materials (avoids creating 100+ unique WebGL shaders!)
+// Shared per-rarity loot crate glow & beam materials (includes Chromium light-grey #d4dce6!)
 const CRATE_GLOW_CACHE = new Map();
 const CRATE_BEAM_CACHE = new Map();
 function getCrateGlowMat(rarityId) {
@@ -277,7 +342,7 @@ function getCrateBeamMat(rarityId) {
   let m = CRATE_BEAM_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25, depthWrite: false });
+    m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: key === "chromium" ? 0.34 : 0.25, depthWrite: false });
     CRATE_BEAM_CACHE.set(key, m);
   }
   return m;
@@ -422,11 +487,9 @@ function bakeStaticGroupInto(stagingGroup, targetGroup, disposableGeos, freezeMa
   }
 }
 
-// Splits the 2700x2700 world into spatial chunks (340m cells) merged by material,
-// enabling full Three.js frustum culling so off-screen villages/terrain never lag the Castle Kingdom!
 function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSize = 340) {
   stagingGroup.updateMatrixWorld(true);
-  const chunkBuckets = new Map(); // chunkKey -> Map(material -> geoList)
+  const chunkBuckets = new Map();
   const sprites = [];
 
   stagingGroup.traverse((obj) => {
@@ -472,6 +535,74 @@ function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSi
     item.sp.position.copy(item.wp);
     targetGroup.add(item.sp);
   }
+}
+
+// ==================== BERTHA-X 420MM SIEGE MORTAR BUILDER (SHORT & SUPER-THICK) ====================
+function buildBerthaXAssembly(parent, tiltPitch = 0.24) {
+  // Massive bolted iron & chromium pedestal
+  addPart(parent, UNIT_CYL, MAT_TANK_TRIM,  0, 0.16, 0, 1.32, 0.32, 1.32);
+  addPart(parent, UNIT_CYL, MAT_BERTHA_BODY, 0, 0.42, 0, 1.05, 0.34, 1.05);
+  addPart(parent, UNIT_TOR, MAT_CHROMIUM,   0, 0.34, 0, 1.18, 1.18, 1.18, Math.PI * 0.5, 0, 0);
+
+  const turretYaw = new THREE.Group();
+  turretYaw.position.set(0, 0.54, 0);
+
+  // Wide heavy siege trunnion cheeks & recoil frame
+  addPart(turretYaw, UNIT_BOX, MAT_BERTHA_BODY, -0.74, 0.56, 0.12, 0.30, 1.08, 1.72);
+  addPart(turretYaw, UNIT_BOX, MAT_BERTHA_BODY,  0.74, 0.56, 0.12, 0.30, 1.08, 1.72);
+  addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,   0, 0.16, 0.12, 1.78, 0.28, 1.78);
+  // Sloped frontal armor cheeks with chromium trim
+  addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,   -0.82, 0.88, -0.76, 0.64, 1.32, 0.18, -0.26, 0.16, 0);
+  addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,    0.82, 0.88, -0.76, 0.64, 1.32, 0.18, -0.26, -0.16, 0);
+  addPart(turretYaw, UNIT_BOX, MAT_CHROMIUM,    -0.82, 0.88, -0.84, 0.44, 0.16, 0.08, -0.26, 0.16, 0);
+  addPart(turretYaw, UNIT_BOX, MAT_CHROMIUM,     0.82, 0.88, -0.84, 0.44, 0.16, 0.08, -0.26, -0.16, 0);
+  // Elevation handwheels
+  addPart(turretYaw, UNIT_TOR, MAT_CHROMIUM, -0.96, 0.66, 0.32, 0.30, 0.30, 0.30, 0, Math.PI * 0.5, 0);
+  addPart(turretYaw, UNIT_TOR, MAT_CHROMIUM,  0.96, 0.66, 0.32, 0.30, 0.30, 0.30, 0, Math.PI * 0.5, 0);
+
+  // Stubby, super-thick 420mm mortar barrel!
+  const barrelPitch = new THREE.Group();
+  barrelPitch.position.set(0, 1.02, 0.04);
+  barrelPitch.rotation.x = tiltPitch;
+
+  // Heavy breech block
+  addPart(barrelPitch, UNIT_BOX, MAT_TANK_TRIM,   0, 0,  0.62, 1.02, 0.96, 0.84);
+  addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0,  1.05, 0.34, 0.14, 0.34, Math.PI * 0.5, 0, 0);
+  // Twin thick hydraulic recoil recuperators below/beside barrel
+  addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,   -0.44, -0.44, -0.35, 0.18, 1.45, 0.18, Math.PI * 0.5, 0, 0);
+  addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0.44, -0.44, -0.35, 0.18, 1.45, 0.18, Math.PI * 0.5, 0, 0);
+  // Super-thick short 420mm tube (radius 0.54 -> 1.08m outer diameter, short stubby length!)
+  addPart(barrelPitch, UNIT_CYL, MAT_BERTHA_BODY, 0, 0, -0.22, 0.56, 1.18, 0.56, Math.PI * 0.5, 0, 0);
+  addPart(barrelPitch, UNIT_CYL, MAT_BERTHA_BODY, 0, 0, -1.08, 0.48, 0.92, 0.48, Math.PI * 0.5, 0, 0);
+  // Gleaming Chromium reinforcing bands & flared muzzle collar
+  addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0, -0.68, 0.59, 0.24, 0.59, Math.PI * 0.5, 0, 0);
+  addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0, -1.48, 0.54, 0.22, 0.54, Math.PI * 0.5, 0, 0);
+  // Deep dark hollow 420mm bore opening at muzzle tip
+  addPart(barrelPitch, UNIT_CYL, MAT_BORE_DARK,   0, 0, -1.58, 0.38, 0.06, 0.38, Math.PI * 0.5, 0, 0);
+
+  turretYaw.add(barrelPitch);
+  parent.add(turretYaw);
+  return { turretYaw, barrelPitch };
+}
+
+// Standalone Bertha-X World Prop (sits beside Castle crane or dropped on ground/deck — NO crate, NO light beam!)
+function buildBerthaWorldPropMesh(prop) {
+  const g = new THREE.Group();
+  g.rotation.order = "YXZ";
+  // Slightly tilted cradle resting directly on ground/deck like heavy field ordnance
+  const body = new THREE.Group();
+  body.scale.setScalar(0.84);
+  buildBerthaXAssembly(body, 0.30);
+  g.add(body);
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.userData.worldPropId = prop.id;
+      o.userData.partId = prop.partId;
+      o.userData.propName = PARTS[prop.partId]?.name || "Bertha-X (420mm)";
+    }
+  });
+  return g;
 }
 
 // ==================== ANIMATED MINIATURE FORTRESS BOT (NO SMOKE, PLANTED 4-LEG IK) ====================
@@ -586,7 +717,7 @@ function animateMiniFortressBot(anim, nowMs) {
   }
 }
 
-// ==================== DETAILED WALKER MODULE BUILDER ====================
+// ==================== DETAILED WALKER MODULE BUILDER (WOOD / METAL / TANK ARMOR + BERTHA-X) ====================
 function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
   const mg = new THREE.Group();
   mg.rotation.order = "YXZ";
@@ -596,65 +727,92 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
   const wh = ODNR_CONFIG.wallHeight;
   const rt = ODNR_CONFIG.roofThickness;
   const sh = ODNR_CONFIG.storyHeight;
+  const isTank  = spec.material === "tank";
   const isMetal = spec.material === "metal";
-  const mainMat = isMetal ? MAT_STEEL : MAT_WOOD;
-  const trimMat = isMetal ? MAT_BRASS : MAT_WOOD_D;
+  const mainMat = isTank ? MAT_TANK : (isMetal ? MAT_STEEL : MAT_WOOD);
+  const trimMat = isTank ? MAT_TANK_TRIM : (isMetal ? MAT_BRASS : MAT_WOOD_D);
+  const boltMat = isTank ? MAT_TANK_TRIM : MAT_BRASS;
 
   if (spec.category === "panel") {
-    addPart(mg, UNIT_BOX, mainMat, 0, -0.35, 0, ts - 0.04, 0.70, ts - 0.04);
-    addPart(mg, UNIT_BOX, MAT_DARK, 0, -0.76, 0, ts * 0.85, 0.16, 0.30);
-    addPart(mg, UNIT_BOX, MAT_DARK, 0, -0.76, 0, 0.30, 0.16, ts * 0.85);
+    if (isTank) {
+      // Tank Armor Panel: olive armored hull underside + raw forged iron walkable deck top!
+      addPart(mg, UNIT_BOX, MAT_TANK,     0, -0.43, 0, ts - 0.04, 0.56, ts - 0.04);
+      addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, -0.07, 0, ts - 0.06, 0.14, ts - 0.06);
+      addPart(mg, UNIT_BOX, MAT_TANK_TRIM, 0, -0.76, 0, ts * 0.88, 0.18, 0.34);
+      addPart(mg, UNIT_BOX, MAT_TANK_TRIM, 0, -0.76, 0, 0.34, 0.18, ts * 0.88);
+    } else {
+      addPart(mg, UNIT_BOX, mainMat, 0, -0.35, 0, ts - 0.04, 0.70, ts - 0.04);
+      addPart(mg, UNIT_BOX, MAT_DARK, 0, -0.76, 0, ts * 0.85, 0.16, 0.30);
+      addPart(mg, UNIT_BOX, MAT_DARK, 0, -0.76, 0, 0.30, 0.16, ts * 0.85);
+    }
     const off = ts * 0.42;
     for (const [rx, rz] of [[-off, -off], [off, -off], [-off, off], [off, off]]) {
-      addPart(mg, UNIT_CYL, MAT_BRASS, rx, 0.03, rz, 0.10, 0.06, 0.10);
+      addPart(mg, UNIT_CYL, boltMat, rx, 0.03, rz, 0.11, 0.06, 0.11);
     }
   } else if (spec.category === "wall" || spec.category === "door") {
-    const wt = 0.28;
-    addPart(mg, UNIT_BOX, trimMat, -ts * 0.47, wh * 0.5, 0, 0.22, wh, wt + 0.06);
-    addPart(mg, UNIT_BOX, trimMat,  ts * 0.47, wh * 0.5, 0, 0.22, wh, wt + 0.06);
-    addPart(mg, UNIT_BOX, trimMat, 0, wh - 0.12, 0, ts, 0.24, wt + 0.06);
+    const wt = isTank ? 0.34 : 0.28;
+    addPart(mg, UNIT_BOX, trimMat, -ts * 0.47, wh * 0.5, 0, 0.24, wh, wt + 0.06);
+    addPart(mg, UNIT_BOX, trimMat,  ts * 0.47, wh * 0.5, 0, 0.24, wh, wt + 0.06);
+    addPart(mg, UNIT_BOX, trimMat, 0, wh - 0.12, 0, ts, 0.26, wt + 0.06);
 
     if (spec.wallType === "solid") {
       addPart(mg, UNIT_BOX, mainMat, 0, wh * 0.5, 0, ts - 0.18, wh - 0.18, wt);
-      addPart(mg, UNIT_BOX, trimMat, 0, wh * 0.5, 0, ts - 0.16, 0.18, wt + 0.06);
+      addPart(mg, UNIT_BOX, trimMat, 0, wh * 0.5, 0, ts - 0.16, 0.20, wt + 0.07);
+      if (isTank) {
+        addPart(mg, UNIT_BOX, MAT_TANK_TRIM, 0, 0.24, 0, ts - 0.14, 0.24, wt + 0.08);
+      }
     } else if (spec.wallType === "windshield") {
       addPart(mg, UNIT_BOX, mainMat, 0, 0.48, 0, ts - 0.16, 0.96, wt);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, 0, ts - 0.14, 0.10, wt + 0.12);
-      addPart(mg, UNIT_BOX, MAT_GLASS, 0, 2.02, 0, ts - 0.36, 1.98, 0.05);
+      addPart(mg, UNIT_BOX, boltMat, 0, 0.98, 0, ts - 0.14, 0.12, wt + 0.12);
+      addPart(mg, UNIT_BOX, MAT_GLASS, 0, 2.02, 0, ts - 0.36, 1.98, 0.06);
+      if (isTank) {
+        addPart(mg, UNIT_BOX, MAT_TANK_TRIM, -0.78, 2.02, 0, 0.10, 1.98, 0.16);
+        addPart(mg, UNIT_BOX, MAT_TANK_TRIM,  0.78, 2.02, 0, 0.10, 1.98, 0.16);
+      }
     } else if (spec.wallType === "window") {
       addPart(mg, UNIT_BOX, mainMat, 0, 0.55, 0, ts - 0.2, 1.10, wt);
       addPart(mg, UNIT_BOX, mainMat, 0, wh - 0.45, 0, ts - 0.2, 0.65, wt);
       addPart(mg, UNIT_BOX, mainMat, -1.18, 1.85, 0, 0.76, 1.5, wt);
       addPart(mg, UNIT_BOX, mainMat,  1.18, 1.85, 0, 0.76, 1.5, wt);
       addPart(mg, UNIT_BOX, MAT_GLASS, 0, 1.85, 0, 1.62, 1.48, 0.06);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.12, 0, 1.78, 0.12, wt + 0.14);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.85, 0, 0.08, 1.48, 0.12);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 1.85, 0, 1.62, 0.08, 0.12);
+      addPart(mg, UNIT_BOX, boltMat, 0, 1.12, 0, 1.78, 0.14, wt + 0.14);
+      addPart(mg, UNIT_BOX, boltMat, 0, 1.85, 0, 0.10, 1.48, 0.14);
+      addPart(mg, UNIT_BOX, boltMat, 0, 1.85, 0, 1.62, 0.10, 0.14);
     } else if (spec.wallType === "door") {
       addPart(mg, UNIT_BOX, mainMat, -1.26, wh * 0.5, 0, 0.88, wh - 0.18, wt);
       addPart(mg, UNIT_BOX, mainMat,  1.26, wh * 0.5, 0, 0.88, wh - 0.18, wt);
       addPart(mg, UNIT_BOX, mainMat, 0, 2.86, 0, 1.64, 0.68, wt);
-      addPart(mg, UNIT_BOX, MAT_BRASS, -0.82, 1.26, 0, 0.10, 2.52, wt + 0.10);
-      addPart(mg, UNIT_BOX, MAT_BRASS,  0.82, 1.26, 0, 0.10, 2.52, wt + 0.10);
+      addPart(mg, UNIT_BOX, boltMat, -0.82, 1.26, 0, 0.12, 2.52, wt + 0.10);
+      addPart(mg, UNIT_BOX, boltMat,  0.82, 1.26, 0, 0.12, 2.52, wt + 0.10);
 
       const doorLeaf = new THREE.Group();
       doorLeaf.position.set(-0.78, 1.26, 0);
-      addPart(doorLeaf, UNIT_BOX, isMetal ? MAT_IRON : MAT_WOOD_D, 0.78, 0, 0, 1.54, 2.48, 0.14);
-      addPart(doorLeaf, UNIT_BOX, trimMat, 0.78, 0.72, 0, 1.50, 0.14, 0.18);
-      addPart(doorLeaf, UNIT_BOX, trimMat, 0.78, -0.72, 0, 1.50, 0.14, 0.18);
-      addPart(doorLeaf, UNIT_CYL, MAT_BRASS, 0.06,  0.85, 0, 0.06, 0.22, 0.06);
-      addPart(doorLeaf, UNIT_CYL, MAT_BRASS, 0.06, -0.85, 0, 0.06, 0.22, 0.06);
-      addPart(doorLeaf, UNIT_SPH, MAT_BRASS, 1.38, -0.05,  0.11, 0.09, 0.09, 0.09);
-      addPart(doorLeaf, UNIT_SPH, MAT_BRASS, 1.38, -0.05, -0.11, 0.09, 0.09, 0.09);
+      const leafMat = isTank ? MAT_TANK : (isMetal ? MAT_IRON : MAT_WOOD_D);
+      addPart(doorLeaf, UNIT_BOX, leafMat, 0.78, 0, 0, 1.54, 2.48, isTank ? 0.22 : 0.14);
+      addPart(doorLeaf, UNIT_BOX, trimMat, 0.78, 0.72, 0, 1.50, 0.16, isTank ? 0.26 : 0.18);
+      addPart(doorLeaf, UNIT_BOX, trimMat, 0.78, -0.72, 0, 1.50, 0.16, isTank ? 0.26 : 0.18);
+      addPart(doorLeaf, UNIT_CYL, boltMat, 0.06,  0.85, 0, 0.07, 0.24, 0.07);
+      addPart(doorLeaf, UNIT_CYL, boltMat, 0.06, -0.85, 0, 0.07, 0.24, 0.07);
+      if (isTank) {
+        // Armored hatch wheel handle in dark grey
+        addPart(doorLeaf, UNIT_TOR, MAT_TANK_TRIM, 1.24, 0,  0.14, 0.18, 0.18, 0.18);
+        addPart(doorLeaf, UNIT_TOR, MAT_TANK_TRIM, 1.24, 0, -0.14, 0.18, 0.18, 0.18);
+      } else {
+        addPart(doorLeaf, UNIT_SPH, MAT_BRASS, 1.38, -0.05,  0.11, 0.09, 0.09, 0.09);
+        addPart(doorLeaf, UNIT_SPH, MAT_BRASS, 1.38, -0.05, -0.11, 0.09, 0.09, 0.09);
+      }
       mg.add(doorLeaf);
       mg.userData.doorLeaf = doorLeaf;
     }
   } else if (spec.category === "fence") {
+    // Tank Armor Guardrail uses dark grey steel rails + olive-green armored curb base!
+    const railMat = isTank ? MAT_TANK_TRIM : mainMat;
     for (const px of [-ts * 0.45, -ts * 0.15, ts * 0.15, ts * 0.45]) {
-      addPart(mg, UNIT_BOX, trimMat, px, 0.52, 0, 0.14, 1.04, 0.14);
+      addPart(mg, UNIT_BOX, trimMat, px, 0.52, 0, 0.15, 1.04, 0.15);
     }
-    addPart(mg, UNIT_BOX, mainMat, 0, 0.96, 0, ts, 0.14, 0.18);
-    addPart(mg, UNIT_BOX, mainMat, 0, 0.50, 0, ts - 0.1, 0.10, 0.12);
+    addPart(mg, UNIT_BOX, railMat, 0, 0.96, 0, ts, 0.15, 0.20);
+    addPart(mg, UNIT_BOX, railMat, 0, 0.50, 0, ts - 0.1, 0.11, 0.14);
+    if (isTank) addPart(mg, UNIT_BOX, MAT_TANK, 0, 0.14, 0, ts - 0.04, 0.28, 0.22);
   } else if (spec.category === "roof") {
     const ry = wh + rt * 0.5;
     if (spec.roofType === "hatch") {
@@ -663,14 +821,27 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       addPart(mg, UNIT_BOX, mainMat, 0, ry,  (ts - rim) * 0.5, ts, rt, rim);
       addPart(mg, UNIT_BOX, mainMat, -(ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
       addPart(mg, UNIT_BOX, mainMat,  (ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + rt + 0.05, -0.82, 1.72, 0.12, 0.12);
-      addPart(mg, UNIT_BOX, MAT_BRASS, 0, wh + rt + 0.05,  0.82, 1.72, 0.12, 0.12);
-      addPart(mg, UNIT_BOX, MAT_BRASS, -0.82, wh + rt + 0.05, 0, 0.12, 0.12, 1.72);
-      addPart(mg, UNIT_BOX, MAT_BRASS,  0.82, wh + rt + 0.05, 0, 0.12, 0.12, 1.72);
+      if (isTank) {
+        // Raw iron walkable top plating around hatch
+        const topY = wh + rt + 0.01;
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, topY, -(ts - rim) * 0.5, ts - 0.06, 0.06, rim - 0.04);
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, topY,  (ts - rim) * 0.5, ts - 0.06, 0.06, rim - 0.04);
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON, -(ts - rim) * 0.5, topY, 0, rim - 0.04, 0.06, ts - rim * 2);
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON,  (ts - rim) * 0.5, topY, 0, rim - 0.04, 0.06, ts - rim * 2);
+      }
+      addPart(mg, UNIT_BOX, boltMat, 0, wh + rt + 0.06, -0.82, 1.72, 0.12, 0.12);
+      addPart(mg, UNIT_BOX, boltMat, 0, wh + rt + 0.06,  0.82, 1.72, 0.12, 0.12);
+      addPart(mg, UNIT_BOX, boltMat, -0.82, wh + rt + 0.06, 0, 0.12, 0.12, 1.72);
+      addPart(mg, UNIT_BOX, boltMat,  0.82, wh + rt + 0.06, 0, 0.12, 0.12, 1.72);
     } else {
       addPart(mg, UNIT_BOX, mainMat, 0, ry, 0, ts, rt, ts);
-      addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, ts - 0.12, 0.05, 0.16);
-      addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, 0.16, 0.05, ts - 0.12);
+      if (isTank) {
+        // Raw iron walkable roof surface
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, wh + rt + 0.01, 0, ts - 0.08, 0.06, ts - 0.08);
+      } else {
+        addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, ts - 0.12, 0.05, 0.16);
+        addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, 0.16, 0.05, ts - 0.12);
+      }
     }
   } else if (spec.category === "stairs") {
     const steps = 9;
@@ -680,24 +851,34 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       const sy = (i + 0.5) * stepH;
       const sz = ts * 0.5 - (i + 0.5) * stepD;
       addPart(mg, UNIT_BOX, mainMat, 0, sy, sz, 2.25, stepH * 0.85, stepD + 0.08);
+      if (isTank) {
+        // Raw iron tread plate on top of every Tank Armor stair step!
+        addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, sy + stepH * 0.44, sz, 2.22, 0.055, stepD + 0.06);
+      }
     }
     const diagLen = Math.hypot(ts, sh);
     const slopeAng = Math.atan2(sh, ts);
+    const railMat = isTank ? MAT_TANK_TRIM : MAT_BRASS;
     for (const sx of [-1.14, 1.14]) {
-      addPart(mg, UNIT_BOX, trimMat, sx, sh * 0.5, 0, 0.14, 0.34, diagLen, slopeAng, 0, 0);
-      addPart(mg, UNIT_BOX, MAT_BRASS, sx, sh * 0.5 + 0.85, 0, 0.09, 0.09, diagLen, slopeAng, 0, 0);
-      addPart(mg, UNIT_BOX, trimMat, sx, 0.45,  ts * 0.45, 0.10, 0.9, 0.10);
-      addPart(mg, UNIT_BOX, trimMat, sx, sh + 0.4, -ts * 0.45, 0.10, 0.9, 0.10);
+      addPart(mg, UNIT_BOX, isTank ? MAT_TANK : trimMat, sx, sh * 0.5, 0, 0.16, 0.36, diagLen, slopeAng, 0, 0);
+      addPart(mg, UNIT_BOX, railMat, sx, sh * 0.5 + 0.85, 0, 0.10, 0.10, diagLen, slopeAng, 0, 0);
+      addPart(mg, UNIT_BOX, trimMat, sx, 0.45,  ts * 0.45, 0.11, 0.9, 0.11);
+      addPart(mg, UNIT_BOX, trimMat, sx, sh + 0.4, -ts * 0.45, 0.11, 0.9, 0.11);
     }
   } else if (spec.category === "bed") {
     addPart(mg, UNIT_BOX, mainMat, 0, 0.34, 0, 1.45, 0.24, 2.45);
     for (const [bx, bz] of [[-0.64, -1.12], [0.64, -1.12], [-0.64, 1.12], [0.64, 1.12]]) {
-      addPart(mg, UNIT_BOX, trimMat, bx, 0.22, bz, 0.12, 0.44, 0.12);
+      addPart(mg, UNIT_BOX, trimMat, bx, 0.22, bz, 0.14, 0.44, 0.14);
     }
-    addPart(mg, UNIT_BOX, trimMat, 0, 0.65, -1.15, 1.48, 0.68, 0.12);
-    addPart(mg, UNIT_BOX, MAT_FABRIC, 0, 0.52, 0.14, 1.32, 0.22, 1.92);
+    addPart(mg, UNIT_BOX, trimMat, 0, 0.65, -1.15, 1.48, 0.68, 0.14);
+    addPart(mg, UNIT_BOX, isTank ? "#3f4d36" : MAT_FABRIC, 0, 0.52, 0.14, 1.32, 0.22, 1.92);
     addPart(mg, UNIT_BOX, MAT_PILLOW, 0, 0.58, -0.82, 1.02, 0.18, 0.45);
-    if (isMetal) addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
+    if (isTank) {
+      addPart(mg, UNIT_BOX, MAT_TANK_TRIM, 0, 0.98, -1.15, 1.54, 0.10, 0.18);
+      addPart(mg, UNIT_BOX, MAT_RAW_IRON,  0, 0.22, 0, 1.49, 0.10, 2.49);
+    } else if (isMetal) {
+      addPart(mg, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
+    }
   } else if (spec.category === "ladder") {
     let hitBox = null;
     if (spec.ladderType === "interior") {
@@ -769,57 +950,64 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     mg.add(flywheel);
     mg.userData.flywheel = flywheel;
   } else if (spec.category === "cannon") {
-    const isAuto = spec.cannonType === "auto";
-    addPart(mg, UNIT_CYL, MAT_RUST_DARK, 0, 0.14, 0, isAuto ? 0.96 : 1.15, 0.28, isAuto ? 0.96 : 1.15);
-    addPart(mg, UNIT_CYL, MAT_WW2_GUN,   0, 0.34, 0, isAuto ? 0.72 : 0.88, 0.30, isAuto ? 0.72 : 0.88);
-    addPart(mg, UNIT_TOR, MAT_RUST,      0, 0.28, 0, isAuto ? 0.86 : 1.04, isAuto ? 0.86 : 1.04, isAuto ? 0.86 : 1.04, Math.PI * 0.5, 0, 0);
-
-    const turretYaw = new THREE.Group();
-    turretYaw.position.set(0, 0.46, 0);
-
-    if (isAuto) {
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.32, 0.08, 0.78, 0.62, 1.10);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.74, -0.52, 1.16, 1.18, 0.10, -0.26, 0, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_RUST, -0.34, 0.52, -0.57, 0.38, 0.48, 0.04, -0.26, 0, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_RUST,  0.32, 0.92, -0.50, 0.34, 0.32, 0.04, -0.26, 0, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN, 0.56, 0.72, 0.08, 0.34, 0.52, 0.68);
-      addPart(turretYaw, UNIT_BOX, rMat,        0.74, 0.72, 0.08, 0.05, 0.36, 0.42);
-      addPart(turretYaw, UNIT_TOR, MAT_RUST, -0.50, 0.56, 0.22, 0.22, 0.22, 0.22, 0, Math.PI * 0.5, 0);
-
-      const barrelPitch = new THREE.Group();
-      barrelPitch.position.set(0, 0.88, -0.05);
-      addPart(barrelPitch, UNIT_BOX, MAT_WW2_GUN,   0, 0,  0.22, 0.34, 0.32, 0.92);
-      addPart(barrelPitch, UNIT_CYL, MAT_RUST_DARK, 0, 0, -0.68, 0.17, 1.10, 0.17, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_CYL, MAT_WW2_GUN,   0, 0, -1.95, 0.095, 2.25, 0.095, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_CYL, MAT_RUST,      0, 0, -3.12, 0.13, 0.24, 0.13, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_CYL, rMat,          0, 0, -1.18, 0.14, 0.18, 0.14, Math.PI * 0.5, 0, 0);
-      turretYaw.add(barrelPitch);
-      mg.userData.turretYaw = turretYaw;
-      mg.userData.barrelPitch = barrelPitch;
+    if (spec.cannonType === "bertha") {
+      const built = buildBerthaXAssembly(mg, 0.24);
+      mg.userData.turretYaw = built.turretYaw;
+      mg.userData.barrelPitch = built.barrelPitch;
+      mg.userData.isBertha = true;
     } else {
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN, -0.48, 0.46, 0.15, 0.20, 0.88, 1.48);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN,  0.48, 0.46, 0.15, 0.20, 0.88, 1.48);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, -0.64, 0.82, -0.58, 0.68, 1.48, 0.12, -0.28, 0.12, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE,  0.64, 0.82, -0.58, 0.68, 1.48, 0.12, -0.28, -0.12, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE,  0,    0.34, -0.64, 0.72, 0.54, 0.12, -0.28, 0, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_RUST,      -0.72, 0.56, -0.65, 0.42, 0.52, 0.04, -0.28, 0.12, 0);
-      addPart(turretYaw, UNIT_BOX, MAT_RUST_DARK,  0.66, 1.05, -0.58, 0.44, 0.42, 0.04, -0.28, -0.12, 0);
-      addPart(turretYaw, UNIT_TOR, MAT_RUST, -0.66, 0.62, 0.30, 0.26, 0.26, 0.26, 0, Math.PI * 0.5, 0);
-      addPart(turretYaw, UNIT_TOR, MAT_RUST,  0.66, 0.62, 0.30, 0.26, 0.26, 0.26, 0, Math.PI * 0.5, 0);
+      const isAuto = spec.cannonType === "auto";
+      addPart(mg, UNIT_CYL, MAT_RUST_DARK, 0, 0.14, 0, isAuto ? 0.96 : 1.15, 0.28, isAuto ? 0.96 : 1.15);
+      addPart(mg, UNIT_CYL, MAT_WW2_GUN,   0, 0.34, 0, isAuto ? 0.72 : 0.88, 0.30, isAuto ? 0.72 : 0.88);
+      addPart(mg, UNIT_TOR, MAT_RUST,      0, 0.28, 0, isAuto ? 0.86 : 1.04, isAuto ? 0.86 : 1.04, isAuto ? 0.86 : 1.04, Math.PI * 0.5, 0, 0);
 
-      const barrelPitch = new THREE.Group();
-      barrelPitch.position.set(0, 0.90, 0);
-      addPart(barrelPitch, UNIT_BOX, MAT_WW2_GUN,   0,  0,    0.58, 0.52, 0.48, 0.85);
-      addPart(barrelPitch, UNIT_CYL, MAT_RUST_DARK, 0, -0.32, -0.38, 0.16, 1.48, 0.16, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_CYL, MAT_WW2_GUN,   0,  0,    -0.30, 0.26, 1.15, 0.26, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_CYL, MAT_WW2_OLIVE, 0,  0,    -1.65, 0.18, 1.85, 0.18, Math.PI * 0.5, 0, 0);
-      addPart(barrelPitch, UNIT_BOX, MAT_RUST,      0,  0,    -2.68, 0.36, 0.26, 0.42);
-      addPart(barrelPitch, UNIT_CYL, rMat,          0,  0,    -0.92, 0.23, 0.22, 0.23, Math.PI * 0.5, 0, 0);
-      turretYaw.add(barrelPitch);
-      mg.userData.turretYaw = turretYaw;
-      mg.userData.barrelPitch = barrelPitch;
+      const turretYaw = new THREE.Group();
+      turretYaw.position.set(0, 0.46, 0);
+
+      if (isAuto) {
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.32, 0.08, 0.78, 0.62, 1.10);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, 0, 0.74, -0.52, 1.16, 1.18, 0.10, -0.26, 0, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_RUST, -0.34, 0.52, -0.57, 0.38, 0.48, 0.04, -0.26, 0, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_RUST,  0.32, 0.92, -0.50, 0.34, 0.32, 0.04, -0.26, 0, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN, 0.56, 0.72, 0.08, 0.34, 0.52, 0.68);
+        addPart(turretYaw, UNIT_BOX, rMat,        0.74, 0.72, 0.08, 0.05, 0.36, 0.42);
+        addPart(turretYaw, UNIT_TOR, MAT_RUST, -0.50, 0.56, 0.22, 0.22, 0.22, 0.22, 0, Math.PI * 0.5, 0);
+
+        const barrelPitch = new THREE.Group();
+        barrelPitch.position.set(0, 0.88, -0.05);
+        addPart(barrelPitch, UNIT_BOX, MAT_WW2_GUN,   0, 0,  0.22, 0.34, 0.32, 0.92);
+        addPart(barrelPitch, UNIT_CYL, MAT_RUST_DARK, 0, 0, -0.68, 0.17, 1.10, 0.17, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_CYL, MAT_WW2_GUN,   0, 0, -1.95, 0.095, 2.25, 0.095, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_CYL, MAT_RUST,      0, 0, -3.12, 0.13, 0.24, 0.13, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_CYL, rMat,          0, 0, -1.18, 0.14, 0.18, 0.14, Math.PI * 0.5, 0, 0);
+        turretYaw.add(barrelPitch);
+        mg.userData.turretYaw = turretYaw;
+        mg.userData.barrelPitch = barrelPitch;
+      } else {
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN, -0.48, 0.46, 0.15, 0.20, 0.88, 1.48);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_GUN,  0.48, 0.46, 0.15, 0.20, 0.88, 1.48);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE, -0.64, 0.82, -0.58, 0.68, 1.48, 0.12, -0.28, 0.12, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE,  0.64, 0.82, -0.58, 0.68, 1.48, 0.12, -0.28, -0.12, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_WW2_OLIVE,  0,    0.34, -0.64, 0.72, 0.54, 0.12, -0.28, 0, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_RUST,      -0.72, 0.56, -0.65, 0.42, 0.52, 0.04, -0.28, 0.12, 0);
+        addPart(turretYaw, UNIT_BOX, MAT_RUST_DARK,  0.66, 1.05, -0.58, 0.44, 0.42, 0.04, -0.28, -0.12, 0);
+        addPart(turretYaw, UNIT_TOR, MAT_RUST, -0.66, 0.62, 0.30, 0.26, 0.26, 0.26, 0, Math.PI * 0.5, 0);
+        addPart(turretYaw, UNIT_TOR, MAT_RUST,  0.66, 0.62, 0.30, 0.26, 0.26, 0.26, 0, Math.PI * 0.5, 0);
+
+        const barrelPitch = new THREE.Group();
+        barrelPitch.position.set(0, 0.90, 0);
+        addPart(barrelPitch, UNIT_BOX, MAT_WW2_GUN,   0,  0,    0.58, 0.52, 0.48, 0.85);
+        addPart(barrelPitch, UNIT_CYL, MAT_RUST_DARK, 0, -0.32, -0.38, 0.16, 1.48, 0.16, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_CYL, MAT_WW2_GUN,   0,  0,    -0.30, 0.26, 1.15, 0.26, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_CYL, MAT_WW2_OLIVE, 0,  0,    -1.65, 0.18, 1.85, 0.18, Math.PI * 0.5, 0, 0);
+        addPart(barrelPitch, UNIT_BOX, MAT_RUST,      0,  0,    -2.68, 0.36, 0.26, 0.42);
+        addPart(barrelPitch, UNIT_CYL, rMat,          0,  0,    -0.92, 0.23, 0.22, 0.23, Math.PI * 0.5, 0, 0);
+        turretYaw.add(barrelPitch);
+        mg.userData.turretYaw = turretYaw;
+        mg.userData.barrelPitch = barrelPitch;
+      }
+      mg.add(turretYaw);
     }
-    mg.add(turretYaw);
   } else if (spec.category === "helm") {
     addPart(mg, UNIT_BOX, MAT_WOOD_D, 0, 0.11, 0, 1.12, 0.22, 0.96);
     addPart(mg, UNIT_CYL, MAT_WOOD, 0, 0.62, -0.10, 0.21, 0.92, 0.21);
@@ -882,9 +1070,24 @@ function setModuleGhostVisual(mg, isGhost) {
   }
 }
 
-// ==================== SLENDER NAVAL ARTILLERY SHELL MESH ====================
-function buildNavalShellMesh(isAuto, isBot, shellRarity = "common") {
+// ==================== ARTILLERY SHELL MESH (STANDARD & 420MM BERTHA-X) ====================
+function buildNavalShellMesh(isAuto, isBot, shellRarity = "common", isBertha = false) {
   const g = new THREE.Group();
+  if (isBertha) {
+    // Massive thick 420mm Chromium mortar shell + bright chromium smoke trail!
+    addPart(g, UNIT_CYL,  MAT_BERTHA_BODY, 0, 0, 0, 0.30, 0.95, 0.30);
+    addPart(g, UNIT_CONE, MAT_CHROMIUM,    0, 0.72, 0, 0.305, 0.52, 0.305);
+    addPart(g, UNIT_CYL,  MAT_CHROMIUM,    0, -0.22, 0, 0.33, 0.14, 0.33);
+    const trail = new THREE.Mesh(
+      UNIT_CYL,
+      new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.76 })
+    );
+    trail.position.set(0, -2.9, 0);
+    trail.scale.set(0.18, 4.8, 0.18);
+    g.add(trail);
+    return g;
+  }
+
   const r = isAuto ? 0.065 : 0.115;
   const bodyLen = isAuto ? 0.95 : 1.35;
   const tipLen = isAuto ? 0.42 : 0.55;
@@ -1196,8 +1399,6 @@ function buildMedievalNpcRig(npc) {
   addPart(legR, UNIT_BOX, legCol, 0, -0.45, 0, 0.25, 0.9, 0.25);
   body.add(legL, legR);
 
-  // Merge all static upper-body parts (armor, head, helmet, shield, weapon) by material:
-  // cuts Kingdom NPC draw calls by ~75% with 100% identical look!
   const upperStaging = new THREE.Group();
   addPart(upperStaging, UNIT_BOX, torsoCol, 0, 1.38, 0, 0.72, 0.92, 0.44);
   if (isKnight) {
@@ -1266,12 +1467,26 @@ function buildOutlawRig(name, playerId) {
   addPart(head, UNIT_CYL, "#1c1917", 0, 0.30, 0, 0.65, 0.08, 0.65);
   addPart(head, UNIT_CYL, "#292524", 0, 0.48, 0, 0.36, 0.30, 0.36);
   body.add(head);
+
+  // Two-handed carry pose + Bertha-X held in front of chest (visible when player carries it!)
+  const carryGroup = new THREE.Group();
+  carryGroup.position.set(0, 1.16, -0.78);
+  addPart(carryGroup, UNIT_BOX, "#78350f", -0.44, 0.20, 0.42, 0.20, 0.20, 0.78);
+  addPart(carryGroup, UNIT_BOX, "#78350f",  0.44, 0.20, 0.42, 0.20, 0.20, 0.78);
+  const carryBertha = new THREE.Group();
+  carryBertha.scale.setScalar(0.38);
+  carryBertha.position.set(0, -0.18, -0.10);
+  buildBerthaXAssembly(carryBertha, 0.14);
+  carryGroup.add(carryBertha);
+  carryGroup.visible = false;
+  body.add(carryGroup);
+
   const tag = makeNameTag(name || "Outlaw", "#facc15");
   tag.position.set(0, 2.85, 0);
   root.add(tag);
 
   root.traverse((o) => { if (o.isMesh) o.userData.playerId = playerId; });
-  return { root, body, legL, legR, tag };
+  return { root, body, legL, legR, carryGroup, tag };
 }
 
 // ==================== CACHED BIOME MATERIAL PALETTES (LAMBERT FOR HIGH FPS) ====================
@@ -1401,7 +1616,6 @@ function buildFurnishedWorldBuilding(b, bMats) {
     if (bMats.isSnow) addPart(exterior, UNIT_BOX, MAT_SNOW_CAP, 0, h + 0.82, 0, w + 0.7, 0.25, d + 0.7);
   }
 
-  // Interior furniture goes into the distance-culled interior group (100% preserved when nearby!)
   if (b.kind === "castle_keep") {
     addPart(interior, UNIT_BOX, MAT_BANNER, 0, 0.16, 1.2, 3.4, 0.06, d - 4.0);
     addPart(interior, UNIT_BOX, bMats.stoneMat, 0, 0.45, -hd + 3.0, 5.5, 0.65, 3.4);
@@ -1704,9 +1918,18 @@ export function createItemPreview3D(previewCanvas) {
     const accentMat = getRarityGlowMat(def.rarity);
 
     if (def.kind === "scrap") {
-      addPart(holder, UNIT_BOX, def.scrapKey === "wood" ? MAT_WOOD : def.scrapKey === "brass" ? MAT_BRASS : MAT_STEEL, 0, 0.25, 0, 1.25, 0.42, 0.72);
+      const baseMat = def.scrapKey === "wood"
+        ? MAT_WOOD
+        : def.scrapKey === "brass"
+          ? MAT_BRASS
+          : def.scrapKey === "tank_steel"
+            ? MAT_TANK
+            : def.scrapKey === "tungsten"
+              ? MAT_RAW_IRON
+              : MAT_STEEL;
+      addPart(holder, UNIT_BOX, baseMat, 0, 0.25, 0, 1.25, 0.42, 0.72);
       addPart(holder, UNIT_CYL, accentMat, 0.32, 0.62, 0.1, 0.38, 0.20, 0.38);
-      addPart(holder, UNIT_TOR, MAT_BRASS, -0.35, 0.56, -0.1, 0.34, 0.34, 0.34, Math.PI * 0.5, 0, 0);
+      addPart(holder, UNIT_TOR, def.scrapKey === "tank_steel" || def.scrapKey === "tungsten" ? MAT_TANK_TRIM : MAT_BRASS, -0.35, 0.56, -0.1, 0.34, 0.34, 0.34, Math.PI * 0.5, 0, 0);
     } else if (def.kind === "food") {
       addPart(holder, UNIT_CYL, MAT_STEEL, 0, 0.35, 0, 0.55, 1.05, 0.55);
       addPart(holder, UNIT_CYL, accentMat, 0, 0.35, 0, 0.58, 0.52, 0.58);
@@ -1717,13 +1940,20 @@ export function createItemPreview3D(previewCanvas) {
       addPart(holder, UNIT_BOX, accentMat, 0, 0.35, 0.29, 0.18, 0.60, 0.05);
       addPart(holder, UNIT_BOX, MAT_DARK,  0, 0.86, 0, 0.52, 0.14, 0.12);
     } else if (def.kind === "ammo") {
-      const isAuto = def.caliber === "auto";
-      const r = isAuto ? 0.14 : 0.24;
-      const count = isAuto ? 3 : 1;
-      for (let i = 0; i < count; i++) {
-        const ox = count === 3 ? (i - 1) * 0.38 : 0;
-        addPart(holder, UNIT_CYL, MAT_BRASS, ox, 0.15, 0, r, 1.05, r);
-        addPart(holder, UNIT_CONE, accentMat, ox, 0.92, 0, r * 1.02, 0.52, r * 1.02);
+      if (def.caliber === "bertha") {
+        // Chunky 420mm Chromium mortar shell preview
+        addPart(holder, UNIT_CYL,  MAT_BERTHA_BODY, 0, 0.18, 0, 0.46, 0.95, 0.46);
+        addPart(holder, UNIT_CYL,  MAT_CHROMIUM,    0, -0.08, 0, 0.50, 0.18, 0.50);
+        addPart(holder, UNIT_CONE, MAT_CHROMIUM,    0, 0.92, 0, 0.47, 0.56, 0.47);
+      } else {
+        const isAuto = def.caliber === "auto";
+        const r = isAuto ? 0.14 : 0.24;
+        const count = isAuto ? 3 : 1;
+        for (let i = 0; i < count; i++) {
+          const ox = count === 3 ? (i - 1) * 0.38 : 0;
+          addPart(holder, UNIT_CYL, MAT_BRASS, ox, 0.15, 0, r, 1.05, r);
+          addPart(holder, UNIT_CONE, accentMat, ox, 0.92, 0, r * 1.02, 0.52, r * 1.02);
+        }
       }
     } else if (def.kind === "part" && def.partId && PARTS[def.partId]) {
       const pt = PARTS[def.partId];
@@ -1733,13 +1963,15 @@ export function createItemPreview3D(previewCanvas) {
         holder.add(leg.root);
       } else {
         const mini = buildDetailedModuleMesh({ uid: "prev", partId: pt.id }, pt, "preview");
-        const sc = (pt.category === "horn" || pt.category === "cosmetic") ? 0.96 : 0.42;
+        const sc = (pt.category === "horn" || pt.category === "cosmetic") ? 0.96 : pt.cannonType === "bertha" ? 0.50 : 0.42;
         mini.scale.setScalar(sc);
         if (pt.category === "cosmetic") {
           mini.position.y = -0.32;
           previewMiniBotAnim = mini.userData.miniBotAnim || null;
         } else if (pt.category === "horn") {
           mini.position.y = -0.26;
+        } else if (pt.cannonType === "bertha") {
+          mini.position.y = -0.20;
         }
         holder.add(mini);
       }
@@ -1767,10 +1999,25 @@ export function createWorld3D(canvas, callbacks = {}) {
   scene.fog = new THREE.FogExp2(0xc99c63, 0.00072);
 
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 3100);
+  scene.add(camera);
   scene.add(new THREE.HemisphereLight(0xfff4da, 0x5c3a1d, 1.28));
   const sun = new THREE.DirectionalLight(0xffe9bd, 1.35);
   sun.position.set(240, 360, 190);
   scene.add(sun);
+
+  // First-person two-handed Bertha-X carry viewmodel attached to camera
+  const fpCarryGroup = new THREE.Group();
+  fpCarryGroup.position.set(0, -0.58, -1.22);
+  addPart(fpCarryGroup, UNIT_BOX, "#78350f", -0.44, -0.02, 0.42, 0.16, 0.16, 0.72, 0.12, -0.18, 0);
+  addPart(fpCarryGroup, UNIT_BOX, "#78350f",  0.44, -0.02, 0.42, 0.16, 0.16, 0.72, 0.12,  0.18, 0);
+  const fpBerthaModel = new THREE.Group();
+  fpBerthaModel.scale.setScalar(0.30);
+  fpBerthaModel.position.set(0, -0.26, -0.06);
+  fpBerthaModel.rotation.set(0.08, 0.18, 0);
+  buildBerthaXAssembly(fpBerthaModel, 0.12);
+  fpCarryGroup.add(fpBerthaModel);
+  fpCarryGroup.visible = false;
+  camera.add(fpCarryGroup);
 
   const orbitControls = new OrbitControls(camera, canvas);
   orbitControls.enableDamping = true;
@@ -1844,12 +2091,13 @@ export function createWorld3D(canvas, callbacks = {}) {
   const desertGroup = new THREE.Group();
   const interiorsGroup = new THREE.Group();
   const cratesGroup = new THREE.Group();
+  const worldPropsGroup = new THREE.Group();
   const botsGroup = new THREE.Group();
   const npcsGroup = new THREE.Group();
   const expWalkersGroup = new THREE.Group();
   const groundPlayersGroup = new THREE.Group();
   const fxGroup = new THREE.Group();
-  scene.add(desertGroup, interiorsGroup, cratesGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
+  scene.add(desertGroup, interiorsGroup, cratesGroup, worldPropsGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
 
   const worldDisposableGeos = [];
   const worldDisposableSprites = [];
@@ -1882,6 +2130,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
   const expWalkers = new Map();
   const crateMeshes = new Map();
+  const worldPropMeshes = new Map();
   const botEntries = new Map();
   const npcEntries = new Map();
   const playerRigs = new Map();
@@ -2125,6 +2374,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     desertGroup.visible = !isH;
     interiorsGroup.visible = !isH;
     cratesGroup.visible = !isH;
+    worldPropsGroup.visible = !isH;
     botsGroup.visible = !isH;
     npcsGroup.visible = !isH;
     expWalkersGroup.visible = !isH;
@@ -2132,6 +2382,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const wk of expWalkers.values()) wk.ik.group.visible = !isH;
     for (const b of botEntries.values()) b.ik.group.visible = !isH;
     stormPoints.visible = false;
+    if (isH) fpCarryGroup.visible = false;
 
     orbitControls.enabled = isH;
     transformControls.enabled = isH;
@@ -2152,7 +2403,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
-  // ==================== SHARED-MATERIAL LOOT CRATES (ZERO SHADER BLOAT) ====================
+  // ==================== SHARED-MATERIAL LOOT CRATES (INCL. CHROMIUM LIGHT GREY) ====================
   function addLootCrateVisual(c) {
     if (crateMeshes.has(c.id)) removeLootCrateVisual(c.id);
     const cg = new THREE.Group();
@@ -2210,6 +2461,28 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
   }
 
+  // ==================== INTERACTIVE HEAVY WORLD PROPS (BERTHA-X, NO BEAM/CRATE) ====================
+  function syncWorldProps(propsList) {
+    const seen = new Set();
+    for (const pr of (propsList || [])) {
+      seen.add(pr.id);
+      let mesh = worldPropMeshes.get(pr.id);
+      if (!mesh) {
+        mesh = buildBerthaWorldPropMesh(pr);
+        worldPropsGroup.add(mesh);
+        worldPropMeshes.set(pr.id, mesh);
+      }
+      mesh.position.set(pr.x, pr.y, pr.z);
+      mesh.rotation.y = pr.rotY || 0;
+    }
+    for (const [pid, mesh] of worldPropMeshes.entries()) {
+      if (!seen.has(pid)) {
+        worldPropsGroup.remove(mesh);
+        worldPropMeshes.delete(pid);
+      }
+    }
+  }
+
   // ==================== CHUNKED + INTERIOR-LOD 2700x2700 3-BIOME WORLD BUILDER ====================
   function loadProceduralWorld(worldData) {
     activeWorldSeed = worldData.worldSeed || "DEFAULT";
@@ -2230,6 +2503,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     worldDisposableSprites.length = 0;
 
     for (const cid of Array.from(crateMeshes.keys())) removeLootCrateVisual(cid);
+    for (const [pid, mesh] of worldPropMeshes.entries()) worldPropsGroup.remove(mesh);
+    worldPropMeshes.clear();
+
     for (const b of botEntries.values()) {
       stopIKLoops(b.ik);
       botsGroup.remove(b.root); scene.remove(b.ik.group);
@@ -2327,7 +2603,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       worldDisposableSprites.push(lbl);
     }
 
-    // Separate exterior shells (chunk-merged) from interior furniture (baked per building with smart LOD)
     for (const b of (worldData.buildings || [])) {
       const built = buildFurnishedWorldBuilding(b, bMats);
       staging.add(built.exterior);
@@ -2390,10 +2665,10 @@ export function createWorld3D(canvas, callbacks = {}) {
       staging.add(og);
     }
 
-    // Spatial 340m chunk bake enables frustum culling across the entire 2700x2700 map!
     bakeStaticChunksInto(staging, desertGroup, worldDisposableGeos, 340);
 
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
+    syncWorldProps(worldData.worldProps || []);
     lastLodUpdateMs = 0;
   }
 
@@ -2401,14 +2676,12 @@ export function createWorld3D(canvas, callbacks = {}) {
   function updateWorldLOD(camX, camZ) {
     const zoomScale = zoomMode === "binoculars" ? 2.6 : zoomMode === "sniper" ? 1.85 : 1.0;
 
-    // 1. Building interior furniture (zero overdraw when outside the walls!)
     for (let i = 0; i < interiorEntries.length; i++) {
       const ie = interiorEntries[i];
       const dx = ie.x - camX, dz = ie.z - camZ;
       ie.group.visible = (dx * dx + dz * dz) <= ie.maxDistSq;
     }
 
-    // 2. Indoor & far-away loot crates
     const crateZoomSq = zoomScale * zoomScale;
     for (const cg of crateMeshes.values()) {
       const dx = cg.position.x - camX, dz = cg.position.z - camZ;
@@ -2416,7 +2689,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       cg.visible = (dx * dx + dz * dz) <= limitSq;
     }
 
-    // 3. Kingdom NPCs & name tags (stays visible at full sniper/bino range!)
     const npcVisDistSq = (zoomMode === "none" ? 270 : 620) ** 2;
     const npcTagDistSq = (zoomMode === "none" ? 95 : 280) ** 2;
     for (const npc of npcEntries.values()) {
@@ -2545,7 +2817,9 @@ export function createWorld3D(canvas, callbacks = {}) {
           rig, onWalkerId: p.onWalkerId, dead: p.dead,
           lx: p.lx, ly: p.ly, lz: p.lz, tlx: p.lx, tly: p.ly, tlz: p.lz,
           wx: p.wx, wy: p.wy, wz: p.wz, twx: p.wx, twy: p.wy, twz: p.wz,
-          yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0, stationUid: p.stationUid, stationType: p.stationType
+          yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0,
+          carryingPartId: p.carryingPartId || null,
+          stationUid: p.stationUid, stationType: p.stationType
         };
         attachRigToParent(entry, p.onWalkerId);
         playerRigs.set(p.id, entry);
@@ -2560,6 +2834,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         entry.tlx = p.lx; entry.tly = p.ly; entry.tlz = p.lz;
         entry.twx = p.wx; entry.twy = p.wy; entry.twz = p.wz;
         entry.tyaw = p.yaw; entry.spd = p.spd || 0;
+        entry.carryingPartId = p.carryingPartId || null;
         entry.stationUid = p.stationUid; entry.stationType = p.stationType;
       }
     }
@@ -2592,7 +2867,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     return null;
   }
 
-  // Distance-filtered crosshair raycast: skips far crates & distant walker modules!
+  // Distance-filtered crosshair raycast (includes Bertha-X interactive world props!)
   function raycastExpeditionCrosshair(isOnGround, allowPanels = false) {
     const farDist = zoomMode === "binoculars" ? 750 : zoomMode === "sniper" ? 480 : 340;
     raycaster.setFromCamera(CENTER_NDC, camera);
@@ -2600,6 +2875,12 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     const cx = lastCamPos.x, cz = lastCamPos.z;
     const targets = [];
+
+    for (const pm of worldPropMeshes.values()) {
+      if (!pm.visible) continue;
+      const dx = pm.position.x - cx, dz = pm.position.z - cz;
+      if (dx * dx + dz * dz <= 10.5 * 10.5) targets.push(pm);
+    }
 
     for (const cg of crateMeshes.values()) {
       if (!cg.visible) continue;
@@ -2635,6 +2916,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const h of hits) {
       if (h.object.isSprite || !isObjVisible(h.object)) continue;
       const ud = h.object.userData || {};
+      if (ud.worldPropId && h.distance <= 7.6) {
+        return { kind: "world_prop", propId: ud.worldPropId, partId: ud.partId, name: ud.propName || "Bertha-X (420mm)", distance: h.distance };
+      }
       if (ud.crateId && h.distance <= 11.5) {
         return { kind: "crate", crateId: ud.crateId, tier: ud.crateTier, topRarity: ud.topRarity, distance: h.distance };
       }
@@ -2663,28 +2947,39 @@ export function createWorld3D(canvas, callbacks = {}) {
     const startW = new THREE.Vector3(msg.wx, msg.wy, msg.wz);
     const cp = Math.cos(msg.aimPitch || 0), sp = Math.sin(msg.aimPitch || 0);
     const dir = new THREE.Vector3(-Math.sin(msg.aimYaw) * cp, sp, -Math.cos(msg.aimYaw) * cp).normalize();
-    const spd = msg.speed || (msg.isAuto ? 245 : 155);
-    const gravity = msg.gravity || (msg.isAuto ? 17 : 25);
+    const isBertha = Boolean(msg.isBertha);
+    const spd = msg.speed || (isBertha ? 96 : msg.isAuto ? 245 : 155);
+    const gravity = msg.gravity || (isBertha ? 58 : msg.isAuto ? 17 : 25);
 
-    const shell = buildNavalShellMesh(Boolean(msg.isAuto), Boolean(msg.isBot), msg.shellRarity || "common");
-    shell.position.copy(startW).addScaledVector(dir, msg.isAuto ? 2.6 : 2.3);
+    const shell = buildNavalShellMesh(Boolean(msg.isAuto), Boolean(msg.isBot), msg.shellRarity || "common", isBertha);
+    shell.position.copy(startW).addScaledVector(dir, isBertha ? 1.85 : msg.isAuto ? 2.6 : 2.3);
     tmpQuat.setFromUnitVectors(UP_Y, dir);
     shell.quaternion.copy(tmpQuat);
     fxGroup.add(shell);
 
-    projectiles.push({ mesh: shell, vel: dir.multiplyScalar(spd), gravity, born: performance.now() });
-    spawnBurst(shell.position, msg.isBot ? 0xc084fc : 0xffd166, msg.isAuto ? 1.35 : 2.4);
+    projectiles.push({ mesh: shell, vel: dir.multiplyScalar(spd), gravity, born: performance.now(), maxLifeMs: isBertha ? 9000 : 4800 });
+    spawnBurst(
+      shell.position,
+      isBertha ? 0xd4dce6 : (msg.isBot ? 0xc084fc : 0xffd166),
+      isBertha ? 4.8 : (msg.isAuto ? 1.35 : 2.4)
+    );
   }
 
-  function spawnBurst(pos, colHex = 0xf97316, maxScale = 5.0) {
+  function spawnBurst(pos, colHex = 0xf97316, maxScale = 5.0, lifeMs = 380) {
     const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.85 }));
     m.position.copy(pos);
     fxGroup.add(m);
-    bursts.push({ mesh: m, born: performance.now(), maxScale });
+    bursts.push({ mesh: m, born: performance.now(), maxScale, lifeMs });
   }
 
-  function spawnExplosion(x, y, z, scale = 5.5) {
-    spawnBurst(new THREE.Vector3(x, y, z), 0xf97316, scale);
+  function spawnExplosion(x, y, z, scale = 5.5, isBertha = false) {
+    const p = new THREE.Vector3(x, y, z);
+    if (isBertha) {
+      spawnBurst(p, 0xe2e8f0, Math.max(14.0, scale * 1.15), 540);
+      spawnBurst(p, 0xf97316, Math.max(10.5, scale * 0.82), 440);
+    } else {
+      spawnBurst(p, 0xf97316, scale, 380);
+    }
   }
 
   function stepFX(nowMs, dt) {
@@ -2698,14 +2993,14 @@ export function createWorld3D(canvas, callbacks = {}) {
         p.mesh.quaternion.copy(tmpQuat);
       }
       const gy = getDesertHeight(p.mesh.position.x, p.mesh.position.z, activeWorldSeed);
-      if (p.mesh.position.y <= gy + 0.3 || (nowMs - p.born) > 4800) {
+      if (p.mesh.position.y <= gy + 0.3 || (nowMs - p.born) > (p.maxLifeMs || 4800)) {
         fxGroup.remove(p.mesh);
         projectiles.splice(i, 1);
       }
     }
     for (let i = bursts.length - 1; i >= 0; i--) {
       const b = bursts[i];
-      const age = (nowMs - b.born) / 380;
+      const age = (nowMs - b.born) / (b.lifeMs || 380);
       if (age >= 1) {
         fxGroup.remove(b.mesh);
         b.mesh.material.dispose();
@@ -2761,6 +3056,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   // ==================== HANGAR RENDER (PHANTOM WRECK + ANIMATED MINI-BOTS + DAMAGE) ====================
   function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
+    fpCarryGroup.visible = false;
 
     const hasWalker = hangarState ? hangarState.hasWalker !== false : true;
     const isDestroyed = Boolean(hangarState?.destroyed);
@@ -2823,7 +3119,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SQUAD-ONLY PHANTOM + LOD + MINI-BOTS) ====================
+  // ==================== EXPEDITION RENDER (BERTHA-X CARRY + SQUAD PHANTOM + LOD) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -2942,7 +3238,8 @@ export function createWorld3D(canvas, callbacks = {}) {
         if (ud.leverGroup) ud.leverGroup.rotation.x = -(ws.throttle || 0) * 0.35;
         if (ud.turretYaw && localRigEntry && localRigEntry.onWalkerId === ws.id && localRigEntry.stationUid === entry.mod.uid) {
           ud.turretYaw.rotation.y = clampCannonRelativeYaw(localYaw - entry.group.rotation.y);
-          ud.barrelPitch.rotation.x = Math.max(-0.35, Math.min(0.68, aimPitch));
+          const maxPitch = ud.isBertha ? 0.92 : 0.68;
+          ud.barrelPitch.rotation.x = Math.max(-0.35, Math.min(maxPitch, aimPitch));
         }
       }
 
@@ -3004,7 +3301,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       npc.legL.rotation.x = sw; npc.legR.rotation.x = -sw;
     }
 
-    // 4. Update Players
+    // 4. Update Players (with Two-Handed Carry Pose for Bertha-X)
     let myEntry = null;
     for (const [id, entry] of playerRigs.entries()) {
       entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
@@ -3013,10 +3310,21 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (entry.onWalkerId) entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
       else entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
       entry.rig.body.rotation.y = entry.yaw;
-      const sw = entry.spd > 1 ? Math.sin(nowMs * 0.015) * 0.65 : 0;
+      const sw = entry.spd > 1 ? Math.sin(nowMs * (entry.carryingPartId ? 0.009 : 0.015)) * (entry.carryingPartId ? 0.42 : 0.65) : 0;
       entry.rig.legL.rotation.x = sw; entry.rig.legR.rotation.x = -sw;
+      if (entry.rig.carryGroup) entry.rig.carryGroup.visible = Boolean(entry.carryingPartId && !entry.dead);
       entry.rig.root.visible = id !== localPlayerId && !entry.dead;
       if (id === localPlayerId) myEntry = entry;
+    }
+
+    // First-person held Bertha-X bobbing when local player carries it with two hands
+    const showFpCarry = Boolean(myEntry && myEntry.carryingPartId && !myEntry.dead);
+    fpCarryGroup.visible = showFpCarry;
+    if (showFpCarry) {
+      const moving = (myEntry.spd || 0) > 0.8;
+      const bobY = moving ? Math.sin(nowMs * 0.009) * 0.032 : Math.sin(nowMs * 0.0025) * 0.008;
+      const bobX = moving ? Math.cos(nowMs * 0.0045) * 0.022 : 0;
+      fpCarryGroup.position.set(bobX, -0.58 + bobY, -1.22);
     }
 
     stepFX(nowMs, dt);
@@ -3092,6 +3400,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     addLootCrateVisual,
     updateLootCrateVisual,
     removeLootCrateVisual,
+    syncWorldProps,
     setExpeditionWalkers,
     addExpeditionWalker,
     removeExpeditionWalker,
