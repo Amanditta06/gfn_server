@@ -11,7 +11,7 @@ export const ODNR_CONFIG = {
   maxSquadSize: 4,
   maxWorldGroups: 10,
   maxWorldBots: 3,     // Gradual Fortress Bot respawns up to 3 far from players
-  berthaSpawnChance: 0.28, // Rare chance per world for Bertha-X prop beside a Castle crane
+  berthaSpawnChance: 100, // Rare chance per world for Bertha-X prop beside a Castle crane
   deckTileSize: 3.4,
   wallHeight: 3.2,
   roofThickness: 0.32,
