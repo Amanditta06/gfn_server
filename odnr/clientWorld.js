@@ -1,9 +1,8 @@
 // =========================================================================
-// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Ultra-Light)
-// Brightness-Based Bump Mapping (Second Life Style) • Zero PBR
-// Low Specular Reflection ONLY on Metals & Glass (All Matte = Pure Lambert)
-// Ultra-Light Zero-Loop Sky Gradient + Soft Sun • 2 Lights • No ToneMap Lag
-// Smooth Walker Turn Prediction • Zero-GC IK • Cached Baking • Chunk LOD
+// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Clean & Smooth)
+// Zero Custom Shaders • Zero BumpMap Overhead • Clean Native Lighting
+// Responsive Walker Smoothing (Zero Rubberbanding / Zero Input Delay)
+// Zero-GC Numeric IK Sleep • Cached Sub-Mesh Baking • Spatial Chunk LOD
 // =========================================================================
 
 import * as THREE from "three";
@@ -29,66 +28,6 @@ const UNIT_CONE = new THREE.ConeGeometry(1, 1, 10);
 const UNIT_SPH  = new THREE.SphereGeometry(1, 10, 8);
 const UNIT_TOR  = new THREE.TorusGeometry(1, 0.14, 8, 18);
 const UNIT_ROCK = new THREE.DodecahedronGeometry(1, 1);
-
-// ==================== ULTRA-LIGHT SKY DOME SHADER (ZERO LOOPS / ZERO NOISE) ====================
-const SKY_VERT = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = normalize(position);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const SKY_FRAG = /* glsl */ `
-  uniform vec3 uZenith;
-  uniform vec3 uHorizon;
-  uniform vec3 uFogColor;
-  uniform vec3 uSunColor;
-  uniform vec3 uSunDir;
-  uniform float uStorm;
-  uniform float uMist;
-  varying vec3 vDir;
-
-  void main() {
-    vec3 d = normalize(vDir);
-    float h = max(d.y, 0.0);
-
-    vec3 sky = mix(uHorizon, uZenith, pow(h, 0.58));
-
-    float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-    float vis = (1.0 - uStorm * 0.85) * (1.0 - uMist * 0.92);
-    sky += uSunColor * (pow(sunDot, 10.0) * 0.18 + smoothstep(0.9986, 0.9995, sunDot) * 1.15) * vis;
-
-    float hor = 1.0 - smoothstep(0.0, 0.24, d.y);
-    sky = mix(sky, uFogColor, clamp(hor + uStorm * 0.55 + uMist * 0.94, 0.0, 1.0));
-
-    gl_FragColor = vec4(sky, 1.0);
-    #include <colorspace_fragment>
-  }
-`;
-
-const SKY_LIGHT_PRESETS = {
-  desert: {
-    zenith: 0x487db8, horizon: 0xe8be8c, sun: 0xfff3d4,
-    hemiSky: 0xfff5df, hemiGnd: 0x6b4a2b, hemiInt: 1.24,
-    sunCol: 0xffedd0, sunInt: 1.26
-  },
-  grassland: {
-    zenith: 0x3b7ec4, horizon: 0xc4e2f5, sun: 0xfff9e6,
-    hemiSky: 0xf4faff, hemiGnd: 0x486137, hemiInt: 1.24,
-    sunCol: 0xfff6e0, sunInt: 1.22
-  },
-  snow: {
-    zenith: 0x5c80a8, horizon: 0xdceaf5, sun: 0xf5faff,
-    hemiSky: 0xedf6ff, hemiGnd: 0x607385, hemiInt: 1.15,
-    sunCol: 0xf4f9ff, sunInt: 1.12
-  },
-  hangar: {
-    zenith: 0x1d1610, horizon: 0x1d1610, sun: 0xffe4bc,
-    hemiSky: 0xfff1dc, hemiGnd: 0x4a3424, hemiInt: 1.28,
-    sunCol: 0xffe8c4, sunInt: 1.28
-  }
-};
 
 // ==================== LIGHTWEIGHT PROCEDURAL CANVAS TEXTURES ====================
 function makeProcTex(size, drawFn, repeatX = 1, repeatY = 1) {
@@ -306,47 +245,47 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// ==================== ZERO-PBR MATERIALS: BRIGHTNESS BUMP + LOW REFLECTION ONLY ON METALS/GLASS ====================
-// Metals & Glass: subtle low Phong reflection + brightness bumpMap where textured
-const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, bumpMap: TEX_STEEL, bumpScale: 0.055, color: "#98a1ab", specular: 0x383e46, shininess: 22 });
-const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, bumpMap: TEX_STEEL, bumpScale: 0.055, color: "#d0dae5", specular: 0x4b5563, shininess: 28 });
+// ==================== SHARED MATERIALS (CLEAN, NO BUMP / NO PBR) ====================
+// Low specular reflection ONLY on metals & glass
+const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#9098a3", specular: 0x383e46, shininess: 22 });
+const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#cbd5e1", specular: 0x4b5563, shininess: 28 });
 const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#d49b38", specular: 0x6e5c30, shininess: 32 });
-const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#b85d38", specular: 0x66402c, shininess: 28 });
-const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, bumpMap: TEX_RAW_IRON, bumpScale: 0.075, color: "#80868e", specular: 0x424850, shininess: 22 });
-const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#d4dce6", emissive: "#475569", emissiveIntensity: 0.14, specular: 0x9aa6b5, shininess: 52 });
-const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, bumpMap: TEX_RAW_IRON, bumpScale: 0.075, color: "#5c636d", specular: 0x4e5662, shininess: 28 });
-const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, bumpMap: TEX_WW2, bumpScale: 0.05, color: "#626769", specular: 0x383e45, shininess: 20 });
-const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0x7c9cb5, shininess: 42, transparent: true, opacity: 0.25, depthWrite: false });
-const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.40, specular: 0x6b5a2e, shininess: 26 });
+const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#b85d38", specular: 0x66402c, shininess: 26 });
+const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#787e85", specular: 0x424850, shininess: 22 });
+const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#d4dce6", emissive: "#475569", emissiveIntensity: 0.16, specular: 0x9aa6b5, shininess: 50 });
+const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#525861", specular: 0x4e5662, shininess: 28 });
+const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, color: "#5c6060", specular: 0x383e45, shininess: 20 });
+const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0x7c9cb5, shininess: 40, transparent: true, opacity: 0.26, depthWrite: false });
+const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.45, specular: 0x6b5a2e, shininess: 26 });
 
-// Matte Surfaces: pure Lambert (zero reflection overhead) + brightness bumpMap on textured surfaces
-const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05, color: "#d6b08c" });
-const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05, color: "#8c6244" });
-const MAT_TANK         = new THREE.MeshLambertMaterial({ map: TEX_TANK_ARMOR, bumpMap: TEX_TANK_ARMOR, bumpScale: 0.075, color: "#96a880" });
-const MAT_TANK_TRIM    = new THREE.MeshLambertMaterial({ color: "#32373e" });
-const MAT_DARK         = new THREE.MeshLambertMaterial({ color: "#262422" });
-const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, bumpMap: TEX_WW2, bumpScale: 0.06, color: "#8e967d" });
+// Matte surfaces: pure Lambert (zero reflection overhead)
+const MAT_DARK         = new THREE.MeshLambertMaterial({ color: "#22201e" });
+const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
+const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
+const MAT_TANK         = new THREE.MeshLambertMaterial({ map: TEX_TANK_ARMOR, color: "#92a47c" });
+const MAT_TANK_TRIM    = new THREE.MeshLambertMaterial({ color: "#2d3238" });
+const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, color: "#8e967d" });
 const MAT_RUST         = new THREE.MeshLambertMaterial({ color: "#783c20" });
-const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#522b18" });
+const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#4d2715" });
 const MAT_FABRIC       = new THREE.MeshLambertMaterial({ color: "#991b1b" });
 const MAT_BANNER       = new THREE.MeshLambertMaterial({ color: "#b91c1c" });
 const MAT_PILLOW       = new THREE.MeshLambertMaterial({ color: "#f5efe6" });
 const MAT_TOWER_RED    = new THREE.MeshLambertMaterial({ color: "#dc2626" });
 const MAT_TOWER_WHT    = new THREE.MeshLambertMaterial({ color: "#f1f5f9" });
 const MAT_SNOW_CAP     = new THREE.MeshLambertMaterial({ color: "#eef6fc" });
-const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#285432" });
-const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#427339" });
+const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#224a2b" });
+const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#3d6b35" });
 const MAT_ROPE         = new THREE.MeshLambertMaterial({ color: "#b5915b" });
 
-// Unlit / Emissive / Utility Materials
-const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#0b0c0e" });
-const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff9b30" });
-const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
+// Unlit / Emissive / Utility
+const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#090a0c" });
+const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff8c24" });
+const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xef4444 });
 const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
-const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.68 });
+const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
 const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
-const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.76 });
-const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.84 });
+const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.72 });
+const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.80 });
 const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
 const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
@@ -1662,40 +1601,35 @@ function buildOutlawRig(name, playerId) {
   return { root, body, legL, legR, carryGroup, tag };
 }
 
-// ==================== CACHED BIOME MATTE PALETTES (PURE LAMBERT + BRIGHTNESS BUMP) ====================
+// ==================== CACHED BIOME MATERIAL PALETTES (PURE LAMBERT, NO BUMP) ====================
 const BIOME_MATS_CACHE = new Map();
 function getBiomeMaterials(biome) {
   const bId = biome?.id || "desert";
   if (BIOME_MATS_CACHE.has(bId)) return BIOME_MATS_CACHE.get(bId);
   const isSnow = bId === "snow";
   const isGrass = bId === "grassland";
-  const wallTex = bId === "desert" ? TEX_ADOBE : TEX_STONE;
 
   const mats = {
     groundTex: isSnow ? TEX_SNOW : isGrass ? TEX_GRASS : TEX_SAND,
     rockMat: new THREE.MeshLambertMaterial({
-      map: TEX_ROCK, bumpMap: TEX_ROCK, bumpScale: 0.08,
-      color: biome?.cliffCol || "#a3704d", flatShading: true
+      map: TEX_ROCK, color: biome?.cliffCol || "#a3704d", flatShading: true
     }),
     stoneMat: new THREE.MeshLambertMaterial({
-      map: TEX_STONE, bumpMap: TEX_STONE, bumpScale: 0.07,
-      color: biome?.stoneCol || "#b89674"
+      map: TEX_STONE, color: biome?.stoneCol || "#b89674"
     }),
     wallMat: new THREE.MeshLambertMaterial({
-      map: wallTex, bumpMap: wallTex, bumpScale: 0.06,
+      map: bId === "desert" ? TEX_ADOBE : TEX_STONE,
       color: isSnow ? "#cad8e6" : isGrass ? "#b8b4aa" : "#e8cfa8"
     }),
     plasterMat: new THREE.MeshLambertMaterial({
-      map: TEX_PLASTER, bumpMap: TEX_PLASTER, bumpScale: 0.05,
+      map: TEX_PLASTER,
       color: isSnow ? "#dbe6f0" : isGrass ? "#ede3cf" : "#e6c79c"
     }),
     roofMat: new THREE.MeshLambertMaterial({
-      map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05,
-      color: biome?.roofCol || "#784c30"
+      map: TEX_WOOD, color: biome?.roofCol || "#784c30"
     }),
     roadCobbleMat: new THREE.MeshLambertMaterial({
-      map: TEX_COBBLE, bumpMap: TEX_COBBLE, bumpScale: 0.06,
-      color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a"
+      map: TEX_COBBLE, color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a"
     }),
     roadDirtMat: new THREE.MeshLambertMaterial({
       color: biome?.roadCol || "#8c653e"
@@ -2065,7 +1999,7 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
 // ==================== 3D MINIATURE ITEM PREVIEW RENDERER ====================
 export function createItemPreview3D(previewCanvas) {
   const renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(previewCanvas.width || 212, previewCanvas.height || 142, false);
 
   const scene = new THREE.Scene();
@@ -2074,8 +2008,8 @@ export function createItemPreview3D(previewCanvas) {
   camera.position.set(2.4, 1.75, 2.8);
   camera.lookAt(0, 0.3, 0);
 
-  scene.add(new THREE.HemisphereLight(0xfff6e5, 0x4a3524, 1.32));
-  const dir = new THREE.DirectionalLight(0xfff2cf, 1.25);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x3b2a1e, 1.4));
+  const dir = new THREE.DirectionalLight(0xfff4d6, 1.3);
   dir.position.set(4, 6, 5);
   scene.add(dir);
 
@@ -2165,12 +2099,12 @@ export function createItemPreview3D(previewCanvas) {
 
   return { setItem, tick };
 }
-// ==================== MAIN 3D ENGINE (ULTRA-LIGHT SINGLE PASS) ====================
+// ==================== MAIN 3D ENGINE (CLEAN NATIVE RENDER, ZERO SHADERS) ====================
 export function createWorld3D(canvas, callbacks = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(1);
+  const getDpr = () => Math.min(window.devicePixelRatio || 1, 1.25);
+  renderer.setPixelRatio(getDpr());
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = THREE.NoToneMapping;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xc99c63);
@@ -2179,56 +2113,10 @@ export function createWorld3D(canvas, callbacks = {}) {
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 3100);
   scene.add(camera);
 
-  // Lightweight 2-Light Setup (Hemisphere + Sun)
-  const hemiLight = new THREE.HemisphereLight(
-    SKY_LIGHT_PRESETS.hangar.hemiSky,
-    SKY_LIGHT_PRESETS.hangar.hemiGnd,
-    SKY_LIGHT_PRESETS.hangar.hemiInt
-  );
-  scene.add(hemiLight);
-
-  const sun = new THREE.DirectionalLight(SKY_LIGHT_PRESETS.hangar.sunCol, SKY_LIGHT_PRESETS.hangar.sunInt);
+  scene.add(new THREE.HemisphereLight(0xfff4da, 0x5c3a1d, 1.28));
+  const sun = new THREE.DirectionalLight(0xffe9bd, 1.35);
   sun.position.set(240, 360, 190);
   scene.add(sun);
-
-  // ==================== ULTRA-LIGHT SKY DOME (ZERO LOOPS / ZERO NOISE) ====================
-  const sunDirNorm = sun.position.clone().normalize();
-  const skyUniforms = {
-    uZenith:   { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.zenith) },
-    uHorizon:  { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.horizon) },
-    uFogColor: { value: new THREE.Color(0xc99c63) },
-    uSunColor: { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.sun) },
-    uSunDir:   { value: sunDirNorm },
-    uStorm:    { value: 0 },
-    uMist:     { value: 0 }
-  };
-  const skyMat = new THREE.ShaderMaterial({
-    vertexShader: SKY_VERT,
-    fragmentShader: SKY_FRAG,
-    uniforms: skyUniforms,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false
-  });
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2650, 20, 12), skyMat);
-  skyDome.frustumCulled = false;
-  skyDome.renderOrder = -1000;
-  skyDome.visible = false;
-  scene.add(skyDome);
-
-  function applySkyLightPreset(presetKey) {
-    const p = SKY_LIGHT_PRESETS[presetKey] || SKY_LIGHT_PRESETS.desert;
-    skyUniforms.uZenith.value.setHex(p.zenith);
-    skyUniforms.uHorizon.value.setHex(p.horizon);
-    skyUniforms.uSunColor.value.setHex(p.sun);
-
-    hemiLight.color.setHex(p.hemiSky);
-    hemiLight.groundColor.setHex(p.hemiGnd);
-    hemiLight.intensity = p.hemiInt;
-
-    sun.color.setHex(p.sunCol);
-    sun.intensity = p.sunInt;
-  }
 
   const skyColorTmp = new THREE.Color();
   const stormColorTmp = new THREE.Color();
@@ -2268,7 +2156,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const studioGroup = new THREE.Group();
   const studioFloor = new THREE.Mesh(
     new THREE.CylinderGeometry(36, 38, 1.0, 40),
-    new THREE.MeshLambertMaterial({ color: "#2b2119" })
+    new THREE.MeshLambertMaterial({ color: "#261d16" })
   );
   studioFloor.position.y = -0.5;
   studioGroup.add(studioFloor);
@@ -2601,8 +2489,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       root, deckGroup, playersGroup, ik, moduleGroups, engineStacks, smokeMat, smokePuffs,
       x: 0, y: 0, z: 0, yaw: 0,
       tx: 0, ty: 0, tz: 0, tyaw: 0,
-      vFwd: 0, vStrafe: 0, angVel: 0,
-      lastWsObj: null, lastSyncMs: 0, poseInitialized: false,
+      vFwd: 0, vStrafe: 0,
+      lastWsObj: null, poseInitialized: false,
       ikAccum: 0,
       destroyed: false, collapseT: 0, fallTiltX: 0, fallTiltZ: 0
     });
@@ -2637,7 +2525,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     hangarIK.group.visible = isH;
     hangarWarnGroup.visible = isH;
 
-    skyDome.visible = !isH;
     desertGroup.visible = !isH;
     interiorsGroup.visible = !isH;
     cratesGroup.visible = !isH;
@@ -2657,7 +2544,6 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     if (!isH) {
       transformControls.detach();
-      applySkyLightPreset(activeBiome?.id || "desert");
       try { renderer.compile(scene, camera); } catch (e) {}
     } else {
       for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
@@ -2669,9 +2555,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       setZoomMode("none");
       camera.fov = 62;
       camera.updateProjectionMatrix();
-      scene.background.setHex(0x1d1610);
+      scene.background.setHex(0x1a130d);
       scene.fog.density = 0;
-      applySkyLightPreset("hangar");
       focusHangarOn(null);
       if (selectedUid && hangarModuleGroups.has(selectedUid)) selectModule(selectedUid);
     }
@@ -2781,7 +2666,6 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     const bMats = getBiomeMaterials(activeBiome);
     stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
-    applySkyLightPreset(activeBiome.id || "desert");
 
     while (desertGroup.children.length > 0) desertGroup.remove(desertGroup.children[0]);
     while (interiorsGroup.children.length > 0) interiorsGroup.remove(interiorsGroup.children[0]);
@@ -2842,15 +2726,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     tGeo.computeVertexNormals();
     worldDisposableGeos.push(tGeo);
 
-    // Terrain uses pure Lambert + brightness bumpMap from ground texture
     const terrainMesh = new THREE.Mesh(
       tGeo,
-      new THREE.MeshLambertMaterial({
-        map: bMats.groundTex,
-        bumpMap: bMats.groundTex,
-        bumpScale: 0.06,
-        vertexColors: true
-      })
+      new THREE.MeshLambertMaterial({ map: bMats.groundTex, vertexColors: true })
     );
     terrainMesh.matrixAutoUpdate = false;
     terrainMesh.updateMatrix();
@@ -3258,13 +3136,13 @@ export function createWorld3D(canvas, callbacks = {}) {
     projectiles.push({ mesh: shell, vel: dir.multiplyScalar(spd), gravity, born: performance.now(), maxLifeMs: isBertha ? 9000 : 4800 });
     spawnBurst(
       shell.position,
-      isBertha ? 0xeef6ff : (msg.isBot ? 0xd946ef : 0xffe07d),
+      isBertha ? 0xd4dce6 : (msg.isBot ? 0xc084fc : 0xffd166),
       isBertha ? 4.8 : (msg.isAuto ? 1.35 : 2.4)
     );
   }
 
-  function spawnBurst(pos, colHex = 0xff8c24, maxScale = 5.0, lifeMs = 380) {
-    const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.88 }));
+  function spawnBurst(pos, colHex = 0xf97316, maxScale = 5.0, lifeMs = 380) {
+    const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.85 }));
     m.position.copy(pos);
     fxGroup.add(m);
     bursts.push({ mesh: m, born: performance.now(), maxScale, lifeMs });
@@ -3273,10 +3151,10 @@ export function createWorld3D(canvas, callbacks = {}) {
   function spawnExplosion(x, y, z, scale = 5.5, isBertha = false) {
     const p = new THREE.Vector3(x, y, z);
     if (isBertha) {
-      spawnBurst(p, 0xf1f5f9, Math.max(14.0, scale * 1.15), 540);
-      spawnBurst(p, 0xff881c, Math.max(10.5, scale * 0.82), 440);
+      spawnBurst(p, 0xe2e8f0, Math.max(14.0, scale * 1.15), 540);
+      spawnBurst(p, 0xf97316, Math.max(10.5, scale * 0.82), 440);
     } else {
-      spawnBurst(p, 0xff881c, scale, 380);
+      spawnBurst(p, 0xf97316, scale, 380);
     }
   }
 
@@ -3305,7 +3183,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         bursts.splice(i, 1);
       } else {
         b.mesh.scale.setScalar(0.5 + age * b.maxScale);
-        b.mesh.material.opacity = (1 - age) * 0.88;
+        b.mesh.material.opacity = (1 - age) * 0.85;
       }
     }
   }
@@ -3351,7 +3229,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
 
-  // ==================== HANGAR RENDER (SINGLE PASS) ====================
+  // ==================== HANGAR RENDER ====================
   function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
     fpCarryGroup.visible = false;
@@ -3417,7 +3295,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SINGLE PASS + ULTRA-LIGHT SKY + SMOOTH TURNS) ====================
+  // ==================== EXPEDITION RENDER (CLEAN & RESPONSIVE) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -3447,24 +3325,19 @@ export function createWorld3D(canvas, callbacks = {}) {
     const transferFogDensity = baseFog + (0.026 - baseFog) * (curTransferMist * curTransferMist);
     scene.fog.density = Math.max(stormFog, transferFogDensity);
 
-    // Update Ultra-Light Sky Dome Uniforms
-    skyUniforms.uFogColor.value.copy(skyColorTmp);
-    skyUniforms.uStorm.value = curStormVis;
-    skyUniforms.uMist.value = curTransferMist;
-
     const showStormParticles = curStormVis > 0.04;
     stormPoints.visible = showStormParticles;
     if (showStormParticles) stormPointsMat.opacity = 0.78 * curStormVis;
 
-    const s = 1 - Math.exp(-10 * dt);
-    const wkLerp = 1 - Math.exp(-10 * dt);
+    const s = 1 - Math.exp(-16 * dt);
+    const wkLerp = 1 - Math.exp(-18 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
     const nowWall = Date.now();
     const localRigEntry = playerRigs.get(localPlayerId);
     const myCurrentWalkerId = localRigEntry ? localRigEntry.onWalkerId : null;
     const camX = lastCamPos.x, camZ = lastCamPos.z;
 
-    // 1. Update All Walkers (Smooth Angular & Linear Prediction between 20Hz Server Frames)
+    // 1. Update All Walkers (Responsive Interpolation — Zero Rubberbanding)
     for (const ws of (frame.walkers || [])) {
       const wk = expWalkers.get(ws.id);
       if (!wk) continue;
@@ -3474,8 +3347,6 @@ export function createWorld3D(canvas, callbacks = {}) {
         wk.tx = ws.x; wk.ty = ws.y; wk.tz = ws.z; wk.tyaw = ws.yaw;
         wk.vFwd = ws.vFwd || 0;
         wk.vStrafe = ws.vStrafe || 0;
-        wk.angVel = ws.angVel || 0;
-        wk.lastSyncMs = nowMs;
         if (!wk.poseInitialized || ws.destroyed) {
           wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
           wk.poseInitialized = true;
@@ -3525,12 +3396,13 @@ export function createWorld3D(canvas, callbacks = {}) {
         wk.z += (wk.tz - wk.z) * wkLerp;
         wk.yaw = lerpA(wk.yaw, wk.tyaw, wkLerp);
       }
-      const curVx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
-      const curVz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
       wk.y = getDesertHeight(wk.x, wk.z, activeWorldSeed);
 
       wk.root.position.set(wk.x, wk.y, wk.z);
       wk.root.rotation.set(0, wk.yaw, 0);
+
+      const curVx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
+      const curVz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
 
       const isExternalWalker = ws.id !== myCurrentWalkerId;
       const farWalker = isExternalWalker && distSq > 220 * 220;
@@ -3693,7 +3565,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     stepFX(nowMs, dt);
 
-    // 5. Camera (Zero-Recursion Walker Transform) + Sky Dome Anchor + Throttled LOD
+    // 5. Camera (Zero-Recursion Walker Transform) + Throttled LOD
     eyeWorld.set(0, deckH + 2.15, 0);
     let worldYaw = localYaw;
     if (myEntry && myEntry.onWalkerId && expWalkers.has(myEntry.onWalkerId)) {
@@ -3728,7 +3600,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     const dirZ = -Math.cos(worldYaw) * cosP;
 
     camera.position.copy(eyeWorld);
-    skyDome.position.copy(eyeWorld);
     lastCamPos.x = eyeWorld.x; lastCamPos.y = eyeWorld.y; lastCamPos.z = eyeWorld.z;
     camera.lookAt(eyeWorld.x + dirX * 200, eyeWorld.y + dirY * 200, eyeWorld.z + dirZ * 200);
 
@@ -3748,7 +3619,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function resize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(1);
+    renderer.setPixelRatio(getDpr());
     renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
