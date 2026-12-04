@@ -1,5 +1,6 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Three.js)
+// Gradual Per-Squad Storm Fog • Harmless Server-Transfer Mist (Fade In/Out)
 // Bertha-X 420mm Siege Mortar (Mounted, World Prop & Two-Handed Carry)
 // Epic Tank Armor (Military Olive, Dark Grey Trim & Raw Iron Walk Surfaces)
 // Spatial Chunk Culling • Smart Interior LOD • Compact NPC/Bot Draw Calls
@@ -127,13 +128,11 @@ const TEX_TANK_ARMOR = makeProcTex(128, (g, s) => {
     g.fillStyle = i % 2 === 0 ? "rgba(32,38,26,0.28)" : "rgba(116,132,96,0.16)";
     g.fillRect((i * 37) % s, (i * 71) % s, 10, 7);
   }
-  // Welded armor plate grid
   g.strokeStyle = "rgba(22,26,20,0.68)";
   g.lineWidth = 4;
   g.strokeRect(3, 3, s - 6, s - 6);
   g.beginPath(); g.moveTo(0, s / 2); g.lineTo(s, s / 2); g.stroke();
   g.beginPath(); g.moveTo(s / 2, 0); g.lineTo(s / 2, s); g.stroke();
-  // Heavy recessed hex bolts
   for (const bx of [12, 54, 74, 116]) {
     for (const by of [12, 54, 74, 116]) {
       g.fillStyle = "#1e231c";
@@ -152,7 +151,6 @@ const TEX_RAW_IRON = makeProcTex(128, (g, s) => {
     g.fillStyle = i % 2 === 0 ? "rgba(24,26,30,0.26)" : "rgba(150,158,166,0.16)";
     g.fillRect((i * 43) % s, (i * 67) % s, 6, 4);
   }
-  // Industrial diamond-plate tread marks
   g.strokeStyle = "rgba(200,208,216,0.24)";
   g.lineWidth = 2;
   for (let y = 8; y < s; y += 16) {
@@ -539,7 +537,6 @@ function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSi
 
 // ==================== BERTHA-X 420MM SIEGE MORTAR BUILDER (SHORT & SUPER-THICK) ====================
 function buildBerthaXAssembly(parent, tiltPitch = 0.24) {
-  // Massive bolted iron & chromium pedestal
   addPart(parent, UNIT_CYL, MAT_TANK_TRIM,  0, 0.16, 0, 1.32, 0.32, 1.32);
   addPart(parent, UNIT_CYL, MAT_BERTHA_BODY, 0, 0.42, 0, 1.05, 0.34, 1.05);
   addPart(parent, UNIT_TOR, MAT_CHROMIUM,   0, 0.34, 0, 1.18, 1.18, 1.18, Math.PI * 0.5, 0, 0);
@@ -547,37 +544,28 @@ function buildBerthaXAssembly(parent, tiltPitch = 0.24) {
   const turretYaw = new THREE.Group();
   turretYaw.position.set(0, 0.54, 0);
 
-  // Wide heavy siege trunnion cheeks & recoil frame
   addPart(turretYaw, UNIT_BOX, MAT_BERTHA_BODY, -0.74, 0.56, 0.12, 0.30, 1.08, 1.72);
   addPart(turretYaw, UNIT_BOX, MAT_BERTHA_BODY,  0.74, 0.56, 0.12, 0.30, 1.08, 1.72);
   addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,   0, 0.16, 0.12, 1.78, 0.28, 1.78);
-  // Sloped frontal armor cheeks with chromium trim
   addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,   -0.82, 0.88, -0.76, 0.64, 1.32, 0.18, -0.26, 0.16, 0);
   addPart(turretYaw, UNIT_BOX, MAT_TANK_TRIM,    0.82, 0.88, -0.76, 0.64, 1.32, 0.18, -0.26, -0.16, 0);
   addPart(turretYaw, UNIT_BOX, MAT_CHROMIUM,    -0.82, 0.88, -0.84, 0.44, 0.16, 0.08, -0.26, 0.16, 0);
   addPart(turretYaw, UNIT_BOX, MAT_CHROMIUM,     0.82, 0.88, -0.84, 0.44, 0.16, 0.08, -0.26, -0.16, 0);
-  // Elevation handwheels
   addPart(turretYaw, UNIT_TOR, MAT_CHROMIUM, -0.96, 0.66, 0.32, 0.30, 0.30, 0.30, 0, Math.PI * 0.5, 0);
   addPart(turretYaw, UNIT_TOR, MAT_CHROMIUM,  0.96, 0.66, 0.32, 0.30, 0.30, 0.30, 0, Math.PI * 0.5, 0);
 
-  // Stubby, super-thick 420mm mortar barrel!
   const barrelPitch = new THREE.Group();
   barrelPitch.position.set(0, 1.02, 0.04);
   barrelPitch.rotation.x = tiltPitch;
 
-  // Heavy breech block
   addPart(barrelPitch, UNIT_BOX, MAT_TANK_TRIM,   0, 0,  0.62, 1.02, 0.96, 0.84);
   addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0,  1.05, 0.34, 0.14, 0.34, Math.PI * 0.5, 0, 0);
-  // Twin thick hydraulic recoil recuperators below/beside barrel
   addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,   -0.44, -0.44, -0.35, 0.18, 1.45, 0.18, Math.PI * 0.5, 0, 0);
   addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0.44, -0.44, -0.35, 0.18, 1.45, 0.18, Math.PI * 0.5, 0, 0);
-  // Super-thick short 420mm tube (radius 0.54 -> 1.08m outer diameter, short stubby length!)
   addPart(barrelPitch, UNIT_CYL, MAT_BERTHA_BODY, 0, 0, -0.22, 0.56, 1.18, 0.56, Math.PI * 0.5, 0, 0);
   addPart(barrelPitch, UNIT_CYL, MAT_BERTHA_BODY, 0, 0, -1.08, 0.48, 0.92, 0.48, Math.PI * 0.5, 0, 0);
-  // Gleaming Chromium reinforcing bands & flared muzzle collar
   addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0, -0.68, 0.59, 0.24, 0.59, Math.PI * 0.5, 0, 0);
   addPart(barrelPitch, UNIT_CYL, MAT_CHROMIUM,    0, 0, -1.48, 0.54, 0.22, 0.54, Math.PI * 0.5, 0, 0);
-  // Deep dark hollow 420mm bore opening at muzzle tip
   addPart(barrelPitch, UNIT_CYL, MAT_BORE_DARK,   0, 0, -1.58, 0.38, 0.06, 0.38, Math.PI * 0.5, 0, 0);
 
   turretYaw.add(barrelPitch);
@@ -585,11 +573,9 @@ function buildBerthaXAssembly(parent, tiltPitch = 0.24) {
   return { turretYaw, barrelPitch };
 }
 
-// Standalone Bertha-X World Prop (sits beside Castle crane or dropped on ground/deck — NO crate, NO light beam!)
 function buildBerthaWorldPropMesh(prop) {
   const g = new THREE.Group();
   g.rotation.order = "YXZ";
-  // Slightly tilted cradle resting directly on ground/deck like heavy field ordnance
   const body = new THREE.Group();
   body.scale.setScalar(0.84);
   buildBerthaXAssembly(body, 0.30);
@@ -735,7 +721,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
 
   if (spec.category === "panel") {
     if (isTank) {
-      // Tank Armor Panel: olive armored hull underside + raw forged iron walkable deck top!
       addPart(mg, UNIT_BOX, MAT_TANK,     0, -0.43, 0, ts - 0.04, 0.56, ts - 0.04);
       addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, -0.07, 0, ts - 0.06, 0.14, ts - 0.06);
       addPart(mg, UNIT_BOX, MAT_TANK_TRIM, 0, -0.76, 0, ts * 0.88, 0.18, 0.34);
@@ -794,7 +779,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       addPart(doorLeaf, UNIT_CYL, boltMat, 0.06,  0.85, 0, 0.07, 0.24, 0.07);
       addPart(doorLeaf, UNIT_CYL, boltMat, 0.06, -0.85, 0, 0.07, 0.24, 0.07);
       if (isTank) {
-        // Armored hatch wheel handle in dark grey
         addPart(doorLeaf, UNIT_TOR, MAT_TANK_TRIM, 1.24, 0,  0.14, 0.18, 0.18, 0.18);
         addPart(doorLeaf, UNIT_TOR, MAT_TANK_TRIM, 1.24, 0, -0.14, 0.18, 0.18, 0.18);
       } else {
@@ -805,7 +789,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       mg.userData.doorLeaf = doorLeaf;
     }
   } else if (spec.category === "fence") {
-    // Tank Armor Guardrail uses dark grey steel rails + olive-green armored curb base!
     const railMat = isTank ? MAT_TANK_TRIM : mainMat;
     for (const px of [-ts * 0.45, -ts * 0.15, ts * 0.15, ts * 0.45]) {
       addPart(mg, UNIT_BOX, trimMat, px, 0.52, 0, 0.15, 1.04, 0.15);
@@ -822,7 +805,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       addPart(mg, UNIT_BOX, mainMat, -(ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
       addPart(mg, UNIT_BOX, mainMat,  (ts - rim) * 0.5, ry, 0, rim, rt, ts - rim * 2);
       if (isTank) {
-        // Raw iron walkable top plating around hatch
         const topY = wh + rt + 0.01;
         addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, topY, -(ts - rim) * 0.5, ts - 0.06, 0.06, rim - 0.04);
         addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, topY,  (ts - rim) * 0.5, ts - 0.06, 0.06, rim - 0.04);
@@ -836,7 +818,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
     } else {
       addPart(mg, UNIT_BOX, mainMat, 0, ry, 0, ts, rt, ts);
       if (isTank) {
-        // Raw iron walkable roof surface
         addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, wh + rt + 0.01, 0, ts - 0.08, 0.06, ts - 0.08);
       } else {
         addPart(mg, UNIT_BOX, trimMat, 0, wh + rt + 0.02, 0, ts - 0.12, 0.05, 0.16);
@@ -852,7 +833,6 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       const sz = ts * 0.5 - (i + 0.5) * stepD;
       addPart(mg, UNIT_BOX, mainMat, 0, sy, sz, 2.25, stepH * 0.85, stepD + 0.08);
       if (isTank) {
-        // Raw iron tread plate on top of every Tank Armor stair step!
         addPart(mg, UNIT_BOX, MAT_RAW_IRON, 0, sy + stepH * 0.44, sz, 2.22, 0.055, stepD + 0.06);
       }
     }
@@ -1074,7 +1054,6 @@ function setModuleGhostVisual(mg, isGhost) {
 function buildNavalShellMesh(isAuto, isBot, shellRarity = "common", isBertha = false) {
   const g = new THREE.Group();
   if (isBertha) {
-    // Massive thick 420mm Chromium mortar shell + bright chromium smoke trail!
     addPart(g, UNIT_CYL,  MAT_BERTHA_BODY, 0, 0, 0, 0.30, 0.95, 0.30);
     addPart(g, UNIT_CONE, MAT_CHROMIUM,    0, 0.72, 0, 0.305, 0.52, 0.305);
     addPart(g, UNIT_CYL,  MAT_CHROMIUM,    0, -0.22, 0, 0.33, 0.14, 0.33);
@@ -1468,7 +1447,6 @@ function buildOutlawRig(name, playerId) {
   addPart(head, UNIT_CYL, "#292524", 0, 0.48, 0, 0.36, 0.30, 0.36);
   body.add(head);
 
-  // Two-handed carry pose + Bertha-X held in front of chest (visible when player carries it!)
   const carryGroup = new THREE.Group();
   carryGroup.position.set(0, 1.16, -0.78);
   addPart(carryGroup, UNIT_BOX, "#78350f", -0.44, 0.20, 0.42, 0.20, 0.20, 0.78);
@@ -1941,7 +1919,6 @@ export function createItemPreview3D(previewCanvas) {
       addPart(holder, UNIT_BOX, MAT_DARK,  0, 0.86, 0, 0.52, 0.14, 0.12);
     } else if (def.kind === "ammo") {
       if (def.caliber === "bertha") {
-        // Chunky 420mm Chromium mortar shell preview
         addPart(holder, UNIT_CYL,  MAT_BERTHA_BODY, 0, 0.18, 0, 0.46, 0.95, 0.46);
         addPart(holder, UNIT_CYL,  MAT_CHROMIUM,    0, -0.08, 0, 0.50, 0.18, 0.50);
         addPart(holder, UNIT_CONE, MAT_CHROMIUM,    0, 0.92, 0, 0.47, 0.56, 0.47);
@@ -2004,6 +1981,11 @@ export function createWorld3D(canvas, callbacks = {}) {
   const sun = new THREE.DirectionalLight(0xffe9bd, 1.35);
   sun.position.set(240, 360, 190);
   scene.add(sun);
+
+  // Reusable colors for smooth per-squad storm & harmless transfer mist blending
+  const skyColorTmp = new THREE.Color();
+  const stormColorTmp = new THREE.Color();
+  const transferMistColor = new THREE.Color(0xdce8f2);
 
   // First-person two-handed Bertha-X carry viewmodel attached to camera
   const fpCarryGroup = new THREE.Group();
@@ -2128,6 +2110,11 @@ export function createWorld3D(canvas, callbacks = {}) {
   let lastLodUpdateMs = 0;
   const lastCamPos = { x: 0, y: 10, z: 0 };
 
+  // Smooth atmosphere states (gradual per-squad storm + harmless transfer fog fade-in/out)
+  let curStormVis = 0;
+  let curTransferMist = 0;
+  let postTransferMist = 0;
+
   const expWalkers = new Map();
   const crateMeshes = new Map();
   const worldPropMeshes = new Map();
@@ -2146,6 +2133,12 @@ export function createWorld3D(canvas, callbacks = {}) {
   function setZoomMode(mode) {
     zoomMode = (mode === "binoculars" || mode === "sniper") ? mode : "none";
     targetFov = zoomMode === "binoculars" ? 18 : zoomMode === "sniper" ? 28 : 62;
+  }
+
+  function setTransferMist(level = 0) {
+    const v = Math.max(0, Math.min(1, Number(level) || 0));
+    postTransferMist = v;
+    if (v > curTransferMist) curTransferMist = v;
   }
 
   transformControls.addEventListener("objectChange", () => {
@@ -2393,6 +2386,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     } else {
       for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
       for (const b of botEntries.values()) stopIKLoops(b.ik);
+      curStormVis = 0;
+      curTransferMist = 0;
+      postTransferMist = 0;
       setZoomMode("none");
       camera.fov = 62;
       camera.updateProjectionMatrix();
@@ -2518,6 +2514,11 @@ export function createWorld3D(canvas, callbacks = {}) {
       for (const g of (n.disposableGeos || [])) g.dispose();
     }
     npcEntries.clear();
+
+    for (const p of projectiles) fxGroup.remove(p.mesh);
+    projectiles.length = 0;
+    for (const b of bursts) { fxGroup.remove(b.mesh); b.mesh.material.dispose(); }
+    bursts.length = 0;
 
     const size = ODNR_CONFIG.worldHalfSize * 2;
     const tGeo = new THREE.PlaneGeometry(size, size, 168, 168);
@@ -2867,7 +2868,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     return null;
   }
 
-  // Distance-filtered crosshair raycast (includes Bertha-X interactive world props!)
   function raycastExpeditionCrosshair(isOnGround, allowPanels = false) {
     const farDist = zoomMode === "binoculars" ? 750 : zoomMode === "sniper" ? 480 : 340;
     raycaster.setFromCamera(CENTER_NDC, camera);
@@ -3119,20 +3119,43 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (BERTHA-X CARRY + SQUAD PHANTOM + LOD) ====================
+  // ==================== EXPEDITION RENDER (GRADUAL STORM + HARMLESS TRANSFER MIST) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
       camera.updateProjectionMatrix();
     }
 
-    const isStorm = Boolean(frame.stormActive);
-    const skyCol = isStorm ? (activeBiome.stormSkyHex || 0x9a4a1a) : (activeBiome.skyHex || 0xc99c63);
-    scene.background.setHex(skyCol);
-    scene.fog.color.setHex(skyCol);
+    // Gradual decay of post-transfer mist so the fog clears smoothly after arriving on the new map
+    if (postTransferMist > 0) {
+      postTransferMist = Math.max(0, postTransferMist - dt * 0.26);
+    }
+
+    const targetStorm = Math.max(0, Math.min(1, Number(frame.stormIntensity) || (frame.stormActive ? 1 : 0)));
+    const targetTransfer = Math.max(postTransferMist, Math.max(0, Math.min(1, Number(frame.transferFog) || 0)));
+
+    curStormVis += (targetStorm - curStormVis) * Math.min(1, 3.2 * dt);
+    curTransferMist += (targetTransfer - curTransferMist) * Math.min(1, 4.0 * dt);
+
+    // Blend sky & fog smoothly: Biome Base -> Gradual Squad Storm -> Gradual Harmless Transfer Mist
+    skyColorTmp.setHex(activeBiome.skyHex || 0xc99c63);
+    stormColorTmp.setHex(activeBiome.stormSkyHex || 0x9a4a1a);
+    if (curStormVis > 0.001) skyColorTmp.lerp(stormColorTmp, curStormVis);
+    if (curTransferMist > 0.001) skyColorTmp.lerp(transferMistColor, curTransferMist * 0.92);
+
+    scene.background.copy(skyColorTmp);
+    scene.fog.color.copy(skyColorTmp);
+
     const baseFog = zoomMode === "binoculars" ? 0.00024 : zoomMode === "sniper" ? 0.00044 : 0.00072;
-    scene.fog.density = isStorm ? 0.0082 : baseFog;
-    stormPoints.visible = isStorm;
+    const stormFog = baseFog + (0.0074 - baseFog) * curStormVis;
+    const transferFogDensity = baseFog + (0.026 - baseFog) * (curTransferMist * curTransferMist);
+    scene.fog.density = Math.max(stormFog, transferFogDensity);
+
+    const showStormParticles = curStormVis > 0.04;
+    stormPoints.visible = showStormParticles;
+    if (showStormParticles) {
+      stormPointsMat.opacity = 0.78 * curStormVis;
+    }
 
     const s = 1 - Math.exp(-16 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
@@ -3317,7 +3340,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (id === localPlayerId) myEntry = entry;
     }
 
-    // First-person held Bertha-X bobbing when local player carries it with two hands
     const showFpCarry = Boolean(myEntry && myEntry.carryingPartId && !myEntry.dead);
     fpCarryGroup.visible = showFpCarry;
     if (showFpCarry) {
@@ -3348,11 +3370,12 @@ export function createWorld3D(canvas, callbacks = {}) {
       updateWorldLOD(eyeWorld.x, eyeWorld.z);
     }
 
-    if (isStorm) {
+    if (showStormParticles) {
       stormPoints.position.copy(eyeWorld);
       const arr = stormGeo.attributes.position.array;
+      const driftSpd = 24 + 28 * curStormVis;
       for (let i = 0; i < stormCount; i++) {
-        arr[i * 3] -= 48 * dt;
+        arr[i * 3] -= driftSpd * dt;
         if (arr[i * 3] < -55) arr[i * 3] += 110;
       }
       stormGeo.attributes.position.needsUpdate = true;
@@ -3389,6 +3412,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   return {
     setSceneMode,
     setZoomMode,
+    setTransferMist,
     rebuildHangarWalker,
     selectModule,
     setGizmoMode,
