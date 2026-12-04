@@ -2051,6 +2051,19 @@ export function attachODNR(app, server, db = null) {
       if (ps) releasePlayerStation(wk, ps);
     }
 
+    if (nextHp <= 0 && spec.category === "cargo" && wk.chestInventories?.[modUid]?.length > 0) {
+      const mp = getModulePos(mod);
+      const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+      const dropX = wk.x + mp.lx * c + mp.lz * sn;
+      const dropZ = wk.z - mp.lx * sn + mp.lz * c;
+      spawnDroppedLootCrate(w, dropX, dropZ, wk.chestInventories[modUid], "player_wreck");
+      wk.chestInventories[modUid] = [];
+      for (const cid of wk.crewIds) {
+        const ms = sessions.get(cid);
+        if (ms) sendJson(ms.ws, { type: "toast", text: "Loot spilled from your destroyed chest onto the ground!", color: "#f97316" });
+      }
+    }
+    
     const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
     if (st.aliveEngineCount <= 0 && st.aliveGenCount <= 0) {
       wk.destroyed = true;
