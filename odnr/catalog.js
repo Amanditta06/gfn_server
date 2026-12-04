@@ -1,8 +1,9 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// Outlaw Pass (20 Levels) • Permanent Items • Animated Mini-Bot Cosmetics
-// Musical Brass Horn • Subtle Leg Speed Progression • 76.8 Heavy Cannon
-// Expanded 2700x2700 Biomes • Exact Cliff Ramp Physics • True Line-of-Sight
+// Chromium Unique Class • Bertha-X 420mm Siege Mortar • Tank Armor (Epic)
+// New Resources (Tank Armor Alloy & Ballistic Tungsten)
+// Outlaw Pass (20 Levels, 2000 XP/Level) • Permanent Items • Mini-Bots
+// Musical Brass Horn • Expanded 2700x2700 Biomes • True Line-of-Sight
 // =========================================================================
 
 export const ODNR_CONFIG = {
@@ -10,6 +11,7 @@ export const ODNR_CONFIG = {
   maxSquadSize: 4,
   maxWorldGroups: 10,
   maxWorldBots: 3,     // Gradual Fortress Bot respawns up to 3 far from players
+  berthaSpawnChance: 0.28, // Rare chance per world for Bertha-X prop beside a Castle crane
   deckTileSize: 3.4,
   wallHeight: 3.2,
   roofThickness: 0.32,
@@ -87,31 +89,35 @@ export const BIOMES = {
   }
 };
 
-// ==================== 5-TIER RARITY & COLOR SYSTEM ====================
+// ==================== 5 RARITY TIERS + UNIQUE CHROMIUM CLASS ====================
 export const RARITIES = {
   common:    { id: "common",    rank: 1, name: "Basic",     color: "#22c55e", bg: "#14532d", smokeHex: 0x4ade80, ammoDmgMult: 1.00, healMult: 1.00 },
   rare:      { id: "rare",      rank: 2, name: "Rare",      color: "#3b82f6", bg: "#1e3a8a", smokeHex: 0x60a5fa, ammoDmgMult: 1.25, healMult: 1.35 },
   epic:      { id: "epic",      rank: 3, name: "Epic",      color: "#a855f7", bg: "#581c87", smokeHex: 0xc084fc, ammoDmgMult: 1.55, healMult: 1.75 },
   legendary: { id: "legendary", rank: 4, name: "Golden",    color: "#eab308", bg: "#713f12", smokeHex: 0xfacc15, ammoDmgMult: 1.90, healMult: 2.25 },
-  mythic:    { id: "mythic",    rank: 5, name: "Legendary", color: "#ef4444", bg: "#7f1d1d", smokeHex: 0xf87171, ammoDmgMult: 2.35, healMult: 2.90 }
+  mythic:    { id: "mythic",    rank: 5, name: "Legendary", color: "#ef4444", bg: "#7f1d1d", smokeHex: 0xf87171, ammoDmgMult: 2.35, healMult: 2.90 },
+  chromium:  { id: "chromium",  rank: 6, name: "Chromium",  color: "#d4dce6", bg: "#374151", smokeHex: 0xe2e8f0, ammoDmgMult: 1.00, healMult: 1.00, uniqueClass: true }
 };
 
-export const RARITY_ORDER = ["common", "rare", "epic", "legendary", "mythic"];
+export const STANDARD_RARITY_ORDER = ["common", "rare", "epic", "legendary", "mythic"];
+export const RARITY_ORDER = ["common", "rare", "epic", "legendary", "mythic", "chromium"];
 
 export function isRarityCraftable(rarityId) {
-  return rarityId !== "legendary" && rarityId !== "mythic";
+  return rarityId !== "legendary" && rarityId !== "mythic" && rarityId !== "chromium";
 }
 
-// ==================== SCRAP MATERIALS ====================
+// ==================== SCRAP & ARMOR MATERIALS ====================
 export const SCRAPS = {
-  metal:   { id: "metal",   itemId: "scrap_metal",   name: "Scrap Metal",   rarity: "common", icon: "⚙", color: "#94a3b8", useDesc: "Primary material for crafting metal parts, ammunition, and repairing iron/steel modules." },
-  wood:    { id: "wood",    itemId: "scrap_wood",    name: "Timber Planks", rarity: "common", icon: "🪵", color: "#b45309", useDesc: "Used to craft wooden deck panels, walls, beds, stairs, and repair wooden structures." },
-  plastic: { id: "plastic", itemId: "scrap_plastic", name: "Polymer Scrap", rarity: "rare",   icon: "🧪", color: "#38bdf8", useDesc: "Used for glass windshields, windows, beds, and advanced reinforced machinery." },
-  brass:   { id: "brass",   itemId: "scrap_brass",   name: "Steam Brass",   rarity: "rare",   icon: "🔔", color: "#eab308", useDesc: "High-grade alloy required for rare/epic weapons, cannons, armor plating, and shells." },
-  cores:   { id: "cores",   itemId: "scrap_cores",   name: "Aether Coils",  rarity: "epic",   icon: "⚡", color: "#c084fc", useDesc: "Rare energy coils required to fabricate Epic engines, generators, legs, and high-tier ammo." }
+  metal:      { id: "metal",      itemId: "scrap_metal",      name: "Scrap Metal",        rarity: "common", icon: "⚙", color: "#94a3b8", useDesc: "Primary material for crafting metal parts, ammunition, and repairing iron/steel modules." },
+  wood:       { id: "wood",       itemId: "scrap_wood",       name: "Timber Planks",      rarity: "common", icon: "🪵", color: "#b45309", useDesc: "Used to craft wooden deck panels, walls, beds, stairs, and repair wooden structures." },
+  plastic:    { id: "plastic",    itemId: "scrap_plastic",    name: "Polymer Scrap",      rarity: "rare",   icon: "🧪", color: "#38bdf8", useDesc: "Used for glass windshields, windows, beds, and advanced reinforced machinery." },
+  brass:      { id: "brass",      itemId: "scrap_brass",      name: "Steam Brass",        rarity: "rare",   icon: "🔔", color: "#eab308", useDesc: "High-grade alloy required for rare/epic weapons, cannons, armor plating, and shells." },
+  cores:      { id: "cores",      itemId: "scrap_cores",      name: "Aether Coils",       rarity: "epic",   icon: "⚡", color: "#c084fc", useDesc: "Rare energy coils required to fabricate Epic engines, generators, legs, and high-tier ammo." },
+  tank_steel: { id: "tank_steel", itemId: "scrap_tank_steel", name: "Tank Armor Alloy",   rarity: "rare",   icon: "🛡", color: "#84cc16", useDesc: "Rolled olive-green military steel alloy used to craft and repair Epic Tank Armor Walker structures." },
+  tungsten:   { id: "tungsten",   itemId: "scrap_tungsten",   name: "Ballistic Tungsten", rarity: "epic",   icon: "🔩", color: "#a855f7", useDesc: "Ultra-dense ballistic alloy scavenged from Castle Keep, Fortress Bots & wrecks. Required to craft blast-proof Tank Armor and repair Bertha-X." }
 };
 
-export const SCRAP_ORDER = ["metal", "wood", "plastic", "brass", "cores"];
+export const SCRAP_ORDER = ["metal", "wood", "plastic", "brass", "cores", "tank_steel", "tungsten"];
 
 // ==================== COMPLETE WALKER PARTS CATALOG ====================
 export const PARTS = {
@@ -141,6 +147,7 @@ export const PARTS = {
     craft: null, lootOnly: true, repairMat: "brass"
   },
 
+  // --- DECK PANELS (WOOD / METAL / TANK ARMOR) ---
   panel_wood: {
     id: "panel_wood", slot: "deck", category: "panel", material: "wood", rarity: "common",
     name: "Wood Deck Panel", weight: 5, powerUse: 0, hp: 140, craft: { wood: 10, metal: 3 }, craftQty: 1, repairMat: "wood"
@@ -149,7 +156,12 @@ export const PARTS = {
     id: "panel_iron", slot: "deck", category: "panel", material: "metal", rarity: "rare",
     name: "Metal Deck Panel", weight: 9, powerUse: 0, hp: 290, craft: { metal: 16, brass: 6 }, craftQty: 1, repairMat: "metal"
   },
+  panel_tank: {
+    id: "panel_tank", slot: "deck", category: "panel", material: "tank", rarity: "epic",
+    name: "Tank Armor Deck Panel", weight: 15, powerUse: 0, hp: 520, craft: { tank_steel: 14, tungsten: 4, metal: 12 }, craftQty: 1, repairMat: "tank_steel"
+  },
 
+  // --- WALLS, WINDOWS, WINDSHIELDS, DOORS & FENCES ---
   wall_wood: {
     id: "wall_wood", slot: "deck", category: "wall", wallType: "solid", material: "wood", rarity: "common",
     name: "Wood Wall", weight: 7, powerUse: 0, hp: 160, craft: { wood: 12, metal: 4 }, craftQty: 1, repairMat: "wood"
@@ -157,6 +169,10 @@ export const PARTS = {
   wall_metal: {
     id: "wall_metal", slot: "deck", category: "wall", wallType: "solid", material: "metal", rarity: "rare",
     name: "Metal Wall", weight: 13, powerUse: 0, hp: 340, craft: { metal: 20, brass: 7 }, craftQty: 1, repairMat: "metal"
+  },
+  wall_tank: {
+    id: "wall_tank", slot: "deck", category: "wall", wallType: "solid", material: "tank", rarity: "epic",
+    name: "Tank Armor Wall", weight: 21, powerUse: 0, hp: 620, craft: { tank_steel: 18, tungsten: 5, metal: 14 }, craftQty: 1, repairMat: "tank_steel"
   },
   window_wood: {
     id: "window_wood", slot: "deck", category: "wall", wallType: "window", material: "wood", rarity: "common",
@@ -166,6 +182,10 @@ export const PARTS = {
     id: "window_metal", slot: "deck", category: "wall", wallType: "window", material: "metal", rarity: "rare",
     name: "Metal Window Wall", weight: 11, powerUse: 0, hp: 300, craft: { metal: 20, brass: 6, plastic: 8 }, craftQty: 1, repairMat: "metal"
   },
+  window_tank: {
+    id: "window_tank", slot: "deck", category: "wall", wallType: "window", material: "tank", rarity: "epic",
+    name: "Tank Armor Window Wall", weight: 18, powerUse: 0, hp: 540, craft: { tank_steel: 16, tungsten: 4, plastic: 10, metal: 12 }, craftQty: 1, repairMat: "tank_steel"
+  },
   windshield_wood: {
     id: "windshield_wood", slot: "deck", category: "wall", wallType: "windshield", material: "wood", rarity: "common",
     name: "Wood Wide Windshield", weight: 6, powerUse: 0, hp: 135, craft: { wood: 12, plastic: 10 }, craftQty: 1, repairMat: "wood"
@@ -173,6 +193,10 @@ export const PARTS = {
   windshield_metal: {
     id: "windshield_metal", slot: "deck", category: "wall", wallType: "windshield", material: "metal", rarity: "rare",
     name: "Metal Wide Windshield", weight: 10, powerUse: 0, hp: 280, craft: { metal: 20, brass: 8, plastic: 12 }, craftQty: 1, repairMat: "metal"
+  },
+  windshield_tank: {
+    id: "windshield_tank", slot: "deck", category: "wall", wallType: "windshield", material: "tank", rarity: "epic",
+    name: "Tank Armor Windshield", weight: 17, powerUse: 0, hp: 500, craft: { tank_steel: 16, tungsten: 4, plastic: 14, metal: 10 }, craftQty: 1, repairMat: "tank_steel"
   },
   door_wood: {
     id: "door_wood", slot: "deck", category: "door", wallType: "door", material: "wood", rarity: "common",
@@ -182,6 +206,10 @@ export const PARTS = {
     id: "door_metal", slot: "deck", category: "door", wallType: "door", material: "metal", rarity: "rare",
     name: "Metal Door Wall", weight: 13, powerUse: 0, hp: 320, craft: { metal: 24, brass: 10 }, craftQty: 1, repairMat: "metal"
   },
+  door_tank: {
+    id: "door_tank", slot: "deck", category: "door", wallType: "door", material: "tank", rarity: "epic",
+    name: "Tank Armor Hatch Door", weight: 22, powerUse: 0, hp: 580, craft: { tank_steel: 20, tungsten: 6, metal: 16 }, craftQty: 1, repairMat: "tank_steel"
+  },
   fence_wood: {
     id: "fence_wood", slot: "deck", category: "fence", material: "wood", rarity: "common",
     name: "Wood Safety Rail", weight: 4, powerUse: 0, hp: 90, craft: { wood: 8, metal: 2 }, craftQty: 1, repairMat: "wood"
@@ -190,7 +218,12 @@ export const PARTS = {
     id: "fence_metal", slot: "deck", category: "fence", material: "metal", rarity: "rare",
     name: "Metal Safety Rail", weight: 7, powerUse: 0, hp: 190, craft: { metal: 14, brass: 4 }, craftQty: 1, repairMat: "metal"
   },
+  fence_tank: {
+    id: "fence_tank", slot: "deck", category: "fence", material: "tank", rarity: "epic",
+    name: "Tank Armor Guardrail", weight: 11, powerUse: 0, hp: 360, craft: { tank_steel: 10, tungsten: 2, metal: 8 }, craftQty: 1, repairMat: "tank_steel"
+  },
 
+  // --- ROOFS & STAIRS ---
   roof_wood: {
     id: "roof_wood", slot: "deck", category: "roof", roofType: "solid", material: "wood", rarity: "common",
     name: "Wood Roof", weight: 5, powerUse: 0, hp: 130, craft: { wood: 12, metal: 3 }, craftQty: 1, repairMat: "wood"
@@ -198,6 +231,10 @@ export const PARTS = {
   roof_metal: {
     id: "roof_metal", slot: "deck", category: "roof", roofType: "solid", material: "metal", rarity: "rare",
     name: "Metal Roof", weight: 10, powerUse: 0, hp: 280, craft: { metal: 18, brass: 6 }, craftQty: 1, repairMat: "metal"
+  },
+  roof_tank: {
+    id: "roof_tank", slot: "deck", category: "roof", roofType: "solid", material: "tank", rarity: "epic",
+    name: "Tank Armor Roof", weight: 16, powerUse: 0, hp: 510, craft: { tank_steel: 15, tungsten: 4, metal: 12 }, craftQty: 1, repairMat: "tank_steel"
   },
   roof_hatch_wood: {
     id: "roof_hatch_wood", slot: "deck", category: "roof", roofType: "hatch", material: "wood", rarity: "common",
@@ -207,6 +244,10 @@ export const PARTS = {
     id: "roof_hatch_metal", slot: "deck", category: "roof", roofType: "hatch", material: "metal", rarity: "rare",
     name: "Metal Ladder-Hatch Roof", weight: 9, powerUse: 0, hp: 260, craft: { metal: 20, brass: 8 }, craftQty: 1, repairMat: "metal"
   },
+  roof_hatch_tank: {
+    id: "roof_hatch_tank", slot: "deck", category: "roof", roofType: "hatch", material: "tank", rarity: "epic",
+    name: "Tank Armor Hatch Roof", weight: 15, powerUse: 0, hp: 470, craft: { tank_steel: 16, tungsten: 4, metal: 12 }, craftQty: 1, repairMat: "tank_steel"
+  },
   stairs_wood: {
     id: "stairs_wood", slot: "deck", category: "stairs", material: "wood", rarity: "common",
     name: "Wood Diagonal Stairs", weight: 8, powerUse: 0, hp: 145, craft: { wood: 18, metal: 6 }, craftQty: 1, repairMat: "wood"
@@ -215,7 +256,12 @@ export const PARTS = {
     id: "stairs_metal", slot: "deck", category: "stairs", material: "metal", rarity: "rare",
     name: "Metal Diagonal Stairs", weight: 14, powerUse: 0, hp: 310, craft: { metal: 26, brass: 10 }, craftQty: 1, repairMat: "metal"
   },
+  stairs_tank: {
+    id: "stairs_tank", slot: "deck", category: "stairs", material: "tank", rarity: "epic",
+    name: "Tank Armor Stairs", weight: 23, powerUse: 0, hp: 560, craft: { tank_steel: 22, tungsten: 6, metal: 16 }, craftQty: 1, repairMat: "tank_steel"
+  },
 
+  // --- LADDERS & RESPAWN BEDS ---
   ladder_common: {
     id: "ladder_common", slot: "deck", category: "ladder", ladderType: "boarding", rarity: "common",
     name: "Boarding Ladder (Ground)", weight: 10, powerUse: 0, hp: 160, craft: { wood: 16, metal: 14 }, craftQty: 1, repairMat: "metal"
@@ -232,7 +278,12 @@ export const PARTS = {
     id: "bed_metal", slot: "deck", category: "bed", material: "metal", rarity: "rare",
     name: "Armored Bunk (Respawn)", weight: 22, powerUse: 0, hp: 280, craft: { metal: 36, brass: 14, plastic: 14 }, craftQty: 1, repairMat: "metal"
   },
+  bed_tank: {
+    id: "bed_tank", slot: "deck", category: "bed", material: "tank", rarity: "epic",
+    name: "Tank-Plated Bunk (Respawn)", weight: 32, powerUse: 0, hp: 480, craft: { tank_steel: 24, tungsten: 6, plastic: 16, metal: 18 }, craftQty: 1, repairMat: "tank_steel"
+  },
 
+  // --- ENGINES ---
   engine_common: {
     id: "engine_common", slot: "deck", category: "engine", rarity: "common", name: "Coal Boiler Mk I",
     torque: 55, weight: 65, powerUse: 12, hp: 240, craft: { metal: 38, wood: 26, brass: 8 }, craftQty: 1, repairMat: "metal"
@@ -254,6 +305,7 @@ export const PARTS = {
     torque: 280, weight: 215, powerUse: 62, hp: 780, craft: null, lootOnly: true, repairMat: "brass"
   },
 
+  // --- GENERATORS ---
   gen_common: {
     id: "gen_common", slot: "deck", category: "generator", rarity: "common", name: "Brass Dynamo",
     powerOut: 45, weight: 50, powerUse: 0, hp: 200, craft: { metal: 30, wood: 20, brass: 14 }, craftQty: 1, repairMat: "metal"
@@ -275,6 +327,7 @@ export const PARTS = {
     powerOut: 285, weight: 195, powerUse: 0, hp: 680, craft: null, lootOnly: true, repairMat: "brass"
   },
 
+  // --- HEAVY FIELD CANNONS ---
   cannon_common: {
     id: "cannon_common", slot: "deck", category: "cannon", cannonType: "heavy", caliber: "heavy", rarity: "common",
     name: "WW2 75mm Field Cannon", damage: 76.8, range: 240, reloadSec: 2.3, projSpeed: 155,
@@ -301,6 +354,28 @@ export const PARTS = {
     weight: 140, powerUse: 48, hp: 520, craft: null, lootOnly: true, repairMat: "brass"
   },
 
+  // --- UNIQUE CHROMIUM CLASS: BERTHA-X 420MM SIEGE MORTAR ---
+  cannon_bertha_chromium: {
+    id: "cannon_bertha_chromium", slot: "deck", category: "cannon",
+    cannonType: "bertha", caliber: "bertha", rarity: "chromium", uniqueClass: true,
+    name: "Bertha-X (420mm)",
+    damage: 230.4,       // 3x Heavy Cannon (76.8 * 3)
+    range: 310,
+    reloadSec: 4.5,
+    projSpeed: 96,       // Mortar velocity (requires high aim compensation)
+    gravity: 58,         // Steep parabolic mortar drop
+    spreadRad: 0.088,    // Wild long-range inaccuracy (~5 deg random cone)
+    splashRadius: 16.5,  // 3x Heavy Cannon splash (5.5 * 3)
+    playerSplashMult: 3, // 3x splash damage against players (including self!)
+    penetratesMetal: true,
+    weight: 420,         // 3x Crimson 155mm (140 * 3)
+    powerUse: 144,       // 3x Crimson 155mm (48 * 3)
+    hp: 640,
+    craft: null, lootOnly: true, worldPropOnly: true, carryable: true,
+    repairMat: "tungsten"
+  },
+
+  // --- AUTOCANNONS ---
   autocannon_common: {
     id: "autocannon_common", slot: "deck", category: "cannon", cannonType: "auto", caliber: "auto", rarity: "common",
     name: "Rusty 40mm Autocannon", damage: 35.2, range: 265, magSize: 15, fireIntervalSec: 0.42, reloadSec: 2.0, projSpeed: 235,
@@ -357,7 +432,7 @@ export const PARTS = {
 // ==================== OUTLAW PASS (20-LEVEL SEASON BATTLE PASS) ====================
 export const OUTLAW_PASS = {
   name: "Outlaw Pass",
-  xpPerLevel: 2000,
+  xpPerLevel: 2000,         // Tuned to 2,000 XP/level (40,000 XP total)
   maxLevel: 20,
   extractBonusMult: 1.10,   // +10% bonus XP on clean Beacon extraction
   retreatPenaltyMult: 0.60, // -40% XP penalty on Emergency Retreat
@@ -545,7 +620,7 @@ const AMMO_CRAFT_AUTO = {
   epic:   { metal: 34, brass: 22, cores: 5 }
 };
 
-for (const rKey of RARITY_ORDER) {
+for (const rKey of STANDARD_RARITY_ORDER) {
   const r = RARITIES[rKey];
   const craftable = isRarityCraftable(rKey);
   ITEMS[`ammo_heavy_${rKey}`] = {
@@ -564,33 +639,52 @@ for (const rKey of RARITY_ORDER) {
   };
 }
 
+// Unique Chromium 420mm Mortar Shell for Bertha-X
+ITEMS.ammo_bertha_chromium = {
+  id: "ammo_bertha_chromium", kind: "ammo", caliber: "bertha", rarity: "chromium",
+  uniqueClass: true,
+  name: "420mm Bertha-X Mortar Shell", dmgMult: 1.0, maxStack: 5,
+  craft: null, lootOnly: true, previewShape: "ammo_bertha",
+  desc: "UNIQUE CHROMIUM SHELL (420mm). Steep mortar drop, 3x blast splash that penetrates houses & metal walls (stopped ONLY by Tank Armor). Found beside the Castle Throne or very rarely from Citadel Knights."
+};
+
 function buildPartTooltip(pt) {
   const rName = RARITIES[pt.rarity]?.name || "Basic";
   const tag = pt.permanent
     ? " PERMANENT (Outlaw Pass) — survives wipes & Walker loss!"
-    : (pt.lootOnly ? " Loot-only component!" : "");
-  const metalBlastNote = pt.material === "metal" ? " Blocks 100% of blast splash behind it." : "";
+    : pt.worldPropOnly
+      ? " UNIQUE CHROMIUM CLASS — rare carryable world prop beside Castle cranes!"
+      : (pt.lootOnly ? " Loot-only component!" : "");
+  const blastNote = pt.material === "tank"
+    ? " EPIC TANK ARMOR — stops 100% of ALL blast splash, including Bertha-X 420mm!"
+    : pt.material === "metal"
+      ? " Blocks 100% of standard blast splash (Bertha-X 420mm penetrates metal)."
+      : "";
   if (pt.slot === "legs") return `${rName} 4-Leg Chassis. Max load ${pt.maxWeight}kg, Speed ${pt.maxSpeed} u/s, requires ${pt.reqTorque} Nm torque.${tag}`;
   if (pt.category === "engine") return `${rName} Steam Engine (${pt.torque} Nm, ${pt.weight}kg, -${pt.powerUse}W). Emits ${rName} smoke.${tag}`;
   if (pt.category === "generator") return `${rName} Power Generator (+${pt.powerOut}W, ${pt.weight}kg). Powers machinery & cannons.${tag}`;
   if (pt.category === "horn") return `Custom Musical Brass Horn (${pt.hp} HP, 0kg). Place on deck to play an Outlaw desert melody when holding [H]!${tag}`;
   if (pt.category === "cosmetic") return `Animated miniature Fortress Bot figurine (${pt.hp} HP, 0kg, no smoke). Looks around & bobs gently on your deck!${tag}`;
   if (pt.category === "cannon") {
+    if (pt.cannonType === "bertha") {
+      return `UNIQUE CHROMIUM 420mm Siege Mortar (${pt.damage} dmg, 3x blast splash, 3x player blast, steep mortar drop, poor long-range accuracy, ${pt.weight}kg, -${pt.powerUse}W). Penetrates houses & metal; watch out for self-splash at point-blank!${tag}`;
+    }
     return pt.cannonType === "auto"
       ? `${rName} Autocannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
       : `${rName} Heavy Cannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, wide splash, -${pt.powerUse}W).${tag}`;
   }
   if (pt.category === "door") {
+    if (pt.material === "tank") return `Epic Tank Armor Hatch Door (${pt.hp} HP, ${pt.weight}kg). Squad-only lock.${blastNote}`;
     return pt.material === "metal"
-      ? `Armored Metal Door (${pt.hp} HP, ${pt.weight}kg). Squad-only lock — enemies cannot open it!${metalBlastNote}`
+      ? `Armored Metal Door (${pt.hp} HP, ${pt.weight}kg). Squad-only lock — enemies cannot open it!${blastNote}`
       : `Wood Door Wall (${pt.hp} HP, ${pt.weight}kg). Can be opened by any player.`;
   }
-  if (pt.category === "bed") return `Respawn Bed (${pt.hp} HP). Lets you respawn aboard your Walker when killed if intact and unclaimed.`;
+  if (pt.category === "bed") return `Respawn Bed (${pt.hp} HP, ${pt.weight}kg). Lets you respawn aboard your Walker when killed if intact and unclaimed.${blastNote}`;
   if (pt.category === "cargo") return `Walker Loot Chest (30 slots, ${pt.hp} HP). Stores loot, repair scrap, and reserve shells.`;
   if (pt.category === "helm") return `Ship's Helm (${pt.hp} HP, -${pt.powerUse}W). Locks autonomous throttle, rudder, and lateral strafe.`;
-  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP). Smooth ramp connecting floors; open storage space underneath.${metalBlastNote}`;
-  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP). Prevents accidental falls while allowing you to jump over.${metalBlastNote}`;
-  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg).${metalBlastNote} Extract to install in 3D Forge.${tag}`;
+  if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP, ${pt.weight}kg). Smooth ramp connecting floors; open storage space underneath.${blastNote}`;
+  if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP, ${pt.weight}kg). Prevents accidental falls while allowing you to jump over.${blastNote}`;
+  return `${rName} Walker structural part (${pt.hp} HP, ${pt.weight}kg).${blastNote} Extract to install in 3D Forge.${tag}`;
 }
 
 for (const pt of Object.values(PARTS)) {
@@ -698,12 +792,18 @@ export function createStarterBlueprint() {
 
 export function createStarterPartInventory() {
   return {
-    legs_common: 1, panel_wood: 18, panel_iron: 2, wall_wood: 4, wall_metal: 0,
-    window_wood: 2, window_metal: 0, windshield_wood: 2, windshield_metal: 0,
-    door_wood: 1, door_metal: 0, fence_wood: 4, fence_metal: 0,
-    roof_wood: 4, roof_metal: 0, roof_hatch_wood: 1, roof_hatch_metal: 0,
-    stairs_wood: 1, stairs_metal: 0, ladder_common: 1, ladder_interior: 1,
-    bed_wood: 1, bed_metal: 0, engine_common: 1, gen_common: 1,
+    legs_common: 1, panel_wood: 18, panel_iron: 2, panel_tank: 0,
+    wall_wood: 4, wall_metal: 0, wall_tank: 0,
+    window_wood: 2, window_metal: 0, window_tank: 0,
+    windshield_wood: 2, windshield_metal: 0, windshield_tank: 0,
+    door_wood: 1, door_metal: 0, door_tank: 0,
+    fence_wood: 4, fence_metal: 0, fence_tank: 0,
+    roof_wood: 4, roof_metal: 0, roof_tank: 0,
+    roof_hatch_wood: 1, roof_hatch_metal: 0, roof_hatch_tank: 0,
+    stairs_wood: 1, stairs_metal: 0, stairs_tank: 0,
+    ladder_common: 1, ladder_interior: 1,
+    bed_wood: 1, bed_metal: 0, bed_tank: 0,
+    engine_common: 1, gen_common: 1,
     cannon_common: 1, autocannon_common: 1, helm_common: 1, cargo_common: 1
   };
 }
@@ -711,6 +811,7 @@ export function createStarterPartInventory() {
 export function createStarterHangarStash() {
   return {
     scrap_metal: 25, scrap_wood: 25, scrap_plastic: 8, scrap_brass: 8, scrap_cores: 0,
+    scrap_tank_steel: 0, scrap_tungsten: 0,
     ammo_heavy_common: 25, ammo_auto_common: 50, food_common: 3, med_common: 3
   };
 }
@@ -783,7 +884,6 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
     return Math.abs(mx) <= 0.58 + radius && Math.abs(mz) <= 0.28 + radius && y1 >= minY && y0 <= maxY;
   }
 
-  // Decorative mini-bots & musical horn don't snag players on deck, but can take cannon hits!
   if (spec.category === "horn") {
     if (!forProjectile) return false;
     return Math.abs(mx) <= 0.50 + radius && Math.abs(mz) <= 0.50 + radius && y1 >= 0 && y0 <= 1.25;
@@ -819,7 +919,10 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
   let hx = 0.85, hz = 0.85, maxH = 1.9;
   if (spec.category === "engine")         { hx = 1.15; hz = 1.25; maxH = 3.9; }
   else if (spec.category === "generator") { hx = 1.00; hz = 1.00; maxH = 2.25; }
-  else if (spec.category === "cannon")    { hx = 0.88; hz = 0.90; maxH = 1.85; }
+  else if (spec.category === "cannon") {
+    if (spec.cannonType === "bertha")     { hx = 1.18; hz = 1.22; maxH = 2.15; }
+    else                                  { hx = 0.88; hz = 0.90; maxH = 1.85; }
+  }
   else if (spec.category === "helm")      { hx = 0.52; hz = 0.45; maxH = 1.65; }
   else if (spec.category === "cargo")     { hx = 0.92; hz = 0.64; maxH = 1.48; }
 
@@ -1038,7 +1141,10 @@ export function getPartLocalBox(mod) {
   }
   else if (spec.category === "engine")    { w = 2.4; d = 2.6; minY = p.ly; maxY = p.ly + 3.9; }
   else if (spec.category === "generator") { w = 2.1; d = 2.1; minY = p.ly; maxY = p.ly + 2.25; }
-  else if (spec.category === "cannon")    { w = 2.0; d = 2.1; minY = p.ly; maxY = p.ly + 1.85; }
+  else if (spec.category === "cannon") {
+    if (spec.cannonType === "bertha")     { w = 2.45; d = 2.50; minY = p.ly; maxY = p.ly + 2.15; }
+    else                                  { w = 2.0; d = 2.1; minY = p.ly; maxY = p.ly + 1.85; }
+  }
   else if (spec.category === "helm")      { w = 1.2; d = 1.0; minY = p.ly; maxY = p.ly + 1.65; }
   else if (spec.category === "cargo")     { w = 1.9; d = 1.3; minY = p.ly; maxY = p.ly + 1.5; }
   else if (spec.category === "horn")      { w = 0.95; d = 0.95; minY = p.ly; maxY = p.ly + 1.25; }
@@ -1529,6 +1635,7 @@ export function generateProceduralDesertWorld(worldSeed) {
     w: 22, d: 18, h: 16.5, doorW: 4.2, hasInterior: true,
     radius: 15.2, rotY: keepRot
   });
+  // Two royal chests directly beside the Castle Throne (the ONLY crates that can hold Bertha-X shells!)
   const kLoot1 = toKWorld(-31, -5.5), kLoot2 = toKWorld(-31, 5.5);
   initialCrates.push(
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot1.x, z: kLoot1.z, y: k.topY },
