@@ -1,10 +1,9 @@
 // =========================================================================
-// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Cinematic GPU)
+// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Clean & Fast)
+// Native Single-Pass ACES Filmic (Zero Offscreen FBO / Zero MSAA Blit CPU)
 // Procedural Atmospheric Sky Dome (Sun + Mie Halo + Drifting Clouds)
-// GPU Post-Processing (ACES Filmic + Selective Bloom + CAS Sharpen + Grade)
-// Smooth Walker Angular/Linear Prediction (Zero-Stutter High-Speed Turns)
-// Zero-GC Numeric IK Sleep • Cached Sub-Mesh Baking • Shader Pre-Compile
-// Bertha-X 420mm • Epic Tank Armor • Spatial Chunk Culling • Interior LOD
+// Balanced 3-Point Lighting (Bright Readable Shadows, Natural Colors)
+// Smooth Walker Angular/Linear Prediction • Zero-GC IK • Cached Baking
 // =========================================================================
 
 import * as THREE from "three";
@@ -31,7 +30,7 @@ const UNIT_SPH  = new THREE.SphereGeometry(1, 10, 8);
 const UNIT_TOR  = new THREE.TorusGeometry(1, 0.14, 8, 18);
 const UNIT_ROCK = new THREE.DodecahedronGeometry(1, 1);
 
-// ==================== CUSTOM GPU GLSL SHADERS (SKY + POST-PROCESS) ====================
+// ==================== PROCEDURAL ATMOSPHERIC SKY DOME (GLSL) ====================
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -70,10 +69,10 @@ const SKY_FRAG = /* glsl */ `
 
   float fbmClouds(vec2 p) {
     float v = 0.0;
-    float a = 0.52;
-    for (int i = 0; i < 4; i++) {
+    float a = 0.54;
+    for (int i = 0; i < 3; i++) {
       v += a * vnoise(p);
-      p = p * 2.04 + vec2(13.1, 7.7);
+      p = p * 2.05 + vec2(13.1, 7.7);
       a *= 0.5;
     }
     return v;
@@ -83,149 +82,60 @@ const SKY_FRAG = /* glsl */ `
     vec3 d = normalize(vDir);
     float h = max(d.y, 0.0);
 
-    // Rayleigh-inspired vertical sky gradient
-    vec3 sky = mix(uHorizon, uZenith, pow(h, 0.52));
+    vec3 sky = mix(uHorizon, uZenith, pow(h, 0.55));
 
-    // Sun disc + layered Mie atmospheric scattering halo
     float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
     float visibility = (1.0 - uStorm * 0.85) * (1.0 - uMist * 0.92);
-    vec3 sunGlow = uSunColor * (pow(sunDot, 7.0) * 0.34 + pow(sunDot, 72.0) * 0.72) * visibility;
-    float sunDisc = smoothstep(0.9985, 0.9995, sunDot) * 2.2 * visibility;
+    vec3 sunGlow = uSunColor * (pow(sunDot, 7.0) * 0.28 + pow(sunDot, 64.0) * 0.62) * visibility;
+    float sunDisc = smoothstep(0.9985, 0.9995, sunDot) * 1.9 * visibility;
     sky += sunGlow + uSunColor * sunDisc;
 
-    // Soft procedural clouds drifting across the sky dome
     if (d.y > 0.025) {
       vec2 cloudUv = d.xz / (d.y + 0.16) * 0.95 + vec2(uTime * 0.008, uTime * 0.004);
       float c = fbmClouds(cloudUv);
-      float cloudMask = smoothstep(0.50 - uStorm * 0.14, 0.78, c) * smoothstep(0.025, 0.24, d.y);
-      vec3 cloudLight = mix(vec3(0.96, 0.95, 0.93), uSunColor * 1.15, pow(sunDot, 3.0) * 0.65);
-      cloudLight = mix(cloudLight, uFogColor * 0.82, uStorm * 0.75);
-      sky = mix(sky, cloudLight, cloudMask * (0.48 + uStorm * 0.30) * (1.0 - uMist));
+      float cloudMask = smoothstep(0.48 - uStorm * 0.14, 0.76, c) * smoothstep(0.025, 0.24, d.y);
+      vec3 cloudLight = mix(vec3(0.92, 0.92, 0.90), uSunColor * 1.08, pow(sunDot, 3.0) * 0.55);
+      cloudLight = mix(cloudLight, uFogColor * 0.85, uStorm * 0.72);
+      sky = mix(sky, cloudLight, cloudMask * (0.46 + uStorm * 0.28) * (1.0 - uMist));
     }
 
-    // Seamless blend into terrain fog at and below horizon
     float horizonBlend = 1.0 - smoothstep(0.0, 0.22, d.y);
     sky = mix(sky, uFogColor, clamp(horizonBlend + uStorm * 0.55 + uMist * 0.94, 0.0, 1.0));
 
     gl_FragColor = vec4(sky, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-const POST_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }
-`;
-
-const POST_FRAG = /* glsl */ `
-  uniform sampler2D tDiffuse;
-  uniform vec2 uTexel;
-  uniform float uTime;
-  uniform float uExposure;
-  uniform float uBloomStrength;
-  uniform float uBloomThreshold;
-  uniform float uContrast;
-  uniform float uSaturation;
-  uniform vec3 uTintShadows;
-  uniform vec3 uTintHighlights;
-  uniform float uVignette;
-  uniform float uSharpness;
-  uniform float uHeatHaze;
-  varying vec2 vUv;
-
-  vec3 acesFilm(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-  }
-
-  vec3 extractBright(vec3 c, float thr) {
-    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float soft = smoothstep(thr, thr + 0.45, l);
-    return c * soft;
-  }
-
-  void main() {
-    vec2 uv = vUv;
-
-    // Gentle desert heat shimmer near horizon (disabled during scope/binoculars zoom)
-    if (uHeatHaze > 0.001) {
-      float band = smoothstep(0.18, 0.52, uv.y) * smoothstep(0.84, 0.50, uv.y);
-      float wave = sin(uv.y * 54.0 + uTime * 3.4) * cos(uv.x * 26.0 - uTime * 2.1);
-      uv.x = clamp(uv.x + wave * 0.00055 * uHeatHaze * band, 0.001, 0.999);
-    }
-
-    vec3 center = texture2D(tDiffuse, uv).rgb;
-
-    // 4-tap Contrast-Adaptive Sharpening (makes wood, iron, tank armor & stone crisp)
-    vec3 nN = texture2D(tDiffuse, uv + vec2(0.0,  uTexel.y)).rgb;
-    vec3 nS = texture2D(tDiffuse, uv + vec2(0.0, -uTexel.y)).rgb;
-    vec3 nE = texture2D(tDiffuse, uv + vec2( uTexel.x, 0.0)).rgb;
-    vec3 nW = texture2D(tDiffuse, uv + vec2(-uTexel.x, 0.0)).rgb;
-    vec3 blur4 = (nN + nS + nE + nW) * 0.25;
-    vec3 col = center + (center - blur4) * uSharpness;
-
-    // Dual-ring selective bloom halo (explosions, sun, crate beams, Bertha-X, glow)
-    vec2 r1 = uTexel * 3.2;
-    vec2 r2 = uTexel * 7.8;
-    vec3 bloom = extractBright(center, uBloomThreshold) * 0.22;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2( r1.x,  r1.y)).rgb, uBloomThreshold) * 0.11;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2(-r1.x,  r1.y)).rgb, uBloomThreshold) * 0.11;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2( r1.x, -r1.y)).rgb, uBloomThreshold) * 0.11;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2(-r1.x, -r1.y)).rgb, uBloomThreshold) * 0.11;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2( r2.x,  0.0)).rgb, uBloomThreshold) * 0.085;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2(-r2.x,  0.0)).rgb, uBloomThreshold) * 0.085;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2( 0.0,  r2.y)).rgb, uBloomThreshold) * 0.085;
-    bloom += extractBright(texture2D(tDiffuse, uv + vec2( 0.0, -r2.y)).rgb, uBloomThreshold) * 0.085;
-
-    col = max(col, vec3(0.0)) + bloom * uBloomStrength;
-
-    // Exposure + ACES Filmic Tone Mapping
-    col = acesFilm(col * uExposure);
-
-    // Split-tone cinematic color grading (shadows vs highlights)
-    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    vec3 splitTint = mix(uTintShadows, uTintHighlights, smoothstep(0.12, 0.82, luma));
-    col *= splitTint;
-
-    // Filmic contrast & vibrance/saturation
-    col = (col - 0.5) * uContrast + 0.5;
-    luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(luma), col, uSaturation);
-    col = clamp(col, 0.0, 1.0);
-
-    // Soft natural vignette
-    vec2 dist = uv - 0.5;
-    float vig = 1.0 - dot(dist, dist) * uVignette;
-    col *= clamp(vig, 0.52, 1.0);
-
-    // Linear -> sRGB + subtle anti-banding dither
-    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-    float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
-    gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
-  }
-`;
-
-const GRADE_PRESETS = {
+const SKY_LIGHT_PRESETS = {
   desert: {
-    zenith: 0x3b6ea5, horizon: 0xe6b57e, sun: 0xfff0c8,
-    exposure: 1.08, bloom: 0.44, bloomThr: 0.72, contrast: 1.07, saturation: 1.12,
-    shadows: [0.97, 0.95, 1.01], highlights: [1.05, 1.01, 0.95], vignette: 0.42, heat: 0.75
+    zenith: 0x3f76b2, horizon: 0xe9be8a, sun: 0xfff3d1,
+    hemiSky: 0xfff6e3, hemiGnd: 0x7c5836, hemiInt: 1.50,
+    sunCol: 0xfff0d0, sunInt: 1.55,
+    rimCol: 0xa8ccff, rimInt: 0.45,
+    exposure: 1.06
   },
   grassland: {
-    zenith: 0x2b6cb0, horizon: 0xbce0f5, sun: 0xfff8df,
-    exposure: 1.06, bloom: 0.38, bloomThr: 0.76, contrast: 1.06, saturation: 1.14,
-    shadows: [0.96, 0.99, 1.02], highlights: [1.03, 1.02, 0.98], vignette: 0.36, heat: 0.0
+    zenith: 0x2f74bd, horizon: 0xc2e4f7, sun: 0xfff9e2,
+    hemiSky: 0xf4faff, hemiGnd: 0x4e6b3c, hemiInt: 1.48,
+    sunCol: 0xfff8e6, sunInt: 1.50,
+    rimCol: 0xb0d8ff, rimInt: 0.42,
+    exposure: 1.05
   },
   snow: {
-    zenith: 0x4b6e94, horizon: 0xd9e8f5, sun: 0xf4f9ff,
-    exposure: 1.02, bloom: 0.42, bloomThr: 0.80, contrast: 1.08, saturation: 1.06,
-    shadows: [0.93, 0.97, 1.05], highlights: [1.02, 1.03, 1.04], vignette: 0.38, heat: 0.0
+    zenith: 0x5278a2, horizon: 0xdcebf7, sun: 0xf5faff,
+    hemiSky: 0xeef6ff, hemiGnd: 0x6a7f94, hemiInt: 1.42,
+    sunCol: 0xf7fbff, sunInt: 1.38,
+    rimCol: 0x9bc4ff, rimInt: 0.40,
+    exposure: 1.02
   },
   hangar: {
-    zenith: 0x1a130d, horizon: 0x1a130d, sun: 0xffd599,
-    exposure: 1.12, bloom: 0.42, bloomThr: 0.70, contrast: 1.08, saturation: 1.10,
-    shadows: [0.98, 0.96, 1.00], highlights: [1.06, 1.01, 0.94], vignette: 0.50, heat: 0.0
+    zenith: 0x1f1710, horizon: 0x1f1710, sun: 0xffe4b8,
+    hemiSky: 0xfff1dc, hemiGnd: 0x4c3726, hemiInt: 1.52,
+    sunCol: 0xffe8c2, sunInt: 1.55,
+    rimCol: 0x93c5fd, rimInt: 0.52,
+    exposure: 1.08
   }
 };
 
@@ -445,24 +355,24 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// ==================== SHARED MATERIALS (TUNED FOR ACES FILMIC + BLOOM) ====================
-const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#969fa9", specular: 0x8692a2, shininess: 52 });
-const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#d4dde8", specular: 0xb0c0d4, shininess: 68 });
-const MAT_DARK         = new THREE.MeshPhongMaterial({ color: "#211f1d", specular: 0x4b4b54, shininess: 30 });
-const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#dca23c", specular: 0xffebb0, shininess: 82 });
-const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#c2633c", specular: 0xfec284, shininess: 62 });
+// ==================== SHARED MATERIALS (CLEAN NATURAL PALETTE) ====================
+const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#9aa3ad", specular: 0x8692a2, shininess: 48 });
+const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#d4dde8", specular: 0xb0c0d4, shininess: 64 });
+const MAT_DARK         = new THREE.MeshPhongMaterial({ color: "#262422", specular: 0x4b4b54, shininess: 28 });
+const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#dca23c", specular: 0xffebb0, shininess: 76 });
+const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#c2633c", specular: 0xfec284, shininess: 58 });
 const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
 const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
 
-const MAT_TANK         = new THREE.MeshPhongMaterial({ map: TEX_TANK_ARMOR, color: "#96a880", specular: 0x5c6852, shininess: 34 });
-const MAT_TANK_TRIM    = new THREE.MeshPhongMaterial({ color: "#2d3238", specular: 0x626c78, shininess: 44 });
-const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#7c828a", specular: 0xb0b8c2, shininess: 54 });
+const MAT_TANK         = new THREE.MeshPhongMaterial({ map: TEX_TANK_ARMOR, color: "#96a880", specular: 0x5c6852, shininess: 32 });
+const MAT_TANK_TRIM    = new THREE.MeshPhongMaterial({ color: "#343a42", specular: 0x626c78, shininess: 40 });
+const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#828890", specular: 0xb0b8c2, shininess: 50 });
 
-const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#dce4ee", emissive: "#526072", emissiveIntensity: 0.24, specular: 0xffffff, shininess: 120 });
-const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#585f69", specular: 0xdce4ee, shininess: 84 });
-const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#08090b" });
+const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#dce4ee", emissive: "#526072", emissiveIntensity: 0.22, specular: 0xffffff, shininess: 115 });
+const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#5d646e", specular: 0xdce4ee, shininess: 80 });
+const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#0b0c0e" });
 
-const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0xffffff, shininess: 105, transparent: true, opacity: 0.28, depthWrite: false });
+const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0xffffff, shininess: 98, transparent: true, opacity: 0.26, depthWrite: false });
 const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff9b30" });
 const MAT_FABRIC       = new THREE.MeshLambertMaterial({ color: "#991b1b" });
 const MAT_BANNER       = new THREE.MeshLambertMaterial({ color: "#b91c1c" });
@@ -471,22 +381,22 @@ const MAT_TOWER_RED    = new THREE.MeshLambertMaterial({ color: "#dc2626" });
 const MAT_TOWER_WHT    = new THREE.MeshLambertMaterial({ color: "#f1f5f9" });
 const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
 const MAT_SNOW_CAP     = new THREE.MeshLambertMaterial({ color: "#eef6fc" });
-const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#224a2b" });
-const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#3d6b35" });
+const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#285432" });
+const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#427339" });
 const MAT_ROPE         = new THREE.MeshLambertMaterial({ color: "#b5915b" });
-const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.24, depthWrite: false });
-const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
+const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.68 });
 
 const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, color: "#8e967d" });
-const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, color: "#606466", specular: 0x748296, shininess: 48 });
+const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, color: "#656a6c", specular: 0x748296, shininess: 46 });
 const MAT_RUST         = new THREE.MeshLambertMaterial({ color: "#783c20" });
-const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#4d2715" });
+const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#522b18" });
 
 const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
-const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.78 });
-const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.85 });
+const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.76 });
+const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.84 });
 const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#c25e0a", emissiveIntensity: 0.60, specular: 0xfff3b0, shininess: 76 });
+const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.50, specular: 0xfff3b0, shininess: 72 });
 const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
 const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
 
@@ -511,7 +421,7 @@ function getRarityGlowMat(rarityId) {
   let m = RARITY_MAT_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: key === "chromium" ? 0.65 : 0.52 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: key === "chromium" ? 0.58 : 0.45 });
     RARITY_MAT_CACHE.set(key, m);
   }
   return m;
@@ -524,7 +434,7 @@ function getCrateGlowMat(rarityId) {
   let m = CRATE_GLOW_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.95 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.88 });
     CRATE_GLOW_CACHE.set(key, m);
   }
   return m;
@@ -534,7 +444,7 @@ function getCrateBeamMat(rarityId) {
   let m = CRATE_BEAM_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: key === "chromium" ? 0.36 : 0.27, depthWrite: false });
+    m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: key === "chromium" ? 0.34 : 0.25, depthWrite: false });
     CRATE_BEAM_CACHE.set(key, m);
   }
   return m;
@@ -1377,7 +1287,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common", isBertha = f
   return g;
 }
 
-// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (ZERO-GC & ZERO-RECURSION) ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS ====================
 function buildTallUnderChassis(parent) {
   addBakedCached(parent, "walker_under_chassis", (st) => {
     const deckH = ODNR_CONFIG.deckHeight;
@@ -2196,13 +2106,13 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
   return Math.min(0.62, (wallSum / 4) * 0.58);
 }
 
-// ==================== 3D MINIATURE ITEM PREVIEW RENDERER (ACES FILMIC + RIM LIGHT) ====================
+// ==================== 3D MINIATURE ITEM PREVIEW RENDERER ====================
 export function createItemPreview3D(previewCanvas) {
   const renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(previewCanvas.width || 212, previewCanvas.height || 142, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#14532d");
@@ -2210,11 +2120,11 @@ export function createItemPreview3D(previewCanvas) {
   camera.position.set(2.4, 1.75, 2.8);
   camera.lookAt(0, 0.3, 0);
 
-  scene.add(new THREE.HemisphereLight(0xfff6e5, 0x3b2a1e, 1.25));
-  const dir = new THREE.DirectionalLight(0xfff2cf, 1.45);
+  scene.add(new THREE.HemisphereLight(0xfff6e5, 0x4a3524, 1.45));
+  const dir = new THREE.DirectionalLight(0xfff2cf, 1.5);
   dir.position.set(4, 6, 5);
   scene.add(dir);
-  const rim = new THREE.DirectionalLight(0x93c5fd, 0.65);
+  const rim = new THREE.DirectionalLight(0x93c5fd, 0.55);
   rim.position.set(-4, 3, -4);
   scene.add(rim);
 
@@ -2304,13 +2214,14 @@ export function createItemPreview3D(previewCanvas) {
 
   return { setItem, tick };
 }
-// ==================== MAIN 3D ENGINE (CINEMATIC GPU PIPELINE) ====================
+// ==================== MAIN 3D ENGINE (SINGLE-PASS ACES + SKY DOME) ====================
 export function createWorld3D(canvas, callbacks = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-  const getDpr = () => Math.min(window.devicePixelRatio || 1, 1.35);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const getDpr = () => Math.min(window.devicePixelRatio || 1, 1.25);
   renderer.setPixelRatio(getDpr());
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = THREE.NoToneMapping; // Handled in GPU Post-Process (ACES Filmic)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = SKY_LIGHT_PRESETS.hangar.exposure;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xc99c63);
@@ -2319,25 +2230,29 @@ export function createWorld3D(canvas, callbacks = {}) {
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 3100);
   scene.add(camera);
 
-  // 3-Point Atmospheric Lighting (Hemisphere + Sun Key + Opposite Rim Light for Metallic Pop)
-  const hemiLight = new THREE.HemisphereLight(0xfff4da, 0x5c3a1d, 1.15);
+  // Balanced 3-Point Lighting (Bright Readable Shadows + Natural Sun + Subtle Rim)
+  const hemiLight = new THREE.HemisphereLight(
+    SKY_LIGHT_PRESETS.hangar.hemiSky,
+    SKY_LIGHT_PRESETS.hangar.hemiGnd,
+    SKY_LIGHT_PRESETS.hangar.hemiInt
+  );
   scene.add(hemiLight);
 
-  const sun = new THREE.DirectionalLight(0xffebc2, 1.48);
+  const sun = new THREE.DirectionalLight(SKY_LIGHT_PRESETS.hangar.sunCol, SKY_LIGHT_PRESETS.hangar.sunInt);
   sun.position.set(240, 360, 190);
   scene.add(sun);
 
-  const rimLight = new THREE.DirectionalLight(0x9ec5ff, 0.52);
+  const rimLight = new THREE.DirectionalLight(SKY_LIGHT_PRESETS.hangar.rimCol, SKY_LIGHT_PRESETS.hangar.rimInt);
   rimLight.position.set(-260, 180, -210);
   scene.add(rimLight);
 
   // ==================== PROCEDURAL ATMOSPHERIC SKY DOME (GLSL) ====================
   const sunDirNorm = sun.position.clone().normalize();
   const skyUniforms = {
-    uZenith:   { value: new THREE.Color(GRADE_PRESETS.desert.zenith) },
-    uHorizon:  { value: new THREE.Color(GRADE_PRESETS.desert.horizon) },
+    uZenith:   { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.zenith) },
+    uHorizon:  { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.horizon) },
     uFogColor: { value: new THREE.Color(0xc99c63) },
-    uSunColor: { value: new THREE.Color(GRADE_PRESETS.desert.sun) },
+    uSunColor: { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.sun) },
     uSunDir:   { value: sunDirNorm },
     uTime:     { value: 0 },
     uStorm:    { value: 0 },
@@ -2357,90 +2272,23 @@ export function createWorld3D(canvas, callbacks = {}) {
   skyDome.visible = false;
   scene.add(skyDome);
 
-  // ==================== SINGLE-PASS GPU POST-PROCESSING (MSAA + HDR + ACES + BLOOM) ====================
-  const isWebGL2 = renderer.capabilities.isWebGL2;
-  const canHalfFloat = isWebGL2 && (
-    renderer.extensions.has("EXT_color_buffer_float") ||
-    renderer.extensions.has("EXT_color_buffer_half_float")
-  );
-
-  const initW = Math.max(2, Math.floor(window.innerWidth * getDpr()));
-  const initH = Math.max(2, Math.floor(window.innerHeight * getDpr()));
-
-  const renderTarget = new THREE.WebGLRenderTarget(initW, initH, {
-    type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    depthBuffer: true,
-    stencilBuffer: false,
-    samples: isWebGL2 ? 4 : 0
-  });
-
-  const postScene = new THREE.Scene();
-  const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const postUniforms = {
-    tDiffuse:        { value: renderTarget.texture },
-    uTexel:          { value: new THREE.Vector2(1 / initW, 1 / initH) },
-    uTime:           { value: 0 },
-    uExposure:       { value: GRADE_PRESETS.hangar.exposure },
-    uBloomStrength:  { value: GRADE_PRESETS.hangar.bloom },
-    uBloomThreshold: { value: GRADE_PRESETS.hangar.bloomThr },
-    uContrast:       { value: GRADE_PRESETS.hangar.contrast },
-    uSaturation:     { value: GRADE_PRESETS.hangar.saturation },
-    uTintShadows:    { value: new THREE.Vector3(...GRADE_PRESETS.hangar.shadows) },
-    uTintHighlights: { value: new THREE.Vector3(...GRADE_PRESETS.hangar.highlights) },
-    uVignette:       { value: GRADE_PRESETS.hangar.vignette },
-    uSharpness:      { value: 0.24 },
-    uHeatHaze:       { value: 0.0 }
-  };
-  const postMat = new THREE.ShaderMaterial({
-    vertexShader: POST_VERT,
-    fragmentShader: POST_FRAG,
-    uniforms: postUniforms,
-    depthTest: false,
-    depthWrite: false,
-    toneMapped: false
-  });
-  const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat);
-  postQuad.frustumCulled = false;
-  postScene.add(postQuad);
-
-  function applyGradePreset(presetKey) {
-    const p = GRADE_PRESETS[presetKey] || GRADE_PRESETS.desert;
+  function applySkyLightPreset(presetKey) {
+    const p = SKY_LIGHT_PRESETS[presetKey] || SKY_LIGHT_PRESETS.desert;
     skyUniforms.uZenith.value.setHex(p.zenith);
     skyUniforms.uHorizon.value.setHex(p.horizon);
     skyUniforms.uSunColor.value.setHex(p.sun);
 
-    postUniforms.uExposure.value = p.exposure;
-    postUniforms.uBloomStrength.value = p.bloom;
-    postUniforms.uBloomThreshold.value = p.bloomThr;
-    postUniforms.uContrast.value = p.contrast;
-    postUniforms.uSaturation.value = p.saturation;
-    postUniforms.uTintShadows.value.set(p.shadows[0], p.shadows[1], p.shadows[2]);
-    postUniforms.uTintHighlights.value.set(p.highlights[0], p.highlights[1], p.highlights[2]);
-    postUniforms.uVignette.value = p.vignette;
+    hemiLight.color.setHex(p.hemiSky);
+    hemiLight.groundColor.setHex(p.hemiGnd);
+    hemiLight.intensity = p.hemiInt;
 
-    if (presetKey === "snow") {
-      hemiLight.color.setHex(0xe8f3ff); hemiLight.groundColor.setHex(0x4b5c6e);
-      sun.color.setHex(0xf2f8ff); rimLight.color.setHex(0x88b8ff);
-    } else if (presetKey === "grassland") {
-      hemiLight.color.setHex(0xf5faff); hemiLight.groundColor.setHex(0x3f5630);
-      sun.color.setHex(0xfff5db); rimLight.color.setHex(0x9fd0ff);
-    } else if (presetKey === "hangar") {
-      hemiLight.color.setHex(0xffe6c2); hemiLight.groundColor.setHex(0x2b1d12);
-      sun.color.setHex(0xffd79a); rimLight.color.setHex(0x6fa8ff);
-    } else {
-      hemiLight.color.setHex(0xfff3d6); hemiLight.groundColor.setHex(0x633e1e);
-      sun.color.setHex(0xffebc2); rimLight.color.setHex(0x8dbdff);
-    }
-  }
+    sun.color.setHex(p.sunCol);
+    sun.intensity = p.sunInt;
 
-  function renderWithPost(nowMs) {
-    postUniforms.uTime.value = nowMs * 0.001;
-    renderer.setRenderTarget(renderTarget);
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(null);
-    renderer.render(postScene, postCamera);
+    rimLight.color.setHex(p.rimCol);
+    rimLight.intensity = p.rimInt;
+
+    renderer.toneMappingExposure = p.exposure;
   }
 
   const skyColorTmp = new THREE.Color();
@@ -2481,7 +2329,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const studioGroup = new THREE.Group();
   const studioFloor = new THREE.Mesh(
     new THREE.CylinderGeometry(36, 38, 1.0, 40),
-    new THREE.MeshLambertMaterial({ color: "#261d16" })
+    new THREE.MeshLambertMaterial({ color: "#2b2119" })
   );
   studioFloor.position.y = -0.5;
   studioGroup.add(studioFloor);
@@ -2870,11 +2718,8 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     if (!isH) {
       transformControls.detach();
-      applyGradePreset(activeBiome?.id || "desert");
-      try {
-        renderer.compile(scene, camera);
-        renderer.compile(postScene, postCamera);
-      } catch (e) {}
+      applySkyLightPreset(activeBiome?.id || "desert");
+      try { renderer.compile(scene, camera); } catch (e) {}
     } else {
       for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
       for (const b of botEntries.values()) stopIKLoops(b.ik);
@@ -2885,10 +2730,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       setZoomMode("none");
       camera.fov = 62;
       camera.updateProjectionMatrix();
-      scene.background.setHex(0x1a130d);
+      scene.background.setHex(0x1f1710);
       scene.fog.density = 0;
-      postUniforms.uHeatHaze.value = 0;
-      applyGradePreset("hangar");
+      applySkyLightPreset("hangar");
       focusHangarOn(null);
       if (selectedUid && hangarModuleGroups.has(selectedUid)) selectModule(selectedUid);
     }
@@ -2998,7 +2842,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     const bMats = getBiomeMaterials(activeBiome);
     stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
-    applyGradePreset(activeBiome.id || "desert");
+    applySkyLightPreset(activeBiome.id || "desert");
 
     while (desertGroup.children.length > 0) desertGroup.remove(desertGroup.children[0]);
     while (interiorsGroup.children.length > 0) interiorsGroup.remove(interiorsGroup.children[0]);
@@ -3475,7 +3319,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
 
   function spawnBurst(pos, colHex = 0xff8c24, maxScale = 5.0, lifeMs = 380) {
-    const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.90 }));
+    const m = new THREE.Mesh(UNIT_SPH, new THREE.MeshBasicMaterial({ color: colHex, transparent: true, opacity: 0.88 }));
     m.position.copy(pos);
     fxGroup.add(m);
     bursts.push({ mesh: m, born: performance.now(), maxScale, lifeMs });
@@ -3516,7 +3360,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         bursts.splice(i, 1);
       } else {
         b.mesh.scale.setScalar(0.5 + age * b.maxScale);
-        b.mesh.material.opacity = (1 - age) * 0.90;
+        b.mesh.material.opacity = (1 - age) * 0.88;
       }
     }
   }
@@ -3562,7 +3406,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function wrapA(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function lerpA(a, b, t) { return wrapA(a + wrapA(b - a) * t); }
 
-  // ==================== HANGAR RENDER ====================
+  // ==================== HANGAR RENDER (SINGLE PASS) ====================
   function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
     fpCarryGroup.visible = false;
@@ -3575,7 +3419,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       hangarRoot.visible = false;
       hangarIK.group.visible = false;
       hangarWarnGroup.visible = false;
-      renderWithPost(nowMs);
+      renderer.render(scene, camera);
       return;
     }
 
@@ -3625,10 +3469,10 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
-    renderWithPost(nowMs);
+    renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SKY DOME + POST-PROCESS + SMOOTH TURNS) ====================
+  // ==================== EXPEDITION RENDER (SINGLE PASS + SKY DOME + SMOOTH TURNS) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -3658,15 +3502,11 @@ export function createWorld3D(canvas, callbacks = {}) {
     const transferFogDensity = baseFog + (0.026 - baseFog) * (curTransferMist * curTransferMist);
     scene.fog.density = Math.max(stormFog, transferFogDensity);
 
-    // Drive Sky Dome & Biome Post-Process Uniforms
+    // Update Procedural Sky Dome Uniforms
     skyUniforms.uFogColor.value.copy(skyColorTmp);
     skyUniforms.uTime.value = nowMs * 0.001;
     skyUniforms.uStorm.value = curStormVis;
     skyUniforms.uMist.value = curTransferMist;
-
-    const biomePreset = GRADE_PRESETS[activeBiome?.id] || GRADE_PRESETS.desert;
-    postUniforms.uHeatHaze.value = zoomMode === "none" ? biomePreset.heat * (1 - curTransferMist) : 0.0;
-    postUniforms.uVignette.value = biomePreset.vignette + curStormVis * 0.22;
 
     const showStormParticles = curStormVis > 0.04;
     stormPoints.visible = showStormParticles;
@@ -3965,7 +3805,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       cachedShelter = computeWindShelter(eyeWorld, myEntry, frame);
     }
 
-    renderWithPost(nowMs);
+    renderer.render(scene, camera);
     camFwdObj.x = dirX; camFwdObj.y = dirY; camFwdObj.z = dirZ;
     camResObj.worldYaw = worldYaw;
     camResObj.aimPitch = aimPitch;
@@ -3974,16 +3814,10 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
 
   function resize() {
-    const dpr = getDpr();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(dpr);
+    renderer.setPixelRatio(getDpr());
     renderer.setSize(window.innerWidth, window.innerHeight);
-
-    const rw = Math.max(2, Math.floor(window.innerWidth * dpr));
-    const rh = Math.max(2, Math.floor(window.innerHeight * dpr));
-    renderTarget.setSize(rw, rh);
-    postUniforms.uTexel.value.set(1 / rw, 1 / rh);
   }
 
   return {
