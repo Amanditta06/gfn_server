@@ -1,7 +1,6 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
-// Cached HUD DOM Refs + Dirty-Check Writes (Zero Redundant Layout Thrashing)
-// Smart Minimap Dirty-Redraw • Throttled Raycast & Wind Updates
+// Live Minimap Tracking (Works on Helm/Cannon) • Cached HUD Dirty-Check
 // Squad 20-Min Gradual Storm • Solo 5-Min Server Transfer (Mist + Fade)
 // Global & Per-Map Player Counters • Cancelable Extract & Emergency Return
 // Squad Circle Extraction (5s Grace Warning) • Bertha-X 420mm [CHROMIUM]
@@ -38,57 +37,57 @@ const minimapCtx = minimapCanvas.getContext("2d");
 
 // ==================== CACHED HIGH-FREQUENCY HUD ELEMENTS ====================
 const HUD = {
-  hpText:           document.getElementById("hpText"),
-  hpFill:           document.getElementById("hpFill"),
-  regenBadge:       document.getElementById("regenBadge"),
-  mapPlayers:       document.getElementById("hudMapPlayers"),
-  totalPlayers:     document.getElementById("hudTotalPlayers"),
-  carryBanner:      document.getElementById("carryBanner"),
-  carryTitle:       document.getElementById("carryTitle"),
-  weaponBar:        document.getElementById("weaponBar"),
-  openInvBtn:       document.getElementById("openInvBtn"),
-  titleEl:          document.querySelector("#hudTopLeft .hud-title"),
-  matchXpLine:      document.getElementById("hudMatchXpLine"),
-  vitalEngine:      document.getElementById("vitalEngine"),
-  vitalGen:         document.getElementById("vitalGen"),
-  smokeBadge:       document.getElementById("smokeBadge"),
-  walkerStatusTag:  document.getElementById("walkerStatusTag"),
-  helmLockTag:      document.getElementById("hudHelmLockTag"),
-  posTag:           document.getElementById("hudPosTag"),
-  helmGaugeHud:     document.getElementById("helmGaugeHud"),
-  gThrottle:        document.getElementById("gThrottle"),
-  gTurn:            document.getElementById("gTurn"),
-  gStrafe:          document.getElementById("gStrafe"),
-  worldStatusLine:  document.getElementById("worldStatusLine"),
-  stormVignette:    document.getElementById("stormVignette"),
-  extractBtn:       document.getElementById("extractBtn"),
-  hangarReturnBtn:  document.getElementById("hangarReturnBtn"),
-  returnWalkerBtn:  document.getElementById("returnWalkerBtn"),
-  exitTimerBanner:  document.getElementById("exitTimerBanner"),
-  exitGraceWarn:    document.getElementById("exitGraceWarn"),
-  exitTimerTitle:   document.getElementById("exitTimerTitle"),
-  exitTimerSub:     document.getElementById("exitTimerSub"),
-  exitTimerFill:    document.getElementById("exitTimerFill"),
-  bedClaimBox:      document.getElementById("bedClaimBox"),
-  bedClaimTxt:      document.getElementById("bedClaimTxt"),
-  bedClaimFill:     document.getElementById("bedClaimFill"),
-  cannonHud:        document.getElementById("cannonHud"),
-  cannonNameTxt:    document.getElementById("cannonNameTxt"),
-  cannonShellBadge: document.getElementById("cannonShellBadge"),
-  cannonAmmoTxt:    document.getElementById("cannonAmmoTxt"),
-  cannonReserveTxt: document.getElementById("cannonReserveTxt"),
-  cannonBarFill:    document.getElementById("cannonBarFill"),
-  cannonHintTxt:    document.getElementById("cannonHintTxt"),
-  cannonPriorityBox: document.getElementById("cannonPriorityBox"),
+  hpText:             document.getElementById("hpText"),
+  hpFill:             document.getElementById("hpFill"),
+  regenBadge:         document.getElementById("regenBadge"),
+  mapPlayers:         document.getElementById("hudMapPlayers"),
+  totalPlayers:       document.getElementById("hudTotalPlayers"),
+  carryBanner:        document.getElementById("carryBanner"),
+  carryTitle:         document.getElementById("carryTitle"),
+  weaponBar:          document.getElementById("weaponBar"),
+  openInvBtn:         document.getElementById("openInvBtn"),
+  titleEl:            document.querySelector("#hudTopLeft .hud-title"),
+  matchXpLine:        document.getElementById("hudMatchXpLine"),
+  vitalEngine:        document.getElementById("vitalEngine"),
+  vitalGen:           document.getElementById("vitalGen"),
+  smokeBadge:         document.getElementById("smokeBadge"),
+  walkerStatusTag:    document.getElementById("walkerStatusTag"),
+  helmLockTag:        document.getElementById("hudHelmLockTag"),
+  posTag:             document.getElementById("hudPosTag"),
+  helmGaugeHud:       document.getElementById("helmGaugeHud"),
+  gThrottle:          document.getElementById("gThrottle"),
+  gTurn:              document.getElementById("gTurn"),
+  gStrafe:            document.getElementById("gStrafe"),
+  worldStatusLine:    document.getElementById("worldStatusLine"),
+  stormVignette:      document.getElementById("stormVignette"),
+  extractBtn:         document.getElementById("extractBtn"),
+  hangarReturnBtn:    document.getElementById("hangarReturnBtn"),
+  returnWalkerBtn:    document.getElementById("returnWalkerBtn"),
+  exitTimerBanner:    document.getElementById("exitTimerBanner"),
+  exitGraceWarn:      document.getElementById("exitGraceWarn"),
+  exitTimerTitle:     document.getElementById("exitTimerTitle"),
+  exitTimerSub:       document.getElementById("exitTimerSub"),
+  exitTimerFill:      document.getElementById("exitTimerFill"),
+  bedClaimBox:        document.getElementById("bedClaimBox"),
+  bedClaimTxt:        document.getElementById("bedClaimTxt"),
+  bedClaimFill:       document.getElementById("bedClaimFill"),
+  cannonHud:          document.getElementById("cannonHud"),
+  cannonNameTxt:      document.getElementById("cannonNameTxt"),
+  cannonShellBadge:   document.getElementById("cannonShellBadge"),
+  cannonAmmoTxt:      document.getElementById("cannonAmmoTxt"),
+  cannonReserveTxt:   document.getElementById("cannonReserveTxt"),
+  cannonBarFill:      document.getElementById("cannonBarFill"),
+  cannonHintTxt:      document.getElementById("cannonHintTxt"),
+  cannonPriorityBox:  document.getElementById("cannonPriorityBox"),
   cannonPriorityBtns: document.getElementById("cannonPriorityBtns"),
-  deckInspector:    document.getElementById("deckInspector"),
-  globalPlayersTxt: document.getElementById("globalPlayersTxt"),
-  fleetGlobalNum:   document.getElementById("fleetGlobalPlayersNum"),
-  crosshair:        document.getElementById("crosshair"),
-  lockPrompt:       document.getElementById("lockPrompt"),
-  retreatOverlay:   document.getElementById("retreatOverlay"),
-  returnOverlay:    document.getElementById("returnWalkerOverlay"),
-  deathOverlay:     document.getElementById("deathOverlay")
+  deckInspector:      document.getElementById("deckInspector"),
+  globalPlayersTxt:   document.getElementById("globalPlayersTxt"),
+  fleetGlobalNum:     document.getElementById("fleetGlobalPlayersNum"),
+  crosshair:          document.getElementById("crosshair"),
+  lockPrompt:         document.getElementById("lockPrompt"),
+  retreatOverlay:     document.getElementById("retreatOverlay"),
+  returnOverlay:      document.getElementById("returnWalkerOverlay"),
+  deathOverlay:       document.getElementById("deathOverlay")
 };
 
 // Dirty-check cache so DOM attributes are ONLY written when values actually change
@@ -190,6 +189,7 @@ let lastRaycastMs = 0;
 let lastWindUpdateMs = 0;
 let lastSentShelter = -1;
 let lastRenderedWorldYaw = 0;
+let lastCamX = null, lastCamZ = null;
 
 // Optical Zoom State ("none" | "sniper" | "binoculars")
 let zoomMode = "none";
@@ -367,7 +367,7 @@ function selectWeapon(wKey) {
   document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
 }
 
-// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + DIRTY REDRAW) ====================
+// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + LIVE TRACKING) ====================
 function bakeMinimapBase(worldData) {
   const size = minimapCanvas.width || 152;
   const half = ODNR_CONFIG.worldHalfSize;
@@ -438,13 +438,15 @@ function bakeMinimapBase(worldData) {
   lastMinimapSig = "";
 }
 
-function drawMinimapSelfOnly(worldYaw) {
+function drawMinimapSelfOnly(worldYaw, liveX = null, liveZ = null) {
   if (!minimapBaseCanvas || !myPlayerState) return;
   const size = minimapCanvas.width || 152;
   const half = ODNR_CONFIG.worldHalfSize;
 
-  const px = Math.max(4, Math.min(size - 4, ((myPlayerState.wx + half) / (half * 2)) * size));
-  const py = Math.max(4, Math.min(size - 4, ((myPlayerState.wz + half) / (half * 2)) * size));
+  const wx = Number.isFinite(liveX) ? liveX : myPlayerState.wx;
+  const wz = Number.isFinite(liveZ) ? liveZ : myPlayerState.wz;
+  const px = Math.max(4, Math.min(size - 4, ((wx + half) / (half * 2)) * size));
+  const py = Math.max(4, Math.min(size - 4, ((wz + half) / (half * 2)) * size));
   const dirX = -Math.sin(worldYaw);
   const dirZ = -Math.cos(worldYaw);
   const ang = Math.atan2(dirZ, dirX);
@@ -750,6 +752,8 @@ const net = createNetClient({
         myPlayerState = null;
         prevOnWalkerId = msg.walkerId;
         hoveredHit = null;
+        lastCamX = null;
+        lastCamZ = null;
         trackedHornWalkers.clear();
         invOpen = false;
         activeContainerSeq = 0;
@@ -804,6 +808,8 @@ const net = createNetClient({
         inExpedition = true;
         prevOnWalkerId = msg.walkerId;
         hoveredHit = null;
+        lastCamX = null;
+        lastCamZ = null;
         lastSentShelter = -1;
         for (const wid of Array.from(trackedHornWalkers)) {
           SFX.setWalkerHorn(wid, false, "train", 0, 0, 0);
@@ -975,6 +981,8 @@ const net = createNetClient({
         inExpedition = false;
         latestExpFrame = null;
         myPlayerState = null;
+        lastCamX = null;
+        lastCamZ = null;
         invOpen = false;
         cannonSupplyOpen = false;
         priorityPickerOpen = false;
@@ -2285,7 +2293,7 @@ function updateExpHud(f) {
 
     setTxt("wstat_t", HUD.walkerStatusTag, `Speed: ${spdTotal.toFixed(1)} u/s • ${whereTxt}`);
     setTxt("hlock_t", HUD.helmLockTag, `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`);
-    setTxt("pos_t", HUD.posTag, `(${Math.round(myPlayerState?.wx ?? w.x)}, ${Math.round(myPlayerState?.wz ?? w.z)})`);
+    setTxt("pos_t", HUD.posTag, `(${Math.round(Number.isFinite(lastCamX) ? lastCamX : (myPlayerState?.wx ?? w.x))}, ${Math.round(Number.isFinite(lastCamZ) ? lastCamZ : (myPlayerState?.wz ?? w.z))})`);
 
     const onHelm = Boolean(myPlayerState && myPlayerState.stationType === "helm");
     setToggleCls("helm_h", HUD.helmGaugeHud, "hidden", !onHelm);
@@ -2937,6 +2945,8 @@ function animate(nowMs) {
     if (camRes) {
       lastRenderedWorldYaw = camRes.worldYaw;
       if (camRes.camPos && camRes.camFwd) {
+        lastCamX = camRes.camPos.x;
+        lastCamZ = camRes.camPos.z;
         SFX.updateListener(
           camRes.camPos.x, camRes.camPos.y, camRes.camPos.z,
           camRes.camFwd.x, camRes.camFwd.y, camRes.camFwd.z
@@ -2956,7 +2966,7 @@ function animate(nowMs) {
     }
     if ((nowMs - lastMinimapDrawMs) >= 110) {
       lastMinimapDrawMs = nowMs;
-      drawMinimapSelfOnly(lastRenderedWorldYaw);
+      drawMinimapSelfOnly(lastRenderedWorldYaw, lastCamX, lastCamZ);
     }
   }
 }
