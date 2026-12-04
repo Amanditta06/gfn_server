@@ -1,9 +1,8 @@
 // =========================================================================
-// odnr/clientNet.js — Outlaw Desert: No Return Network & 3D Studio Audio
-// Full Web Audio Mastering Chain (4-Band Studio EQ + Warm Saturator + Glue)
-// Procedural Stereo Canyon Reverb • Distance Air-Absorption Lowpass
+// odnr/clientNet.js — Outlaw Desert: No Return Network & Low-CPU Studio Audio
+// Lightweight 3-Band Studio EQ + Warm Saturator (No 2x Oversampling Overhead)
+// Compact 0.95s Stereo Canyon Reverb • Distance Air-Absorption Lowpass
 // Sub-Bass Punch Layer • Micro-Pitch Variation • Preserved pata (0.38 / 0.78)
-// Upgraded 5-Chime Locomotive Horn • Brass Envelope Musical Horn • Rich SFX
 // =========================================================================
 
 export function createNetClient(handlers = {}) {
@@ -68,7 +67,7 @@ export function createNetClient(handlers = {}) {
 const OGG_PROFILES = {
   pata:         { file: "pata.ogg",      vol: 0.38, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2, jitter: 0.045, rev: 0.14, airMinHz: 950,  subBoom: 58, subVol: 0.12, subDur: 0.20 },
   pata_ext:     { file: "pata.ogg",      vol: 0.78, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2, jitter: 0.045, rev: 0.24, airMinHz: 750,  subBoom: 54, subVol: 0.22, subDur: 0.24 },
-  art:          { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1, rev: 0.08, lpHz: 4200 },
+  art:          { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1, rev: 0.06, lpHz: 4200 },
   coll:         { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520,  rolloff: 1.15, prio: 3, jitter: 0.05,  rev: 0.28, airMinHz: 850,  subBoom: 68, subVol: 0.24, subDur: 0.32 },
   can:          { file: "can.ogg",       vol: 0.94, refDist: 34, maxDist: 920,  rolloff: 1.05, prio: 4, jitter: 0.035, rev: 0.38, airMinHz: 680,  subBoom: 82, subVol: 0.24, subDur: 0.38 },
   acan:         { file: "acan.ogg",      vol: 0.84, refDist: 30, maxDist: 820,  rolloff: 1.08, prio: 4, jitter: 0.04,  rev: 0.30, airMinHz: 820,  subBoom: 96, subVol: 0.14, subDur: 0.18 },
@@ -82,27 +81,26 @@ const OGG_PROFILES = {
   wind:         { file: "wind.ogg",      vol: 0.26, refDist: 10, maxDist: 100,  rolloff: 1.00, prio: 1 }
 };
 
-// Outlaw Western Brass Melody (looped while holding [H] with Outlaw Musical Horn on deck)
 const OUTLAW_MELODY = [
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 523.25, d: 0.30 }, // C5
-  { f: 659.25, d: 0.22 }, // E5
+  { f: 392.00, d: 0.13 },
+  { f: 392.00, d: 0.13 },
+  { f: 392.00, d: 0.13 },
+  { f: 523.25, d: 0.30 },
+  { f: 659.25, d: 0.22 },
   { f: 0,      d: 0.08 },
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 392.00, d: 0.13 }, // G4
-  { f: 523.25, d: 0.30 }, // C5
-  { f: 659.25, d: 0.24 }, // E5
+  { f: 392.00, d: 0.13 },
+  { f: 392.00, d: 0.13 },
+  { f: 392.00, d: 0.13 },
+  { f: 523.25, d: 0.30 },
+  { f: 659.25, d: 0.24 },
   { f: 0,      d: 0.10 },
-  { f: 523.25, d: 0.16 }, // C5
-  { f: 523.25, d: 0.14 }, // C5
-  { f: 493.88, d: 0.14 }, // B4
-  { f: 493.88, d: 0.14 }, // B4
-  { f: 440.00, d: 0.14 }, // A4
-  { f: 440.00, d: 0.14 }, // A4
-  { f: 392.00, d: 0.38 }, // G4
+  { f: 523.25, d: 0.16 },
+  { f: 523.25, d: 0.14 },
+  { f: 493.88, d: 0.14 },
+  { f: 493.88, d: 0.14 },
+  { f: 440.00, d: 0.14 },
+  { f: 440.00, d: 0.14 },
+  { f: 392.00, d: 0.38 },
   { f: 0,      d: 0.18 }
 ];
 
@@ -111,9 +109,8 @@ function fin(v, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// Subtle warm analog soft-clip curve (transparent at low levels, musical glue on peaks)
-function makeWarmSaturatorCurve(drive = 1.28) {
-  const n = 1024;
+function makeWarmSaturatorCurve(drive = 1.22) {
+  const n = 512;
   const curve = new Float32Array(n);
   const norm = Math.tanh(drive);
   for (let i = 0; i < n; i++) {
@@ -123,18 +120,18 @@ function makeWarmSaturatorCurve(drive = 1.28) {
   return curve;
 }
 
-// Stereo procedural Desert Canyon Impulse Response (early reflections + dark natural tail)
-function createCanyonImpulseBuffer(c, durationSec = 2.05) {
+// Compact 0.95s stereo canyon IR (cuts ConvolverNode FFT partitions by >55% vs 2.05s)
+function createCanyonImpulseBuffer(c, durationSec = 0.95) {
   const rate = c.sampleRate;
   const len = Math.floor(rate * durationSec);
   const buf = c.createBuffer(2, len, rate);
 
   const earlyTaps = [
-    { ms: 28,  ampL: 0.36, ampR: 0.24 },
-    { ms: 62,  ampL: 0.22, ampR: 0.32 },
-    { ms: 108, ampL: 0.20, ampR: 0.16 },
-    { ms: 165, ampL: 0.14, ampR: 0.19 },
-    { ms: 240, ampL: 0.10, ampR: 0.08 }
+    { ms: 26,  ampL: 0.38, ampR: 0.24 },
+    { ms: 60,  ampL: 0.24, ampR: 0.34 },
+    { ms: 105, ampL: 0.20, ampR: 0.16 },
+    { ms: 168, ampL: 0.14, ampR: 0.20 },
+    { ms: 235, ampL: 0.10, ampR: 0.08 }
   ];
 
   for (let ch = 0; ch < 2; ch++) {
@@ -143,11 +140,10 @@ function createCanyonImpulseBuffer(c, durationSec = 2.05) {
     for (let i = 0; i < len; i++) {
       const t = i / len;
       const white = Math.random() * 2 - 1;
-      // Progressive low-pass damping so tail sounds warm and open-air, never metallic
-      const alpha = 0.26 * (1 - t * 0.72) + 0.04;
+      const alpha = 0.24 * (1 - t * 0.72) + 0.04;
       lpState += alpha * (white - lpState);
-      const env = Math.pow(1 - t, 2.75) * (1 - Math.exp(-i / (rate * 0.014)));
-      out[i] = lpState * env * 0.58;
+      const env = Math.pow(1 - t, 2.35) * (1 - Math.exp(-i / (rate * 0.012)));
+      out[i] = lpState * env * 0.62;
     }
     for (const tap of earlyTaps) {
       const idx = Math.floor((tap.ms / 1000) * rate);
@@ -155,7 +151,6 @@ function createCanyonImpulseBuffer(c, durationSec = 2.05) {
         const amp = ch === 0 ? tap.ampL : tap.ampR;
         out[idx]     += amp * 0.65;
         out[idx + 1] += amp * 0.35;
-        out[idx + 2] += amp * 0.15;
       }
     }
   }
@@ -165,14 +160,13 @@ function createCanyonImpulseBuffer(c, durationSec = 2.05) {
 function createAudioEngine() {
   let ctx = null;
   let masterGain = null;
-  let eqBus = null;
   let reverbBus = null;
   let noiseBufShared = null;
   let muted = false;
   let preloadingStarted = false;
 
-  const MAX_ONE_SHOTS = 32;
-  const MAX_LOOPS = 12;
+  const MAX_ONE_SHOTS = 20;
+  const MAX_LOOPS = 8;
 
   const bufferCache = new Map();
   const loadingFiles = new Set();
@@ -185,7 +179,6 @@ function createAudioEngine() {
 
   let windSource = null;
   let windFilter = null;
-  let windWarmShelf = null;
   let windGain = null;
   let windActive = false;
   let windShelter = 0;
@@ -194,44 +187,33 @@ function createAudioEngine() {
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
+      ctx = new AC({ latencyHint: "playback" });
 
       // ---- 1. MASTER BUS INPUT ----
       masterGain = ctx.createGain();
       masterGain.gain.value = muted ? 0 : 0.92;
 
-      // ---- 2. STUDIO 4-BAND EQUALIZER + SUB CLEANUP ----
-      const subCleanHP = ctx.createBiquadFilter();
-      subCleanHP.type = "highpass";
-      subCleanHP.frequency.value = 28;
-      subCleanHP.Q.value = 0.7;
-
+      // ---- 2. STREAMLINED 3-BAND STUDIO EQ (LOW CPU, FULL BODY) ----
       const warmLowShelf = ctx.createBiquadFilter();
       warmLowShelf.type = "lowshelf";
       warmLowShelf.frequency.value = 105;
-      warmLowShelf.gain.value = 3.2; // Deep, full low-end body
+      warmLowShelf.gain.value = 3.2;
 
       const mudCutPeak = ctx.createBiquadFilter();
       mudCutPeak.type = "peaking";
       mudCutPeak.frequency.value = 340;
       mudCutPeak.Q.value = 1.1;
-      mudCutPeak.gain.value = -2.2; // Clears boxy midrange mud
+      mudCutPeak.gain.value = -2.2;
 
-      const presencePeak = ctx.createBiquadFilter();
-      presencePeak.type = "peaking";
-      presencePeak.frequency.value = 3100;
-      presencePeak.Q.value = 1.0;
-      presencePeak.gain.value = 2.2; // Crisp gunshots, metal & mechanics
+      const presenceShelf = ctx.createBiquadFilter();
+      presenceShelf.type = "highshelf";
+      presenceShelf.frequency.value = 3300;
+      presenceShelf.gain.value = 2.1;
 
-      const airShelf = ctx.createBiquadFilter();
-      airShelf.type = "highshelf";
-      airShelf.frequency.value = 8800;
-      airShelf.gain.value = 1.8; // Open studio sheen
-
-      // ---- 3. WARM ANALOG SATURATOR + GLUE COMPRESSOR ----
+      // ---- 3. LIGHTWEIGHT WARM SATURATOR + GLUE LIMITER ----
       const saturator = ctx.createWaveShaper();
-      saturator.curve = makeWarmSaturatorCurve(1.24);
-      saturator.oversample = "2x";
+      saturator.curve = makeWarmSaturatorCurve(1.22);
+      saturator.oversample = "none";
 
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.value = -8;
@@ -240,42 +222,35 @@ function createAudioEngine() {
       compressor.attack.value = 0.005;
       compressor.release.value = 0.14;
 
-      eqBus = subCleanHP;
-      masterGain.connect(subCleanHP);
-      subCleanHP.connect(warmLowShelf);
+      masterGain.connect(warmLowShelf);
       warmLowShelf.connect(mudCutPeak);
-      mudCutPeak.connect(presencePeak);
-      presencePeak.connect(airShelf);
-      airShelf.connect(saturator);
+      mudCutPeak.connect(presenceShelf);
+      presenceShelf.connect(saturator);
       saturator.connect(compressor);
       compressor.connect(ctx.destination);
 
-      // ---- 4. SHARED STEREO CANYON REVERB SEND BUS ----
+      // ---- 4. SHARED COMPACT 0.95s STEREO CANYON REVERB ----
       reverbBus = ctx.createGain();
       reverbBus.gain.value = 1.0;
 
-      const revHP = ctx.createBiquadFilter();
-      revHP.type = "highpass";
-      revHP.frequency.value = 190;
-
-      const revLP = ctx.createBiquadFilter();
-      revLP.type = "lowpass";
-      revLP.frequency.value = 2850;
+      const revBand = ctx.createBiquadFilter();
+      revBand.type = "bandpass";
+      revBand.frequency.value = 1050;
+      revBand.Q.value = 0.45;
 
       const convolver = ctx.createConvolver();
-      convolver.buffer = createCanyonImpulseBuffer(ctx, 2.05);
+      convolver.buffer = createCanyonImpulseBuffer(ctx, 0.95);
 
       const revReturn = ctx.createGain();
       revReturn.gain.value = 0.30;
 
-      reverbBus.connect(revHP);
-      revHP.connect(revLP);
-      revLP.connect(convolver);
+      reverbBus.connect(revBand);
+      revBand.connect(convolver);
       convolver.connect(revReturn);
       revReturn.connect(masterGain);
 
-      // ---- 5. SHARED NOISE BUFFER FOR POLISHED SYNTH TRANSIENTS & STEAM ----
-      const nLen = Math.floor(ctx.sampleRate * 1.2);
+      // ---- 5. SHARED NOISE BUFFER ----
+      const nLen = Math.floor(ctx.sampleRate * 1.0);
       noiseBufShared = ctx.createBuffer(1, nLen, ctx.sampleRate);
       const nData = noiseBufShared.getChannelData(0);
       for (let i = 0; i < nLen; i++) nData[i] = Math.random() * 2 - 1;
@@ -341,12 +316,16 @@ function createAudioEngine() {
     return p;
   }
 
+  let lastListenerMs = 0;
   function updateListener(x, y, z, fx, fy, fz) {
     const sx = fin(x, 0), sy = fin(y, 0), sz = fin(z, 0);
     listenerX = sx; listenerY = sy; listenerZ = sz;
     hasListenerPos = true;
 
-    if (!ctx || ctx.state !== "running") return;
+    const nowMs = performance.now();
+    if (!ctx || ctx.state !== "running" || (nowMs - lastListenerMs) < 33) return;
+    lastListenerMs = nowMs;
+
     let dfx = fin(fx, 0), dfy = fin(fy, 0), dfz = fin(fz, -1);
     const len = Math.hypot(dfx, dfy, dfz);
     if (len < 0.0001) { dfx = 0; dfy = 0; dfz = -1; }
@@ -380,8 +359,8 @@ function createAudioEngine() {
     const safeVol = Math.max(0.001, Math.min(0.45, fin(vol, 0.12)));
 
     const osc = c.createOscillator();
-    const filt = c.createBiquadFilter();
     const g = c.createGain();
+    let filt = null;
 
     osc.type = type;
     osc.frequency.setValueAtTime(safeFreq, t0);
@@ -389,16 +368,20 @@ function createAudioEngine() {
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + safeDur);
     }
 
-    filt.type = "lowpass";
-    filt.frequency.setValueAtTime(Math.max(200, lpHz), t0);
-    filt.Q.value = 0.85;
-
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.linearRampToValueAtTime(safeVol, t0 + Math.min(0.015, safeDur * 0.25));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + safeDur);
 
-    osc.connect(filt);
-    filt.connect(g);
+    if (lpHz < 4500) {
+      filt = c.createBiquadFilter();
+      filt.type = "lowpass";
+      filt.frequency.setValueAtTime(Math.max(200, lpHz), t0);
+      filt.Q.value = 0.85;
+      osc.connect(filt);
+      filt.connect(g);
+    } else {
+      osc.connect(g);
+    }
     g.connect(masterGain);
 
     let rSend = null;
@@ -411,7 +394,8 @@ function createAudioEngine() {
 
     osc.onended = () => {
       try {
-        osc.disconnect(); filt.disconnect(); g.disconnect();
+        osc.disconnect(); g.disconnect();
+        if (filt) filt.disconnect();
         if (rSend) rSend.disconnect();
       } catch (e) {}
     };
@@ -467,82 +451,70 @@ function createAudioEngine() {
     const jitter = 1 + (Math.random() - 0.5) * 0.10;
     switch (k) {
       case "step":
-        playTone(108 * jitter, 0.06, "sine", 0.08, 52, 0, 500, 0.05);
-        playNoiseBurst(0.055, 920 * jitter, 1.4, 0.06, 0, "bandpass", 0.06);
+        playTone(108 * jitter, 0.06, "sine", 0.08, 52, 0, 500, 0);
+        playNoiseBurst(0.05, 920 * jitter, 1.4, 0.055, 0, "bandpass", 0);
         break;
       case "jump":
-        playTone(135, 0.14, "sine", 0.09, 250, 0, 1200, 0.08);
-        playNoiseBurst(0.11, 680, 0.9, 0.06, 0.01, "lowpass", 0.08);
+        playTone(135, 0.14, "sine", 0.09, 250, 0, 1200, 0.06);
+        playNoiseBurst(0.10, 680, 0.9, 0.055, 0.01, "lowpass", 0.06);
         break;
       case "bump":
-        playTone(98, 0.20, "triangle", 0.22, 38, 0, 420, 0.18);
-        playTone(145, 0.14, "sawtooth", 0.10, 56, 0, 750, 0.14);
-        playNoiseBurst(0.10, 480, 1.0, 0.12, 0, "lowpass", 0.12);
+        playTone(98, 0.20, "triangle", 0.22, 38, 0, 420, 0.16);
+        playTone(145, 0.14, "sawtooth", 0.10, 56, 0, 750, 0.12);
+        playNoiseBurst(0.10, 480, 1.0, 0.12, 0, "lowpass", 0.10);
         break;
       case "craft":
-        playNoiseBurst(0.05, 2400, 2.0, 0.10, 0, "bandpass", 0.18);
-        playTone(440, 0.11, "triangle", 0.13, 587, 0.00, 4200, 0.22);
-        playTone(659.25, 0.16, "triangle", 0.13, 880, 0.06, 4800, 0.26);
-        playTone(1318.5, 0.14, "sine", 0.06, 1318.5, 0.06, 6500, 0.28);
+        playNoiseBurst(0.05, 2400, 2.0, 0.10, 0, "bandpass", 0.16);
+        playTone(440, 0.11, "triangle", 0.13, 587, 0.00, 4200, 0.20);
+        playTone(659.25, 0.16, "triangle", 0.13, 880, 0.06, 5200, 0.24);
         break;
       case "loot":
-        playTone(523.25, 0.12, "triangle", 0.12, null, 0.00, 5200, 0.26);
-        playTone(659.25, 0.13, "triangle", 0.13, null, 0.055, 5600, 0.28);
-        playTone(783.99, 0.22, "triangle", 0.14, null, 0.11, 6200, 0.34);
-        playTone(1567.98, 0.20, "sine", 0.05, null, 0.11, 7500, 0.38);
+        playTone(523.25, 0.12, "triangle", 0.12, null, 0.00, 5200, 0.24);
+        playTone(659.25, 0.13, "triangle", 0.13, null, 0.055, 5600, 0.26);
+        playTone(783.99, 0.22, "triangle", 0.14, null, 0.11, 6200, 0.30);
         break;
       case "door":
-        playTone(142, 0.16, "triangle", 0.14, 78, 0.00, 620, 0.18);
-        playNoiseBurst(0.11, 520, 1.3, 0.11, 0.01, "bandpass", 0.16);
-        playTone(290, 0.06, "square", 0.04, 210, 0.08, 1200, 0.14);
+        playTone(142, 0.16, "triangle", 0.14, 78, 0.00, 620, 0.16);
+        playNoiseBurst(0.11, 520, 1.3, 0.11, 0.01, "bandpass", 0.14);
         break;
       case "repair":
-        playNoiseBurst(0.04, 2800 * jitter, 2.4, 0.09, 0.00, "bandpass", 0.16);
-        playTone(360 * jitter, 0.08, "sawtooth", 0.08, 520 * jitter, 0.00, 2400, 0.18);
-        playNoiseBurst(0.045, 3200 * jitter, 2.6, 0.08, 0.065, "bandpass", 0.18);
-        playTone(540 * jitter, 0.11, "triangle", 0.10, 740 * jitter, 0.065, 3600, 0.22);
+        playNoiseBurst(0.04, 2800 * jitter, 2.4, 0.09, 0.00, "bandpass", 0.14);
+        playTone(360 * jitter, 0.08, "sawtooth", 0.08, 520 * jitter, 0.00, 2400, 0.16);
+        playTone(540 * jitter, 0.11, "triangle", 0.10, 740 * jitter, 0.065, 3600, 0.20);
         break;
       case "ladder":
-        playTone(215 * jitter, 0.07, "triangle", 0.09, 255 * jitter, 0.00, 1900, 0.14);
-        playNoiseBurst(0.04, 1750 * jitter, 2.2, 0.06, 0.00, "bandpass", 0.12);
-        playTone(270 * jitter, 0.07, "triangle", 0.09, 320 * jitter, 0.065, 2100, 0.14);
+        playTone(215 * jitter, 0.07, "triangle", 0.09, 255 * jitter, 0.00, 1900, 0.10);
+        playTone(270 * jitter, 0.07, "triangle", 0.09, 320 * jitter, 0.065, 2100, 0.10);
         break;
       case "helm":
-        playTone(230, 0.09, "triangle", 0.11, 310, 0.00, 1800, 0.14);
-        playNoiseBurst(0.045, 1300, 1.8, 0.07, 0.00, "bandpass", 0.10);
+        playTone(230, 0.09, "triangle", 0.11, 310, 0.00, 1800, 0.12);
         break;
       case "reload":
-        playNoiseBurst(0.065, 1900, 1.6, 0.11, 0.00, "bandpass", 0.16);
-        playTone(240, 0.07, "square", 0.05, 170, 0.00, 1100, 0.12);
-        playNoiseBurst(0.055, 2600, 2.2, 0.11, 0.11, "bandpass", 0.18);
-        playTone(460, 0.09, "triangle", 0.09, 590, 0.11, 2800, 0.18);
+        playNoiseBurst(0.065, 1900, 1.6, 0.11, 0.00, "bandpass", 0.14);
+        playTone(240, 0.07, "square", 0.05, 170, 0.00, 1100, 0.10);
+        playTone(460, 0.09, "triangle", 0.09, 590, 0.11, 2800, 0.16);
         break;
       case "extract":
-        playTone(392.00, 0.22, "sawtooth", 0.08, null, 0.00, 2200, 0.34);
-        playTone(392.00, 0.22, "triangle", 0.12, null, 0.00, 3200, 0.34);
-        playTone(523.25, 0.24, "triangle", 0.14, null, 0.11, 3600, 0.38);
-        playTone(659.25, 0.36, "triangle", 0.15, null, 0.22, 4200, 0.44);
-        playTone(783.99, 0.40, "sine",     0.10, null, 0.22, 5400, 0.46);
+        playTone(392.00, 0.22, "triangle", 0.13, null, 0.00, 3200, 0.30);
+        playTone(523.25, 0.24, "triangle", 0.14, null, 0.11, 3600, 0.34);
+        playTone(659.25, 0.36, "triangle", 0.15, null, 0.22, 4200, 0.38);
         break;
       case "heavy_pickup":
-        playTone(78, 0.22, "sawtooth", 0.16, 52, 0.00, 520, 0.22);
-        playTone(138, 0.16, "triangle", 0.15, 195, 0.07, 1400, 0.22);
-        playNoiseBurst(0.14, 720, 1.3, 0.12, 0.01, "bandpass", 0.18);
+        playTone(78, 0.22, "sawtooth", 0.16, 52, 0.00, 520, 0.20);
+        playTone(138, 0.16, "triangle", 0.15, 195, 0.07, 1400, 0.20);
         break;
       case "heavy_drop":
-        playTone(115, 0.26, "sawtooth", 0.20, 36, 0.00, 480, 0.28);
-        playTone(62,  0.32, "sine",     0.28, 28, 0.00, 220, 0.24);
-        playNoiseBurst(0.18, 460, 0.9, 0.18, 0.00, "lowpass", 0.24);
+        playTone(115, 0.26, "sawtooth", 0.20, 36, 0.00, 480, 0.26);
+        playTone(62,  0.32, "sine",     0.28, 28, 0.00, 220, 0.22);
         break;
       case "pass_claim":
-        playTone(392.00, 0.16, "triangle", 0.14, null, 0.00, 4400, 0.30);
-        playTone(493.88, 0.16, "triangle", 0.15, null, 0.08, 4800, 0.32);
-        playTone(587.33, 0.18, "triangle", 0.16, null, 0.16, 5200, 0.36);
-        playTone(783.99, 0.40, "triangle", 0.18, null, 0.24, 6200, 0.46);
-        playTone(1567.98, 0.36, "sine",    0.07, null, 0.24, 7800, 0.48);
+        playTone(392.00, 0.16, "triangle", 0.14, null, 0.00, 4400, 0.26);
+        playTone(493.88, 0.16, "triangle", 0.15, null, 0.08, 4800, 0.28);
+        playTone(587.33, 0.18, "triangle", 0.16, null, 0.16, 5200, 0.32);
+        playTone(783.99, 0.40, "triangle", 0.18, null, 0.24, 6200, 0.40);
         break;
       default:
-        playTone(320, 0.07, "triangle", 0.08, null, 0, 3200, 0.10);
+        playTone(320, 0.07, "triangle", 0.08, null, 0, 3200, 0.08);
         break;
     }
   }
@@ -614,16 +586,16 @@ function createAudioEngine() {
     const edgeMult = dist > edgeStart ? Math.max(0.02, 1 - (dist - edgeStart) / (prof.maxDist - edgeStart)) : 1.0;
     g.gain.value = baseGain * edgeMult;
 
-    // Distance-based Air Absorption Filter (natural high-frequency rolloff over distance!)
+    // Only allocate an air-absorption filter when distant enough (>14% of maxDist) to matter
     const distFrac = Math.max(0, Math.min(1, dist / Math.max(1, prof.maxDist)));
     const isSelfGun = (k === "snaiper" || k === "pistol") && dist < 2.8;
     let airFilter = null;
-    if (!isSelfGun && distFrac > 0.04) {
+    if (!isSelfGun && distFrac > 0.14) {
       airFilter = c.createBiquadFilter();
       airFilter.type = "lowpass";
       const minHz = prof.airMinHz || 850;
-      const cutoff = minHz + (17500 - minHz) * Math.pow(1 - distFrac, 2.2);
-      airFilter.frequency.value = Math.max(minHz, Math.min(18000, cutoff));
+      const cutoff = minHz + (16500 - minHz) * Math.pow(1 - distFrac, 2.2);
+      airFilter.frequency.value = Math.max(minHz, Math.min(17000, cutoff));
       airFilter.Q.value = 0.65;
     }
 
@@ -646,21 +618,20 @@ function createAudioEngine() {
       pan.connect(masterGain);
     }
 
-    // Distance-scaled Canyon Reverb Send (far cannons & explosions echo across the wasteland!)
     const baseRev = prof.rev || 0;
     if (baseRev > 0 && reverbBus) {
       revSend = c.createGain();
-      const revScale = baseRev * (0.65 + distFrac * 0.95);
-      revSend.gain.value = Math.min(0.85, revScale);
+      const revScale = baseRev * (0.65 + distFrac * 0.90);
+      revSend.gain.value = Math.min(0.80, revScale);
       (pan || outNode).connect(revSend);
       revSend.connect(reverbBus);
     }
 
-    // Warm Sub-Bass Punch Layer (gives cannons, Bertha-X, impacts & titan steps real weight!)
+    // Sub-Bass Punch Layer (only when within audible sub range to save oscillator CPU)
     let subOsc = null, subGain = null;
-    if (prof.subBoom && prof.subVol) {
+    if (prof.subBoom && prof.subVol && distFrac < 0.72) {
       const t0 = c.currentTime;
-      const sDur = prof.subDur || 0.38;
+      const sDur = prof.subDur || 0.36;
       subOsc = c.createOscillator();
       subGain = c.createGain();
       subOsc.type = "sine";
@@ -728,7 +699,7 @@ function createAudioEngine() {
     src.start(0);
   }
 
-  // ==================== 3D LOOPING JOINT MOTOR AUDIO (art.ogg WITH WARM TONE FILTER) ====================
+  // ==================== 3D LOOPING JOINT MOTOR AUDIO (art.ogg) ====================
   function startLoop3D(k, x, y, z, volScale = 1.0, rate = 1.0) {
     if (muted) return null;
     const c = ensureContext();
@@ -757,11 +728,6 @@ function createAudioEngine() {
     const initRate = Math.max(0.4, Math.min(2.0, fin(rate, 1.0)));
     src.playbackRate.value = initRate;
 
-    const toneFilter = c.createBiquadFilter();
-    toneFilter.type = "lowpass";
-    toneFilter.frequency.value = prof.lpHz || 4500;
-    toneFilter.Q.value = 0.7;
-
     const g = c.createGain();
     const now = c.currentTime;
     const initVol = Math.max(0.001, Math.min(1.0, prof.vol * fin(volScale, 1.0)));
@@ -769,18 +735,9 @@ function createAudioEngine() {
     g.gain.setTargetAtTime(initVol, now, 0.045);
 
     const pan = makePanner(x, y, z, prof.refDist, prof.maxDist, prof.rolloff);
-    src.connect(toneFilter);
-    toneFilter.connect(g);
+    src.connect(g);
     g.connect(pan);
     pan.connect(masterGain);
-
-    let revSend = null;
-    if (prof.rev && reverbBus) {
-      revSend = c.createGain();
-      revSend.gain.value = prof.rev;
-      pan.connect(revSend);
-      revSend.connect(reverbBus);
-    }
 
     src.start(0);
 
@@ -793,22 +750,22 @@ function createAudioEngine() {
       lastDist: dist,
       update(nx, ny, nz, nRate = 1.0, nVol = 1.0) {
         if (stopped || !ctx) return;
+        const nowMs = performance.now();
+        if ((nowMs - lastParamMs) < 55) return;
+        lastParamMs = nowMs;
+
         ctrl.lastDist = distToListener(nx, ny, nz);
         setPannerPos(pan, nx, ny, nz);
-
-        const nowMs = performance.now();
-        if ((nowMs - lastParamMs) < 40) return;
-        lastParamMs = nowMs;
 
         const safeRate = Math.max(0.4, Math.min(2.0, fin(nRate, 1.0)));
         const safeVol = Math.max(0.001, Math.min(1.0, prof.vol * fin(nVol, 1.0)));
         const t = ctx.currentTime;
 
-        if (Math.abs(safeRate - lastRate) > 0.015) {
+        if (Math.abs(safeRate - lastRate) > 0.02) {
           lastRate = safeRate;
           src.playbackRate.setTargetAtTime(safeRate, t, 0.05);
         }
-        if (Math.abs(safeVol - lastGain) > 0.01) {
+        if (Math.abs(safeVol - lastGain) > 0.015) {
           lastGain = safeVol;
           g.gain.setTargetAtTime(safeVol, t, 0.05);
         }
@@ -825,11 +782,7 @@ function createAudioEngine() {
           g.gain.setValueAtTime(cur, t);
           g.gain.linearRampToValueAtTime(0.0001, t + 0.08);
           setTimeout(() => {
-            try {
-              src.stop(); src.disconnect(); toneFilter.disconnect();
-              g.disconnect(); pan.disconnect();
-              if (revSend) revSend.disconnect();
-            } catch (e) {}
+            try { src.stop(); src.disconnect(); g.disconnect(); pan.disconnect(); } catch (e) {}
           }, 110);
         } catch (e) {}
       }
@@ -848,19 +801,12 @@ function createAudioEngine() {
     outGain.gain.setValueAtTime(0.0001, now);
     outGain.gain.linearRampToValueAtTime(0.40, now + 0.16);
 
-    // Brass horn body formant + warm lowpass sweep on attack
-    const bodyShelf = c.createBiquadFilter();
-    bodyShelf.type = "lowshelf";
-    bodyShelf.frequency.value = 260;
-    bodyShelf.gain.value = 4.0;
-
     const filter = c.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.setValueAtTime(580, now);
     filter.frequency.exponentialRampToValueAtTime(1420, now + 0.18);
     filter.Q.setValueAtTime(2.6, now);
 
-    // Rich 5-chime locomotive chord (D#3, F#3, A#3, C#4, D#4)
     const freqs = [155.56, 185.00, 233.08, 277.18, 311.13];
     const oscs = freqs.map((f, idx) => {
       const osc = c.createOscillator();
@@ -871,12 +817,11 @@ function createAudioEngine() {
       osc.detune.setValueAtTime((idx - 2) * 5.5, now);
       og.gain.value = idx >= 3 ? 0.14 : 0.23;
       osc.connect(og);
-      og.connect(bodyShelf);
+      og.connect(filter);
       osc.start(now);
       return { osc, og };
     });
 
-    // Pressurized steam/air rush layer
     let noiseSrc = null, noiseBand = null, noiseGain = null;
     if (noiseBufShared) {
       noiseSrc = c.createBufferSource();
@@ -894,7 +839,6 @@ function createAudioEngine() {
       noiseSrc.start(now);
     }
 
-    bodyShelf.connect(filter);
     filter.connect(outGain);
     outGain.connect(pan);
     pan.connect(masterGain);
@@ -902,7 +846,7 @@ function createAudioEngine() {
     let revSend = null;
     if (reverbBus) {
       revSend = c.createGain();
-      revSend.gain.value = 0.50;
+      revSend.gain.value = 0.48;
       pan.connect(revSend);
       revSend.connect(reverbBus);
     }
@@ -926,7 +870,7 @@ function createAudioEngine() {
             try {
               for (const o of oscs) { o.osc.stop(); o.osc.disconnect(); o.og.disconnect(); }
               if (noiseSrc) { noiseSrc.stop(); noiseSrc.disconnect(); noiseBand.disconnect(); noiseGain.disconnect(); }
-              bodyShelf.disconnect(); filter.disconnect(); outGain.disconnect(); pan.disconnect();
+              filter.disconnect(); outGain.disconnect(); pan.disconnect();
               if (revSend) revSend.disconnect();
             } catch (e) {}
           }, 360);
@@ -954,7 +898,7 @@ function createAudioEngine() {
     let revSend = null;
     if (reverbBus) {
       revSend = c.createGain();
-      revSend.gain.value = 0.46;
+      revSend.gain.value = 0.44;
       pan.connect(revSend);
       revSend.connect(reverbBus);
     }
@@ -972,7 +916,6 @@ function createAudioEngine() {
         const t0 = c.currentTime;
         const dur = Math.max(0.06, note.d * 0.90);
 
-        // Authentic brass filter swell per note (blatty warm attack -> golden sustain)
         const noteFilt = c.createBiquadFilter();
         noteFilt.type = "lowpass";
         noteFilt.Q.value = 2.1;
@@ -1088,11 +1031,6 @@ function createAudioEngine() {
     windSource.buffer = buf;
     windSource.loop = true;
 
-    windWarmShelf = ctx.createBiquadFilter();
-    windWarmShelf.type = "lowshelf";
-    windWarmShelf.frequency.value = 240;
-    windWarmShelf.gain.value = 2.8;
-
     windFilter = ctx.createBiquadFilter();
     windFilter.type = "lowpass";
     windFilter.frequency.value = 1800;
@@ -1101,8 +1039,7 @@ function createAudioEngine() {
     windGain = ctx.createGain();
     windGain.gain.value = 0.001;
 
-    windSource.connect(windWarmShelf);
-    windWarmShelf.connect(windFilter);
+    windSource.connect(windFilter);
     windFilter.connect(windGain);
     windGain.connect(masterGain);
     windSource.start(0);
@@ -1126,10 +1063,9 @@ function createAudioEngine() {
       if (windSource) {
         try {
           windSource.stop(); windSource.disconnect();
-          if (windWarmShelf) windWarmShelf.disconnect();
           windFilter.disconnect(); windGain.disconnect();
         } catch (e) {}
-        windSource = null; windWarmShelf = null; windFilter = null; windGain = null;
+        windSource = null; windFilter = null; windGain = null;
       }
       return;
     }
