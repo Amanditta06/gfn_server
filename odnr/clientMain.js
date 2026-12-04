@@ -1,9 +1,10 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Outlaw Pass (20 Levels + Claim + Live Match XP) • Hold [H] 3D Walker Horn
+// Bertha-X 420mm [CHROMIUM] World Prop Pickup [F] & Two-Handed Carry [X]
+// Tank Armor (Epic) 3-Way Material Swap (Wood ⇄ Metal ⇄ Tank)
+// Outlaw Pass (20 Levels, 2000 XP/Lv) • Hold [H] 3D Walker Horn
 // 3-Walker Hangar Fleet Main Menu • Shared Squad Chests & Private Stash/Bag
 // Persistent Damage / Phantom Wrecks • Repair, Rebuild & Permanent Delete
-// Locked Metal Door Prompt • 3D Spatial OGG Audio • Binoculars/Sniper Zoom
 // =========================================================================
 
 import {
@@ -36,18 +37,19 @@ const minimapCtx = minimapCanvas.getContext("2d");
 
 const MAX_HANGAR_WALKERS = 3;
 
-const WOOD_METAL_SWAP = {
-  panel_wood: "panel_iron", panel_iron: "panel_wood",
-  wall_wood: "wall_metal", wall_metal: "wall_wood",
-  window_wood: "window_metal", window_metal: "window_wood",
-  windshield_wood: "windshield_metal", windshield_metal: "windshield_wood",
-  door_wood: "door_metal", door_metal: "door_wood",
-  fence_wood: "fence_metal", fence_metal: "fence_wood",
-  roof_wood: "roof_metal", roof_metal: "roof_wood",
-  roof_hatch_wood: "roof_hatch_metal", roof_hatch_metal: "roof_hatch_wood",
-  stairs_wood: "stairs_metal", stairs_metal: "stairs_wood",
-  bed_wood: "bed_metal", bed_metal: "bed_wood"
-};
+// 3-Way Material Upgrade/Swap Cycles in 3D Forge: Wood -> Metal -> Tank Armor -> Wood
+const MAT_SWAP_GROUPS = [
+  ["panel_wood", "panel_iron", "panel_tank"],
+  ["wall_wood", "wall_metal", "wall_tank"],
+  ["window_wood", "window_metal", "window_tank"],
+  ["windshield_wood", "windshield_metal", "windshield_tank"],
+  ["door_wood", "door_metal", "door_tank"],
+  ["fence_wood", "fence_metal", "fence_tank"],
+  ["roof_wood", "roof_metal", "roof_tank"],
+  ["roof_hatch_wood", "roof_hatch_metal", "roof_hatch_tank"],
+  ["stairs_wood", "stairs_metal", "stairs_tank"],
+  ["bed_wood", "bed_metal", "bed_tank"]
+];
 
 const STORM_VIGNETTES = {
   desert:    "radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 38%, rgba(154, 52, 18, 0.72) 100%)",
@@ -163,6 +165,10 @@ function addFeed(text, color = "#facc15") {
 
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
 
+function isCarryingNow() {
+  return Boolean(inExpedition && myPlayerState && myPlayerState.carryingPartId && !myPlayerState.dead);
+}
+
 // ==================== FLEET & PERMISSION HELPERS ====================
 function isSquadLeaderNow() {
   return profile ? profile.isSquadLeader !== false : true;
@@ -198,6 +204,28 @@ function isPartPermanentOwned(partId) {
   return Boolean(PARTS[partId]?.permanent || ((profile?.permanentParts?.[partId] || 0) > 0));
 }
 
+function getNextMaterialSwapTarget(partId) {
+  const grp = MAT_SWAP_GROUPS.find((g) => g.includes(partId));
+  if (!grp) return null;
+  const idx = grp.indexOf(partId);
+  // Prefer the next material in cycle that the player has spare stock for
+  for (let step = 1; step < grp.length; step++) {
+    const cand = grp[(idx + step) % grp.length];
+    if (PARTS[cand] && (getPartStock(cand) - getPartUsed(cand)) > 0) {
+      return { partId: cand, avail: getPartStock(cand) - getPartUsed(cand) };
+    }
+  }
+  // Otherwise show the next tier in cycle as disabled (0 available)
+  const fallback = grp[(idx + 1) % grp.length];
+  return PARTS[fallback] ? { partId: fallback, avail: 0 } : null;
+}
+
+function getMatShortLabel(mat) {
+  if (mat === "tank") return "Tank Armor";
+  if (mat === "metal") return "Metal";
+  return "Wood";
+}
+
 // ==================== AUTO POINTER RE-LOCK HELPER ====================
 function tryRelockPointer() {
   if (!joined || !inExpedition || isAnyModalOpen() || pointerLocked) return;
@@ -210,7 +238,7 @@ function tryRelockPointer() {
 
 // ==================== OPTICAL ZOOM (BINOCULARS ELLIPSE / SNIPER CIRCLE + RED DOT) ====================
 function setZoom(mode) {
-  const next = (mode === "binoculars" || mode === "sniper") ? mode : "none";
+  const next = (!isCarryingNow() && (mode === "binoculars" || mode === "sniper")) ? mode : "none";
   if (zoomMode === next) return;
   zoomMode = next;
   world.setZoomMode(zoomMode);
@@ -220,6 +248,10 @@ function setZoom(mode) {
 }
 
 function selectWeapon(wKey) {
+  if (isCarryingNow()) {
+    addFeed("Hands full! Press [X] to drop Bertha-X before using weapons or tools.", "#f59e0b");
+    return;
+  }
   if (!["sniper", "pistol", "wrench", "binoculars"].includes(wKey)) return;
   if (activeWeapon !== wKey) {
     activeWeapon = wKey;
@@ -356,7 +388,7 @@ function showItemPreview(itemId) {
   card.style.borderColor = rInfo.color;
   document.getElementById("itemPreviewName").textContent = def.name;
   const rEl = document.getElementById("itemPreviewRarity");
-  rEl.textContent = `${rInfo.name} • ${def.kind.toUpperCase()}`;
+  rEl.textContent = `${rInfo.name}${rInfo.uniqueClass ? " • UNIQUE CLASS" : ""} • ${def.kind.toUpperCase()}`;
   rEl.style.color = rInfo.color;
   document.getElementById("itemPreviewDesc").textContent = def.desc || "";
   itemPreview3D.setItem(itemId);
@@ -449,7 +481,7 @@ function openDeleteWalkerModal(entry) {
     if (hasDamaged || hasBroken) {
       extra += `<br/><br/><b style="color:#fdba74;">Damage Refund Rule:</b> `;
       if (hasDamaged) {
-        extra += `${entry.damagedCount} non-permanent damaged part(s) will be dismantled and refunded as scrap proportional to remaining HP (Golden = 2× Epic scrap, Legendary = 3× Epic scrap). `;
+        extra += `${entry.damagedCount} non-permanent damaged part(s) will be dismantled and refunded as scrap proportional to remaining HP. `;
       }
       if (hasBroken) {
         extra += `${entry.destroyedCount} non-permanent destroyed (0 HP) part(s) will be permanently lost with no refund.`;
@@ -588,7 +620,7 @@ const net = createNetClient({
         aimPitch = -0.05;
         hideItemPreview();
 
-        for (const id of ["hangarHud", "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay", "cannonSupplyOverlay", "deleteWalkerOverlay"]) {
+        for (const id of ["hangarHud", "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay", "cannonSupplyOverlay", "deleteWalkerOverlay", "carryBanner"]) {
           document.getElementById(id).classList.add("hidden");
         }
         canvas.classList.remove("hidden");
@@ -596,6 +628,8 @@ const net = createNetClient({
         document.getElementById("minimapBox").classList.remove("hidden");
         document.getElementById("hudTopRight").classList.remove("hidden");
         document.getElementById("weaponBar").classList.remove("hidden");
+        document.getElementById("weaponBar").classList.remove("locked");
+        document.getElementById("openInvBtn").disabled = false;
 
         const sv = document.getElementById("stormVignette");
         sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
@@ -622,7 +656,7 @@ const net = createNetClient({
     }
     else if (msg.type === "container_opened") {
       const seq = Number(msg.seq) || 0;
-      if (seq > closedContainerSeq) {
+      if (seq > closedContainerSeq && !isCarryingNow()) {
         activeContainerSeq = seq;
         openExpeditionInventory();
       }
@@ -640,8 +674,11 @@ const net = createNetClient({
             const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
             localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
           }
-          if (self.stationType) {
+          if (self.stationType || self.carryingPartId) {
             setZoom("none");
+          }
+          if (self.carryingPartId && invOpen) {
+            closeExpeditionInventory(false, false);
           }
           if (self.stationType === "cannon" && myPlayerState?.stationUid !== self.stationUid && self.onWalkerId) {
             localYaw = world.getExpeditionModuleBaseRot(self.onWalkerId, self.stationUid);
@@ -676,6 +713,7 @@ const net = createNetClient({
         }
       }
 
+      world.syncWorldProps(msg.worldProps || []);
       world.syncBots(msg.bots);
       world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
@@ -693,12 +731,12 @@ const net = createNetClient({
       world.removeLootCrateVisual(msg.crateId);
     }
     else if (msg.type === "cannon_fired") {
-      SFX.play3D(msg.isAuto ? "acan" : "can", msg.wx, msg.wy, msg.wz);
+      SFX.play3D(msg.isBertha ? "bertha_fire" : (msg.isAuto ? "acan" : "can"), msg.wx, msg.wy, msg.wz);
       world.spawnCannonShot(msg);
     }
     else if (msg.type === "explosion") {
-      world.spawnExplosion(msg.x, msg.y, msg.z, msg.scale || 5.5);
-      SFX.play3D(msg.sfx || "blast", msg.x, msg.y, msg.z);
+      world.spawnExplosion(msg.x, msg.y, msg.z, msg.scale || 5.5, Boolean(msg.isBertha));
+      SFX.play3D(msg.sfx || (msg.isBertha ? "bertha_blast" : "blast"), msg.x, msg.y, msg.z);
     }
     else if (msg.type === "sfx3d") {
       SFX.play3D(msg.k, msg.x, msg.y, msg.z, msg.vol ?? 1.0);
@@ -711,6 +749,7 @@ const net = createNetClient({
       closeSplitModal();
       closeCannonSupplyModal(false);
       closeExpeditionInventory(false, false);
+      document.getElementById("carryBanner").classList.add("hidden");
       document.getElementById("returnWalkerOverlay").classList.add("hidden");
       document.getElementById("retreatOverlay").classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -812,7 +851,7 @@ function showHangarScreen(area = "fleet") {
   SFX.stopAllLoops3D();
   for (const id of [
     "crosshair", "lockPrompt", "hudTopLeft", "minimapBox", "hudTopRight", "weaponBar",
-    "helmGaugeHud", "cannonHud", "exitTimerBanner", "stormVignette",
+    "helmGaugeHud", "cannonHud", "exitTimerBanner", "stormVignette", "carryBanner",
     "binoOverlay", "sniperOverlay",
     "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay",
     "cannonSupplyOverlay", "splitOverlay", "deleteWalkerOverlay", "bedClaimBox"
@@ -934,7 +973,6 @@ function renderOutlawPassArea() {
       ${btnHtml}
     `;
 
-    // Hover any Outlaw Pass card to inspect its 3D miniature!
     const firstRw = lv.rewards && lv.rewards[0];
     if (firstRw) {
       const prevId = firstRw.kind === "part" ? `part_${firstRw.partId}` : firstRw.itemId;
@@ -1289,12 +1327,11 @@ function updateSelectedTag() {
     swapBtn.classList.add("hidden");
   } else {
     tag.textContent = `Selected: ${PARTS[mod.partId].name}`;
-    const swapTarget = WOOD_METAL_SWAP[mod.partId];
-    if (swapTarget && PARTS[swapTarget]) {
-      const avail = getPartStock(swapTarget) - getPartUsed(swapTarget);
+    const nextSwap = getNextMaterialSwapTarget(mod.partId);
+    if (nextSwap && PARTS[nextSwap.partId]) {
       swapBtn.classList.remove("hidden");
-      swapBtn.disabled = avail <= 0;
-      swapBtn.textContent = `⇄ ${PARTS[swapTarget].material === "metal" ? "Metal" : "Wood"} (${Math.max(0, avail)})`;
+      swapBtn.disabled = nextSwap.avail <= 0;
+      swapBtn.textContent = `⇄ ${getMatShortLabel(PARTS[nextSwap.partId].material)} (${Math.max(0, nextSwap.avail)})`;
     } else {
       swapBtn.classList.add("hidden");
     }
@@ -1305,12 +1342,12 @@ document.getElementById("swapMatBtn").onclick = () => {
   if (!canEditSelectedWalker() || !selectedModUid) return;
   const mod = draftBp.modules.find((m) => m.uid === selectedModUid);
   if (!mod) return;
-  const target = WOOD_METAL_SWAP[mod.partId];
-  if (!target || getPartUsed(target) >= getPartStock(target)) {
-    addFeed(`Out of spare ${PARTS[target]?.name || "part"}! Craft more in Parts tab.`, "#f87171");
+  const nextSwap = getNextMaterialSwapTarget(mod.partId);
+  if (!nextSwap || nextSwap.avail <= 0) {
+    addFeed(`Out of spare ${PARTS[nextSwap?.partId]?.name || "part"}! Craft more in Parts tab.`, "#f87171");
     return;
   }
-  mod.partId = target;
+  mod.partId = nextSwap.partId;
   forgeDirty = true;
   world.rebuildHangarWalker(draftBp, selectedModUid);
   renderHangarAll();
@@ -1526,8 +1563,10 @@ function formatPartSpecs(pt) {
   else if (pt.powerUse) bits.push(`-${pt.powerUse}W`);
   if (pt.torque) bits.push(`${pt.torque}Nm`);
   if (pt.category === "cannon") {
-    bits.push(pt.cannonType === "auto" ? `Auto ${pt.projSpeed}u/s • 15rd` : `Heavy ${pt.projSpeed}u/s`);
+    if (pt.cannonType === "bertha") bits.push("420mm Mortar • 3× Splash");
+    else bits.push(pt.cannonType === "auto" ? `Auto ${pt.projSpeed}u/s • 15rd` : `Heavy ${pt.projSpeed}u/s`);
   }
+  if (pt.material === "tank") bits.push("Stops 420mm Blast");
   return bits.join(" • ");
 }
 
@@ -1557,8 +1596,8 @@ function renderCatalogTabs() {
     }
 
     document.getElementById("catalogHint").textContent = hangarTab === "build"
-      ? "Red = clipping/blocked bed • Orange = floating • Purple = outside 5×5 or 3 floors."
-      : "Max 1 Engine & 1 Generator. Permanent Pass cosmetics, Musical Horn & Cannons appear here!";
+      ? "Wood (Basic), Metal (Rare), Tank Armor (Epic — stops Bertha-X 420mm blast!)."
+      : "Max 1 Engine & 1 Generator. Chromium Bertha-X, Cosmetics & Musical Horn appear here!";
 
     const list = Object.values(PARTS).filter((pt) =>
       pt.slot === "deck" &&
@@ -1584,7 +1623,7 @@ function renderCatalogTabs() {
   }
 
   if (hangarTab === "ammo") {
-    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden & Legendary shells are LOOT / PASS ONLY!";
+    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden, Legendary & Chromium 420mm shells are LOOT ONLY!";
     const ammos = Object.values(ITEMS).filter((it) => it.kind === "ammo");
     for (const it of ammos) {
       const rInfo = RARITIES[it.rarity] || RARITIES.common;
@@ -1593,13 +1632,16 @@ function renderCatalogTabs() {
       const chip = document.createElement("div");
       chip.className = "part-chip";
 
-      if (!craftable) {
+      if (it.rarity === "chromium") {
+        chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#cbd5e1;">420mm Mortar • Castle Throne Chests &amp; Rare Knight Drop</small></div>
+          <span class="chromium-badge">CHROMIUM</span>`;
+      } else if (!craftable) {
         chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#fde047;">${it.dmgMult.toFixed(2)}x DMG • Outlaw Pass, Kingdoms &amp; Fortress Bots</small></div>
           <span class="loot-only-badge">LOOT / PASS</span>`;
       } else {
         const costStr = Object.entries(it.craft || {}).filter(([, q]) => q > 0).map(([k, q]) => {
           const have = profile.scraps?.[k] || 0;
-          return `<span style="color:${have >= q ? "#4ade80" : "#fca5a5"};">${k}: ${have}/${q}</span>`;
+          return `<span style="color:${have >= q ? "#4ade80" : "#fca5a5"};">${SCRAPS[k]?.name || k}: ${have}/${q}</span>`;
         }).join(" • ");
         chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(it.name)}</strong> <small style="color:#94a3b8;">[Stash: ${own}]</small><br/><small style="color:#cbb696;">${it.dmgMult.toFixed(2)}x • ${costStr}</small></div>
           <button class="btn btn-gold btn-sm">+${it.craftQty || 8}</button>`;
@@ -1612,7 +1654,7 @@ function renderCatalogTabs() {
     return;
   }
 
-  document.getElementById("catalogHint").textContent = "Hardcore Crafting: Golden/Legendary parts are World Loot & Outlaw Pass rewards!";
+  document.getElementById("catalogHint").textContent = "Craft Epic Tank Armor using Tank Armor Alloy & Ballistic Tungsten! Bertha-X is a rare Castle prop.";
   for (const pt of Object.values(PARTS)) {
     const ownedTotal = (profile.partInventory && profile.partInventory[pt.id]) || 0;
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
@@ -1620,7 +1662,10 @@ function renderCatalogTabs() {
     const chip = document.createElement("div");
     chip.className = "part-chip";
 
-    if (pt.passReward) {
+    if (pt.worldPropOnly) {
+      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#cbd5e1;">Unique Chromium Class • Rare prop beside Castle cranes</small></div>
+        <span class="chromium-badge">CHROMIUM PROP</span>`;
+    } else if (pt.passReward) {
       chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#e9d5ff;">Permanent cosmetic/item — unlock in the Outlaw Pass!</small></div>
         <span class="loot-only-badge" style="border-color:#c084fc;color:#e9d5ff;background:rgba(147,51,234,0.22);">OUTLAW PASS</span>`;
     } else if (!craftable) {
@@ -1629,7 +1674,8 @@ function renderCatalogTabs() {
     } else {
       const costStr = Object.entries(pt.craft || {}).map(([k, q]) => {
         const have = profile.scraps?.[k] || 0;
-        return `<span style="color:${have >= q ? "#4ade80" : "#fca5a5"};">${k}: ${have}/${q}</span>`;
+        const lbl = k === "tank_steel" ? "Tank Alloy" : k === "tungsten" ? "Tungsten" : k;
+        return `<span style="color:${have >= q ? "#4ade80" : "#fca5a5"};">${lbl}: ${have}/${q}</span>`;
       }).join(" • ");
       chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#cbb696;">${costStr}</small></div>
         <button class="btn btn-gold btn-sm">+${pt.craftQty || 1} Craft</button>`;
@@ -1707,6 +1753,10 @@ canvas.addEventListener("pointerup", (e) => {
 
 // ==================== IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL ====================
 function openExpeditionInventory() {
+  if (isCarryingNow()) {
+    addFeed("Hands full! Press [X] to drop Bertha-X before opening bag or chests.", "#f59e0b");
+    return;
+  }
   setZoom("none");
   invOpen = true;
   lastInvSig = "";
@@ -1894,7 +1944,7 @@ function renderCannonSupplyModal(f) {
   const supply = ch.availableSupply || [];
 
   if (supply.length === 0) {
-    listEl.innerHTML = `<p style="opacity:0.65;">No matching ${ch.caliber.toUpperCase()} caliber ammo in your backpack or Walker chests!</p>`;
+    listEl.innerHTML = `<p style="opacity:0.65;">No matching ${ch.isBertha ? "420MM BERTHA-X CHROMIUM" : ch.caliber.toUpperCase()} caliber ammo in your backpack or Walker chests!</p>`;
   } else {
     for (const s of supply) {
       const def = ITEMS[s.itemId];
@@ -1903,7 +1953,7 @@ function renderCannonSupplyModal(f) {
       const canLoadMax = Math.min(s.qty, freeSpace);
       const row = document.createElement("div");
       row.className = "item-row";
-      row.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span>x${s.qty}</span><br/><small style="color:#cbd5e1;">${def.dmgMult.toFixed(2)}x Damage</small></div>
+      row.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span>x${s.qty}</span><br/><small style="color:#cbd5e1;">${ch.isBertha ? "420mm Siege Mortar (3× Blast)" : `${def.dmgMult.toFixed(2)}x Damage`}</small></div>
         <div style="display:flex;gap:4px;">
           <button class="btn btn-gold btn-sm" data-a="split" ${canLoadMax <= 0 ? "disabled" : ""}>Split Load</button>
           <button class="btn btn-green btn-sm" data-a="all" ${canLoadMax <= 0 ? "disabled" : ""}>Load All</button>
@@ -1939,7 +1989,7 @@ function selectPriorityByKey(rarityKey) {
 
 function renderCannonPriorityPicker(ch) {
   const box = document.getElementById("cannonPriorityBox");
-  if (!priorityPickerOpen || !ch) {
+  if (!priorityPickerOpen || !ch || ch.isBertha) {
     box.classList.add("hidden");
     priorityOptions = [];
     lastPrioSig = "";
@@ -1991,6 +2041,17 @@ function updateExpHud(f) {
   document.getElementById("hpFill").style.width = `${Math.max(0, Math.min(100, hp))}%`;
   document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
   document.getElementById("regenBadge").classList.toggle("hidden", !f.regenActive);
+
+  // Two-handed carry banner & UI locks
+  const carrying = isCarryingNow();
+  const carryBanner = document.getElementById("carryBanner");
+  carryBanner.classList.toggle("hidden", !carrying);
+  document.getElementById("weaponBar").classList.toggle("locked", carrying);
+  document.getElementById("openInvBtn").disabled = carrying;
+  if (carrying) {
+    const cName = PARTS[myPlayerState.carryingPartId]?.name || "Bertha-X (420mm)";
+    document.getElementById("carryTitle").textContent = `CARRYING: ${cName.toUpperCase()} [CHROMIUM]`;
+  }
 
   const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
   const stormTag = (f.stormName || "SANDSTORM").toUpperCase();
@@ -2087,14 +2148,17 @@ function updateExpHud(f) {
   cHudEl.classList.toggle("hidden", !ch);
   if (ch) {
     document.getElementById("cannonNameTxt").textContent = ch.name;
+    document.getElementById("cannonNameTxt").style.color = ch.isBertha ? "#d4dce6" : "#facc15";
     const badgeEl = document.getElementById("cannonShellBadge");
     if (ch.currentShellRarity && RARITIES[ch.currentShellRarity]) {
       const sr = RARITIES[ch.currentShellRarity];
-      badgeEl.textContent = `${sr.name.toUpperCase()} SHELL (${sr.ammoDmgMult.toFixed(2)}x)`;
+      badgeEl.textContent = ch.isBertha
+        ? "CHROMIUM 420MM MORTAR"
+        : `${sr.name.toUpperCase()} SHELL (${sr.ammoDmgMult.toFixed(2)}x)`;
       badgeEl.style.color = sr.color;
       badgeEl.style.borderColor = sr.color;
     } else {
-      badgeEl.textContent = "NO AMMO — PRESS [V]";
+      badgeEl.textContent = ch.isBertha ? "NO 420MM SHELLS — [V]" : "NO AMMO — PRESS [V]";
       badgeEl.style.color = "#f87171";
       badgeEl.style.borderColor = "#ef4444";
     }
@@ -2109,7 +2173,7 @@ function updateExpHud(f) {
       if (ch.reloadingMs > 0) {
         ammoEl.textContent = `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`;
         ammoEl.classList.add("reloading");
-        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / 2000) * 100)))}%`;
+        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2000)) * 100)))}%`;
         fillEl.style.background = "#fb923c";
       } else {
         ammoEl.textContent = `Mag: ${ch.magCount}/${ch.maxMag}`;
@@ -2118,11 +2182,31 @@ function updateExpHud(f) {
         fillEl.style.background = ch.magCount <= 3 ? "#ef4444" : "#4ade80";
       }
       hintEl.textContent = "[Hold L-Click] Fire • [R] Reload • [V] Supply/Split • [B] Priority • [F] Exit";
+    } else if (ch.isBertha) {
+      if (ch.reloadingMs > 0) {
+        ammoEl.textContent = `LOADING 420MM ${(ch.reloadingMs / 1000).toFixed(1)}s`;
+        ammoEl.classList.add("reloading");
+        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 4500)) * 100)))}%`;
+        fillEl.style.background = "#fb923c";
+      } else {
+        ammoEl.textContent = ch.reserveCount > 0 ? "420MM READY" : "EMPTY";
+        ammoEl.classList.remove("reloading");
+        fillEl.style.width = `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`;
+        fillEl.style.background = ch.reserveCount > 0 ? "#d4dce6" : "#ef4444";
+      }
+      hintEl.textContent = "[L-Click] Fire Mortar (Aim High! Caution: Close Blast) • [V] Supply • [F] Exit";
     } else {
-      ammoEl.textContent = ch.reserveCount > 0 ? "READY" : "EMPTY";
-      ammoEl.classList.remove("reloading");
-      fillEl.style.width = `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`;
-      fillEl.style.background = ch.reserveCount > 0 ? "#facc15" : "#ef4444";
+      if (ch.reloadingMs > 0) {
+        ammoEl.textContent = `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`;
+        ammoEl.classList.add("reloading");
+        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2200)) * 100)))}%`;
+        fillEl.style.background = "#fb923c";
+      } else {
+        ammoEl.textContent = ch.reserveCount > 0 ? "READY" : "EMPTY";
+        ammoEl.classList.remove("reloading");
+        fillEl.style.width = `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`;
+        fillEl.style.background = ch.reserveCount > 0 ? "#facc15" : "#ef4444";
+      }
       hintEl.textContent = "[L-Click] Fire (±70°) • [V] Supply/Split • [B] Priority • [F] Exit";
     }
 
@@ -2138,18 +2222,49 @@ function updateCrosshairInteraction() {
     hoveredHit = null;
     promptEl.classList.remove("hidden");
     const extHint = (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) ? " • [G] Extract" : "";
+    const isBerthaStation = Boolean(latestExpFrame?.cannonHud?.isBertha);
     promptEl.textContent = onStation === "helm"
       ? `[Hold H] Horn • [F] Step Off Helm (Locks Settings)${extHint}`
-      : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`;
+      : isBerthaStation
+        ? `[V] Supply 420mm Shells • [F] Release Bertha-X${extHint}`
+        : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`;
     return;
   }
 
+  const carrying = isCarryingNow();
   const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
-  const holdingWrench = activeWeapon === "wrench" && !isOnGround;
+  const holdingWrench = !carrying && activeWeapon === "wrench" && !isOnGround;
   const hit = world.raycastExpeditionCrosshair(isOnGround, holdingWrench);
   hoveredHit = hit;
 
-  if (hit && hit.kind === "crate") {
+  if (carrying) {
+    if (hit && hit.kind === "module" && hit.category === "ladder") {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = hit.ladderType === "interior"
+        ? "[F] Climb Roof Ladder (Carrying Bertha-X)"
+        : (isOnGround ? "[F] Climb Aboard Walker (Carrying Bertha-X)" : "[F] Descend to Ground");
+    } else if (hit && hit.kind === "module" && hit.category === "door") {
+      const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
+      const mat = PARTS[hit.partId]?.material;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = isArmoredLocked
+        ? "Locked (Armored Door — Squad Only)"
+        : (isOpen ? "[F] Close Door" : "[F] Open Door");
+    } else {
+      promptEl.classList.remove("hidden");
+      promptEl.textContent = "[X] Set Down Bertha-X (On Ground or Your Walker Deck)";
+    }
+    document.getElementById("deckInspector").textContent = "Carrying Bertha-X [CHROMIUM] — Weapons, Chests & Stations disabled until dropped [X]";
+    return;
+  }
+
+  if (hit && hit.kind === "world_prop") {
+    promptEl.classList.remove("hidden");
+    promptEl.textContent = `[F] Lift ${hit.name} [CHROMIUM] (Two Hands)`;
+    document.getElementById("deckInspector").textContent = `${hit.name} [CHROMIUM] (${hit.distance.toFixed(1)}m) — Unique 420mm Siege Mortar`;
+  } else if (hit && hit.kind === "crate") {
     const rName = RARITIES[hit.topRarity]?.name || "Basic";
     promptEl.classList.remove("hidden");
     promptEl.textContent = `[F] Open Loot Crate (${rName})`;
@@ -2168,11 +2283,12 @@ function updateCrosshairInteraction() {
       promptEl.classList.remove("hidden");
       promptEl.textContent = `${hit.name} DESTROYED (Ghost) — Use Wrench [3]`;
     } else if (hit.category === "door") {
-      const isMetalLocked = PARTS[hit.partId]?.material === "metal" && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const mat = PARTS[hit.partId]?.material;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
       promptEl.classList.remove("hidden");
-      promptEl.textContent = isMetalLocked
-        ? "Locked (Metal Door — Squad Only)"
+      promptEl.textContent = isArmoredLocked
+        ? `Locked (${mat === "tank" ? "Tank Armor" : "Metal"} Door — Squad Only)`
         : (isOpen ? "[F] Close Door" : "[F] Open Door");
     } else if (hit.category === "cargo") {
       promptEl.classList.remove("hidden");
@@ -2223,7 +2339,7 @@ function updateCrosshairInteraction() {
       document.getElementById("deckInspector").textContent = "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire";
     } else {
       document.getElementById("deckInspector").textContent = isOnGround
-        ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Climb Ladder"
+        ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Lift Props"
         : "[Hold H] Horn • [Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact";
     }
   }
@@ -2296,7 +2412,7 @@ canvas.addEventListener("mousedown", (e) => {
 
   if (e.button === 2) {
     const onStation = Boolean(myPlayerState && myPlayerState.stationType);
-    if (!onStation && (activeWeapon === "binoculars" || activeWeapon === "sniper")) {
+    if (!onStation && !isCarryingNow() && (activeWeapon === "binoculars" || activeWeapon === "sniper")) {
       const targetZoom = activeWeapon === "binoculars" ? "binoculars" : "sniper";
       setZoom(zoomMode === targetZoom ? "none" : targetZoom);
       SFX.play("step");
@@ -2309,6 +2425,10 @@ canvas.addEventListener("mousedown", (e) => {
   if (e.button === 0) {
     if (!pointerLocked && canvas.requestPointerLock) {
       tryRelockPointer();
+      return;
+    }
+    if (isCarryingNow()) {
+      addFeed("Hands full! Press [X] to drop Bertha-X before using weapons or tools.", "#f59e0b");
       return;
     }
     leftMouseHeld = true;
@@ -2389,6 +2509,10 @@ window.addEventListener("keydown", (e) => {
   if (k === "tab" && inExpedition) {
     e.preventDefault();
     if (!e.repeat && document.getElementById("deathOverlay").classList.contains("hidden") && !splitState) {
+      if (isCarryingNow()) {
+        addFeed("Hands full! Press [X] to drop Bertha-X before opening bag or chests.", "#f59e0b");
+        return;
+      }
       if (cannonSupplyOpen) closeCannonSupplyModal(false);
       if (invOpen) closeExpeditionInventory(true, true);
       else openExpeditionInventory();
@@ -2434,12 +2558,18 @@ window.addEventListener("keydown", (e) => {
   }
   if (isAnyModalOpen()) return;
 
+  // Press [X] while carrying Bertha-X to set it down on the ground or Walker deck
+  if (k === "x" && !myPlayerState?.stationType && isCarryingNow()) {
+    net.send({ type: "drop_carried_item" });
+    return;
+  }
+
   if (k === "g") {
     net.send({ type: "start_extract" });
     return;
   }
 
-  if (k === "b" && myPlayerState?.stationType === "cannon") {
+  if (k === "b" && myPlayerState?.stationType === "cannon" && !latestExpFrame?.cannonHud?.isBertha) {
     priorityPickerOpen = !priorityPickerOpen;
     if (latestExpFrame?.cannonHud) renderCannonPriorityPicker(latestExpFrame.cannonHud);
     return;
@@ -2467,7 +2597,21 @@ window.addEventListener("keydown", (e) => {
       const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
       const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
       hoveredHit = hitNow;
-      if (hitNow && hitNow.kind === "crate") {
+
+      if (isCarryingNow()) {
+        if (hitNow && hitNow.kind === "module") {
+          if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
+          else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
+          else addFeed("Hands full! Press [X] to drop Bertha-X before using stations or chests.", "#f59e0b");
+        } else {
+          addFeed("Hands full! Press [X] to drop Bertha-X first.", "#f59e0b");
+        }
+        return;
+      }
+
+      if (hitNow && hitNow.kind === "world_prop") {
+        net.send({ type: "pickup_world_prop", propId: hitNow.propId });
+      } else if (hitNow && hitNow.kind === "crate") {
         net.send({ type: "open_container", kind: "crate", id: hitNow.crateId });
       } else if (hitNow && hitNow.kind === "module") {
         if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
@@ -2476,7 +2620,7 @@ window.addEventListener("keydown", (e) => {
         else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
         else if (hitNow.category === "helm" || hitNow.category === "cannon") net.send({ type: "toggle_station", modUid: hitNow.uid });
       } else {
-        addFeed("Look directly at a Helm, Cannon, Chest, Bed, Door, Ladder or Crate & press [F].", "#f59e0b");
+        addFeed("Look directly at a Helm, Cannon, Chest, Bed, Door, Ladder, Crate or World Prop & press [F].", "#f59e0b");
       }
     }
   } else if (k === "1" || k === "2" || k === "3" || k === "4") {
@@ -2513,7 +2657,7 @@ setInterval(() => {
     strafeRight: keys.strafeRight && !blocked,
     sprint: keys.sprint && !blocked,
     jump: keys.jump && !blocked,
-    allStop: keys.allStop && !blocked,
+    allStop: keys.allStop && !blocked && Boolean(myPlayerState?.stationType === "helm"),
     holdingF: keys.holdingF && !blocked,
     horn: keys.horn && !blocked,
     localYaw,
@@ -2543,15 +2687,18 @@ function animate(nowMs) {
 
   if (inExpedition && latestExpFrame) {
     const onStation = Boolean(myPlayerState && myPlayerState.stationType);
+    const carrying = isCarryingNow();
     const moving = !onStation && !isAnyModalOpen() && (keys.up || keys.down || keys.left || keys.right);
     if (moving) {
       stepAccum += dt;
-      if (stepAccum >= (keys.sprint ? 0.25 : 0.36)) { stepAccum = 0; SFX.play("step"); }
+      const stepPeriod = carrying ? (keys.sprint ? 0.42 : 0.56) : (keys.sprint ? 0.25 : 0.36);
+      if (stepAccum >= stepPeriod) { stepAccum = 0; SFX.play("step"); }
     }
 
     if (
       leftMouseHeld &&
       !isAnyModalOpen() &&
+      !carrying &&
       myPlayerState?.stationType === "cannon" &&
       latestExpFrame.cannonHud?.isAuto &&
       latestExpFrame.cannonHud.reloadingMs <= 0 &&
