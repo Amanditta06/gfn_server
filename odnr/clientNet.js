@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/clientNet.js — Outlaw Desert: No Return Network & 3D Spatial Audio
-// Distance-Culled + Priority Voice-Stealing EqualPower 3D Audio + Limiter
-// Guaranteed Footsteps & Weapons • Zero Crackling / Dropouts
-// WebSocket Auto-Reconnect • OGG Audio (/odnr/sfx) • pata_ext vs pata
+// Bertha-X 420mm Siege Mortar Fire/Blast (Deep Pitch + Sub-Bass Shockwave)
+// Heavy Carry Pickup/Drop SFX • Distance-Culled + Priority Voice-Stealing
+// EqualPower 3D Audio + Limiter • pata (0.38) / pata_ext (0.78)
 // Ground+Air Joint Motor Loop (art) • Dynamic Muffled Wind • Outlaw Pass SFX
 // 3D Synthesized Locomotive Train Horn + Outlaw Musical Brass Horn (Hold H)
 // =========================================================================
@@ -66,18 +66,20 @@ export function createNetClient(handlers = {}) {
 
 // ==================== 3D SPATIAL AUDIO ENGINE (OGG + PROCEDURAL SYNTH) ====================
 const OGG_PROFILES = {
-  pata:      { file: "pata.ogg",      vol: 0.38, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2 },
-  pata_ext:  { file: "pata.ogg",      vol: 0.78, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2 },
-  art:       { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1 },
-  coll:      { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520,  rolloff: 1.15, prio: 3 },
-  can:       { file: "can.ogg",       vol: 0.94, refDist: 34, maxDist: 920,  rolloff: 1.05, prio: 4 },
-  acan:      { file: "acan.ogg",      vol: 0.84, refDist: 30, maxDist: 820,  rolloff: 1.08, prio: 4 },
-  blast:     { file: "blast.ogg",     vol: 0.92, refDist: 32, maxDist: 900,  rolloff: 1.05, prio: 3 },
-  breaking:  { file: "breaking.ogg",  vol: 0.88, refDist: 26, maxDist: 620,  rolloff: 1.15, prio: 3 },
-  destroyed: { file: "destroyed.ogg", vol: 0.96, refDist: 42, maxDist: 1150, rolloff: 0.95, prio: 4 },
-  snaiper:   { file: "snaiper.ogg",   vol: 0.88, refDist: 28, maxDist: 760,  rolloff: 1.10, prio: 4 },
-  pistol:    { file: "pistol.ogg",    vol: 0.78, refDist: 20, maxDist: 420,  rolloff: 1.25, prio: 4 },
-  wind:      { file: "wind.ogg",      vol: 0.26, refDist: 10, maxDist: 100,  rolloff: 1.00, prio: 1 }
+  pata:         { file: "pata.ogg",      vol: 0.38, refDist: 16, maxDist: 340,  rolloff: 1.35, prio: 2 },
+  pata_ext:     { file: "pata.ogg",      vol: 0.78, refDist: 23, maxDist: 440,  rolloff: 1.18, prio: 2 },
+  art:          { file: "art.ogg",       vol: 0.28, refDist: 14, maxDist: 210,  rolloff: 1.45, prio: 1 },
+  coll:         { file: "coll.ogg",      vol: 0.92, refDist: 24, maxDist: 520,  rolloff: 1.15, prio: 3 },
+  can:          { file: "can.ogg",       vol: 0.94, refDist: 34, maxDist: 920,  rolloff: 1.05, prio: 4 },
+  acan:         { file: "acan.ogg",      vol: 0.84, refDist: 30, maxDist: 820,  rolloff: 1.08, prio: 4 },
+  blast:        { file: "blast.ogg",     vol: 0.92, refDist: 32, maxDist: 900,  rolloff: 1.05, prio: 3 },
+  breaking:     { file: "breaking.ogg",  vol: 0.88, refDist: 26, maxDist: 620,  rolloff: 1.15, prio: 3 },
+  destroyed:    { file: "destroyed.ogg", vol: 0.96, refDist: 42, maxDist: 1150, rolloff: 0.95, prio: 4 },
+  bertha_fire:  { file: "can.ogg",       vol: 1.18, refDist: 52, maxDist: 1350, rolloff: 0.92, prio: 5, rate: 0.56, subBoom: 76 },
+  bertha_blast: { file: "blast.ogg",     vol: 1.22, refDist: 56, maxDist: 1450, rolloff: 0.90, prio: 5, rate: 0.60, subBoom: 56 },
+  snaiper:      { file: "snaiper.ogg",   vol: 0.88, refDist: 28, maxDist: 760,  rolloff: 1.10, prio: 4 },
+  pistol:       { file: "pistol.ogg",    vol: 0.78, refDist: 20, maxDist: 420,  rolloff: 1.25, prio: 4 },
+  wind:         { file: "wind.ogg",      vol: 0.26, refDist: 10, maxDist: 100,  rolloff: 1.00, prio: 1 }
 };
 
 // Outlaw Western Brass Melody (looped while holding [H] with Outlaw Musical Horn on deck)
@@ -285,6 +287,14 @@ function createAudioEngine() {
       case "helm":    playTone(280, 0.08, "triangle", 0.12, 360); break;
       case "reload":  playTone(260, 0.07, "square", 0.09, 190); playTone(420, 0.09, "square", 0.09, 520, 0.10); break;
       case "extract": playTone(392, 0.12, "triangle", 0.14); playTone(523, 0.12, "triangle", 0.14, null, 0.10); playTone(659, 0.18, "triangle", 0.16, null, 0.20); break;
+      case "heavy_pickup":
+        playTone(95, 0.14, "sawtooth", 0.18, 62, 0.00);
+        playTone(160, 0.12, "triangle", 0.14, 210, 0.08);
+        break;
+      case "heavy_drop":
+        playTone(125, 0.19, "sawtooth", 0.22, 42, 0.00);
+        playTone(72, 0.22, "sine", 0.20, 34, 0.03);
+        break;
       case "pass_claim":
         playTone(392.0, 0.11, "triangle", 0.16, null, 0.00);
         playTone(493.9, 0.11, "triangle", 0.16, null, 0.08);
@@ -308,7 +318,6 @@ function createAudioEngine() {
 
     for (let i = 0; i < activeVoices.length; i++) {
       const v = activeVoices[i];
-      // Lower score = better candidate to evict (lower prio, farther away, older)
       const agePenalty = Math.min(250, (nowMs - v.startedAt) * 0.08);
       const score = v.prio * 1000 - v.dist - agePenalty;
       if (score < victimScore) {
@@ -343,7 +352,6 @@ function createAudioEngine() {
     }
 
     const dist = distToListener(x, y, z);
-    // Hard distance cull: distant inaudible bots/explosions never waste voice slots or CPU!
     if (dist > prof.maxDist) return;
 
     const prio = prof.prio || 2;
@@ -353,15 +361,16 @@ function createAudioEngine() {
 
     const src = c.createBufferSource();
     src.buffer = buf;
-    const g = c.createGain();
-    const baseGain = Math.max(0.02, Math.min(1.4, prof.vol * fin(volScale, 1.0)));
+    if (prof.rate && Number.isFinite(prof.rate)) {
+      src.playbackRate.value = Math.max(0.35, Math.min(2.0, prof.rate));
+    }
 
-    // Smooth edge fade near maxDist so sounds never cut abruptly at the boundary
+    const g = c.createGain();
+    const baseGain = Math.max(0.02, Math.min(1.5, prof.vol * fin(volScale, 1.0)));
     const edgeStart = prof.maxDist * 0.80;
     const edgeMult = dist > edgeStart ? Math.max(0.02, 1 - (dist - edgeStart) / (prof.maxDist - edgeStart)) : 1.0;
     g.gain.value = baseGain * edgeMult;
 
-    // Own-player hand weapon shots right on camera bypass panner so they always sound crisp & centered
     const isSelfGun = (k === "snaiper" || k === "pistol") && dist < 2.8;
     let pan = null;
 
@@ -373,6 +382,27 @@ function createAudioEngine() {
       src.connect(g);
       g.connect(pan);
       pan.connect(masterGain);
+    }
+
+    // Optional deep 420mm sub-bass shockwave for Bertha-X fire & explosions
+    let subOsc = null, subGain = null;
+    if (prof.subBoom && pan) {
+      const t0 = c.currentTime;
+      subOsc = c.createOscillator();
+      subGain = c.createGain();
+      subOsc.type = "sine";
+      subOsc.frequency.setValueAtTime(prof.subBoom, t0);
+      subOsc.frequency.exponentialRampToValueAtTime(22, t0 + 0.68);
+      subGain.gain.setValueAtTime(0.001, t0);
+      subGain.gain.linearRampToValueAtTime(0.42 * edgeMult, t0 + 0.025);
+      subGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+      subOsc.connect(subGain);
+      subGain.connect(pan);
+      subOsc.start(t0);
+      subOsc.stop(t0 + 0.75);
+      subOsc.onended = () => {
+        try { subOsc.disconnect(); subGain.disconnect(); } catch (e) {}
+      };
     }
 
     let cleaned = false;
@@ -402,7 +432,12 @@ function createAudioEngine() {
           g.gain.setValueAtTime(cur, t);
           g.gain.linearRampToValueAtTime(0.0001, t + 0.018);
           setTimeout(() => {
-            try { src.stop(); src.disconnect(); g.disconnect(); if (pan) pan.disconnect(); } catch (e) {}
+            try {
+              src.stop(); src.disconnect(); g.disconnect();
+              if (subOsc) { subOsc.stop(); subOsc.disconnect(); }
+              if (subGain) subGain.disconnect();
+              if (pan) pan.disconnect();
+            } catch (e) {}
           }, 26);
         } catch (e) {}
       }
