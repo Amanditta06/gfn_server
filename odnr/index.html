@@ -153,6 +153,25 @@
   .claim-track { height: 6px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 4px; }
   #bedClaimFill { height: 100%; width: 0%; background: #38bdf8; }
 
+  /* HEAVY TWO-HANDED CARRY BANNER (BERTHA-X CHROMIUM CLASS) */
+  #carryBanner {
+    position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+    background: linear-gradient(135deg, rgba(30, 36, 44, 0.95), rgba(55, 65, 81, 0.95));
+    backdrop-filter: blur(9px);
+    border: 1.5px solid #d4dce6;
+    border-radius: 11px; padding: 7px 15px;
+    text-align: center; pointer-events: none; z-index: 23;
+    box-shadow: 0 0 22px rgba(212, 220, 230, 0.32), 0 8px 20px rgba(0, 0, 0, 0.65);
+    min-width: 290px;
+  }
+  #carryTitle {
+    font-size: 0.78rem; font-weight: 900; color: #f1f5f9;
+    letter-spacing: 0.6px; text-transform: uppercase;
+  }
+  #carrySub {
+    font-size: 0.66rem; font-weight: 700; color: #cbd5e1; margin-top: 2px;
+  }
+
   /* TOP-LEFT STACK: HUD CARD + PERSONAL MINIMAP */
   #hudLeftStack {
     position: fixed; top: 10px; left: 10px;
@@ -294,6 +313,7 @@
     border: 1px solid rgba(217, 169, 92, 0.3);
     border-radius: 11px; padding: 5px 7px; z-index: 16;
   }
+  #weaponBar.locked { opacity: 0.38; pointer-events: none; }
   .w-slot {
     min-width: 92px; padding: 5px 8px; border-radius: 7px;
     background: rgba(255, 255, 255, 0.05); border: 1.5px solid transparent;
@@ -537,6 +557,11 @@
     background: rgba(234, 179, 8, 0.16); border: 1px solid #eab308; color: #fde047;
     white-space: nowrap;
   }
+  .chromium-badge {
+    font-size: 0.62rem; font-weight: 900; padding: 3px 6px; border-radius: 6px;
+    background: rgba(212, 220, 230, 0.18); border: 1px solid #d4dce6; color: #f1f5f9;
+    white-space: nowrap; letter-spacing: 0.4px;
+  }
   .perm-tag {
     font-size: 0.57rem; font-weight: 900; padding: 1px 5px; border-radius: 4px;
     background: rgba(234, 179, 8, 0.22); border: 1px solid #facc15; color: #fef08a;
@@ -595,6 +620,12 @@
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • ESC to unlock</div>
 <div id="interactPrompt" class="hidden">[F] Interact</div>
+
+<!-- TWO-HANDED HEAVY CARRY BANNER (BERTHA-X) -->
+<div id="carryBanner" class="hidden">
+  <div id="carryTitle">CARRYING: BERTHA-X (420MM) [CHROMIUM]</div>
+  <div id="carrySub">Slow movement • Weapons, Chests &amp; Stations locked • Press [X] to Drop (on ground or your Walker deck)</div>
+</div>
 
 <!-- 10-SECOND BED CLAIM BAR -->
 <div id="bedClaimBox" class="hidden">
@@ -665,7 +696,7 @@
   <div class="gauge-hint">[W/S] Power • [A/D] Turn • [Q/E] Strafe • [X] Stop • [Hold H] Horn • [F] Release</div>
 </div>
 
-<!-- BOTTOM-RIGHT CANNON / AUTOCANNON HUD + [B] AMMO PRIORITY SELECTOR -->
+<!-- BOTTOM-RIGHT CANNON / AUTOCANNON / BERTHA-X HUD + [B] AMMO PRIORITY SELECTOR -->
 <div id="cannonHud" class="hidden">
   <div class="cannon-top">
     <span id="cannonNameTxt">WW2 CANNON</span>
@@ -683,7 +714,7 @@
   <div class="gauge-hint" id="cannonHintTxt">[L-Click] Fire • [R] Reload • [V] Supply Ammo • [B] Priority • [F] Release</div>
 </div>
 
-<!-- COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP -->
+<!-- COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP (4 SLOTS) -->
 <div id="weaponBar" class="hidden">
   <div class="w-slot active" data-w="sniper">[1] Sniper</div>
   <div class="w-slot" data-w="pistol">[2] Pistol</div>
@@ -764,7 +795,7 @@
     <h2 style="color:#fb923c;">RETURN TO YOUR WALKER?</h2>
     <p style="margin-top:10px;">
       You are far from your Walker. Teleporting back aboard will
-      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> into a loot crate right here on the ground!
+      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> (and any heavy carried item) right here on the ground!
     </p>
     <p>You will appear at your Walker bed (if intact) or on a safe unobstructed deck tile.</p>
     <div style="display:flex; gap:10px; margin-top:14px;">
@@ -979,7 +1010,7 @@
       <button id="modeMoveBtn" class="btn btn-gold">[G] Move</button>
       <button id="modeRotBtn" class="btn">[R] Rotate 360°</button>
       <button id="snapToggleBtn" class="btn btn-green">[S] Snap: ON</button>
-      <button id="swapMatBtn" class="btn btn-orange hidden">⇄ Wood/Metal</button>
+      <button id="swapMatBtn" class="btn btn-orange hidden">⇄ Material</button>
       <button id="focusPartBtn" class="btn btn-blue">[F] Focus</button>
       <button id="focusWalkerBtn" class="btn">Overview</button>
       <button id="dupPartBtn" class="btn">[Shift+D] Dup</button>
@@ -996,7 +1027,7 @@
           <span class="pass-perm-badge">SEASON TRACK</span>
         </div>
         <div class="pass-xp-track"><div id="passXpBarFill"></div></div>
-        <div id="passXpTxt" style="font-size:0.74rem; font-weight:800; color:#fde047;">0 / 500 XP to next level</div>
+        <div id="passXpTxt" style="font-size:0.74rem; font-weight:800; color:#fde047;">0 / 2000 XP to next level</div>
       </div>
 
       <div class="pass-xp-guide">
