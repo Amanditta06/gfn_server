@@ -3456,7 +3456,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     stormPoints.visible = showStormParticles;
     if (showStormParticles) stormPointsMat.opacity = 0.78 * curStormVis;
 
-    const s = 1 - Math.exp(-16 * dt);
+    const s = 1 - Math.exp(-10 * dt);
+    const wkLerp = 1 - Math.exp(-10 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
     const nowWall = Date.now();
     const localRigEntry = playerRigs.get(localPlayerId);
@@ -3517,28 +3518,15 @@ export function createWorld3D(canvas, callbacks = {}) {
         continue;
       }
 
-      const extrapSec = Math.min(0.12, Math.max(0, (nowMs - wk.lastSyncMs) * 0.001));
-      const predYaw = wrapA(wk.tyaw + wk.angVel * extrapSec);
-      const midYaw = wrapA(wk.tyaw + wk.angVel * extrapSec * 0.5);
-      const pvx = (-Math.sin(midYaw)) * wk.vFwd + (Math.cos(midYaw)) * wk.vStrafe;
-      const pvz = (-Math.cos(midYaw)) * wk.vFwd + (-Math.sin(midYaw)) * wk.vStrafe;
-      const predX = wk.tx + pvx * extrapSec;
-      const predZ = wk.tz + pvz * extrapSec;
-
-      wk.yaw = wrapA(wk.yaw + wk.angVel * dt);
+      if (Math.hypot(wk.tx - wk.x, wk.tz - wk.z) > 18) {
+        wk.x = wk.tx; wk.z = wk.tz; wk.yaw = wk.tyaw;
+      } else {
+        wk.x += (wk.tx - wk.x) * wkLerp;
+        wk.z += (wk.tz - wk.z) * wkLerp;
+        wk.yaw = lerpA(wk.yaw, wk.tyaw, wkLerp);
+      }
       const curVx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
       const curVz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
-      wk.x += curVx * dt;
-      wk.z += curVz * dt;
-
-      if (Math.hypot(predX - wk.x, predZ - wk.z) > 16) {
-        wk.x = predX; wk.z = predZ; wk.yaw = predYaw;
-      } else {
-        const corr = 1 - Math.exp(-12 * dt);
-        wk.x += (predX - wk.x) * corr;
-        wk.z += (predZ - wk.z) * corr;
-        wk.yaw = lerpA(wk.yaw, predYaw, corr);
-      }
       wk.y = getDesertHeight(wk.x, wk.z, activeWorldSeed);
 
       wk.root.position.set(wk.x, wk.y, wk.z);
