@@ -1,10 +1,9 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Chromium Unique Class • Bertha-X 420mm World Prop & Two-Handed Carry
-// Tank Armor (Epic) Blast Shielding • New Tank Alloy & Tungsten Resources
-// Outlaw Pass (20 Levels, 2000 XP/Lv) • Permanent Items • Horns [H]
-// 3-Walker Hangar Fleet • Persistent Damage/Phantom Wrecks • Repair/Rebuild
-// Squad-Shared Walker Chests & Trading • Area Splash • Squad Armored Doors
+// Multi-World Pool • Per-Squad 20-Min Gradual Storm • 5-Min Solo Transfer
+// Anti-Same-Map Re-Entry • Far-From-Squads Spawn • Global & Map Counters
+// Squad Circle Extraction (5s Grace) • Cancelable Extract & Emergency Return
+// Bertha-X 420mm (40% Spawn) • Chromium Class • Tank Armor (Epic)
 // =========================================================================
 
 import path from "path";
@@ -58,23 +57,28 @@ const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
 const SPRINT_SPEED = 17.5;
-const CARRY_WALK_SPEED = 5.4;    // Reduced movement while carrying Bertha-X with two hands
-const CARRY_SPRINT_SPEED = 7.6;  // Reduced sprint while carrying Bertha-X with two hands
+const CARRY_WALK_SPEED = 5.4;
+const CARRY_SPRINT_SPEED = 7.6;
 const JUMP_VEL = 10.6;
 const CARRY_JUMP_VEL = 8.4;
 const GRAVITY = 26.0;
 const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_HANGAR_WALKERS = 3;
 
-// Collision audio tuning: ignores slow bumps (< 6.5 u/s) & glancing scrapes (< 65% head-on)
+// Squad storm & solo server transfer tuning
+const STORM_RAMP_MS = 60 * 1000;      // Storm ramps up gradually over 60s
+const STORM_MAX_DPS = 2.2;            // Moderate storm damage (never instant-kill)
+const TRANSFER_FOG_MS = 4600;         // Gradual white fog build-up before server swap
+
+// Collision audio tuning
 const COLL_MIN_NORMAL_SPEED = 6.5;
 const COLL_MIN_HEADON_RATIO = 0.65;
 const COLL_COOLDOWN_MS = 900;
 
 // Splash / area damage tuning
 const HEAVY_SPLASH_RADIUS  = 5.5;
-const AUTO_SPLASH_RADIUS   = HEAVY_SPLASH_RADIUS * 0.40; // 60% less splash distance (2.2u)
-const BERTHA_SPLASH_RADIUS = HEAVY_SPLASH_RADIUS * 3.0;  // 3x heavy splash distance (16.5u)
+const AUTO_SPLASH_RADIUS   = HEAVY_SPLASH_RADIUS * 0.40;
+const BERTHA_SPLASH_RADIUS = HEAVY_SPLASH_RADIUS * 3.0;
 const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
 
 const ALLOWED_CLIENT_FILES = new Set([
@@ -112,8 +116,6 @@ function wrapAngle(a) {
   return a;
 }
 
-// Smooth stairs ramp clearance: prevents a wall directly underneath the top edge of a ramp
-// from snagging the player's feet and forcing a jump, while keeping all walls solid elsewhere.
 function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
   let stairsTop = null;
   for (const m of (wk.blueprint.modules || [])) {
@@ -156,10 +158,6 @@ function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
   );
 }
 
-// Raycast cover check inside a Walker's local space from explosion point to target point.
-// - Tank Armor ("tank") stops 100% of ALL blast splash — including Bertha-X 420mm!
-// - Bertha-X penetrates standard wood & metal walls (returns 1.0 unless blocked by Tank Armor).
-// - Standard shells: metal blocks 100% (0), wood reduces (0.35), module cover (0.65), open (1.0).
 function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap, isBertha = false) {
   const mods = wk.blueprint.modules || [];
   let mult = 1.0;
@@ -237,7 +235,6 @@ function createFreshProfile() {
   };
 }
 
-// Guarantees every permanent/paid part owned by the account never drops below its permanent count!
 function ensurePermanentPartsFloor(acc) {
   if (!acc || !acc.profile) return;
   if (!acc.permanentParts || typeof acc.permanentParts !== "object") acc.permanentParts = {};
@@ -291,7 +288,6 @@ function formatMissingScraps(stash, cost) {
 function getEquivalentCraftCost(spec) {
   if (!spec) return {};
   if (spec.craft) return { ...spec.craft };
-  // Non-craftable (Golden = 2x Epic, Legendary = 3x Epic, Chromium = 4x Epic + Tungsten)
   const targetCannonType = spec.cannonType === "bertha" ? "heavy" : spec.cannonType;
   const epicMatch = Object.values(PARTS).find((pt) =>
     pt.rarity === "epic" &&
@@ -543,7 +539,6 @@ function sanitizeBlueprint(incoming, currentBp, availableInventory) {
 }
 
 // ==================== RANDOMIZED LOOT CRATE GENERATOR ====================
-// Bertha-X is worldPropOnly (never in crates); Tank Armor structural parts are crafted from new alloys!
 const DROP_PARTS_BY_RARITY = {
   rare: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "rare" && !["panel", "wall", "door", "roof", "fence", "stairs"].includes(p.category)).map((p) => `part_${p.id}`),
   epic: Object.values(PARTS).filter((p) => !p.passReward && !p.worldPropOnly && p.rarity === "epic" && !["panel", "wall", "door", "roof", "fence", "stairs", "bed"].includes(p.category)).map((p) => `part_${p.id}`),
@@ -567,7 +562,6 @@ function rollCrateItems(tier, npcRole = null) {
     if (Math.random() < 0.35) add("scrap_brass", 1 + Math.floor(Math.random() * 3));
     if (Math.random() < 0.25) add(Math.random() < 0.5 ? "ammo_heavy_common" : "ammo_auto_common", 4 + Math.floor(Math.random() * 6));
 
-    // Armored Citadel Knights drop Tank Armor materials & very rarely a 420mm Chromium shell!
     if (npcRole === "Knight") {
       if (Math.random() < 0.45) add("scrap_tank_steel", 2 + Math.floor(Math.random() * 4));
       if (Math.random() < 0.22) add("scrap_tungsten", 1 + Math.floor(Math.random() * 2));
@@ -578,7 +572,6 @@ function rollCrateItems(tier, npcRole = null) {
     return slots;
   }
 
-  // Royal chests directly beside the Castle Throne: ONLY crates that hold Bertha-X 420mm shells!
   if (tier === "kingdom_keep") {
     add("scrap_metal", 10 + Math.floor(Math.random() * 10));
     add("scrap_brass", 7 + Math.floor(Math.random() * 8));
@@ -586,9 +579,8 @@ function rollCrateItems(tier, npcRole = null) {
     if (Math.random() < 0.72) add("scrap_tungsten", 2 + Math.floor(Math.random() * 4));
     if (Math.random() < 0.65) add("scrap_cores", 2 + Math.floor(Math.random() * 4));
 
-    // Rare Bertha-X 420mm Chromium shells (few per chest, turns crate beam Chromium light grey!)
     if (Math.random() < 0.42) {
-      add("ammo_bertha_chromium", 1 + Math.floor(Math.random() * 3)); // 1 to 3 shells
+      add("ammo_bertha_chromium", 1 + Math.floor(Math.random() * 3));
     }
 
     const ammoR = Math.random() < 0.08 ? "mythic" : Math.random() < 0.28 ? "legendary" : Math.random() < 0.65 ? "epic" : "rare";
@@ -856,8 +848,8 @@ export function attachODNR(app, server, db = null) {
   const sessions = new Map();
   const parties = new Map();
 
-  let activeWorld = null;
-  let closingWorld = null;
+  // Dynamic Multi-World Pool (empty worlds are automatically deleted!)
+  const worlds = new Map();
   let worldSeq = 1;
   let nextSessionId = 1;
   let nextWalkerSeq = 1;
@@ -867,6 +859,41 @@ export function attachODNR(app, server, db = null) {
 
   function markDirty() { saveDirty = true; }
   function sendJson(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function getTotalActiveMapPlayers() {
+    let total = 0;
+    for (const w of worlds.values()) total += w.players.size;
+    return total;
+  }
+
+  function countActiveSquadsInWorld(w) {
+    if (!w) return 0;
+    let n = 0;
+    for (const wk of w.walkers.values()) {
+      if (!wk.destroyed && wk.crewIds.size > 0) n++;
+    }
+    return n;
+  }
+
+  function broadcastGlobalPopulation() {
+    const totalMapPlayers = getTotalActiveMapPlayers();
+    const raw = JSON.stringify({ type: "pop_sync", totalMapPlayers });
+    for (const ms of sessions.values()) {
+      if (!ms.worldId && ms.ws && ms.ws.readyState === 1) ms.ws.send(raw);
+    }
+  }
+
+  function buildWorldLayoutPayload(w) {
+    return {
+      worldId: w.id, worldSeed: w.seed, biome: w.biome,
+      kingdom: w.kingdom, extractions: w.extractions,
+      villages: w.villages, buildings: w.buildings,
+      roads: w.roads, cranes: w.cranes, radioTowers: w.radioTowers,
+      wrecks: w.wrecks, obstacles: w.obstacles,
+      crates: Array.from(w.crates.values()).map(serializeCratePublic),
+      worldProps: Array.from(w.worldProps.values()).map(serializeWorldPropPublic)
+    };
+  }
 
   function createWorldInstance(now = Date.now()) {
     const id = `W${worldSeq++}`;
@@ -879,10 +906,10 @@ export function attachODNR(app, server, db = null) {
       crates.set(c.id, { ...c, items, topRarity: getHighestRarityOfItems(items) });
     }
 
-    // Rare Bertha-X 420mm interactive world prop placed beside one of the Castle's cranes (no crate, no beam!)
+    // Rare Bertha-X 420mm interactive world prop placed beside one of the Castle's cranes (40% chance!)
     const worldProps = new Map();
     let propSeq = 1;
-    if (gen.cranes && gen.cranes.length > 0 && Math.random() < (ODNR_CONFIG.berthaSpawnChance ?? 0.28)) {
+    if (gen.cranes && gen.cranes.length > 0 && Math.random() < (ODNR_CONFIG.berthaSpawnChance ?? 0.40)) {
       const cr = pickRandom(gen.cranes);
       const toCx = gen.kingdom.cx - cr.x;
       const toCz = gen.kingdom.cz - cr.z;
@@ -928,16 +955,11 @@ export function attachODNR(app, server, db = null) {
       });
     }
 
-    return {
+    const wObj = {
       id, seed,
       biome: gen.biome || BIOMES.desert,
       kingdom: gen.kingdom,
       createdAt: now,
-      halfAt: now + ODNR_CONFIG.worldHalfMs,
-      stormAt: now + ODNR_CONFIG.worldDurationMs,
-      closing: false,
-      stormActive: false,
-      groupsJoined: 0,
       extractions: gen.extractions,
       villages: gen.villages,
       buildings: gen.buildings,
@@ -958,13 +980,13 @@ export function attachODNR(app, server, db = null) {
       walkers: new Map(),
       players: new Map()
     };
+    worlds.set(id, wObj);
+    console.log(`[ODNR] Generated ${wObj.biome.name} world ${wObj.id} (${wObj.seed}). Bertha-X spawned: ${wObj.worldProps.size > 0}`);
+    return wObj;
   }
 
   function getWorldById(wid) {
-    if (!wid) return null;
-    if (activeWorld && activeWorld.id === wid) return activeWorld;
-    if (closingWorld && closingWorld.id === wid) return closingWorld;
-    return null;
+    return wid ? (worlds.get(wid) || null) : null;
   }
 
   function broadcastToWorld(w, obj) {
@@ -993,61 +1015,80 @@ export function attachODNR(app, server, db = null) {
     for (const sid of Array.from(w.players.keys())) {
       const ms = sessions.get(sid);
       if (ms) {
-        sendJson(ms.ws, { type: "toast", text: `The ${w.biome.stormName.toLowerCase()} consumed the realm! Returned to Hangar.`, color: "#ef4444" });
+        sendJson(ms.ws, { type: "toast", text: "Season reset! Returned to Hangar.", color: "#facc15" });
         exitPlayerToHangar(ms, "lose", null, false);
       }
     }
     w.players.clear();
     w.walkers.clear();
+    w.projectiles.length = 0;
+    worlds.delete(w.id);
   }
 
   function cleanupEmptyWorlds() {
-    if (closingWorld && closingWorld.players.size === 0) {
-      console.log(`[ODNR] Deleted empty closing world ${closingWorld.id}.`);
-      closingWorld.walkers.clear();
-      closingWorld.projectiles.length = 0;
-      closingWorld = null;
+    let removed = false;
+    for (const [wid, w] of Array.from(worlds.entries())) {
+      if (w.players.size === 0) {
+        console.log(`[ODNR] Deleted empty world ${wid} (${w.biome.name}).`);
+        w.walkers.clear();
+        w.projectiles.length = 0;
+        worlds.delete(wid);
+        removed = true;
+      }
     }
-    if (activeWorld && activeWorld.players.size === 0) {
-      console.log(`[ODNR] Deleted empty active world ${activeWorld.id}.`);
-      activeWorld.walkers.clear();
-      activeWorld.projectiles.length = 0;
-      activeWorld = null;
-    }
-    if (!activeWorld && !closingWorld && loopTimer) {
+    if (worlds.size === 0 && loopTimer) {
       clearInterval(loopTimer);
       loopTimer = null;
     }
+    if (removed) broadcastGlobalPopulation();
   }
 
-  function getOrCreateDeployWorld(now = Date.now()) {
+  // Picks an existing populated world that is NOT the squad's last left world (to force rotation & encounters).
+  // If none is eligible, creates a fresh world with equal 1/3 biome probability!
+  function selectOrCreateDeployWorld(avoidWorldId = null, now = Date.now()) {
     cleanupEmptyWorlds();
-    const needsNew =
-      !activeWorld ||
-      activeWorld.groupsJoined >= ODNR_CONFIG.maxWorldGroups ||
-      now >= activeWorld.halfAt;
+    let bestWorld = null;
+    let bestPlayers = -1;
 
-    if (!needsNew) return activeWorld;
-
-    if (activeWorld) {
-      if (activeWorld.players.size === 0) {
-        activeWorld = null;
-      } else {
-        if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
-        closingWorld = activeWorld;
-        closingWorld.closing = true;
-        const minsLeft = Math.max(1, Math.ceil((closingWorld.stormAt - now) / 60000));
-        broadcastToWorld(closingWorld, {
-          type: "toast",
-          text: `WARNING: A new world opened! A lethal ${closingWorld.biome.stormName} hits in ~${minsLeft} min — reach an Extraction Beacon!`,
-          color: "#f97316"
-        });
+    for (const w of worlds.values()) {
+      if (w.players.size <= 0) continue;
+      if (avoidWorldId && w.id === avoidWorldId) continue;
+      if (countActiveSquadsInWorld(w) >= ODNR_CONFIG.maxWorldGroups) continue;
+      if (w.players.size > bestPlayers) {
+        bestPlayers = w.players.size;
+        bestWorld = w;
       }
     }
 
-    activeWorld = createWorldInstance(now);
-    console.log(`[ODNR] Lazily generated ${activeWorld.biome.name} world ${activeWorld.id} (${activeWorld.seed}). Bertha-X spawned: ${activeWorld.worldProps.size > 0}`);
-    return activeWorld;
+    if (bestWorld) return bestWorld;
+    return createWorldInstance(now);
+  }
+
+  // Finds a populated destination world for a squad that has been alone for 5+ min.
+  // Prefers worlds other than their previous map, but WILL return them to their previous map
+  // if that is the only populated world — always prioritizing uniting players!
+  function findSoloTransferTargetWorld(curWorldId, lastWorldId = null) {
+    let bestPreferred = null, bestPrefPlayers = -1;
+    let bestFallback = null, bestFallPlayers = -1;
+
+    for (const w of worlds.values()) {
+      if (w.id === curWorldId) continue;
+      if (w.players.size <= 0) continue;
+      if (countActiveSquadsInWorld(w) >= ODNR_CONFIG.maxWorldGroups) continue;
+
+      if (lastWorldId && w.id === lastWorldId) {
+        if (w.players.size > bestFallPlayers) {
+          bestFallPlayers = w.players.size;
+          bestFallback = w;
+        }
+      } else {
+        if (w.players.size > bestPrefPlayers) {
+          bestPrefPlayers = w.players.size;
+          bestPreferred = w;
+        }
+      }
+    }
+    return bestPreferred || bestFallback || null;
   }
 
   // --- MONTHLY WIPE & POSTGRESQL PERSISTENCE ---
@@ -1055,8 +1096,7 @@ export function attachODNR(app, server, db = null) {
     seasonId++;
     seasonSeed = `ODNR-S${seasonId}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     seasonStartedAt = now;
-    if (closingWorld) { destroyWorldForcefully(closingWorld); closingWorld = null; }
-    if (activeWorld) { destroyWorldForcefully(activeWorld); activeWorld = null; }
+    for (const w of Array.from(worlds.values())) destroyWorldForcefully(w);
 
     for (const acc of accounts.values()) {
       acc.profile = createFreshProfile();
@@ -1074,7 +1114,7 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 13, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = { version: 14, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -1179,6 +1219,7 @@ export function attachODNR(app, server, db = null) {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
           paidLedger: Array.isArray(a.paidLedger) ? a.paidLedger : [],
           permanentParts,
+          lastWorldId: a.lastWorldId || null,
           wasWiped: Boolean(a.wasWiped), profile: pr
         };
         ensurePermanentPartsFloor(accObj);
@@ -1201,15 +1242,22 @@ export function attachODNR(app, server, db = null) {
     return n;
   }
 
-  // --- ISOLATED HTTP ROUTES (INCLUDING /odnr/sfx/:file WITH no-cache) ---
+  // --- ISOLATED HTTP ROUTES ---
   app.get("/odnr", (req, res) => { res.set("Cache-Control", "no-store"); res.sendFile(path.join(__dirname, "index.html")); });
   app.get("/odnr/", (req, res) => { res.set("Cache-Control", "no-store"); res.sendFile(path.join(__dirname, "index.html")); });
   app.get("/odnr/health", (req, res) => {
+    const activeWorldsSummary = [];
+    for (const w of worlds.values()) {
+      activeWorldsSummary.push({
+        id: w.id, biome: w.biome.id, players: w.players.size,
+        squads: countActiveSquadsInWorld(w), bots: countAliveBots(w), berthaProps: w.worldProps.size
+      });
+    }
     res.json({
       status: "ok", game: "Outlaw Desert: No Return",
       seasonId, online: sessions.size,
-      activeWorld: activeWorld ? { id: activeWorld.id, biome: activeWorld.biome.id, players: activeWorld.players.size, groups: activeWorld.groupsJoined, bots: countAliveBots(activeWorld), berthaProps: activeWorld.worldProps.size } : null,
-      closingWorld: closingWorld ? { id: closingWorld.id, biome: closingWorld.biome.id, players: closingWorld.players.size, storm: closingWorld.stormActive } : null
+      totalMapPlayers: getTotalActiveMapPlayers(),
+      worlds: activeWorldsSummary
     });
   });
   app.get("/odnr/sfx/:file", (req, res) => {
@@ -1346,6 +1394,7 @@ export function attachODNR(app, server, db = null) {
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
+      totalMapPlayers: getTotalActiveMapPlayers(),
       credits: p.credits,
       scraps: getScrapCountsFromStash(p.hangarStash),
       hangarStash: p.hangarStash,
@@ -1532,20 +1581,42 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  // Ensures squads NEVER spawn close to other squads, players, or Fortress Bots!
   function findClearSpawnInWorld(w, walkerRadius) {
-    let bestFallback = { x: 25, z: 35 }, bestBotDist = -1;
+    let bestFallback = { x: 25, z: 35 }, bestScore = -1;
     const k = w.kingdom;
-    for (let tries = 0; tries < 90; tries++) {
-      const ang = Math.random() * Math.PI * 2, dist = 120 + Math.random() * 440;
+    const minSquadDistTarget = 420;
+    const minBotDistTarget = 320;
+
+    for (let tries = 0; tries < 120; tries++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 140 + Math.random() * 880;
       const x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
-      if (k && Math.hypot(x - k.cx, z - k.cz) < k.rampEndR + 28) continue;
+      if (k && Math.hypot(x - k.cx, z - k.cz) < k.rampEndR + 32) continue;
+
       let blocked = false;
       for (const o of w.obstacles) { if (Math.hypot(x - o.x, z - o.z) < walkerRadius + o.radius + 10) { blocked = true; break; } }
       if (!blocked) { for (const b of w.buildings) { if (Math.hypot(x - b.x, z - b.z) < walkerRadius + b.radius + 14) { blocked = true; break; } } }
       if (!blocked) { for (const rt of w.radioTowers) { if (Math.hypot(x - rt.x, z - rt.z) < walkerRadius + rt.radius + 12) { blocked = true; break; } } }
-      if (!blocked) { for (const wk of w.wrecks) { if (Math.hypot(x - wk.x, z - wk.z) < walkerRadius + wk.radius + 14) { blocked = true; break; } } }
-      if (!blocked) { for (const ow of w.walkers.values()) { if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 28) { blocked = true; break; } } }
+      if (!blocked) { for (const wr of w.wrecks) { if (Math.hypot(x - wr.x, z - wr.z) < walkerRadius + wr.radius + 14) { blocked = true; break; } } }
+      if (!blocked) {
+        for (const ow of w.walkers.values()) {
+          if (Math.hypot(x - ow.x, z - ow.z) < walkerRadius + ow.footprint.collisionRadius + 32) { blocked = true; break; }
+        }
+      }
       if (blocked) continue;
+
+      let minSquadDist = Infinity;
+      for (const ow of w.walkers.values()) {
+        if (ow.destroyed) continue;
+        const sd = Math.hypot(x - ow.x, z - ow.z);
+        if (sd < minSquadDist) minSquadDist = sd;
+      }
+      for (const ps of w.players.values()) {
+        if (ps.dead) continue;
+        const pd = Math.hypot(x - ps.wx, z - ps.wz);
+        if (pd < minSquadDist) minSquadDist = pd;
+      }
 
       let minBotDist = Infinity;
       for (const bot of w.bots.values()) {
@@ -1553,8 +1624,15 @@ export function attachODNR(app, server, db = null) {
         const bd = Math.hypot(x - bot.x, z - bot.z);
         if (bd < minBotDist) minBotDist = bd;
       }
-      if (minBotDist > bestBotDist) { bestBotDist = minBotDist; bestFallback = { x, z }; }
-      if (minBotDist >= 360) return { x, z };
+
+      const cappedSquad = Math.min(minSquadDist, 900);
+      const cappedBot = Math.min(minBotDist, 600);
+      const score = cappedSquad * 2.5 + cappedBot;
+      if (score > bestScore) { bestScore = score; bestFallback = { x, z }; }
+
+      if (minSquadDist >= minSquadDistTarget && minBotDist >= minBotDistTarget) {
+        return { x, z };
+      }
     }
     return bestFallback;
   }
@@ -1646,6 +1724,168 @@ export function attachODNR(app, server, db = null) {
     for (const uid of Object.keys(wk.chestInventories || {})) wk.chestInventories[uid] = [];
   }
 
+  // Checks if Walker AND all alive squad members are inside a specific (or any) extraction beacon circle
+  function checkSquadInExtractionCircle(w, wk, specificExtractId = null) {
+    if (!w || !wk || wk.destroyed) return { ok: false, extract: null, reason: "Walker destroyed" };
+
+    let ex = null;
+    if (specificExtractId) {
+      ex = w.extractions.find((e) => e.id === specificExtractId) || null;
+      if (!ex) return { ok: false, extract: null, reason: "Beacon unavailable" };
+      if (Math.hypot(wk.x - ex.x, wk.z - ex.z) > ex.radius) {
+        return { ok: false, extract: ex, reason: "Walker left the extraction circle!" };
+      }
+    } else {
+      ex = w.extractions.find((e) => Math.hypot(wk.x - e.x, wk.z - e.z) <= e.radius) || null;
+      if (!ex) return { ok: false, extract: null, reason: "Drive your Walker inside a green Extraction Beacon!" };
+    }
+
+    const outsideNames = [];
+    for (const cid of wk.crewIds) {
+      const ps = w.players.get(cid);
+      if (!ps || ps.dead) continue;
+      if (Math.hypot(ps.wx - ex.x, ps.wz - ex.z) > ex.radius + 1.5) {
+        outsideNames.push(ps.name);
+      }
+    }
+    if (outsideNames.length > 0) {
+      return {
+        ok: false,
+        extract: ex,
+        reason: `Waiting for squad inside circle: ${outsideNames.join(", ")}`
+      };
+    }
+
+    return { ok: true, extract: ex, reason: "" };
+  }
+
+  // ==================== SEAMLESS SOLO-SQUAD SERVER TRANSFER ====================
+  function transferSquadToWorld(oldW, wk, newW, now = Date.now()) {
+    if (!oldW || !wk || !newW || wk.destroyed) return false;
+    if (!worlds.has(newW.id) || newW.players.size <= 0) {
+      wk.transferState = null;
+      return false;
+    }
+
+    const sp = findClearSpawnInWorld(newW, wk.footprint.collisionRadius);
+
+    // Detach walker from oldW & broadcast removal to anyone remaining (if any)
+    oldW.walkers.delete(wk.id);
+    broadcastToWorld(oldW, { type: "walker_removed", walkerId: wk.id });
+
+    // Move any carried/resting Bertha-X props attached to this Walker's deck
+    const movedProps = [];
+    for (const [pid, pr] of Array.from(oldW.worldProps.entries())) {
+      if (pr.onWalkerId === wk.id) {
+        oldW.worldProps.delete(pid);
+        movedProps.push(pr);
+      }
+    }
+
+    // Relocate Walker into newW and refresh its 20-minute squad timer!
+    wk.x = sp.x;
+    wk.z = sp.z;
+    wk.y = getDesertHeight(sp.x, sp.z, newW.seed);
+    wk.yaw = 0;
+    wk.throttle = 0; wk.helmTurn = 0; wk.helmStrafe = 0;
+    wk.vFwd = 0; wk.vStrafe = 0;
+    wk.hornActive = false;
+    wk.exitTimer = null;
+    wk.activeCollKeys = new Set();
+    wk.stationUsers.clear();
+    wk.joinedAt = now;
+    wk.stormAt = now + ODNR_CONFIG.squadDurationMs;
+    wk.aloneSince = 0;
+    wk.transferState = null;
+    wk.lastWorldId = oldW.id;
+
+    newW.walkers.set(wk.id, wk);
+
+    for (const pr of movedProps) {
+      const newPid = `prop_tr_${newW.propSeq++}`;
+      pr.id = newPid;
+      pr.x = wk.x + (pr.lx || 0);
+      pr.z = wk.z + (pr.lz || 0);
+      pr.y = wk.y + ODNR_CONFIG.deckHeight + (pr.ly || 0);
+      newW.worldProps.set(newPid, pr);
+    }
+
+    // Notify players already in newW that a new Walker arrived
+    broadcastToWorld(newW, {
+      type: "walker_joined",
+      walker: { id: wk.id, ownerName: wk.ownerName, blueprint: wk.blueprint }
+    });
+
+    const movedSessions = [];
+    for (const cid of Array.from(wk.crewIds)) {
+      const pState = oldW.players.get(cid);
+      const ms = sessions.get(cid);
+      if (!pState || !ms) {
+        wk.crewIds.delete(cid);
+        continue;
+      }
+
+      if (pState.onWalkerId) {
+        const prevW = oldW.walkers.get(pState.onWalkerId);
+        if (prevW) releasePlayerStation(prevW, pState);
+      }
+
+      oldW.players.delete(cid);
+      ms.worldId = newW.id;
+      ms.acc.lastWorldId = oldW.id;
+      const party = ms.partyCode ? parties.get(ms.partyCode) : null;
+      if (party) party.lastWorldId = oldW.id;
+
+      pState.openContainer = null;
+      pState.bedClaim = null;
+      pState.stationUid = null;
+      pState.stationType = null;
+      pState.squadStormAt = wk.stormAt;
+
+      // Bring every squad member safely aboard their Walker in the new map
+      if (pState.onWalkerId !== wk.id) {
+        const ownedBed = Object.keys(wk.bedOwners).find((u) => wk.bedOwners[u] === ms.acc.nameLower) || null;
+        const safeDeck = findSafeDeckPoint(wk, ownedBed);
+        pState.onWalkerId = wk.id;
+        pState.lx = safeDeck.lx; pState.ly = safeDeck.ly; pState.lz = safeDeck.lz;
+      }
+      pState.wx = wk.x + pState.lx;
+      pState.wz = wk.z + pState.lz;
+      pState.wy = wk.y + ODNR_CONFIG.deckHeight + pState.ly;
+      pState.vy = 0; pState.wvx = 0; pState.wvz = 0;
+      pState.grounded = true;
+      pState.fallPeakY = pState.wy;
+
+      newW.players.set(cid, pState);
+      movedSessions.push(ms);
+    }
+
+    const allWalkersMeta = [];
+    for (const ow of newW.walkers.values()) {
+      allWalkersMeta.push({ id: ow.id, ownerName: ow.ownerName, blueprint: ow.blueprint });
+    }
+    const worldLayoutPayload = buildWorldLayoutPayload(newW);
+
+    for (const ms of movedSessions) {
+      sendJson(ms.ws, {
+        type: "expedition_transfer",
+        walkerId: wk.id,
+        walkers: allWalkersMeta,
+        world: worldLayoutPayload
+      });
+      sendJson(ms.ws, {
+        type: "toast",
+        text: `Transferred to ${newW.biome.name} (${newW.id}) with active players! Squad timer reset to 20:00.`,
+        color: "#38bdf8"
+      });
+    }
+
+    console.log(`[ODNR] Transferred solo squad (${wk.ownerName}) from ${oldW.id} -> ${newW.id} (${newW.biome.name}).`);
+    cleanupEmptyWorlds();
+    broadcastGlobalPopulation();
+    return true;
+  }
+
   function killPlayer(w, pState, reasonText = "You were eliminated!", killerSession = null) {
     if (pState.dead) return;
     const ms = sessions.get(pState.id);
@@ -1655,7 +1895,6 @@ export function attachODNR(app, server, db = null) {
     pState.hp = 0; pState.dead = true;
     pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null;
 
-    // If player dies while carrying Bertha-X, it drops directly onto the ground/deck where they died!
     if (pState.carryingPartId) {
       const droppedName = PARTS[pState.carryingPartId]?.name || "Heavy Weapon";
       dropPlayerCarriedProp(w, pState, false);
@@ -1683,6 +1922,11 @@ export function attachODNR(app, server, db = null) {
   function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false) {
     const w = getWorldById(session.worldId);
     if (w) {
+      // Record last left world so this squad won't re-enter the exact same map immediately!
+      session.acc.lastWorldId = w.id;
+      const party = session.partyCode ? parties.get(session.partyCode) : null;
+      if (party) party.lastWorldId = w.id;
+
       const pState = w.players.get(session.id);
       if (pState) {
         const homeW = w.walkers.get(pState.homeWalkerId);
@@ -1702,7 +1946,6 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (exitMode === "extract") {
-          // Clean Extraction Beacon: secure carried Bertha-X AND any Bertha-X placed on the extracting Walker's deck!
           if (pState.carryingPartId) {
             addItemToSlots(combined, `part_${pState.carryingPartId}`, 1, 999);
             sendJson(session.ws, { type: "toast", text: `EXTRACTED UNIQUE CHROMIUM: ${PARTS[pState.carryingPartId]?.name || "Bertha-X"}!`, color: "#d4dce6" });
@@ -1726,7 +1969,6 @@ export function attachODNR(app, server, db = null) {
           session.acc.profile.stats.extracted = (session.acc.profile.stats.extracted || 0) + 1;
           markDirty();
         } else if (exitMode === "retreat") {
-          // Emergency retreat drops highest-tier / carried Chromium prop on the ground!
           if (pState.carryingPartId) {
             dropPlayerCarriedProp(w, pState, true);
             sendJson(session.ws, { type: "toast", text: "Emergency Return dropped your carried Chromium weapon on the ground!", color: "#f97316" });
@@ -1766,6 +2008,7 @@ export function attachODNR(app, server, db = null) {
         }
       }
       cleanupEmptyWorlds();
+      broadcastGlobalPopulation();
     }
 
     session.worldId = null;
@@ -1809,6 +2052,7 @@ export function attachODNR(app, server, db = null) {
       wk.destroyed = true;
       wk.destroyedAt = Date.now();
       wk.hornActive = false;
+      wk.transferState = null;
       wk.fallTiltX = (Math.random() < 0.5 ? 1 : -1) * (0.16 + Math.random() * 0.20);
       wk.fallTiltZ = (Math.random() < 0.5 ? 1 : -1) * (0.26 + Math.random() * 0.24);
       wk.throttle = 0; wk.helmTurn = 0; wk.helmStrafe = 0; wk.vFwd = 0; wk.vStrafe = 0;
@@ -1863,8 +2107,6 @@ export function attachODNR(app, server, db = null) {
   }
 
   // ==================== AREA SPLASH DAMAGE (WALKERS, BOTS, NPCS & PLAYERS) ====================
-  // Bertha-X: 3x radius (16.5u), 3x player damage, penetrates houses & metal walls (ONLY Tank Armor stops it!),
-  // hits Walkers/Bots even from ground impacts below them, and self-damages if fired too close!
   function applyProjectileSplash(
     w, impX, impY, impZ, covX, covY, covZ,
     baseDamage, isAuto, directHitWkId = null, directHitModUid = null, directHpSnap = null,
@@ -1873,7 +2115,6 @@ export function attachODNR(app, server, db = null) {
     const radius = isBertha ? BERTHA_SPLASH_RADIUS : (isAuto ? AUTO_SPLASH_RADIUS : HEAVY_SPLASH_RADIUS);
     let worstSfx = isBertha ? "bertha_blast" : "blast";
 
-    // 1. Splash against Walker modules (including from ground explosions underneath the Walker!)
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       if (Math.hypot(impX - wk.x, impZ - wk.z) > wk.footprint.collisionRadius + radius + 2.0) continue;
@@ -1925,28 +2166,24 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 2. Splash against Fortress Bots (so ground hits below or beside a Bot deal Bertha-X splash!)
-    if (!attackerSession || true) {
-      for (const bot of w.bots.values()) {
-        if (!bot.alive || (directHitBotId && bot.id === directHitBotId)) continue;
-        const horiz = Math.max(0, Math.hypot(impX - bot.x, impZ - bot.z) - bot.radius * 0.65);
-        const vert = Math.max(0, Math.abs(impY - (bot.y + ODNR_CONFIG.deckHeight)) - 2.6);
-        const dist = Math.hypot(horiz, vert);
-        if (dist >= radius) continue;
+    for (const bot of w.bots.values()) {
+      if (!bot.alive || (directHitBotId && bot.id === directHitBotId)) continue;
+      const horiz = Math.max(0, Math.hypot(impX - bot.x, impZ - bot.z) - bot.radius * 0.65);
+      const vert = Math.max(0, Math.abs(impY - (bot.y + ODNR_CONFIG.deckHeight)) - 2.6);
+      const dist = Math.hypot(horiz, vert);
+      if (dist >= radius) continue;
 
-        const falloff = Math.max(0, 1 - (dist / radius));
-        const botSplashDmg = Math.round(baseDamage * (isBertha ? 0.60 : 0.45) * falloff);
-        if (botSplashDmg < 1) continue;
+      const falloff = Math.max(0, 1 - (dist / radius));
+      const botSplashDmg = Math.round(baseDamage * (isBertha ? 0.60 : 0.45) * falloff);
+      if (botSplashDmg < 1) continue;
 
-        const res = damageBot(w, bot.id, botSplashDmg, attackerSession);
-        if (res === "destroyed") worstSfx = "destroyed";
-        else if (attackerSession && isBertha && bot.alive) {
-          sendJson(attackerSession.ws, { type: "toast", text: `420mm Blast hit ${bot.name} (-${botSplashDmg} HP)!`, color: "#d4dce6" });
-        }
+      const res = damageBot(w, bot.id, botSplashDmg, attackerSession);
+      if (res === "destroyed") worstSfx = "destroyed";
+      else if (attackerSession && isBertha && bot.alive) {
+        sendJson(attackerSession.ws, { type: "toast", text: `420mm Blast hit ${bot.name} (-${botSplashDmg} HP)!`, color: "#d4dce6" });
       }
     }
 
-    // 3. Splash against Kingdom NPCs (Bertha-X penetrates building walls!)
     for (const npc of w.npcs.values()) {
       if (!npc.alive) continue;
       const dist = Math.hypot(impX - npc.x, impY - (npc.y + 1.0), impZ - npc.z);
@@ -1958,7 +2195,6 @@ export function attachODNR(app, server, db = null) {
       if (npcDmg >= 1) damageNpc(w, npc.id, npcDmg, attackerSession);
     }
 
-    // 4. Splash against Players (Bertha-X deals 3x player damage & penetrates scenario walls + metal, stopped ONLY by Tank Armor!)
     const maxPlayerSplash = isBertha
       ? 39
       : isAuto
@@ -2164,8 +2400,10 @@ export function attachODNR(app, server, db = null) {
       return;
     }
 
-    const w = getOrCreateDeployWorld(Date.now());
-    w.groupsJoined++;
+    const now = Date.now();
+    // Never deploy straight back into the exact map this squad just left!
+    const avoidWorldId = party.lastWorldId || leaderSession.acc.lastWorldId || null;
+    const w = selectOrCreateDeployWorld(avoidWorldId, now);
 
     const footprint = getWalkerFootprint(bp);
     const sp = findClearSpawnInWorld(w, footprint.collisionRadius);
@@ -2213,6 +2451,7 @@ export function attachODNR(app, server, db = null) {
       ci++;
     }
 
+    const squadStormAt = now + ODNR_CONFIG.squadDurationMs;
     const walkerObj = {
       id: walkerId,
       hangarWalkerId: selHw.id,
@@ -2226,6 +2465,13 @@ export function attachODNR(app, server, db = null) {
       yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0,
       hornActive: false, hornStyle: "train",
       lastBumpAt: 0, activeCollKeys: new Set(), exitTimer: null,
+      joinedAt: now,
+      stormAt: squadStormAt,
+      stormNotified: false,
+      aloneSince: 0,
+      nextTransferCheckAt: 0,
+      transferState: null,
+      lastWorldId: avoidWorldId,
       destroyed: false, destroyedAt: 0, fallTiltX: 0, fallTiltZ: 0
     };
     w.walkers.set(walkerId, walkerObj);
@@ -2237,16 +2483,7 @@ export function attachODNR(app, server, db = null) {
 
     const allWalkersMeta = [];
     for (const ow of w.walkers.values()) allWalkersMeta.push({ id: ow.id, ownerName: ow.ownerName, blueprint: ow.blueprint });
-
-    const worldLayoutPayload = {
-      worldId: w.id, worldSeed: w.seed, biome: w.biome,
-      kingdom: w.kingdom, extractions: w.extractions,
-      villages: w.villages, buildings: w.buildings,
-      roads: w.roads, cranes: w.cranes, radioTowers: w.radioTowers,
-      wrecks: w.wrecks, obstacles: w.obstacles,
-      crates: Array.from(w.crates.values()).map(serializeCratePublic),
-      worldProps: Array.from(w.worldProps.values()).map(serializeWorldPropPublic)
-    };
+    const worldLayoutPayload = buildWorldLayoutPayload(w);
 
     for (const ms of squadSessions) {
       ms.worldId = w.id; ms.walkerId = walkerId;
@@ -2268,6 +2505,7 @@ export function attachODNR(app, server, db = null) {
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
         carryingPartId: null,
+        squadStormAt,
         stationUid: null, stationType: null, lastFireAt: 0,
         matchXp: 0, xpFinalized: false,
         inventory: pInv, containerSeq: 0, openContainer: null, bedClaim: null
@@ -2280,10 +2518,11 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "expedition_enter", walkerId, walkers: allWalkersMeta, world: worldLayoutPayload });
       sendJson(ms.ws, {
         type: "toast",
-        text: `Entered ${w.biome.name} (${w.id})! [Hold H] Horn • [4] Binoculars • [G] Extract (+10% Pass XP).`,
+        text: `Entered ${w.biome.name} (${w.id})! Squad timer: 20:00 • [Hold H] Horn • [G] Extract (+10% Pass XP).`,
         color: "#facc15"
       });
     }
+    broadcastGlobalPopulation();
     ensureLoop();
   }
 
@@ -2493,17 +2732,11 @@ export function attachODNR(app, server, db = null) {
     if (pState.hp <= 0) killPlayer(w, pState, "Fell to your death!");
   }
 
-  function tickSingleWorld(w, now, dt) {
-    if (!w) return;
+  function tickSingleWorld(w, now, dt, totalMapPlayers) {
+    if (!w || w.players.size === 0) return;
     const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
 
-    if (!w.stormActive && now >= w.stormAt) {
-      w.stormActive = true;
-      w.closing = true;
-      broadcastToWorld(w, { type: "toast", text: `LETHAL ${w.biome.stormName} HAS ARRIVED! Taking heavy damage — extract now!`, color: "#ef4444" });
-    }
-
-    if (!w.stormActive && now >= w.nextBotRespawnAt) {
+    if (now >= w.nextBotRespawnAt) {
       if (countAliveBots(w) < ODNR_CONFIG.maxWorldBots) {
         trySpawnDistantBot(w, now);
       }
@@ -2668,13 +2901,72 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Step Alive Player Walkers + Horn State [H]
-    for (const wk of w.walkers.values()) {
+    // 3. Step Alive Player Walkers + Per-Squad Storm + Solo 5-Min Transfer + Extract 5s Grace
+    const activeSquadCount = countActiveSquadsInWorld(w);
+
+    for (const wk of Array.from(w.walkers.values())) {
       if (wk.destroyed) {
         wk.hornActive = false;
         continue;
       }
       if (!wk.activeCollKeys) wk.activeCollKeys = new Set();
+
+      // Per-squad storm arrival warning
+      if (!wk.stormNotified && now >= wk.stormAt) {
+        wk.stormNotified = true;
+        for (const cid of wk.crewIds) {
+          const ms = sessions.get(cid);
+          if (ms) {
+            sendJson(ms.ws, {
+              type: "toast",
+              text: `A ${w.biome.stormName.toLowerCase()} is rolling in around your squad! Extract at a green Beacon soon.`,
+              color: "#fb923c"
+            });
+          }
+        }
+      }
+
+      // Solo-squad 5-minute server transfer check (only when 1 squad is on this map!)
+      if (activeSquadCount === 1 && wk.crewIds.size > 0) {
+        if (!wk.aloneSince) wk.aloneSince = now;
+        if (wk.transferState) {
+          const targetW = getWorldById(wk.transferState.targetWorldId);
+          if (!targetW || targetW.players.size <= 0) {
+            wk.transferState = null;
+            for (const cid of wk.crewIds) {
+              const ms = sessions.get(cid);
+              if (ms) sendJson(ms.ws, { type: "toast", text: "Target server emptied — staying on current map.", color: "#94a3b8" });
+            }
+          } else if (now >= wk.transferState.swapAt) {
+            if (transferSquadToWorld(w, wk, targetW, now)) {
+              if (!worlds.has(w.id)) return;
+              continue;
+            }
+          }
+        } else if (!wk.exitTimer && (now - wk.aloneSince) >= ODNR_CONFIG.soloTransferWaitMs && now >= (wk.nextTransferCheckAt || 0)) {
+          wk.nextTransferCheckAt = now + 3500;
+          const targetW = findSoloTransferTargetWorld(w.id, wk.lastWorldId);
+          if (targetW) {
+            wk.transferState = {
+              targetWorldId: targetW.id,
+              startedAt: now,
+              swapAt: now + TRANSFER_FOG_MS
+            };
+            for (const cid of wk.crewIds) {
+              const ms = sessions.get(cid);
+              if (ms) {
+                sendJson(ms.ws, {
+                  type: "toast",
+                  text: `You have been alone for 5+ min — transferring your squad to another active server (${targetW.biome.name})! Timer resets to 20:00.`,
+                  color: "#38bdf8"
+                });
+              }
+            }
+          }
+        }
+      } else {
+        wk.aloneSince = 0;
+      }
 
       let hornHeld = false;
       for (const ps of w.players.values()) {
@@ -2785,33 +3077,86 @@ export function attachODNR(app, server, db = null) {
       if (rDist > halfWorld) { wk.x = (wk.x / rDist) * halfWorld; wk.z = (wk.z / rDist) * halfWorld; }
       wk.y = getDesertHeight(wk.x, wk.z, w.seed);
 
+      // Handle Extraction (5s leave-circle grace) & Emergency Retreat (must stay stopped)
       if (wk.exitTimer) {
-        const moving = Math.hypot(wk.vFwd, wk.vStrafe) > 0.75 || Math.abs(wk.throttle) > 0.08 || Math.abs(wk.helmStrafe) > 0.08 || Math.abs(wk.helmTurn) > 0.08;
-        const stillInZone = wk.exitTimer.mode !== "extract" || w.extractions.some((ex) => Math.hypot(wk.x - ex.x, wk.z - ex.z) <= ex.radius + 4);
-        if (moving || !stillInZone) {
-          const cm = wk.exitTimer.mode; wk.exitTimer = null;
-          for (const cid of wk.crewIds) {
-            const ms = sessions.get(cid);
-            if (ms) sendJson(ms.ws, { type: "toast", text: cm === "extract" ? "Extraction CANCELLED — Walker moved!" : "Hangar Return CANCELLED — Walker moved!", color: "#ef4444" });
-          }
-        } else if (now >= wk.exitTimer.endsAt) {
-          const mode = wk.exitTimer.mode; wk.exitTimer = null;
-          wk.safelyExtracted = true;
-          const ownerAcc = accounts.get(wk.ownerNameLower);
-          if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
-
-          for (const cid of Array.from(wk.crewIds)) {
-            const ms = sessions.get(cid);
-            if (ms) {
-              sendJson(ms.ws, {
-                type: "toast",
-                text: mode === "extract"
-                  ? "EXTRACTION COMPLETE! All loot secured & +10% Outlaw Pass XP bonus earned!"
-                  : "Emergency Return complete! 50% of loot saved (-40% Outlaw Pass XP).",
-                color: mode === "extract" ? "#4ade80" : "#f59e0b"
-              });
-              exitPlayerToHangar(ms, mode, null, false);
+        if (wk.exitTimer.mode === "extract") {
+          const chk = checkSquadInExtractionCircle(w, wk, wk.exitTimer.extractId);
+          if (!chk.ok) {
+            if (!wk.exitTimer.graceEndsAt) {
+              wk.exitTimer.graceEndsAt = now + ODNR_CONFIG.extractLeaveGraceSec * 1000;
+              wk.exitTimer.graceReason = chk.reason;
+              for (const cid of wk.crewIds) {
+                const ms = sessions.get(cid);
+                if (ms) sendJson(ms.ws, { type: "toast", text: `WARNING: ${chk.reason} Return within 5s or extraction cancels!`, color: "#ef4444" });
+              }
+            } else {
+              wk.exitTimer.graceReason = chk.reason;
+              if (now >= wk.exitTimer.graceEndsAt) {
+                wk.exitTimer = null;
+                for (const cid of wk.crewIds) {
+                  const ms = sessions.get(cid);
+                  if (ms) sendJson(ms.ws, { type: "toast", text: "Extraction INTERRUPTED — Walker or squad member left the circle for 5s!", color: "#ef4444" });
+                }
+              }
             }
+          } else {
+            if (wk.exitTimer.graceEndsAt) {
+              wk.exitTimer.graceEndsAt = 0;
+              wk.exitTimer.graceReason = "";
+              for (const cid of wk.crewIds) {
+                const ms = sessions.get(cid);
+                if (ms) sendJson(ms.ws, { type: "toast", text: "Back inside the extraction circle — extraction resumed!", color: "#4ade80" });
+              }
+            }
+            if (now >= wk.exitTimer.endsAt) {
+              wk.exitTimer = null;
+              wk.safelyExtracted = true;
+              const ownerAcc = accounts.get(wk.ownerNameLower);
+              if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
+
+              for (const cid of Array.from(wk.crewIds)) {
+                const ms = sessions.get(cid);
+                if (ms) {
+                  sendJson(ms.ws, {
+                    type: "toast",
+                    text: "EXTRACTION COMPLETE! All loot secured & +10% Outlaw Pass XP bonus earned!",
+                    color: "#4ade80"
+                  });
+                  exitPlayerToHangar(ms, "extract", null, false);
+                }
+              }
+              if (!worlds.has(w.id)) return;
+              continue;
+            }
+          }
+        } else {
+          // Emergency Return requires Walker to remain stopped
+          const moving = Math.hypot(wk.vFwd, wk.vStrafe) > 0.75 || Math.abs(wk.throttle) > 0.08 || Math.abs(wk.helmStrafe) > 0.08 || Math.abs(wk.helmTurn) > 0.08;
+          if (moving) {
+            wk.exitTimer = null;
+            for (const cid of wk.crewIds) {
+              const ms = sessions.get(cid);
+              if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return CANCELLED — Walker moved!", color: "#ef4444" });
+            }
+          } else if (now >= wk.exitTimer.endsAt) {
+            wk.exitTimer = null;
+            wk.safelyExtracted = true;
+            const ownerAcc = accounts.get(wk.ownerNameLower);
+            if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
+
+            for (const cid of Array.from(wk.crewIds)) {
+              const ms = sessions.get(cid);
+              if (ms) {
+                sendJson(ms.ws, {
+                  type: "toast",
+                  text: "Emergency Return complete! 50% of loot saved (-40% Outlaw Pass XP).",
+                  color: "#f59e0b"
+                });
+                exitPlayerToHangar(ms, "retreat", null, false);
+              }
+            }
+            if (!worlds.has(w.id)) return;
+            continue;
           }
         }
       }
@@ -2833,7 +3178,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (reduced speed & jump while carrying Bertha-X with two hands!)
+    // 4. Step Players (Per-squad gradual moderate storm + two-handed Bertha-X carry)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -2857,9 +3202,19 @@ export function attachODNR(app, server, db = null) {
         pState.regenHpLeft -= heal;
       }
 
-      if (w.stormActive) {
-        pState.hp = Math.max(0, pState.hp - 9.0 * dt);
-        if (pState.hp <= 0) { killPlayer(w, pState, `Consumed by the lethal ${w.biome.stormName.toLowerCase()}!`); continue; }
+      // Per-squad gradual storm damage (ramps smoothly over 60s, gentle max 2.2 HP/s — never instant-kill!)
+      const homeWForStorm = w.walkers.get(pState.homeWalkerId);
+      const stormStartAt = homeWForStorm ? homeWForStorm.stormAt : (pState.squadStormAt || (now + 999999));
+      if (now >= stormStartAt) {
+        const stormIntensity = Math.min(1, (now - stormStartAt) / STORM_RAMP_MS);
+        const dps = STORM_MAX_DPS * stormIntensity;
+        if (dps > 0.05) {
+          pState.hp = Math.max(0, pState.hp - dps * dt);
+          if (pState.hp <= 0) {
+            killPlayer(w, pState, `Succumbed to the ${w.biome.stormName.toLowerCase()} after 20 minutes!`);
+            continue;
+          }
+        }
       }
 
       if (pState.bedClaim) {
@@ -3095,7 +3450,7 @@ export function attachODNR(app, server, db = null) {
       });
     }
 
-    const stormCountdownSec = Math.max(0, Math.ceil((w.stormAt - now) / 1000));
+    const mapPlayers = w.players.size;
 
     for (const [sid, pState] of w.players.entries()) {
       const ms = sessions.get(sid);
@@ -3105,9 +3460,34 @@ export function attachODNR(app, server, db = null) {
       const onWkRaw = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
       const onWk = (onWkRaw && !onWkRaw.destroyed) ? onWkRaw : null;
 
-      const inExtractZone = myWk ? w.extractions.some((ex) => Math.hypot(myWk.x - ex.x, myWk.z - ex.z) <= ex.radius) : false;
+      // Per-squad storm & solo-transfer telemetry
+      const squadStormAt = myWk ? myWk.stormAt : (pState.squadStormAt || (now + ODNR_CONFIG.squadDurationMs));
+      const squadTimerSec = Math.max(0, Math.ceil((squadStormAt - now) / 1000));
+      const stormActive = now >= squadStormAt;
+      const stormIntensity = stormActive ? Math.min(1, Math.round(((now - squadStormAt) / STORM_RAMP_MS) * 1000) / 1000) : 0;
+
+      let transferFog = 0;
+      let transferring = false;
+      if (myWk && myWk.transferState) {
+        transferring = true;
+        transferFog = Math.max(0, Math.min(1, (now - myWk.transferState.startedAt) / TRANSFER_FOG_MS));
+        transferFog = Math.round(transferFog * 1000) / 1000;
+      }
+
+      const extCheck = myWk ? checkSquadInExtractionCircle(w, myWk, null) : { ok: false, extract: null };
+      const inExtractZone = Boolean(myWk && w.extractions.some((ex) => Math.hypot(myWk.x - ex.x, myWk.z - ex.z) <= ex.radius));
+      const allSquadInExtractZone = Boolean(extCheck.ok);
+
       const exitStatus = (myWk && myWk.exitTimer)
-        ? { mode: myWk.exitTimer.mode, remainingSec: Math.max(0, Math.ceil((myWk.exitTimer.endsAt - now) / 1000)), totalSec: myWk.exitTimer.durationSec }
+        ? {
+            mode: myWk.exitTimer.mode,
+            remainingSec: Math.max(0, Math.ceil((myWk.exitTimer.endsAt - now) / 1000)),
+            totalSec: myWk.exitTimer.durationSec,
+            graceRemainingSec: myWk.exitTimer.graceEndsAt
+              ? Math.max(0, Math.ceil((myWk.exitTimer.graceEndsAt - now) / 1000))
+              : 0,
+            graceReason: myWk.exitTimer.graceReason || ""
+          }
         : null;
 
       const distToHome = myWk ? Math.hypot(pState.wx - myWk.x, pState.wz - myWk.z) : 0;
@@ -3174,9 +3554,13 @@ export function attachODNR(app, server, db = null) {
         biomeId: w.biome.id,
         biomeName: w.biome.name,
         stormName: w.biome.stormName,
-        worldClosing: w.closing,
-        stormActive: w.stormActive,
-        worldTimerSec: stormCountdownSec,
+        mapPlayers,
+        totalMapPlayers,
+        squadTimerSec,
+        stormActive,
+        stormIntensity,
+        transferring,
+        transferFog,
         homeWalkerId: pState.homeWalkerId,
         walkers: walkersOut,
         worldProps: worldPropsOut,
@@ -3186,7 +3570,7 @@ export function attachODNR(app, server, db = null) {
         myInv: pState.inventory,
         maxInvSlots: ODNR_CONFIG.playerInvSlots,
         matchXp: Math.round(pState.matchXp || 0),
-        inExtractZone, exitStatus, stranded,
+        inExtractZone, allSquadInExtractZone, exitStatus, stranded,
         cannonHud, containerView, bedClaimPct,
         regenActive: pState.regenHpLeft > 0.5
       });
@@ -3196,11 +3580,15 @@ export function attachODNR(app, server, db = null) {
   function serverTick() {
     const now = Date.now();
     cleanupEmptyWorlds();
-    const totalPlayers = (activeWorld ? activeWorld.players.size : 0) + (closingWorld ? closingWorld.players.size : 0);
-    if (totalPlayers === 0) { if (loopTimer) { clearInterval(loopTimer); loopTimer = null; } return; }
+    const totalMapPlayers = getTotalActiveMapPlayers();
+    if (totalMapPlayers === 0) {
+      if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
+      return;
+    }
     const dt = 1 / TICK_RATE;
-    tickSingleWorld(activeWorld, now, dt);
-    tickSingleWorld(closingWorld, now, dt);
+    for (const w of Array.from(worlds.values())) {
+      if (worlds.has(w.id)) tickSingleWorld(w, now, dt, totalMapPlayers);
+    }
   }
 
   function ensureLoop() { if (!loopTimer) loopTimer = setInterval(serverTick, TICK_MS); }
@@ -3277,7 +3665,7 @@ export function attachODNR(app, server, db = null) {
   wss.on("connection", (ws) => {
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
-    sendJson(ws, { type: "welcome", seasonId });
+    sendJson(ws, { type: "welcome", seasonId, totalMapPlayers: getTotalActiveMapPlayers() });
 
     ws.on("message", (raw) => {
       let msg;
@@ -3289,7 +3677,7 @@ export function attachODNR(app, server, db = null) {
         if (password.length < 4 || password.length > 32) { sendJson(ws, { type: "auth_error", message: "Password must be 4–32 characters." }); return; }
         const key = name.toLowerCase();
         if (accounts.has(key)) { sendJson(ws, { type: "auth_error", message: "Callsign already exists. Switch to Sign In." }); return; }
-        const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], permanentParts: {}, wasWiped: false, profile: createFreshProfile() };
+        const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], permanentParts: {}, lastWorldId: null, wasWiped: false, profile: createFreshProfile() };
         accounts.set(key, acc); markDirty(); saveAllToDb();
         spawnSession(ws, acc);
         return;
@@ -4203,7 +4591,6 @@ export function attachODNR(app, server, db = null) {
         let worldAimYaw = wrapAngle(curWk.yaw + clampedLocalYaw);
         let aimPitch = Math.max(-0.35, Math.min(isBertha ? 0.92 : 0.68, Number(msg.aimPitch) || 0));
 
-        // Bertha-X 420mm has wild random inaccuracy at long distances!
         if (isBertha && spec.spreadRad) {
           worldAimYaw = wrapAngle(worldAimYaw + (Math.random() - 0.5) * 2 * spec.spreadRad);
           aimPitch = Math.max(-0.35, Math.min(1.05, aimPitch + (Math.random() - 0.5) * 1.45 * spec.spreadRad));
@@ -4270,27 +4657,84 @@ export function attachODNR(app, server, db = null) {
         return;
       }
 
+      // ==================== EXTRACTION, EMERGENCY RETURN & CANCEL ====================
       if (msg.type === "start_extract") {
         if (!homeWk) return;
-        const inZone = w.extractions.some((ex) => Math.hypot(homeWk.x - ex.x, homeWk.z - ex.z) <= ex.radius);
-        if (!inZone) { sendJson(ws, { type: "toast", text: "Drive inside a green Extraction Beacon first!", color: "#f59e0b" }); return; }
-        const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
-        if (moving) { sendJson(ws, { type: "toast", text: "Bring Walker to FULL STOP at Helm [X] before extracting!", color: "#ef4444" }); return; }
+        if (homeWk.exitTimer) {
+          sendJson(ws, { type: "toast", text: "An exit countdown is already active — cancel it first!", color: "#f59e0b" });
+          return;
+        }
+        const chk = checkSquadInExtractionCircle(w, homeWk, null);
+        if (!chk.ok || !chk.extract) {
+          sendJson(ws, { type: "toast", text: chk.reason || "Walker and all squad members must be inside the green Extraction Circle!", color: "#f59e0b" });
+          return;
+        }
         const now = Date.now();
-        homeWk.exitTimer = { mode: "extract", startedAt: now, durationSec: ODNR_CONFIG.extractDurationSec, endsAt: now + ODNR_CONFIG.extractDurationSec * 1000 };
+        homeWk.transferState = null;
+        homeWk.exitTimer = {
+          mode: "extract",
+          extractId: chk.extract.id,
+          startedAt: now,
+          durationSec: ODNR_CONFIG.extractDurationSec,
+          endsAt: now + ODNR_CONFIG.extractDurationSec * 1000,
+          graceEndsAt: 0,
+          graceReason: ""
+        };
         sendJson(ws, { type: "sfx", k: "extract" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "EXTRACTION STARTED (2:00)! Keep Walker stopped (+10% Pass XP)!", color: "#4ade80" }); }
+        for (const cid of homeWk.crewIds) {
+          const ms = sessions.get(cid);
+          if (ms) {
+            sendJson(ms.ws, {
+              type: "toast",
+              text: "EXTRACTION STARTED (2:00)! Keep Walker & all squad members inside the green circle (+10% Pass XP)!",
+              color: "#4ade80"
+            });
+          }
+        }
         return;
       }
 
       if (msg.type === "start_emergency_retreat") {
         if (!homeWk) return;
+        if (homeWk.exitTimer) {
+          sendJson(ws, { type: "toast", text: "An exit countdown is already active — cancel it first!", color: "#f59e0b" });
+          return;
+        }
         const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
         if (moving) { sendJson(ws, { type: "toast", text: "Stop Walker completely at Helm [X] first!", color: "#ef4444" }); return; }
         const now = Date.now();
-        homeWk.exitTimer = { mode: "retreat", startedAt: now, durationSec: ODNR_CONFIG.retreatDurationSec, endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000 };
+        homeWk.transferState = null;
+        homeWk.exitTimer = {
+          mode: "retreat",
+          startedAt: now,
+          durationSec: ODNR_CONFIG.retreatDurationSec,
+          endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000,
+          graceEndsAt: 0,
+          graceReason: ""
+        };
         sendJson(ws, { type: "sfx", k: "helm" });
-        for (const cid of homeWk.crewIds) { const ms = sessions.get(cid); if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot saved (-40% Outlaw Pass XP)!", color: "#f59e0b" }); }
+        for (const cid of homeWk.crewIds) {
+          const ms = sessions.get(cid);
+          if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot saved (-40% Outlaw Pass XP)!", color: "#f59e0b" });
+        }
+        return;
+      }
+
+      if (msg.type === "cancel_exit") {
+        if (!homeWk || !homeWk.exitTimer) return;
+        const wasExtract = homeWk.exitTimer.mode === "extract";
+        homeWk.exitTimer = null;
+        sendJson(ws, { type: "sfx", k: "helm" });
+        for (const cid of homeWk.crewIds) {
+          const ms = sessions.get(cid);
+          if (ms) {
+            sendJson(ms.ws, {
+              type: "toast",
+              text: wasExtract ? `${s.acc.name} cancelled Extraction.` : `${s.acc.name} cancelled Emergency Return.`,
+              color: "#facc15"
+            });
+          }
+        }
         return;
       }
     });
@@ -4304,6 +4748,7 @@ export function attachODNR(app, server, db = null) {
           exitPlayerToHangar(s, "lose", ps ? { x: ps.wx, z: ps.wz } : null, true);
         }
         leaveParty(s); sessions.delete(ws._odnrId); markDirty();
+        broadcastGlobalPopulation();
         if (sessions.size === 0) saveAllToDb();
       }
     });
