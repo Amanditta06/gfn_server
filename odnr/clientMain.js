@@ -1,5 +1,7 @@
 // =========================================================================
-// odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
+// odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
+// Cached HUD DOM Refs + Dirty-Check Writes (Zero Redundant Layout Thrashing)
+// Smart Minimap Dirty-Redraw • Throttled Raycast & Wind Updates
 // Squad 20-Min Gradual Storm • Solo 5-Min Server Transfer (Mist + Fade)
 // Global & Per-Map Player Counters • Cancelable Extract & Emergency Return
 // Squad Circle Extraction (5s Grace Warning) • Bertha-X 420mm [CHROMIUM]
@@ -33,6 +35,100 @@ const fadeOverlay = document.getElementById("fadeOverlay");
 const fadeTextEl = document.getElementById("fadeText");
 const minimapCanvas = document.getElementById("minimapCanvas");
 const minimapCtx = minimapCanvas.getContext("2d");
+
+// ==================== CACHED HIGH-FREQUENCY HUD ELEMENTS ====================
+const HUD = {
+  hpText:           document.getElementById("hpText"),
+  hpFill:           document.getElementById("hpFill"),
+  regenBadge:       document.getElementById("regenBadge"),
+  mapPlayers:       document.getElementById("hudMapPlayers"),
+  totalPlayers:     document.getElementById("hudTotalPlayers"),
+  carryBanner:      document.getElementById("carryBanner"),
+  carryTitle:       document.getElementById("carryTitle"),
+  weaponBar:        document.getElementById("weaponBar"),
+  openInvBtn:       document.getElementById("openInvBtn"),
+  titleEl:          document.querySelector("#hudTopLeft .hud-title"),
+  matchXpLine:      document.getElementById("hudMatchXpLine"),
+  vitalEngine:      document.getElementById("vitalEngine"),
+  vitalGen:         document.getElementById("vitalGen"),
+  smokeBadge:       document.getElementById("smokeBadge"),
+  walkerStatusTag:  document.getElementById("walkerStatusTag"),
+  helmLockTag:      document.getElementById("hudHelmLockTag"),
+  posTag:           document.getElementById("hudPosTag"),
+  helmGaugeHud:     document.getElementById("helmGaugeHud"),
+  gThrottle:        document.getElementById("gThrottle"),
+  gTurn:            document.getElementById("gTurn"),
+  gStrafe:          document.getElementById("gStrafe"),
+  worldStatusLine:  document.getElementById("worldStatusLine"),
+  stormVignette:    document.getElementById("stormVignette"),
+  extractBtn:       document.getElementById("extractBtn"),
+  hangarReturnBtn:  document.getElementById("hangarReturnBtn"),
+  returnWalkerBtn:  document.getElementById("returnWalkerBtn"),
+  exitTimerBanner:  document.getElementById("exitTimerBanner"),
+  exitGraceWarn:    document.getElementById("exitGraceWarn"),
+  exitTimerTitle:   document.getElementById("exitTimerTitle"),
+  exitTimerSub:     document.getElementById("exitTimerSub"),
+  exitTimerFill:    document.getElementById("exitTimerFill"),
+  bedClaimBox:      document.getElementById("bedClaimBox"),
+  bedClaimTxt:      document.getElementById("bedClaimTxt"),
+  bedClaimFill:     document.getElementById("bedClaimFill"),
+  cannonHud:        document.getElementById("cannonHud"),
+  cannonNameTxt:    document.getElementById("cannonNameTxt"),
+  cannonShellBadge: document.getElementById("cannonShellBadge"),
+  cannonAmmoTxt:    document.getElementById("cannonAmmoTxt"),
+  cannonReserveTxt: document.getElementById("cannonReserveTxt"),
+  cannonBarFill:    document.getElementById("cannonBarFill"),
+  cannonHintTxt:    document.getElementById("cannonHintTxt"),
+  cannonPriorityBox: document.getElementById("cannonPriorityBox"),
+  cannonPriorityBtns: document.getElementById("cannonPriorityBtns"),
+  deckInspector:    document.getElementById("deckInspector"),
+  globalPlayersTxt: document.getElementById("globalPlayersTxt"),
+  fleetGlobalNum:   document.getElementById("fleetGlobalPlayersNum"),
+  crosshair:        document.getElementById("crosshair"),
+  lockPrompt:       document.getElementById("lockPrompt"),
+  retreatOverlay:   document.getElementById("retreatOverlay"),
+  returnOverlay:    document.getElementById("returnWalkerOverlay"),
+  deathOverlay:     document.getElementById("deathOverlay")
+};
+
+// Dirty-check cache so DOM attributes are ONLY written when values actually change
+const domCache = new Map();
+function resetDomCache() { domCache.clear(); }
+
+function setTxt(key, el, val) {
+  if (!el) return;
+  const s = String(val);
+  if (domCache.get(key) === s) return;
+  domCache.set(key, s);
+  el.textContent = s;
+}
+function setCls(key, el, cls) {
+  if (!el) return;
+  if (domCache.get(key) === cls) return;
+  domCache.set(key, cls);
+  el.className = cls;
+}
+function setToggleCls(key, el, cls, flag) {
+  if (!el) return;
+  const b = Boolean(flag);
+  if (domCache.get(key) === b) return;
+  domCache.set(key, b);
+  el.classList.toggle(cls, b);
+}
+function setStyleProp(key, el, prop, val) {
+  if (!el) return;
+  const s = String(val);
+  if (domCache.get(key) === s) return;
+  domCache.set(key, s);
+  el.style[prop] = s;
+}
+function setDisabled(key, el, flag) {
+  if (!el) return;
+  const b = Boolean(flag);
+  if (domCache.get(key) === b) return;
+  domCache.set(key, b);
+  el.disabled = b;
+}
 
 const MAX_HANGAR_WALKERS = 3;
 
@@ -89,8 +185,10 @@ let transferSwapping = false;
 // Cached Static Offscreen Minimap & Throttles
 let minimapBaseCanvas = null;
 let lastMinimapDrawMs = 0;
+let lastMinimapSig = "";
 let lastRaycastMs = 0;
 let lastWindUpdateMs = 0;
+let lastSentShelter = -1;
 let lastRenderedWorldYaw = 0;
 
 // Optical Zoom State ("none" | "sniper" | "binoculars")
@@ -172,10 +270,8 @@ function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.P
 function updateGlobalPopulationUI(count) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
   globalMapPlayers = n;
-  const topTxt = document.getElementById("globalPlayersTxt");
-  if (topTxt) topTxt.textContent = `Players in Maps: ${n}`;
-  const fleetNum = document.getElementById("fleetGlobalPlayersNum");
-  if (fleetNum) fleetNum.textContent = String(n);
+  setTxt("globalPlayersTxt", HUD.globalPlayersTxt, `Players in Maps: ${n}`);
+  setTxt("fleetGlobalNum", HUD.fleetGlobalNum, n);
 }
 
 function isCarryingNow() {
@@ -271,7 +367,7 @@ function selectWeapon(wKey) {
   document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
 }
 
-// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + SELF ONLY) ====================
+// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + DIRTY REDRAW) ====================
 function bakeMinimapBase(worldData) {
   const size = minimapCanvas.width || 152;
   const half = ODNR_CONFIG.worldHalfSize;
@@ -339,6 +435,7 @@ function bakeMinimapBase(worldData) {
   g.fillText("N", size * 0.5, 10);
 
   minimapBaseCanvas = off;
+  lastMinimapSig = "";
 }
 
 function drawMinimapSelfOnly(worldYaw) {
@@ -346,15 +443,18 @@ function drawMinimapSelfOnly(worldYaw) {
   const size = minimapCanvas.width || 152;
   const half = ODNR_CONFIG.worldHalfSize;
 
-  minimapCtx.clearRect(0, 0, size, size);
-  minimapCtx.drawImage(minimapBaseCanvas, 0, 0);
-
   const px = Math.max(4, Math.min(size - 4, ((myPlayerState.wx + half) / (half * 2)) * size));
   const py = Math.max(4, Math.min(size - 4, ((myPlayerState.wz + half) / (half * 2)) * size));
-
   const dirX = -Math.sin(worldYaw);
   const dirZ = -Math.cos(worldYaw);
   const ang = Math.atan2(dirZ, dirX);
+
+  const sig = `${Math.round(px * 2)}_${Math.round(py * 2)}_${Math.round(ang * 24)}`;
+  if (sig === lastMinimapSig) return;
+  lastMinimapSig = sig;
+
+  minimapCtx.clearRect(0, 0, size, size);
+  minimapCtx.drawImage(minimapBaseCanvas, 0, 0);
 
   minimapCtx.save();
   minimapCtx.translate(px, py);
@@ -409,7 +509,6 @@ function runGradualTransferTransition(label, swapFn) {
   fadeTimer1 = setTimeout(() => {
     try { if (swapFn) swapFn(); } catch (e) { console.error(e); }
     fadeTimer2 = setTimeout(() => {
-      // Gradually brighten screen once map swap is complete; white mist clears smoothly afterwards!
       fadeOverlay.classList.remove("active");
       transferDarkening = false;
       transferSwapping = false;
@@ -558,16 +657,16 @@ function isAnyModalOpen() {
     cannonSupplyOpen ||
     Boolean(splitState) ||
     Boolean(pendingDeleteWalkerId) ||
-    !document.getElementById("retreatOverlay").classList.contains("hidden") ||
-    !document.getElementById("returnWalkerOverlay").classList.contains("hidden") ||
-    !document.getElementById("deathOverlay").classList.contains("hidden")
+    !HUD.retreatOverlay.classList.contains("hidden") ||
+    !HUD.returnOverlay.classList.contains("hidden") ||
+    !HUD.deathOverlay.classList.contains("hidden")
   );
 }
 
 function updateLockUI() {
   const active = joined && inExpedition && !isAnyModalOpen();
-  document.getElementById("crosshair").classList.toggle("hidden", !active || zoomMode !== "none");
-  document.getElementById("lockPrompt").classList.toggle("hidden", !active || pointerLocked);
+  setToggleCls("xh_hid", HUD.crosshair, "hidden", !active || zoomMode !== "none");
+  setToggleCls("lp_hid", HUD.lockPrompt, "hidden", !active || pointerLocked);
 }
 
 document.addEventListener("pointerlockchange", () => {
@@ -645,6 +744,7 @@ const net = createNetClient({
     else if (msg.type === "expedition_enter") {
       const biomeLabel = (msg.world?.biome?.name || "OUTLAW DESERT").toUpperCase();
       runFadeTransition(`DEPLOYING TO ${biomeLabel}...`, () => {
+        resetDomCache();
         inExpedition = true;
         latestExpFrame = null;
         myPlayerState = null;
@@ -660,6 +760,7 @@ const net = createNetClient({
         priorityPickerOpen = false;
         priorityOptions = [];
         lastPrioSig = "";
+        lastSentShelter = -1;
         forgeDirty = false;
         keys.horn = false;
         setZoom("none");
@@ -677,14 +778,13 @@ const net = createNetClient({
         document.getElementById("hudTopLeft").classList.remove("hidden");
         document.getElementById("minimapBox").classList.remove("hidden");
         document.getElementById("hudTopRight").classList.remove("hidden");
-        document.getElementById("weaponBar").classList.remove("hidden");
-        document.getElementById("weaponBar").classList.remove("locked");
-        document.getElementById("openInvBtn").disabled = false;
+        HUD.weaponBar.classList.remove("hidden");
+        HUD.weaponBar.classList.remove("locked");
+        HUD.openInvBtn.disabled = false;
 
-        const sv = document.getElementById("stormVignette");
-        sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
-        sv.style.opacity = "0";
-        sv.classList.add("hidden");
+        HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+        HUD.stormVignette.style.opacity = "0";
+        HUD.stormVignette.classList.add("hidden");
 
         bakeMinimapBase(msg.world);
         world.setTransferMist(0);
@@ -698,12 +798,13 @@ const net = createNetClient({
       });
     }
     else if (msg.type === "expedition_transfer") {
-      // Seamless solo-squad server transfer: gradually darken -> swap map -> gradually brighten & clear mist!
       const biomeLabel = (msg.world?.biome?.name || "ACTIVE SERVER").toUpperCase();
       runGradualTransferTransition(`TRANSFERRING TO ${biomeLabel}...`, () => {
+        resetDomCache();
         inExpedition = true;
         prevOnWalkerId = msg.walkerId;
         hoveredHit = null;
+        lastSentShelter = -1;
         for (const wid of Array.from(trackedHornWalkers)) {
           SFX.setWalkerHorn(wid, false, "train", 0, 0, 0);
         }
@@ -720,16 +821,14 @@ const net = createNetClient({
         keys.horn = false;
         leftMouseHeld = false;
 
-        const sv = document.getElementById("stormVignette");
-        sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
-        sv.style.opacity = "0";
-        sv.classList.add("hidden");
+        HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+        HUD.stormVignette.style.opacity = "0";
+        HUD.stormVignette.classList.add("hidden");
 
         bakeMinimapBase(msg.world);
         world.loadProceduralWorld(msg.world);
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
-        // Start arriving in thick harmless mist that gradually fades away!
         world.setTransferMist(1.0);
         updateLockUI();
       });
@@ -757,7 +856,6 @@ const net = createNetClient({
 
       if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
 
-      // Gradual screen darkening while harmless solo-transfer fog thickens
       if (msg.transferring && !transferSwapping) {
         if ((msg.transferFog || 0) >= 0.48 && !transferDarkening) {
           transferDarkening = true;
@@ -779,12 +877,8 @@ const net = createNetClient({
             const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
             localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
           }
-          if (self.stationType || self.carryingPartId) {
-            setZoom("none");
-          }
-          if (self.carryingPartId && invOpen) {
-            closeExpeditionInventory(false, false);
-          }
+          if (self.stationType || self.carryingPartId) setZoom("none");
+          if (self.carryingPartId && invOpen) closeExpeditionInventory(false, false);
           if (self.stationType === "cannon" && myPlayerState?.stationUid !== self.stationUid && self.onWalkerId) {
             localYaw = world.getExpeditionModuleBaseRot(self.onWalkerId, self.stationUid);
             priorityPickerOpen = false;
@@ -799,7 +893,6 @@ const net = createNetClient({
         }
       }
 
-      // Sync 3D Positional Walker Horns (Train Horn or Musical Brass Melody!)
       const seenWalkers = new Set();
       for (const wk of (msg.walkers || [])) {
         seenWalkers.add(wk.id);
@@ -854,30 +947,31 @@ const net = createNetClient({
       closeSplitModal();
       closeCannonSupplyModal(false);
       closeExpeditionInventory(false, false);
-      document.getElementById("carryBanner").classList.add("hidden");
-      document.getElementById("returnWalkerOverlay").classList.add("hidden");
-      document.getElementById("retreatOverlay").classList.add("hidden");
+      setToggleCls("carry_hid", HUD.carryBanner, "hidden", true);
+      HUD.returnOverlay.classList.add("hidden");
+      HUD.retreatOverlay.classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
       document.getElementById("deathReasonTxt").textContent = msg.reason || "You were eliminated.";
       document.getElementById("respawnBedBtn").classList.toggle("hidden", !msg.canRespawn);
-      document.getElementById("deathOverlay").classList.remove("hidden");
+      HUD.deathOverlay.classList.remove("hidden");
       updateLockUI();
     }
     else if (msg.type === "respawn_ok") {
       runFadeTransition("RESPAWNING AT WALKER BED...", () => {
-        document.getElementById("deathOverlay").classList.add("hidden");
+        HUD.deathOverlay.classList.add("hidden");
         updateLockUI();
       });
     }
     else if (msg.type === "teleported_walker") {
       runFadeTransition("RETURNING TO WALKER...", () => {
-        document.getElementById("returnWalkerOverlay").classList.add("hidden");
+        HUD.returnOverlay.classList.add("hidden");
         closeExpeditionInventory(false, false);
         updateLockUI();
       });
     }
     else if (msg.type === "hangar_enter") {
       runFadeTransition("RETURNING TO HANGAR...", () => {
+        resetDomCache();
         inExpedition = false;
         latestExpFrame = null;
         myPlayerState = null;
@@ -951,6 +1045,7 @@ document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
 document.getElementById("navPassBtn").onclick  = () => setHangarArea("pass");
 
 function showHangarScreen(area = "fleet") {
+  resetDomCache();
   setZoom("none");
   SFX.updateWind(false, 0);
   SFX.stopAllLoops3D();
@@ -1885,7 +1980,7 @@ function closeExpeditionInventory(notifyServer = true, relock = true) {
   if (relock) tryRelockPointer();
 }
 
-document.getElementById("openInvBtn").onclick = () => {
+HUD.openInvBtn.onclick = () => {
   if (invOpen) closeExpeditionInventory(true, true);
   else openExpeditionInventory();
 };
@@ -2090,13 +2185,12 @@ function renderCannonSupplyModal(f) {
 function selectPriorityByKey(rarityKey) {
   net.send({ type: "set_cannon_priority", rarity: rarityKey });
   priorityPickerOpen = false;
-  document.getElementById("cannonPriorityBox").classList.add("hidden");
+  setToggleCls("cprio_hid", HUD.cannonPriorityBox, "hidden", true);
 }
 
 function renderCannonPriorityPicker(ch) {
-  const box = document.getElementById("cannonPriorityBox");
   if (!priorityPickerOpen || !ch || ch.isBertha) {
-    box.classList.add("hidden");
+    setToggleCls("cprio_hid", HUD.cannonPriorityBox, "hidden", true);
     priorityOptions = [];
     lastPrioSig = "";
     return;
@@ -2107,11 +2201,11 @@ function renderCannonPriorityPicker(ch) {
   priorityOptions = keysList;
 
   const sig = JSON.stringify({ keysList, avail, prio: ch.priorityRarity });
-  box.classList.remove("hidden");
+  setToggleCls("cprio_hid", HUD.cannonPriorityBox, "hidden", false);
   if (sig === lastPrioSig) return;
   lastPrioSig = sig;
 
-  const btnWrap = document.getElementById("cannonPriorityBtns");
+  const btnWrap = HUD.cannonPriorityBtns;
   btnWrap.innerHTML = "";
   if (keysList.length === 0) {
     btnWrap.innerHTML = `<span style="font-size:0.68rem;color:#fca5a5;">No shells loaded in this cannon — press [V] to supply!</span>`;
@@ -2130,7 +2224,7 @@ function renderCannonPriorityPicker(ch) {
   });
 }
 
-// ==================== EXPEDITION CORNER HUD ====================
+// ==================== EXPEDITION CORNER HUD (DIRTY-CHECKED ZERO-THRASH) ====================
 function getActiveWalkerSummary(f) {
   const list = f.walkers || [];
   if (myPlayerState?.onWalkerId) {
@@ -2143,48 +2237,39 @@ function getActiveWalkerSummary(f) {
 function updateExpHud(f) {
   const w = getActiveWalkerSummary(f);
   const hp = myPlayerState ? myPlayerState.hp : 100;
-  document.getElementById("hpText").textContent = `${hp}/100`;
-  document.getElementById("hpFill").style.width = `${Math.max(0, Math.min(100, hp))}%`;
-  document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
-  document.getElementById("regenBadge").classList.toggle("hidden", !f.regenActive);
+  setTxt("hp_t", HUD.hpText, `${hp}/100`);
+  setStyleProp("hp_w", HUD.hpFill, "width", `${Math.max(0, Math.min(100, hp))}%`);
+  setStyleProp("hp_bg", HUD.hpFill, "background", hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444");
+  setToggleCls("regen_h", HUD.regenBadge, "hidden", !f.regenActive);
 
-  // Dual player counters (This Map & All Maps)
-  document.getElementById("hudMapPlayers").textContent = `This Map: ${f.mapPlayers ?? 1}`;
-  document.getElementById("hudTotalPlayers").textContent = `All Maps: ${f.totalMapPlayers ?? (f.mapPlayers ?? 1)}`;
+  setTxt("mp_c", HUD.mapPlayers, `This Map: ${f.mapPlayers ?? 1}`);
+  setTxt("tp_c", HUD.totalPlayers, `All Maps: ${f.totalMapPlayers ?? (f.mapPlayers ?? 1)}`);
 
-  // Two-handed carry banner & UI locks
   const carrying = isCarryingNow();
-  const carryBanner = document.getElementById("carryBanner");
-  carryBanner.classList.toggle("hidden", !carrying);
-  document.getElementById("weaponBar").classList.toggle("locked", carrying);
-  document.getElementById("openInvBtn").disabled = carrying;
+  setToggleCls("carry_hid", HUD.carryBanner, "hidden", !carrying);
+  setToggleCls("wbar_lock", HUD.weaponBar, "locked", carrying);
+  setDisabled("inv_dis", HUD.openInvBtn, carrying);
   if (carrying) {
     const cName = PARTS[myPlayerState.carryingPartId]?.name || "Bertha-X (420mm)";
-    document.getElementById("carryTitle").textContent = `CARRYING: ${cName.toUpperCase()} [CHROMIUM]`;
+    setTxt("carry_t", HUD.carryTitle, `CARRYING: ${cName.toUpperCase()} [CHROMIUM]`);
   }
 
   const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
   const stormTag = (f.stormName || "SANDSTORM").toUpperCase();
-  const titleEl = document.querySelector("#hudTopLeft .hud-title");
-  if (titleEl) titleEl.textContent = biomeTag;
-
-  const mxp = f.matchXp || 0;
-  document.getElementById("hudMatchXpLine").textContent = `Outlaw Pass: +${mxp} XP (+10% on Extract)`;
+  setTxt("biome_t", HUD.titleEl, biomeTag);
+  setTxt("mxp_t", HUD.matchXpLine, `Outlaw Pass: +${f.matchXp || 0} XP (+10% on Extract)`);
 
   if (w) {
     const engAlive = !w.destroyed && (w.aliveEngineCount ?? 1) > 0;
     const genAlive = !w.destroyed && (w.aliveGenCount ?? 1) > 0;
-    const ve = document.getElementById("vitalEngine");
-    const vg = document.getElementById("vitalGen");
-    ve.classList.toggle("dead", !engAlive);
-    vg.classList.toggle("dead", !genAlive);
-    ve.textContent = engAlive ? "Engine: OK" : "Engine: 0 HP";
-    vg.textContent = genAlive ? "Gen: OK" : "Gen: 0 HP";
+    setToggleCls("ve_d", HUD.vitalEngine, "dead", !engAlive);
+    setToggleCls("vg_d", HUD.vitalGen, "dead", !genAlive);
+    setTxt("ve_t", HUD.vitalEngine, engAlive ? "Engine: OK" : "Engine: 0 HP");
+    setTxt("vg_t", HUD.vitalGen, genAlive ? "Gen: OK" : "Gen: 0 HP");
 
     const rInfo = Object.values(RARITIES).find((r) => r.color === w.smokeColor);
-    const badge = document.getElementById("smokeBadge");
-    badge.style.color = w.destroyed ? "#94a3b8" : (w.smokeColor || "#4ade80");
-    badge.textContent = w.destroyed ? "● WRECKED" : `● ${rInfo ? rInfo.name.toUpperCase() : "ENGINE"}`;
+    setStyleProp("smk_c", HUD.smokeBadge, "color", w.destroyed ? "#94a3b8" : (w.smokeColor || "#4ade80"));
+    setTxt("smk_t", HUD.smokeBadge, w.destroyed ? "● WRECKED" : `● ${rInfo ? rInfo.name.toUpperCase() : "ENGINE"}`);
 
     const spdTotal = Math.hypot(w.vFwd || 0, w.vStrafe || 0);
     const thrPct = Math.round(((w.throttle || 0) / 3) * 100);
@@ -2198,185 +2283,153 @@ function updateExpHud(f) {
       whereTxt = myPlayerState.onWalkerId === f.homeWalkerId ? `Deck Floor ${floorNum}` : `Enemy Walker F${floorNum}`;
     }
 
-    document.getElementById("walkerStatusTag").textContent = `Speed: ${spdTotal.toFixed(1)} u/s • ${whereTxt}`;
-    document.getElementById("hudHelmLockTag").textContent = `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`;
-    document.getElementById("hudPosTag").textContent = `(${Math.round(myPlayerState?.wx ?? w.x)}, ${Math.round(myPlayerState?.wz ?? w.z)})`;
+    setTxt("wstat_t", HUD.walkerStatusTag, `Speed: ${spdTotal.toFixed(1)} u/s • ${whereTxt}`);
+    setTxt("hlock_t", HUD.helmLockTag, `Thr ${thrPct}% • Turn ${turnDeg}° • Str ${strPct}%`);
+    setTxt("pos_t", HUD.posTag, `(${Math.round(myPlayerState?.wx ?? w.x)}, ${Math.round(myPlayerState?.wz ?? w.z)})`);
 
-    const onHelm = myPlayerState && myPlayerState.stationType === "helm";
-    document.getElementById("helmGaugeHud").classList.toggle("hidden", !onHelm);
+    const onHelm = Boolean(myPlayerState && myPlayerState.stationType === "helm");
+    setToggleCls("helm_h", HUD.helmGaugeHud, "hidden", !onHelm);
     if (onHelm) {
-      document.getElementById("gThrottle").textContent = `${thrPct}%`;
-      document.getElementById("gTurn").textContent = `${turnDeg > 0 ? "+" : ""}${turnDeg}°`;
-      document.getElementById("gStrafe").textContent = `${strPct > 0 ? "+" : ""}${strPct}%`;
+      setTxt("gthr", HUD.gThrottle, `${thrPct}%`);
+      setTxt("gtrn", HUD.gTurn, `${turnDeg > 0 ? "+" : ""}${turnDeg}°`);
+      setTxt("gstr", HUD.gStrafe, `${strPct > 0 ? "+" : ""}${strPct}%`);
     }
   }
 
-  // Per-squad 20-min timer & gradual storm / transfer status line
-  const wsEl = document.getElementById("worldStatusLine");
-  wsEl.classList.remove("transfer", "closing", "storm");
   const sqSec = f.squadTimerSec ?? 0;
+  let wsCls = "";
+  let wsTxt = `${f.worldId} • Squad ${stormTag} in ${formatMMSS(sqSec)}`;
   if (f.transferring) {
-    wsEl.classList.add("transfer");
-    wsEl.textContent = `TRANSFERRING TO ACTIVE SERVER... (${f.worldId})`;
+    wsCls = "transfer";
+    wsTxt = `TRANSFERRING TO ACTIVE SERVER... (${f.worldId})`;
   } else if (f.stormActive) {
-    wsEl.classList.add("storm");
-    const pct = Math.round((f.stormIntensity || 0) * 100);
-    wsEl.textContent = `SQUAD ${stormTag} (${pct}%) • ${f.worldId} — EXTRACT!`;
+    wsCls = "storm";
+    wsTxt = `SQUAD ${stormTag} (${Math.round((f.stormIntensity || 0) * 100)}%) • ${f.worldId} — EXTRACT!`;
   } else if (sqSec <= 180) {
-    wsEl.classList.add("closing");
-    wsEl.textContent = `${f.worldId} • Squad ${stormTag} in ${formatMMSS(sqSec)}`;
-  } else {
-    wsEl.textContent = `${f.worldId} • Squad ${stormTag} in ${formatMMSS(sqSec)}`;
+    wsCls = "closing";
   }
+  setCls("ws_c", HUD.worldStatusLine, wsCls);
+  setTxt("ws_t", HUD.worldStatusLine, wsTxt);
 
-  // Smooth gradual storm vignette
-  const sv = document.getElementById("stormVignette");
   const sInt = Math.max(0, Math.min(1, Number(f.stormIntensity) || 0));
   if (sInt > 0.01) {
-    sv.classList.remove("hidden");
-    sv.style.opacity = String(Math.round(sInt * 100) / 100);
+    setToggleCls("sv_h", HUD.stormVignette, "hidden", false);
+    setStyleProp("sv_o", HUD.stormVignette, "opacity", Math.round(sInt * 100) / 100);
   } else {
-    sv.style.opacity = "0";
-    sv.classList.add("hidden");
+    setStyleProp("sv_o", HUD.stormVignette, "opacity", 0);
+    setToggleCls("sv_h", HUD.stormVignette, "hidden", true);
   }
 
-  // Cancelable & Mutually Exclusive Extraction / Emergency Return Buttons
-  const extBtn = document.getElementById("extractBtn");
-  const retBtn = document.getElementById("hangarReturnBtn");
   const exitMode = f.exitStatus?.mode || null;
-
   if (exitMode === "extract") {
-    extBtn.classList.remove("hidden");
-    extBtn.className = "btn btn-red";
-    extBtn.textContent = "Cancel Extraction";
-    retBtn.classList.add("hidden");
+    setCls("ext_c", HUD.extractBtn, "btn btn-red");
+    setTxt("ext_t", HUD.extractBtn, "Cancel Extraction");
+    setCls("ret_c", HUD.hangarReturnBtn, "btn btn-red hidden");
   } else if (exitMode === "retreat") {
-    extBtn.classList.add("hidden");
-    retBtn.classList.remove("hidden");
-    retBtn.className = "btn btn-red";
-    retBtn.textContent = "Cancel Return";
+    setCls("ext_c", HUD.extractBtn, "btn btn-green hidden");
+    setCls("ret_c", HUD.hangarReturnBtn, "btn btn-red");
+    setTxt("ret_t", HUD.hangarReturnBtn, "Cancel Return");
   } else {
     if (f.inExtractZone) {
-      extBtn.classList.remove("hidden");
-      extBtn.className = f.allSquadInExtractZone ? "btn btn-green" : "btn btn-gold";
-      extBtn.textContent = f.allSquadInExtractZone ? "[G] Extract (2:00)" : "[G] Extract (Gather Squad)";
+      setCls("ext_c", HUD.extractBtn, f.allSquadInExtractZone ? "btn btn-green" : "btn btn-gold");
+      setTxt("ext_t", HUD.extractBtn, f.allSquadInExtractZone ? "[G] Extract (2:00)" : "[G] Extract (Gather Squad)");
     } else {
-      extBtn.classList.add("hidden");
+      setCls("ext_c", HUD.extractBtn, "btn btn-green hidden");
     }
-    retBtn.classList.remove("hidden");
-    retBtn.className = "btn btn-orange";
-    retBtn.textContent = "Emergency Return";
+    setCls("ret_c", HUD.hangarReturnBtn, "btn btn-orange");
+    setTxt("ret_t", HUD.hangarReturnBtn, "Emergency Return");
   }
 
-  document.getElementById("returnWalkerBtn").classList.toggle("hidden", !f.stranded);
+  setToggleCls("retw_h", HUD.returnWalkerBtn, "hidden", !f.stranded);
 
-  const eb = document.getElementById("exitTimerBanner");
-  const graceEl = document.getElementById("exitGraceWarn");
   if (f.exitStatus) {
-    eb.classList.remove("hidden");
     const isExt = f.exitStatus.mode === "extract";
     const hasGrace = isExt && (f.exitStatus.graceRemainingSec || 0) > 0;
-    eb.classList.toggle("retreat", !isExt);
-    eb.classList.toggle("warning", hasGrace);
-
-    document.getElementById("exitTimerTitle").textContent = isExt
+    setCls("eb_c", HUD.exitTimerBanner, (isExt ? "" : "retreat") + (hasGrace ? " warning" : ""));
+    setTxt("eb_t", HUD.exitTimerTitle, isExt
       ? `EXTRACTING (100% LOOT, +10% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`
-      : `EMERGENCY RETURN (50% LOOT, -40% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`;
-    document.getElementById("exitTimerSub").textContent = isExt
+      : `EMERGENCY RETURN (50% LOOT, -40% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`);
+    setTxt("eb_s", HUD.exitTimerSub, isExt
       ? "Keep Walker & all squad members inside the green circle!"
-      : "Keep Walker stopped — moving cancels!";
-
+      : "Keep Walker stopped — moving cancels!");
+    setToggleCls("egr_h", HUD.exitGraceWarn, "hidden", !hasGrace);
     if (hasGrace) {
-      graceEl.classList.remove("hidden");
-      graceEl.textContent = `${f.exitStatus.graceReason || "LEFT EXTRACTION CIRCLE!"} Return in ${f.exitStatus.graceRemainingSec}s!`;
-    } else {
-      graceEl.classList.add("hidden");
+      setTxt("egr_t", HUD.exitGraceWarn, `${f.exitStatus.graceReason || "LEFT EXTRACTION CIRCLE!"} Return in ${f.exitStatus.graceRemainingSec}s!`);
     }
-
     const pct = Math.min(100, Math.round(((f.exitStatus.totalSec - f.exitStatus.remainingSec) / Math.max(1, f.exitStatus.totalSec)) * 100));
-    const fill = document.getElementById("exitTimerFill");
-    fill.style.width = `${pct}%`;
-    fill.style.background = hasGrace ? "#ef4444" : isExt ? "#22c55e" : "#f97316";
+    setStyleProp("ef_w", HUD.exitTimerFill, "width", `${pct}%`);
+    setStyleProp("ef_bg", HUD.exitTimerFill, "background", hasGrace ? "#ef4444" : isExt ? "#22c55e" : "#f97316");
   } else {
-    eb.classList.add("hidden");
-    eb.classList.remove("warning");
-    graceEl.classList.add("hidden");
+    setCls("eb_c", HUD.exitTimerBanner, "hidden");
+    setToggleCls("egr_h", HUD.exitGraceWarn, "hidden", true);
   }
 
-  const claimBox = document.getElementById("bedClaimBox");
-  if ((f.bedClaimPct || 0) > 0) {
-    claimBox.classList.remove("hidden");
-    document.getElementById("bedClaimTxt").textContent = `Claiming Enemy Bed (Hold [F])... ${f.bedClaimPct}%`;
-    document.getElementById("bedClaimFill").style.width = `${f.bedClaimPct}%`;
-  } else {
-    claimBox.classList.add("hidden");
+  const claimPct = f.bedClaimPct || 0;
+  setToggleCls("bcl_h", HUD.bedClaimBox, "hidden", claimPct <= 0);
+  if (claimPct > 0) {
+    setTxt("bcl_t", HUD.bedClaimTxt, `Claiming Enemy Bed (Hold [F])... ${claimPct}%`);
+    setStyleProp("bcl_w", HUD.bedClaimFill, "width", `${claimPct}%`);
   }
 
   const ch = f.cannonHud;
-  const cHudEl = document.getElementById("cannonHud");
-  cHudEl.classList.toggle("hidden", !ch);
+  setToggleCls("ch_h", HUD.cannonHud, "hidden", !ch);
   if (ch) {
-    document.getElementById("cannonNameTxt").textContent = ch.name;
-    document.getElementById("cannonNameTxt").style.color = ch.isBertha ? "#d4dce6" : "#facc15";
-    const badgeEl = document.getElementById("cannonShellBadge");
+    setTxt("cn_t", HUD.cannonNameTxt, ch.name);
+    setStyleProp("cn_c", HUD.cannonNameTxt, "color", ch.isBertha ? "#d4dce6" : "#facc15");
     if (ch.currentShellRarity && RARITIES[ch.currentShellRarity]) {
       const sr = RARITIES[ch.currentShellRarity];
-      badgeEl.textContent = ch.isBertha
+      setTxt("csb_t", HUD.cannonShellBadge, ch.isBertha
         ? "CHROMIUM 420MM MORTAR"
-        : `${sr.name.toUpperCase()} SHELL (${sr.ammoDmgMult.toFixed(2)}x)`;
-      badgeEl.style.color = sr.color;
-      badgeEl.style.borderColor = sr.color;
+        : `${sr.name.toUpperCase()} SHELL (${sr.ammoDmgMult.toFixed(2)}x)`);
+      setStyleProp("csb_c", HUD.cannonShellBadge, "color", sr.color);
+      setStyleProp("csb_b", HUD.cannonShellBadge, "borderColor", sr.color);
     } else {
-      badgeEl.textContent = ch.isBertha ? "NO 420MM SHELLS — [V]" : "NO AMMO — PRESS [V]";
-      badgeEl.style.color = "#f87171";
-      badgeEl.style.borderColor = "#ef4444";
+      setTxt("csb_t", HUD.cannonShellBadge, ch.isBertha ? "NO 420MM SHELLS — [V]" : "NO AMMO — PRESS [V]");
+      setStyleProp("csb_c", HUD.cannonShellBadge, "color", "#f87171");
+      setStyleProp("csb_b", HUD.cannonShellBadge, "borderColor", "#ef4444");
     }
 
-    const ammoEl = document.getElementById("cannonAmmoTxt");
-    const resEl = document.getElementById("cannonReserveTxt");
-    const fillEl = document.getElementById("cannonBarFill");
-    const hintEl = document.getElementById("cannonHintTxt");
-    resEl.textContent = `Res: ${ch.reserveCount}/${ch.maxReserve}`;
+    setTxt("cres_t", HUD.cannonReserveTxt, `Res: ${ch.reserveCount}/${ch.maxReserve}`);
 
     if (ch.isAuto) {
       if (ch.reloadingMs > 0) {
-        ammoEl.textContent = `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`;
-        ammoEl.classList.add("reloading");
-        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2000)) * 100)))}%`;
-        fillEl.style.background = "#fb923c";
+        setTxt("cam_t", HUD.cannonAmmoTxt, `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`);
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", true);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2000)) * 100)))}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", "#fb923c");
       } else {
-        ammoEl.textContent = `Mag: ${ch.magCount}/${ch.maxMag}`;
-        ammoEl.classList.remove("reloading");
-        fillEl.style.width = `${Math.round((ch.magCount / Math.max(1, ch.maxMag)) * 100)}%`;
-        fillEl.style.background = ch.magCount <= 3 ? "#ef4444" : "#4ade80";
+        setTxt("cam_t", HUD.cannonAmmoTxt, `Mag: ${ch.magCount}/${ch.maxMag}`);
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", false);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.round((ch.magCount / Math.max(1, ch.maxMag)) * 100)}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", ch.magCount <= 3 ? "#ef4444" : "#4ade80");
       }
-      hintEl.textContent = "[Hold L-Click] Fire • [R] Reload • [V] Supply/Split • [B] Priority • [F] Exit";
+      setTxt("cht_t", HUD.cannonHintTxt, "[Hold L-Click] Fire • [R] Reload • [V] Supply/Split • [B] Priority • [F] Exit");
     } else if (ch.isBertha) {
       if (ch.reloadingMs > 0) {
-        ammoEl.textContent = `LOADING 420MM ${(ch.reloadingMs / 1000).toFixed(1)}s`;
-        ammoEl.classList.add("reloading");
-        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 4500)) * 100)))}%`;
-        fillEl.style.background = "#fb923c";
+        setTxt("cam_t", HUD.cannonAmmoTxt, `LOADING 420MM ${(ch.reloadingMs / 1000).toFixed(1)}s`);
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", true);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 4500)) * 100)))}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", "#fb923c");
       } else {
-        ammoEl.textContent = ch.reserveCount > 0 ? "420MM READY" : "EMPTY";
-        ammoEl.classList.remove("reloading");
-        fillEl.style.width = `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`;
-        fillEl.style.background = ch.reserveCount > 0 ? "#d4dce6" : "#ef4444";
+        setTxt("cam_t", HUD.cannonAmmoTxt, ch.reserveCount > 0 ? "420MM READY" : "EMPTY");
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", false);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", ch.reserveCount > 0 ? "#d4dce6" : "#ef4444");
       }
-      hintEl.textContent = "[L-Click] Fire Mortar (Aim High! Caution: Close Blast) • [V] Supply • [F] Exit";
+      setTxt("cht_t", HUD.cannonHintTxt, "[L-Click] Fire Mortar (Aim High! Caution: Close Blast) • [V] Supply • [F] Exit");
     } else {
       if (ch.reloadingMs > 0) {
-        ammoEl.textContent = `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`;
-        ammoEl.classList.add("reloading");
-        fillEl.style.width = `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2200)) * 100)))}%`;
-        fillEl.style.background = "#fb923c";
+        setTxt("cam_t", HUD.cannonAmmoTxt, `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`);
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", true);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.max(0, Math.min(100, Math.round((1 - ch.reloadingMs / Math.max(1, ch.reloadTotalMs || 2200)) * 100)))}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", "#fb923c");
       } else {
-        ammoEl.textContent = ch.reserveCount > 0 ? "READY" : "EMPTY";
-        ammoEl.classList.remove("reloading");
-        fillEl.style.width = `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`;
-        fillEl.style.background = ch.reserveCount > 0 ? "#facc15" : "#ef4444";
+        setTxt("cam_t", HUD.cannonAmmoTxt, ch.reserveCount > 0 ? "READY" : "EMPTY");
+        setToggleCls("cam_r", HUD.cannonAmmoTxt, "reloading", false);
+        setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`);
+        setStyleProp("cbf_bg", HUD.cannonBarFill, "background", ch.reserveCount > 0 ? "#facc15" : "#ef4444");
       }
-      hintEl.textContent = "[L-Click] Fire (±70°) • [V] Supply/Split • [B] Priority • [F] Exit";
+      setTxt("cht_t", HUD.cannonHintTxt, "[L-Click] Fire (±70°) • [V] Supply/Split • [B] Priority • [F] Exit");
     }
 
     renderCannonPriorityPicker(ch);
@@ -2384,19 +2437,22 @@ function updateExpHud(f) {
 }
 
 function updateCrosshairInteraction() {
-  if (!inExpedition || isAnyModalOpen()) { promptEl.classList.add("hidden"); return; }
+  if (!inExpedition || isAnyModalOpen()) {
+    setToggleCls("pr_h", promptEl, "hidden", true);
+    return;
+  }
 
   const onStation = myPlayerState && myPlayerState.stationType;
   if (onStation) {
     hoveredHit = null;
-    promptEl.classList.remove("hidden");
+    setToggleCls("pr_h", promptEl, "hidden", false);
     const extHint = (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) ? " • [G] Extract" : "";
     const isBerthaStation = Boolean(latestExpFrame?.cannonHud?.isBertha);
-    promptEl.textContent = onStation === "helm"
+    setTxt("pr_t", promptEl, onStation === "helm"
       ? `[Hold H] Horn • [F] Step Off Helm (Locks Settings)${extHint}`
       : isBerthaStation
         ? `[V] Supply 420mm Shells • [F] Release Bertha-X${extHint}`
-        : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`;
+        : `[V] Supply Ammo • [B] Ammo Priority • [F] Release Cannon${extHint}`);
     return;
   }
 
@@ -2407,117 +2463,108 @@ function updateCrosshairInteraction() {
   hoveredHit = hit;
 
   if (carrying) {
+    setToggleCls("pr_h", promptEl, "hidden", false);
     if (hit && hit.kind === "module" && hit.category === "ladder") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = hit.ladderType === "interior"
+      setTxt("pr_t", promptEl, hit.ladderType === "interior"
         ? "[F] Climb Roof Ladder (Carrying Bertha-X)"
-        : (isOnGround ? "[F] Climb Aboard Walker (Carrying Bertha-X)" : "[F] Descend to Ground");
+        : (isOnGround ? "[F] Climb Aboard Walker (Carrying Bertha-X)" : "[F] Descend to Ground"));
     } else if (hit && hit.kind === "module" && hit.category === "door") {
       const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
       const mat = PARTS[hit.partId]?.material;
       const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = isArmoredLocked
+      setTxt("pr_t", promptEl, isArmoredLocked
         ? "Locked (Armored Door — Squad Only)"
-        : (isOpen ? "[F] Close Door" : "[F] Open Door");
+        : (isOpen ? "[F] Close Door" : "[F] Open Door"));
     } else {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = "[X] Set Down Bertha-X (On Ground or Your Walker Deck)";
+      setTxt("pr_t", promptEl, "[X] Set Down Bertha-X (On Ground or Your Walker Deck)");
     }
-    document.getElementById("deckInspector").textContent = "Carrying Bertha-X [CHROMIUM] — Weapons, Chests & Stations disabled until dropped [X]";
+    setTxt("insp_t", HUD.deckInspector, "Carrying Bertha-X [CHROMIUM] — Weapons, Chests & Stations disabled until dropped [X]");
     return;
   }
 
   if (hit && hit.kind === "world_prop") {
-    promptEl.classList.remove("hidden");
-    promptEl.textContent = `[F] Lift ${hit.name} [CHROMIUM] (Two Hands)`;
-    document.getElementById("deckInspector").textContent = `${hit.name} [CHROMIUM] (${hit.distance.toFixed(1)}m) — Unique 420mm Siege Mortar`;
+    setToggleCls("pr_h", promptEl, "hidden", false);
+    setTxt("pr_t", promptEl, `[F] Lift ${hit.name} [CHROMIUM] (Two Hands)`);
+    setTxt("insp_t", HUD.deckInspector, `${hit.name} [CHROMIUM] (${hit.distance.toFixed(1)}m) — Unique 420mm Siege Mortar`);
   } else if (hit && hit.kind === "crate") {
     const rName = RARITIES[hit.topRarity]?.name || "Basic";
-    promptEl.classList.remove("hidden");
-    promptEl.textContent = `[F] Open Loot Crate (${rName})`;
-    document.getElementById("deckInspector").textContent = `Loot Crate [${rName}] (${hit.distance.toFixed(1)}m)`;
+    setToggleCls("pr_h", promptEl, "hidden", false);
+    setTxt("pr_t", promptEl, `[F] Open Loot Crate (${rName})`);
+    setTxt("insp_t", HUD.deckInspector, `Loot Crate [${rName}] (${hit.distance.toFixed(1)}m)`);
   } else if (hit && hit.kind === "module") {
     const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
     const maxHp = PARTS[hit.partId]?.hp || 100;
     const curHp = wkSum?.moduleHps?.[hit.uid] ?? maxHp;
     const hpTag = curHp <= 0 ? "0 HP (GHOST)" : `${curHp}/${maxHp} HP`;
 
+    let pTxt = null;
     if (holdingWrench && curHp < maxHp) {
       const mat = SCRAPS[PARTS[hit.partId]?.repairMat || "metal"]?.name || "Scrap";
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = `[L-Click] Repair ${hit.name} (-1 ${mat})`;
+      pTxt = `[L-Click] Repair ${hit.name} (-1 ${mat})`;
     } else if (curHp <= 0) {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = `${hit.name} DESTROYED (Ghost) — Use Wrench [3]`;
+      pTxt = `${hit.name} DESTROYED (Ghost) — Use Wrench [3]`;
     } else if (hit.category === "door") {
       const mat = PARTS[hit.partId]?.material;
       const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = isArmoredLocked
+      pTxt = isArmoredLocked
         ? `Locked (${mat === "tank" ? "Tank Armor" : "Metal"} Door — Squad Only)`
         : (isOpen ? "[F] Close Door" : "[F] Open Door");
     } else if (hit.category === "cargo") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = "[F] Open Walker Loot Chest (30 Slots)";
+      pTxt = "[F] Open Walker Loot Chest (30 Slots)";
     } else if (hit.category === "bed") {
       const owner = wkSum?.bedOwners?.[hit.uid];
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = owner === myNameLower
+      pTxt = owner === myNameLower
         ? "Your Respawn Bed (Active)"
         : "[Hold F 10s] Claim Enemy Respawn Bed (+350 Pass XP)";
     } else if (hit.category === "helm") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = "[F] Take Helm Controls";
+      pTxt = "[F] Take Helm Controls";
     } else if (hit.category === "cannon") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = `[F] Man ${hit.name}`;
+      pTxt = `[F] Man ${hit.name}`;
     } else if (hit.category === "horn") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = "[Hold H] Play Outlaw Musical Horn";
+      pTxt = "[Hold H] Play Outlaw Musical Horn";
     } else if (hit.category === "ladder") {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = hit.ladderType === "interior"
+      pTxt = hit.ladderType === "interior"
         ? "[F] Climb Roof Ladder"
         : (isOnGround ? "[F] Climb Aboard Walker" : "[F] Descend to Ground");
-    } else {
-      promptEl.classList.add("hidden");
     }
-    document.getElementById("deckInspector").textContent = `${hit.name} • ${hpTag}`;
+
+    setToggleCls("pr_h", promptEl, "hidden", !pTxt);
+    if (pTxt) setTxt("pr_t", promptEl, pTxt);
+    setTxt("insp_t", HUD.deckInspector, `${hit.name} • ${hpTag}`);
   } else if (hit && hit.kind === "npc") {
-    promptEl.classList.add("hidden");
-    document.getElementById("deckInspector").textContent = `Hostile ${hit.name} (${hit.distance.toFixed(0)}m) — [L-Click] Shoot`;
+    setToggleCls("pr_h", promptEl, "hidden", true);
+    setTxt("insp_t", HUD.deckInspector, `Hostile ${hit.name} (${hit.distance.toFixed(0)}m) — [L-Click] Shoot`);
   } else if (hit && hit.kind === "bot") {
-    promptEl.classList.add("hidden");
-    document.getElementById("deckInspector").textContent = `Armored Fortress Bot (${hit.distance.toFixed(0)}m)`;
+    setToggleCls("pr_h", promptEl, "hidden", true);
+    setTxt("insp_t", HUD.deckInspector, `Armored Fortress Bot (${hit.distance.toFixed(0)}m)`);
   } else if (hit && hit.kind === "player") {
-    promptEl.classList.add("hidden");
-    document.getElementById("deckInspector").textContent = `Outlaw (${hit.distance.toFixed(0)}m)`;
+    setToggleCls("pr_h", promptEl, "hidden", true);
+    setTxt("insp_t", HUD.deckInspector, `Outlaw (${hit.distance.toFixed(0)}m)`);
   } else {
     if (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) {
-      promptEl.classList.remove("hidden");
-      promptEl.textContent = latestExpFrame.allSquadInExtractZone
+      setToggleCls("pr_h", promptEl, "hidden", false);
+      setTxt("pr_t", promptEl, latestExpFrame.allSquadInExtractZone
         ? "[G] Start Extraction (2:00) — Keep Walker & Squad in Circle"
-        : "Extraction Zone — Wait for all Squad members to enter the circle";
+        : "Extraction Zone — Wait for all Squad members to enter the circle");
     } else {
-      promptEl.classList.add("hidden");
+      setToggleCls("pr_h", promptEl, "hidden", true);
     }
     if (activeWeapon === "binoculars") {
-      document.getElementById("deckInspector").textContent = "Binoculars — [Right-Click] Toggle Long-Range Zoom";
+      setTxt("insp_t", HUD.deckInspector, "Binoculars — [Right-Click] Toggle Long-Range Zoom");
     } else if (activeWeapon === "sniper") {
-      document.getElementById("deckInspector").textContent = "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire";
+      setTxt("insp_t", HUD.deckInspector, "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire");
     } else {
-      document.getElementById("deckInspector").textContent = isOnGround
+      setTxt("insp_t", HUD.deckInspector, isOnGround
         ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Lift Props"
-        : "[Hold H] Horn • [Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact";
+        : "[Hold H] Horn • [Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact");
     }
   }
 }
 
 // ==================== TOP-RIGHT & IN-GAME MODAL BUTTONS ====================
-document.getElementById("extractBtn").onclick = () => {
+HUD.extractBtn.onclick = () => {
   if (latestExpFrame?.exitStatus?.mode === "extract") {
     net.send({ type: "cancel_exit" });
   } else {
@@ -2525,25 +2572,25 @@ document.getElementById("extractBtn").onclick = () => {
   }
 };
 
-document.getElementById("returnWalkerBtn").onclick = () => {
+HUD.returnWalkerBtn.onclick = () => {
   setZoom("none");
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  document.getElementById("returnWalkerOverlay").classList.remove("hidden");
+  HUD.returnOverlay.classList.remove("hidden");
   updateLockUI();
 };
 document.getElementById("cancelReturnWalkerBtn").onclick = () => {
-  document.getElementById("returnWalkerOverlay").classList.add("hidden");
+  HUD.returnOverlay.classList.add("hidden");
   updateLockUI();
   tryRelockPointer();
 };
 document.getElementById("confirmReturnWalkerBtn").onclick = () => {
-  document.getElementById("returnWalkerOverlay").classList.add("hidden");
+  HUD.returnOverlay.classList.add("hidden");
   updateLockUI();
   net.send({ type: "return_to_walker" });
 };
 
-document.getElementById("hangarReturnBtn").onclick = () => {
+HUD.hangarReturnBtn.onclick = () => {
   if (latestExpFrame?.exitStatus?.mode === "retreat") {
     net.send({ type: "cancel_exit" });
     return;
@@ -2552,16 +2599,16 @@ document.getElementById("hangarReturnBtn").onclick = () => {
   setZoom("none");
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  document.getElementById("retreatOverlay").classList.remove("hidden");
+  HUD.retreatOverlay.classList.remove("hidden");
   updateLockUI();
 };
 document.getElementById("cancelRetreatBtn").onclick = () => {
-  document.getElementById("retreatOverlay").classList.add("hidden");
+  HUD.retreatOverlay.classList.add("hidden");
   updateLockUI();
   tryRelockPointer();
 };
 document.getElementById("confirmRetreatBtn").onclick = () => {
-  document.getElementById("retreatOverlay").classList.add("hidden");
+  HUD.retreatOverlay.classList.add("hidden");
   updateLockUI();
   net.send({ type: "start_emergency_retreat" });
   tryRelockPointer();
@@ -2668,7 +2715,6 @@ window.addEventListener("keydown", (e) => {
   SFX.unlock();
   const k = e.key.toLowerCase();
 
-  // HANGAR 3D FORGE SHORTCUTS
   if (joined && !inExpedition) {
     if (k === "escape") {
       if (pendingDeleteWalkerId) { closeDeleteWalkerModal(); return; }
@@ -2686,7 +2732,7 @@ window.addEventListener("keydown", (e) => {
 
   if (k === "tab" && inExpedition) {
     e.preventDefault();
-    if (!e.repeat && document.getElementById("deathOverlay").classList.contains("hidden") && !splitState) {
+    if (!e.repeat && HUD.deathOverlay.classList.contains("hidden") && !splitState) {
       if (isCarryingNow()) {
         addFeed("Hands full! Press [X] to drop Bertha-X before opening bag or chests.", "#f59e0b");
         return;
@@ -2721,22 +2767,21 @@ window.addEventListener("keydown", (e) => {
     if (splitState) { closeSplitModal(); return; }
     if (cannonSupplyOpen) { closeCannonSupplyModal(true); return; }
     if (invOpen) { closeExpeditionInventory(true, true); return; }
-    if (!document.getElementById("returnWalkerOverlay").classList.contains("hidden")) {
-      document.getElementById("returnWalkerOverlay").classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
+    if (!HUD.returnOverlay.classList.contains("hidden")) {
+      HUD.returnOverlay.classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
     }
-    if (!document.getElementById("retreatOverlay").classList.contains("hidden")) {
-      document.getElementById("retreatOverlay").classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
+    if (!HUD.retreatOverlay.classList.contains("hidden")) {
+      HUD.retreatOverlay.classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
     }
     if (priorityPickerOpen) {
       priorityPickerOpen = false;
-      document.getElementById("cannonPriorityBox").classList.add("hidden");
+      setToggleCls("cprio_hid", HUD.cannonPriorityBox, "hidden", true);
       return;
     }
     if (zoomMode !== "none") { setZoom("none"); return; }
   }
   if (isAnyModalOpen()) return;
 
-  // Press [X] while carrying Bertha-X to set it down on the ground or Walker deck
   if (k === "x" && !myPlayerState?.stationType && isCarryingNow()) {
     net.send({ type: "drop_carried_item" });
     return;
@@ -2897,17 +2942,19 @@ function animate(nowMs) {
           camRes.camFwd.x, camRes.camFwd.y, camRes.camFwd.z
         );
       }
-      if ((nowMs - lastWindUpdateMs) >= 90) {
+      const sh = camRes.shelter || 0;
+      if ((nowMs - lastWindUpdateMs) >= 120 && Math.abs(sh - lastSentShelter) > 0.025) {
         lastWindUpdateMs = nowMs;
-        SFX.updateWind(true, camRes.shelter || 0);
+        lastSentShelter = sh;
+        SFX.updateWind(true, sh);
       }
     }
 
-    if ((nowMs - lastRaycastMs) >= 65) {
+    if ((nowMs - lastRaycastMs) >= 85) {
       lastRaycastMs = nowMs;
       updateCrosshairInteraction();
     }
-    if ((nowMs - lastMinimapDrawMs) >= 80) {
+    if ((nowMs - lastMinimapDrawMs) >= 110) {
       lastMinimapDrawMs = nowMs;
       drawMinimapSelfOnly(lastRenderedWorldYaw);
     }
