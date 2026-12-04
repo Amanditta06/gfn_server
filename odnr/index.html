@@ -48,25 +48,29 @@
   .scroll-list::-webkit-scrollbar-thumb:hover,
   #passLevelsGrid::-webkit-scrollbar-thumb:hover { background: #facc15; }
 
-  /* BLACK FADE LOADING SCREEN */
+  /* BLACK FADE LOADING SCREEN (STANDARD + GRADUAL SERVER TRANSFER MODE) */
   #fadeOverlay {
     position: fixed; inset: 0; background: #000; opacity: 0;
     pointer-events: none; z-index: 120;
     display: flex; flex-direction: column; justify-content: center; align-items: center;
     transition: opacity 0.36s ease-in-out;
   }
+  #fadeOverlay.slow-fade {
+    transition: opacity 1.35s ease-in-out;
+  }
   #fadeOverlay.active { opacity: 1; pointer-events: auto; }
   #fadeText {
     color: #facc15; font-size: 1.05rem; font-weight: 900; letter-spacing: 2px;
-    text-transform: uppercase; opacity: 0.92;
+    text-transform: uppercase; opacity: 0.92; text-align: center; padding: 0 18px;
   }
 
+  /* GRADUAL STORM VIGNETTE (OPACITY CONTROLLED SMOOTHLY BY SQUAD STORM INTENSITY) */
   #stormVignette {
     position: fixed; inset: 0; pointer-events: none; z-index: 9;
     background: radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 38%, rgba(154, 52, 18, 0.72) 100%);
-    animation: stormPulse 1.4s ease-in-out infinite alternate;
+    opacity: 0;
+    transition: opacity 0.25s linear;
   }
-  @keyframes stormPulse { from { opacity: 0.75; } to { opacity: 1.0; } }
 
   /* BINOCULARS ELLIPTICAL ZOOM OVERLAY */
   #binoOverlay {
@@ -186,7 +190,7 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     pointer-events: auto;
   }
-  #hudTopLeft { width: 274px; }
+  #hudTopLeft { width: 278px; }
   #minimapBox { width: 170px; padding: 7px 8px; }
   #minimapCanvas {
     display: block; width: 152px; height: 152px;
@@ -216,6 +220,19 @@
     border: 1px solid rgba(34, 197, 94, 0.45); color: #86efac;
   }
   .vital-pill.dead { background: rgba(220, 38, 38, 0.25); border-color: #ef4444; color: #fca5a5; }
+  #hudPlayersRow {
+    display: flex; gap: 5px; margin: 4px 0;
+  }
+  .players-pill {
+    flex: 1; text-align: center; font-size: 0.64rem; font-weight: 800;
+    padding: 3px 5px; border-radius: 6px;
+    background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.42);
+    color: #bae6fd;
+  }
+  .players-pill.total {
+    background: rgba(234, 179, 8, 0.14); border-color: rgba(234, 179, 8, 0.42);
+    color: #fde68a;
+  }
   #hudMatchXpLine {
     margin-top: 4px; padding: 3px 7px; border-radius: 6px;
     background: rgba(168, 85, 247, 0.16); border: 1px solid rgba(192, 132, 252, 0.45);
@@ -226,30 +243,37 @@
     background: rgba(0,0,0,0.34); border: 1px solid rgba(234, 179, 8, 0.28);
     font-size: 0.68rem; font-weight: 800; color: #fef3c7; text-align: center;
   }
-  #worldStatusLine.closing { background: rgba(124, 45, 18, 0.85); border-color: #fb923c; color: #ffedd5; }
-  #worldStatusLine.storm   { background: rgba(153, 27, 27, 0.9); border-color: #ef4444; color: #fee2e2; }
+  #worldStatusLine.transfer { background: rgba(14, 116, 144, 0.85); border-color: #38bdf8; color: #e0f2fe; }
+  #worldStatusLine.closing  { background: rgba(124, 45, 18, 0.85); border-color: #fb923c; color: #ffedd5; }
+  #worldStatusLine.storm    { background: rgba(153, 27, 27, 0.9); border-color: #ef4444; color: #fee2e2; }
 
   /* TOP-RIGHT CORNER */
   #hudTopRight {
     top: 10px; right: 10px; display: flex; flex-direction: column; gap: 5px; align-items: flex-end;
-    position: fixed; z-index: 12; max-width: 360px;
+    position: fixed; z-index: 12; max-width: 380px;
   }
   .top-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
   #deckInspector {
     background: rgba(22, 15, 10, 0.84); backdrop-filter: blur(9px);
     border: 1px solid rgba(217, 169, 92, 0.26);
     border-radius: 8px; padding: 5px 10px; font-size: 0.7rem; font-weight: 700;
-    color: #fef3c7; text-align: right; max-width: 320px;
+    color: #fef3c7; text-align: right; max-width: 340px;
   }
   #exitTimerBanner {
-    width: 270px; background: rgba(15, 23, 18, 0.92);
+    width: 288px; background: rgba(15, 23, 18, 0.92);
     border: 1.5px solid #22c55e; border-radius: 10px; padding: 7px 10px;
     text-align: right; pointer-events: none;
   }
   #exitTimerBanner.retreat { background: rgba(42, 22, 10, 0.94); border-color: #f97316; }
+  #exitTimerBanner.warning { border-color: #ef4444; box-shadow: 0 0 14px rgba(239, 68, 68, 0.45); }
   #exitTimerTitle { font-size: 0.74rem; font-weight: 900; color: #4ade80; }
   #exitTimerBanner.retreat #exitTimerTitle { color: #fb923c; }
   #exitTimerSub { font-size: 0.65rem; color: #e2e8f0; margin-top: 2px; }
+  #exitGraceWarn {
+    margin-top: 5px; padding: 4px 7px; border-radius: 6px;
+    background: rgba(153, 27, 27, 0.92); border: 1px solid #f87171;
+    color: #fee2e2; font-size: 0.68rem; font-weight: 900; text-align: center;
+  }
   .timer-track { height: 5px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 5px; }
   #exitTimerFill { height: 100%; background: #22c55e; width: 0%; transition: width 0.25s linear; }
 
@@ -343,6 +367,18 @@
     background: #ef4444; color: #fff; font-size: 0.6rem; font-weight: 900;
   }
 
+  /* GLOBAL ACTIVE PLAYERS PILL IN HANGAR / MAIN MENU */
+  #globalPlayersPill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(74, 222, 128, 0.5);
+    color: #bbf7d0; font-size: 0.7rem; font-weight: 900; white-space: nowrap;
+  }
+  .online-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: #4ade80;
+    box-shadow: 0 0 8px #4ade80; display: inline-block;
+  }
+
   .screen-layer {
     position: fixed; inset: 0; overflow-y: auto;
     background: radial-gradient(circle at 50% 15%, #382515, #140d08 75%);
@@ -400,6 +436,12 @@
   #fleetSquadPanel {
     position: fixed; top: 70px; left: 10px; width: 274px;
     z-index: 18;
+  }
+  #fleetWorldPopBox {
+    margin-top: 8px; padding: 6px 8px; border-radius: 8px;
+    background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(74, 222, 128, 0.38);
+    font-size: 0.72rem; font-weight: 800; color: #bbf7d0;
+    display: flex; justify-content: space-between; align-items: center;
   }
   #fleetDock {
     position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
@@ -568,7 +610,7 @@
     margin-left: 4px; vertical-align: middle;
   }
 
-  /* IN-EXPEDITION INVENTORY / CHEST / CRATE MODAL */
+  /* IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL */
   .inv-cols {
     display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
     flex: 1; min-height: 0; overflow: hidden;
@@ -614,7 +656,7 @@
   <div class="opt-tag">SNIPER SCOPE 2.0× • RIGHT-CLICK TO EXIT</div>
 </div>
 
-<!-- BLACK FADE LOADING SCREEN -->
+<!-- BLACK FADE LOADING & GRADUAL SERVER TRANSFER SCREEN -->
 <div id="fadeOverlay"><div id="fadeText">LOADING WORLD...</div></div>
 
 <div id="crosshair" class="hidden"><div id="crosshairDot"></div></div>
@@ -649,11 +691,15 @@
       <div id="vitalEngine" class="vital-pill">Engine: OK</div>
       <div id="vitalGen" class="vital-pill">Gen: OK</div>
     </div>
+    <div id="hudPlayersRow">
+      <div id="hudMapPlayers" class="players-pill">This Map: 1</div>
+      <div id="hudTotalPlayers" class="players-pill total">All Maps: 1</div>
+    </div>
     <div class="hud-sub" id="walkerStatusTag">Speed: 0.0 u/s • On Deck</div>
     <div class="stat-line"><span>Helm:</span><span id="hudHelmLockTag">Thr 0% • Turn 0° • Str 0%</span></div>
     <div class="stat-line"><span>Pos:</span><span id="hudPosTag">(0, 0)</span></div>
     <div id="hudMatchXpLine">Outlaw Pass: +0 XP (+10% on Extract)</div>
-    <div id="worldStatusLine">W1 • Storm in 20:00</div>
+    <div id="worldStatusLine">W1 • Squad Storm in 20:00</div>
   </div>
 
   <div id="minimapBox" class="hud-card hidden">
@@ -678,7 +724,8 @@
   <div id="deckInspector">Look at Helm, Cannon, Chest, Bed, Door or Ladder &amp; press [F]</div>
   <div id="exitTimerBanner" class="hidden">
     <div id="exitTimerTitle">EXTRACTING — 02:00</div>
-    <div id="exitTimerSub">Keep Walker completely stopped!</div>
+    <div id="exitTimerSub">Keep Walker &amp; all squad members inside the green circle!</div>
+    <div id="exitGraceWarn" class="hidden">RETURN TO CIRCLE IN 5s!</div>
     <div class="timer-track"><div id="exitTimerFill"></div></div>
   </div>
 </div>
@@ -820,9 +867,9 @@
 <!-- EMERGENCY RETREAT CONFIRMATION MODAL -->
 <div id="retreatOverlay" class="overlay hidden">
   <div class="modal" style="border-color:#f97316;">
-    <h2 style="color:#fb923c;">OUTSIDE EXTRACTION ZONE</h2>
+    <h2 style="color:#fb923c;">EMERGENCY RETURN TO HANGAR</h2>
     <p style="margin-top:10px;">
-      Returning to the Hangar outside a green Extraction Beacon requires staying <b>completely stopped for 1:00 minute</b>.
+      Returning to the Hangar outside a green Extraction Beacon requires keeping your Walker <b>completely stopped for 1:00 minute</b> (you can cancel anytime).
     </p>
     <p>
       Only <b style="color:#fde047;">50% of your loot</b> will be extracted (prioritizing <b>common / non-rare items</b>), and you will <b style="color:#fca5a5;">lose 40% of your Outlaw Pass XP</b> farmed this match!
@@ -868,6 +915,7 @@
         <h2>Outlaw Hangar</h2>
         <small id="hangarMeta" style="color:#cbb696;">Season #1 • 0 Cr</small>
       </div>
+      <div id="globalPlayersPill"><span class="online-dot"></span><span id="globalPlayersTxt">Players in Maps: 0</span></div>
       <div style="display:flex; gap:5px; flex-wrap:wrap;">
         <button id="navFleetBtn" class="btn btn-gold">Main Menu (Fleet)</button>
         <button id="navMainBtn" class="btn">Items &amp; Loadout</button>
@@ -892,7 +940,11 @@
         <button id="joinPartyBtnFleet" class="btn btn-gold">Join</button>
         <button id="newPartyBtnFleet" class="btn">Solo</button>
       </div>
-      <p style="font-size:0.69rem; color:#cbb696; margin:0;">
+      <div id="fleetWorldPopBox">
+        <span>Active Outlaws (All Maps)</span>
+        <b id="fleetGlobalPlayersNum" style="color:#4ade80; font-size:0.84rem;">0</b>
+      </div>
+      <p style="font-size:0.69rem; color:#cbb696; margin:8px 0 0;">
         Only the Squad Leader selects, edits, repairs, rebuilds, or deletes Walkers. Hold <b>[H]</b> on your Walker to sound the Train Horn (or Musical Horn)!
       </p>
     </div>
