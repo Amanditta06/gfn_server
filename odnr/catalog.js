@@ -1,9 +1,8 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// Chromium Unique Class • Bertha-X 420mm Siege Mortar • Tank Armor (Epic)
-// New Resources (Tank Armor Alloy & Ballistic Tungsten)
+// Squad 20-Min Timer • 5-Min Solo Transfer • 5s Extract Circle Grace
+// Equal 3-Biome Odds • 40% Bertha-X Spawn • Chromium Class • Tank Armor
 // Outlaw Pass (20 Levels, 2000 XP/Level) • Permanent Items • Mini-Bots
-// Musical Brass Horn • Expanded 2700x2700 Biomes • True Line-of-Sight
 // =========================================================================
 
 export const ODNR_CONFIG = {
@@ -11,7 +10,7 @@ export const ODNR_CONFIG = {
   maxSquadSize: 4,
   maxWorldGroups: 10,
   maxWorldBots: 3,     // Gradual Fortress Bot respawns up to 3 far from players
-  berthaSpawnChance: 0.4, // Rare chance per world for Bertha-X prop beside a Castle crane
+  berthaSpawnChance: 0.40, // 40% chance per world for Bertha-X prop beside a Castle crane
   deckTileSize: 3.4,
   wallHeight: 3.2,
   roofThickness: 0.32,
@@ -26,20 +25,21 @@ export const ODNR_CONFIG = {
   playerInvSlots: 10,
   chestInvSlots: 30,
   extractionRadius: 44,
-  worldDurationMs: 20 * 60 * 1000,
-  worldHalfMs: 10 * 60 * 1000,
+  squadDurationMs: 20 * 60 * 1000,   // 20 minutes per squad on a map
+  soloTransferWaitMs: 5 * 60 * 1000, // 5 minutes alone triggers transfer check
   extractDurationSec: 120,
+  extractLeaveGraceSec: 5,           // 5s to return if Walker or member leaves circle
   retreatDurationSec: 60,
   bedClaimHoldSec: 10,
   strandedReturnDist: 46
 };
 
-// ==================== 3 BIOMES (DESERT MOST FREQUENT) ====================
+// ==================== 3 BIOMES (EQUAL PROBABILITY: 1/3 EACH) ====================
 export const BIOMES = {
   desert: {
     id: "desert",
     name: "Outlaw Desert",
-    weight: 56,
+    weight: 1,
     skyHex: 0xc99c63,
     stormSkyHex: 0x9a4a1a,
     stormParticleHex: 0xf97316,
@@ -56,7 +56,7 @@ export const BIOMES = {
   grassland: {
     id: "grassland",
     name: "Highland Plains",
-    weight: 24,
+    weight: 1,
     skyHex: 0x8db8d8,
     stormSkyHex: 0x3b4d3f,
     stormParticleHex: 0x94a3b8,
@@ -73,7 +73,7 @@ export const BIOMES = {
   snow: {
     id: "snow",
     name: "Frostbite Tundra",
-    weight: 20,
+    weight: 1,
     skyHex: 0xb9cfe3,
     stormSkyHex: 0x4b6378,
     stormParticleHex: 0xe2f1ff,
@@ -432,7 +432,7 @@ export const PARTS = {
 // ==================== OUTLAW PASS (20-LEVEL SEASON BATTLE PASS) ====================
 export const OUTLAW_PASS = {
   name: "Outlaw Pass",
-  xpPerLevel: 2000,         // Tuned to 2,000 XP/level (40,000 XP total)
+  xpPerLevel: 2000,         // 2,000 XP/level (40,000 XP total)
   maxLevel: 20,
   extractBonusMult: 1.10,   // +10% bonus XP on clean Beacon extraction
   retreatPenaltyMult: 0.60, // -40% XP penalty on Emergency Retreat
@@ -1446,10 +1446,14 @@ export function mulberry32(seedInt) {
 
 export function getWorldBiome(worldSeed = "DEFAULT") {
   const rng = mulberry32(hashSeed(String(worldSeed) + "|BIOME_ROLL"));
-  const r = rng() * 100;
-  if (r < BIOMES.desert.weight) return BIOMES.desert;
-  if (r < BIOMES.desert.weight + BIOMES.grassland.weight) return BIOMES.grassland;
-  return BIOMES.snow;
+  const list = [BIOMES.desert, BIOMES.grassland, BIOMES.snow];
+  const totalW = list.reduce((sum, b) => sum + (b.weight || 1), 0);
+  let r = rng() * totalW;
+  for (const b of list) {
+    r -= (b.weight || 1);
+    if (r <= 0) return b;
+  }
+  return list[list.length - 1];
 }
 
 function getRawTerrainHeight(x, z, hSeed) {
@@ -1635,7 +1639,6 @@ export function generateProceduralDesertWorld(worldSeed) {
     w: 22, d: 18, h: 16.5, doorW: 4.2, hasInterior: true,
     radius: 15.2, rotY: keepRot
   });
-  // Two royal chests directly beside the Castle Throne (the ONLY crates that can hold Bertha-X shells!)
   const kLoot1 = toKWorld(-31, -5.5), kLoot2 = toKWorld(-31, 5.5);
   initialCrates.push(
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot1.x, z: kLoot1.z, y: k.topY },
@@ -1793,7 +1796,7 @@ export function generateProceduralDesertWorld(worldSeed) {
     const x = Math.round(Math.cos(ang) * rad), z = Math.round(Math.sin(ang) * rad);
     if (Math.hypot(x - k.cx, z - k.cz) < 160) continue;
     if (extractions.some((e) => Math.hypot(x - e.x, z - e.z) < 68)) continue;
-    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, vp.z - z) < 66)) continue;
+    if (feat.villagePads.some((vp) => Math.hypot(x - vp.x, z - vp.z) < 66)) continue;
     if (wrecks.some((wk) => Math.hypot(x - wk.x, z - wk.z) < wk.radius + 16)) continue;
     if (radioTowers.some((rt) => Math.hypot(x - rt.x, z - rt.z) < 18)) continue;
 
