@@ -1,9 +1,9 @@
 // =========================================================================
-// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Clean & Fast)
-// Native Single-Pass ACES Filmic (Zero Offscreen FBO / Zero MSAA Blit CPU)
-// Procedural Atmospheric Sky Dome (Sun + Mie Halo + Drifting Clouds)
-// Balanced 3-Point Lighting (Bright Readable Shadows, Natural Colors)
-// Smooth Walker Angular/Linear Prediction • Zero-GC IK • Cached Baking
+// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Ultra-Light)
+// Brightness-Based Bump Mapping (Second Life Style) • Zero PBR
+// Low Specular Reflection ONLY on Metals & Glass (All Matte = Pure Lambert)
+// Ultra-Light Zero-Loop Sky Gradient + Soft Sun • 2 Lights • No ToneMap Lag
+// Smooth Walker Turn Prediction • Zero-GC IK • Cached Baking • Chunk LOD
 // =========================================================================
 
 import * as THREE from "three";
@@ -30,7 +30,7 @@ const UNIT_SPH  = new THREE.SphereGeometry(1, 10, 8);
 const UNIT_TOR  = new THREE.TorusGeometry(1, 0.14, 8, 18);
 const UNIT_ROCK = new THREE.DodecahedronGeometry(1, 1);
 
-// ==================== PROCEDURAL ATMOSPHERIC SKY DOME (GLSL) ====================
+// ==================== ULTRA-LIGHT SKY DOME SHADER (ZERO LOOPS / ZERO NOISE) ====================
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -45,97 +45,48 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uFogColor;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
-  uniform float uTime;
   uniform float uStorm;
   uniform float uMist;
   varying vec3 vDir;
-
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float fbmClouds(vec2 p) {
-    float v = 0.0;
-    float a = 0.54;
-    for (int i = 0; i < 3; i++) {
-      v += a * vnoise(p);
-      p = p * 2.05 + vec2(13.1, 7.7);
-      a *= 0.5;
-    }
-    return v;
-  }
 
   void main() {
     vec3 d = normalize(vDir);
     float h = max(d.y, 0.0);
 
-    vec3 sky = mix(uHorizon, uZenith, pow(h, 0.55));
+    vec3 sky = mix(uHorizon, uZenith, pow(h, 0.58));
 
     float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-    float visibility = (1.0 - uStorm * 0.85) * (1.0 - uMist * 0.92);
-    vec3 sunGlow = uSunColor * (pow(sunDot, 7.0) * 0.28 + pow(sunDot, 64.0) * 0.62) * visibility;
-    float sunDisc = smoothstep(0.9985, 0.9995, sunDot) * 1.9 * visibility;
-    sky += sunGlow + uSunColor * sunDisc;
+    float vis = (1.0 - uStorm * 0.85) * (1.0 - uMist * 0.92);
+    sky += uSunColor * (pow(sunDot, 10.0) * 0.18 + smoothstep(0.9986, 0.9995, sunDot) * 1.15) * vis;
 
-    if (d.y > 0.025) {
-      vec2 cloudUv = d.xz / (d.y + 0.16) * 0.95 + vec2(uTime * 0.008, uTime * 0.004);
-      float c = fbmClouds(cloudUv);
-      float cloudMask = smoothstep(0.48 - uStorm * 0.14, 0.76, c) * smoothstep(0.025, 0.24, d.y);
-      vec3 cloudLight = mix(vec3(0.92, 0.92, 0.90), uSunColor * 1.08, pow(sunDot, 3.0) * 0.55);
-      cloudLight = mix(cloudLight, uFogColor * 0.85, uStorm * 0.72);
-      sky = mix(sky, cloudLight, cloudMask * (0.46 + uStorm * 0.28) * (1.0 - uMist));
-    }
-
-    float horizonBlend = 1.0 - smoothstep(0.0, 0.22, d.y);
-    sky = mix(sky, uFogColor, clamp(horizonBlend + uStorm * 0.55 + uMist * 0.94, 0.0, 1.0));
+    float hor = 1.0 - smoothstep(0.0, 0.24, d.y);
+    sky = mix(sky, uFogColor, clamp(hor + uStorm * 0.55 + uMist * 0.94, 0.0, 1.0));
 
     gl_FragColor = vec4(sky, 1.0);
-    #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
 const SKY_LIGHT_PRESETS = {
   desert: {
-    zenith: 0x3f76b2, horizon: 0xe9be8a, sun: 0xfff3d1,
-    hemiSky: 0xfff6e3, hemiGnd: 0x7c5836, hemiInt: 1.50,
-    sunCol: 0xfff0d0, sunInt: 1.55,
-    rimCol: 0xa8ccff, rimInt: 0.45,
-    exposure: 1.06
+    zenith: 0x487db8, horizon: 0xe8be8c, sun: 0xfff3d4,
+    hemiSky: 0xfff5df, hemiGnd: 0x6b4a2b, hemiInt: 1.24,
+    sunCol: 0xffedd0, sunInt: 1.26
   },
   grassland: {
-    zenith: 0x2f74bd, horizon: 0xc2e4f7, sun: 0xfff9e2,
-    hemiSky: 0xf4faff, hemiGnd: 0x4e6b3c, hemiInt: 1.48,
-    sunCol: 0xfff8e6, sunInt: 1.50,
-    rimCol: 0xb0d8ff, rimInt: 0.42,
-    exposure: 1.05
+    zenith: 0x3b7ec4, horizon: 0xc4e2f5, sun: 0xfff9e6,
+    hemiSky: 0xf4faff, hemiGnd: 0x486137, hemiInt: 1.24,
+    sunCol: 0xfff6e0, sunInt: 1.22
   },
   snow: {
-    zenith: 0x5278a2, horizon: 0xdcebf7, sun: 0xf5faff,
-    hemiSky: 0xeef6ff, hemiGnd: 0x6a7f94, hemiInt: 1.42,
-    sunCol: 0xf7fbff, sunInt: 1.38,
-    rimCol: 0x9bc4ff, rimInt: 0.40,
-    exposure: 1.02
+    zenith: 0x5c80a8, horizon: 0xdceaf5, sun: 0xf5faff,
+    hemiSky: 0xedf6ff, hemiGnd: 0x607385, hemiInt: 1.15,
+    sunCol: 0xf4f9ff, sunInt: 1.12
   },
   hangar: {
-    zenith: 0x1f1710, horizon: 0x1f1710, sun: 0xffe4b8,
-    hemiSky: 0xfff1dc, hemiGnd: 0x4c3726, hemiInt: 1.52,
-    sunCol: 0xffe8c2, sunInt: 1.55,
-    rimCol: 0x93c5fd, rimInt: 0.52,
-    exposure: 1.08
+    zenith: 0x1d1610, horizon: 0x1d1610, sun: 0xffe4bc,
+    hemiSky: 0xfff1dc, hemiGnd: 0x4a3424, hemiInt: 1.28,
+    sunCol: 0xffe8c4, sunInt: 1.28
   }
 };
 
@@ -355,48 +306,48 @@ const TEX_WW2 = makeProcTex(128, (g, s) => {
   }
 }, 1, 1);
 
-// ==================== SHARED MATERIALS (CLEAN NATURAL PALETTE) ====================
-const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#9aa3ad", specular: 0x8692a2, shininess: 48 });
-const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, color: "#d4dde8", specular: 0xb0c0d4, shininess: 64 });
-const MAT_DARK         = new THREE.MeshPhongMaterial({ color: "#262422", specular: 0x4b4b54, shininess: 28 });
-const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#dca23c", specular: 0xffebb0, shininess: 76 });
-const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#c2633c", specular: 0xfec284, shininess: 58 });
-const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
-const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
+// ==================== ZERO-PBR MATERIALS: BRIGHTNESS BUMP + LOW REFLECTION ONLY ON METALS/GLASS ====================
+// Metals & Glass: subtle low Phong reflection + brightness bumpMap where textured
+const MAT_IRON         = new THREE.MeshPhongMaterial({ map: TEX_STEEL, bumpMap: TEX_STEEL, bumpScale: 0.055, color: "#98a1ab", specular: 0x383e46, shininess: 22 });
+const MAT_STEEL        = new THREE.MeshPhongMaterial({ map: TEX_STEEL, bumpMap: TEX_STEEL, bumpScale: 0.055, color: "#d0dae5", specular: 0x4b5563, shininess: 28 });
+const MAT_BRASS        = new THREE.MeshPhongMaterial({ color: "#d49b38", specular: 0x6e5c30, shininess: 32 });
+const MAT_COPPER       = new THREE.MeshPhongMaterial({ color: "#b85d38", specular: 0x66402c, shininess: 28 });
+const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, bumpMap: TEX_RAW_IRON, bumpScale: 0.075, color: "#80868e", specular: 0x424850, shininess: 22 });
+const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#d4dce6", emissive: "#475569", emissiveIntensity: 0.14, specular: 0x9aa6b5, shininess: 52 });
+const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, bumpMap: TEX_RAW_IRON, bumpScale: 0.075, color: "#5c636d", specular: 0x4e5662, shininess: 28 });
+const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, bumpMap: TEX_WW2, bumpScale: 0.05, color: "#626769", specular: 0x383e45, shininess: 20 });
+const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0x7c9cb5, shininess: 42, transparent: true, opacity: 0.25, depthWrite: false });
+const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.40, specular: 0x6b5a2e, shininess: 26 });
 
-const MAT_TANK         = new THREE.MeshPhongMaterial({ map: TEX_TANK_ARMOR, color: "#96a880", specular: 0x5c6852, shininess: 32 });
-const MAT_TANK_TRIM    = new THREE.MeshPhongMaterial({ color: "#343a42", specular: 0x626c78, shininess: 40 });
-const MAT_RAW_IRON     = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#828890", specular: 0xb0b8c2, shininess: 50 });
-
-const MAT_CHROMIUM     = new THREE.MeshPhongMaterial({ color: "#dce4ee", emissive: "#526072", emissiveIntensity: 0.22, specular: 0xffffff, shininess: 115 });
-const MAT_BERTHA_BODY  = new THREE.MeshPhongMaterial({ map: TEX_RAW_IRON, color: "#5d646e", specular: 0xdce4ee, shininess: 80 });
-const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#0b0c0e" });
-
-const MAT_GLASS        = new THREE.MeshPhongMaterial({ color: "#bae6fd", specular: 0xffffff, shininess: 98, transparent: true, opacity: 0.26, depthWrite: false });
-const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff9b30" });
+// Matte Surfaces: pure Lambert (zero reflection overhead) + brightness bumpMap on textured surfaces
+const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05, color: "#d6b08c" });
+const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05, color: "#8c6244" });
+const MAT_TANK         = new THREE.MeshLambertMaterial({ map: TEX_TANK_ARMOR, bumpMap: TEX_TANK_ARMOR, bumpScale: 0.075, color: "#96a880" });
+const MAT_TANK_TRIM    = new THREE.MeshLambertMaterial({ color: "#32373e" });
+const MAT_DARK         = new THREE.MeshLambertMaterial({ color: "#262422" });
+const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, bumpMap: TEX_WW2, bumpScale: 0.06, color: "#8e967d" });
+const MAT_RUST         = new THREE.MeshLambertMaterial({ color: "#783c20" });
+const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#522b18" });
 const MAT_FABRIC       = new THREE.MeshLambertMaterial({ color: "#991b1b" });
 const MAT_BANNER       = new THREE.MeshLambertMaterial({ color: "#b91c1c" });
 const MAT_PILLOW       = new THREE.MeshLambertMaterial({ color: "#f5efe6" });
 const MAT_TOWER_RED    = new THREE.MeshLambertMaterial({ color: "#dc2626" });
 const MAT_TOWER_WHT    = new THREE.MeshLambertMaterial({ color: "#f1f5f9" });
-const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
 const MAT_SNOW_CAP     = new THREE.MeshLambertMaterial({ color: "#eef6fc" });
 const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#285432" });
 const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#427339" });
 const MAT_ROPE         = new THREE.MeshLambertMaterial({ color: "#b5915b" });
+
+// Unlit / Emissive / Utility Materials
+const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#0b0c0e" });
+const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff9b30" });
+const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
 const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
 const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.68 });
-
-const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, color: "#8e967d" });
-const MAT_WW2_GUN      = new THREE.MeshPhongMaterial({ map: TEX_WW2, color: "#656a6c", specular: 0x748296, shininess: 46 });
-const MAT_RUST         = new THREE.MeshLambertMaterial({ color: "#783c20" });
-const MAT_RUST_DARK    = new THREE.MeshLambertMaterial({ color: "#522b18" });
-
 const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
 const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.76 });
 const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.84 });
 const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissive: "#b45309", emissiveIntensity: 0.50, specular: 0xfff3b0, shininess: 72 });
 const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
 const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
 
@@ -421,7 +372,7 @@ function getRarityGlowMat(rarityId) {
   let m = RARITY_MAT_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: key === "chromium" ? 0.58 : 0.45 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: key === "chromium" ? 0.55 : 0.42 });
     RARITY_MAT_CACHE.set(key, m);
   }
   return m;
@@ -434,7 +385,7 @@ function getCrateGlowMat(rarityId) {
   let m = CRATE_GLOW_CACHE.get(key);
   if (!m) {
     const col = RARITIES[key]?.color || "#22c55e";
-    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.88 });
+    m = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.85 });
     CRATE_GLOW_CACHE.set(key, m);
   }
   return m;
@@ -1711,35 +1662,40 @@ function buildOutlawRig(name, playerId) {
   return { root, body, legL, legR, carryGroup, tag };
 }
 
-// ==================== CACHED BIOME MATERIAL PALETTES ====================
+// ==================== CACHED BIOME MATTE PALETTES (PURE LAMBERT + BRIGHTNESS BUMP) ====================
 const BIOME_MATS_CACHE = new Map();
 function getBiomeMaterials(biome) {
   const bId = biome?.id || "desert";
   if (BIOME_MATS_CACHE.has(bId)) return BIOME_MATS_CACHE.get(bId);
   const isSnow = bId === "snow";
   const isGrass = bId === "grassland";
+  const wallTex = bId === "desert" ? TEX_ADOBE : TEX_STONE;
 
   const mats = {
     groundTex: isSnow ? TEX_SNOW : isGrass ? TEX_GRASS : TEX_SAND,
     rockMat: new THREE.MeshLambertMaterial({
-      map: TEX_ROCK, color: biome?.cliffCol || "#a3704d", flatShading: true
+      map: TEX_ROCK, bumpMap: TEX_ROCK, bumpScale: 0.08,
+      color: biome?.cliffCol || "#a3704d", flatShading: true
     }),
     stoneMat: new THREE.MeshLambertMaterial({
-      map: TEX_STONE, color: biome?.stoneCol || "#b89674"
+      map: TEX_STONE, bumpMap: TEX_STONE, bumpScale: 0.07,
+      color: biome?.stoneCol || "#b89674"
     }),
     wallMat: new THREE.MeshLambertMaterial({
-      map: bId === "desert" ? TEX_ADOBE : TEX_STONE,
+      map: wallTex, bumpMap: wallTex, bumpScale: 0.06,
       color: isSnow ? "#cad8e6" : isGrass ? "#b8b4aa" : "#e8cfa8"
     }),
     plasterMat: new THREE.MeshLambertMaterial({
-      map: TEX_PLASTER,
+      map: TEX_PLASTER, bumpMap: TEX_PLASTER, bumpScale: 0.05,
       color: isSnow ? "#dbe6f0" : isGrass ? "#ede3cf" : "#e6c79c"
     }),
     roofMat: new THREE.MeshLambertMaterial({
-      map: TEX_WOOD, color: biome?.roofCol || "#784c30"
+      map: TEX_WOOD, bumpMap: TEX_WOOD, bumpScale: 0.05,
+      color: biome?.roofCol || "#784c30"
     }),
     roadCobbleMat: new THREE.MeshLambertMaterial({
-      map: TEX_COBBLE, color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a"
+      map: TEX_COBBLE, bumpMap: TEX_COBBLE, bumpScale: 0.06,
+      color: isSnow ? "#a8bacb" : isGrass ? "#948d82" : "#bfa07a"
     }),
     roadDirtMat: new THREE.MeshLambertMaterial({
       color: biome?.roadCol || "#8c653e"
@@ -2109,10 +2065,8 @@ function computeWalkerCabinShelter(wk, lx, ly, lz, liveHps, liveDoors) {
 // ==================== 3D MINIATURE ITEM PREVIEW RENDERER ====================
 export function createItemPreview3D(previewCanvas) {
   const renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(previewCanvas.width || 212, previewCanvas.height || 142, false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#14532d");
@@ -2120,13 +2074,10 @@ export function createItemPreview3D(previewCanvas) {
   camera.position.set(2.4, 1.75, 2.8);
   camera.lookAt(0, 0.3, 0);
 
-  scene.add(new THREE.HemisphereLight(0xfff6e5, 0x4a3524, 1.45));
-  const dir = new THREE.DirectionalLight(0xfff2cf, 1.5);
+  scene.add(new THREE.HemisphereLight(0xfff6e5, 0x4a3524, 1.32));
+  const dir = new THREE.DirectionalLight(0xfff2cf, 1.25);
   dir.position.set(4, 6, 5);
   scene.add(dir);
-  const rim = new THREE.DirectionalLight(0x93c5fd, 0.55);
-  rim.position.set(-4, 3, -4);
-  scene.add(rim);
 
   const holder = new THREE.Group();
   scene.add(holder);
@@ -2214,14 +2165,12 @@ export function createItemPreview3D(previewCanvas) {
 
   return { setItem, tick };
 }
-// ==================== MAIN 3D ENGINE (SINGLE-PASS ACES + SKY DOME) ====================
+// ==================== MAIN 3D ENGINE (ULTRA-LIGHT SINGLE PASS) ====================
 export function createWorld3D(canvas, callbacks = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  const getDpr = () => Math.min(window.devicePixelRatio || 1, 1.25);
-  renderer.setPixelRatio(getDpr());
+  renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = SKY_LIGHT_PRESETS.hangar.exposure;
+  renderer.toneMapping = THREE.NoToneMapping;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xc99c63);
@@ -2230,7 +2179,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.35, 3100);
   scene.add(camera);
 
-  // Balanced 3-Point Lighting (Bright Readable Shadows + Natural Sun + Subtle Rim)
+  // Lightweight 2-Light Setup (Hemisphere + Sun)
   const hemiLight = new THREE.HemisphereLight(
     SKY_LIGHT_PRESETS.hangar.hemiSky,
     SKY_LIGHT_PRESETS.hangar.hemiGnd,
@@ -2242,11 +2191,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   sun.position.set(240, 360, 190);
   scene.add(sun);
 
-  const rimLight = new THREE.DirectionalLight(SKY_LIGHT_PRESETS.hangar.rimCol, SKY_LIGHT_PRESETS.hangar.rimInt);
-  rimLight.position.set(-260, 180, -210);
-  scene.add(rimLight);
-
-  // ==================== PROCEDURAL ATMOSPHERIC SKY DOME (GLSL) ====================
+  // ==================== ULTRA-LIGHT SKY DOME (ZERO LOOPS / ZERO NOISE) ====================
   const sunDirNorm = sun.position.clone().normalize();
   const skyUniforms = {
     uZenith:   { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.zenith) },
@@ -2254,7 +2199,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     uFogColor: { value: new THREE.Color(0xc99c63) },
     uSunColor: { value: new THREE.Color(SKY_LIGHT_PRESETS.desert.sun) },
     uSunDir:   { value: sunDirNorm },
-    uTime:     { value: 0 },
     uStorm:    { value: 0 },
     uMist:     { value: 0 }
   };
@@ -2266,7 +2210,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     depthWrite: false,
     fog: false
   });
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2650, 28, 16), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(2650, 20, 12), skyMat);
   skyDome.frustumCulled = false;
   skyDome.renderOrder = -1000;
   skyDome.visible = false;
@@ -2284,11 +2228,6 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     sun.color.setHex(p.sunCol);
     sun.intensity = p.sunInt;
-
-    rimLight.color.setHex(p.rimCol);
-    rimLight.intensity = p.rimInt;
-
-    renderer.toneMappingExposure = p.exposure;
   }
 
   const skyColorTmp = new THREE.Color();
@@ -2730,7 +2669,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       setZoomMode("none");
       camera.fov = 62;
       camera.updateProjectionMatrix();
-      scene.background.setHex(0x1f1710);
+      scene.background.setHex(0x1d1610);
       scene.fog.density = 0;
       applySkyLightPreset("hangar");
       focusHangarOn(null);
@@ -2903,9 +2842,15 @@ export function createWorld3D(canvas, callbacks = {}) {
     tGeo.computeVertexNormals();
     worldDisposableGeos.push(tGeo);
 
+    // Terrain uses pure Lambert + brightness bumpMap from ground texture
     const terrainMesh = new THREE.Mesh(
       tGeo,
-      new THREE.MeshLambertMaterial({ map: bMats.groundTex, vertexColors: true })
+      new THREE.MeshLambertMaterial({
+        map: bMats.groundTex,
+        bumpMap: bMats.groundTex,
+        bumpScale: 0.06,
+        vertexColors: true
+      })
     );
     terrainMesh.matrixAutoUpdate = false;
     terrainMesh.updateMatrix();
@@ -3472,7 +3417,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SINGLE PASS + SKY DOME + SMOOTH TURNS) ====================
+  // ==================== EXPEDITION RENDER (SINGLE PASS + ULTRA-LIGHT SKY + SMOOTH TURNS) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -3502,9 +3447,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     const transferFogDensity = baseFog + (0.026 - baseFog) * (curTransferMist * curTransferMist);
     scene.fog.density = Math.max(stormFog, transferFogDensity);
 
-    // Update Procedural Sky Dome Uniforms
+    // Update Ultra-Light Sky Dome Uniforms
     skyUniforms.uFogColor.value.copy(skyColorTmp);
-    skyUniforms.uTime.value = nowMs * 0.001;
     skyUniforms.uStorm.value = curStormVis;
     skyUniforms.uMist.value = curTransferMist;
 
@@ -3816,7 +3760,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function resize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(getDpr());
+    renderer.setPixelRatio(1);
     renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
