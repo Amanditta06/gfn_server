@@ -1,7 +1,7 @@
 // =========================================================================
-// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Low-CPU Balanced)
+// odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Smooth & Low-CPU)
+// Smooth Walker Turn/Move Prediction • Shader Pre-Compile • Zero-GC IK
 // Cached Sub-Mesh Baking (Walkers, Modules, Chassis, IK Legs, Bertha, Crates)
-// Zero-Recursion IK Root Transform + Stationary IK Sleep & Ground Height Cache
 // Gradual Per-Squad Storm Fog • Harmless Server-Transfer Mist (Fade In/Out)
 // Bertha-X 420mm • Epic Tank Armor • Spatial Chunk Culling • Interior LOD
 // =========================================================================
@@ -438,7 +438,6 @@ function prepareGeoForMerge(obj) {
   return g;
 }
 
-// Caches merged geometries by key so Walkers, Modules, IK Legs & Crates use ~75% fewer draw calls & zero leaks!
 const BAKED_PART_CACHE = new Map();
 function addBakedCached(targetGroup, cacheKey, buildFn) {
   let entries = BAKED_PART_CACHE.get(cacheKey);
@@ -1179,7 +1178,7 @@ function buildNavalShellMesh(isAuto, isBot, shellRarity = "common", isBertha = f
   return g;
 }
 
-// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (CACHED & ZERO-RECURSION) ====================
+// ==================== UNDER-CHASSIS + 2-BONE IK SPIDER LEGS (ZERO-GC & ZERO-RECURSION) ====================
 function buildTallUnderChassis(parent) {
   addBakedCached(parent, "walker_under_chassis", (st) => {
     const deckH = ODNR_CONFIG.deckHeight;
@@ -1266,7 +1265,7 @@ function createSpiderIKSet(parentScene) {
       artLoop: null
     };
   });
-  return { group, legs, L1: 6.6, L2: 7.8, lastPoseSig: "", hangarSolved: false };
+  return { group, legs, L1: 6.6, L2: 7.8, lpX: NaN, lpY: NaN, lpZ: NaN, lrX: NaN, lrY: NaN, lrZ: NaN, hangarSolved: false };
 }
 
 function stopIKLoops(ikSet) {
@@ -1290,13 +1289,15 @@ function solveIKSet(
 ) {
   if (isHangar && ikSet.hangarSolved) return;
 
-  // Fast stationary sleep: skips all IK trig & terrain height queries when Walker/Bot is completely still!
+  // Zero-GC numeric stationary sleep check
   const spdMag = Math.hypot(vx, vz);
   const rx = walkerRoot.rotation.x, ry = walkerRoot.rotation.y, rz = walkerRoot.rotation.z;
   const px = walkerRoot.position.x, py = walkerRoot.position.y, pz = walkerRoot.position.z;
-  const poseSig = `${px.toFixed(2)}_${py.toFixed(2)}_${pz.toFixed(2)}_${rx.toFixed(3)}_${ry.toFixed(3)}_${rz.toFixed(3)}`;
+  const samePose =
+    Math.abs(px - ikSet.lpX) < 0.005 && Math.abs(py - ikSet.lpY) < 0.005 && Math.abs(pz - ikSet.lpZ) < 0.005 &&
+    Math.abs(rx - ikSet.lrX) < 0.0005 && Math.abs(ry - ikSet.lrY) < 0.0005 && Math.abs(rz - ikSet.lrZ) < 0.0005;
 
-  if (!isHangar && spdMag < 0.05 && poseSig === ikSet.lastPoseSig) {
+  if (!isHangar && spdMag < 0.05 && samePose) {
     let allIdle = true;
     for (let i = 0; i < ikSet.legs.length; i++) {
       const l = ikSet.legs[i];
@@ -1304,9 +1305,10 @@ function solveIKSet(
     }
     if (allIdle) return;
   }
-  ikSet.lastPoseSig = poseSig;
+  ikSet.lpX = px; ikSet.lpY = py; ikSet.lpZ = pz;
+  ikSet.lrX = rx; ikSet.lrY = ry; ikSet.lrZ = rz;
 
-  // Update ONLY the root matrix (NEVER updateMatrixWorld(true) recursively over 100+ deck children!)
+  // Update ONLY the root matrix (NEVER updateMatrixWorld(true) recursively over deck children!)
   walkerRoot.updateMatrix();
   const rootMat = walkerRoot.matrix;
 
@@ -2100,6 +2102,7 @@ export function createItemPreview3D(previewCanvas) {
 
   return { setItem, tick };
 }
+
 // ==================== MAIN 3D ENGINE ====================
 export function createWorld3D(canvas, callbacks = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -2253,6 +2256,8 @@ export function createWorld3D(canvas, callbacks = {}) {
   let lastShelterMs = 0;
   let cachedShelter = 0;
   const lastCamPos = { x: 0, y: 10, z: 0 };
+  const camFwdObj = { x: 0, y: 0, z: -1 };
+  const camResObj = { worldYaw: 0, aimPitch: 0, camPos: lastCamPos, camFwd: camFwdObj, shelter: 0 };
   const eyeWorld = new THREE.Vector3();
 
   let curStormVis = 0;
@@ -2472,7 +2477,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       const mg = buildDetailedModuleMesh(mod, spec, meta.id);
       mg.position.set(p.lx, deckH + (spec.category === "panel" ? 0 : p.ly), p.lz);
       mg.rotation.set(0, getModuleRotRad(mod), 0);
-      // Freeze each expedition module's local transform (animated children still update freely!)
       mg.matrixAutoUpdate = false;
       mg.updateMatrix();
       deckGroup.add(mg);
@@ -2486,6 +2490,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       id: meta.id, ownerName: meta.ownerName, blueprint: meta.blueprint,
       root, deckGroup, playersGroup, ik, moduleGroups, engineStacks, smokeMat, smokePuffs,
       x: 0, y: 0, z: 0, yaw: 0,
+      tx: 0, ty: 0, tz: 0, tyaw: 0,
+      vFwd: 0, vStrafe: 0, angVel: 0,
+      lastWsObj: null, lastSyncMs: 0, poseInitialized: false,
       ikAccum: 0,
       destroyed: false, collapseT: 0, fallTiltX: 0, fallTiltZ: 0
     });
@@ -2539,6 +2546,8 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     if (!isH) {
       transformControls.detach();
+      // Pre-compile all expedition materials/shaders behind the black loading fade to prevent first-turn stutter
+      try { renderer.compile(scene, camera); } catch (e) {}
     } else {
       for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
       for (const b of botEntries.values()) stopIKLoops(b.ik);
@@ -3289,7 +3298,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (LOW-CPU BALANCED + DISTANT IK LOD) ====================
+  // ==================== EXPEDITION RENDER (SMOOTH HIGH-SPEED TURN PREDICTION) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -3330,15 +3339,27 @@ export function createWorld3D(canvas, callbacks = {}) {
     const myCurrentWalkerId = localRigEntry ? localRigEntry.onWalkerId : null;
     const camX = lastCamPos.x, camZ = lastCamPos.z;
 
-    // 1. Update All Walkers (Zero-Recursion IK + Distant IK/MiniBot LOD)
+    // 1. Update All Walkers (Smooth Angular & Linear Prediction between 20Hz Server Frames)
     for (const ws of (frame.walkers || [])) {
       const wk = expWalkers.get(ws.id);
       if (!wk) continue;
 
-      wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
+      if (ws !== wk.lastWsObj) {
+        wk.lastWsObj = ws;
+        wk.tx = ws.x; wk.ty = ws.y; wk.tz = ws.z; wk.tyaw = ws.yaw;
+        wk.vFwd = ws.vFwd || 0;
+        wk.vStrafe = ws.vStrafe || 0;
+        wk.angVel = ws.angVel || 0;
+        wk.lastSyncMs = nowMs;
+        if (!wk.poseInitialized || ws.destroyed) {
+          wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
+          wk.poseInitialized = true;
+        }
+      }
+
       const isMySquadWalker = ws.id === frame.homeWalkerId;
       const hps = ws.moduleHps || {};
-      const distSq = (ws.x - camX) * (ws.x - camX) + (ws.z - camZ) * (ws.z - camZ);
+      const distSq = (wk.x - camX) * (wk.x - camX) + (wk.z - camZ) * (wk.z - camZ);
 
       if (ws.destroyed) {
         if (!wk.destroyed) {
@@ -3372,8 +3393,32 @@ export function createWorld3D(canvas, callbacks = {}) {
         continue;
       }
 
-      wk.root.position.set(ws.x, ws.y, ws.z);
-      wk.root.rotation.set(0, ws.yaw, 0);
+      const extrapSec = Math.min(0.12, Math.max(0, (nowMs - wk.lastSyncMs) * 0.001));
+      const predYaw = wrapA(wk.tyaw + wk.angVel * extrapSec);
+      const midYaw = wrapA(wk.tyaw + wk.angVel * extrapSec * 0.5);
+      const pvx = (-Math.sin(midYaw)) * wk.vFwd + (Math.cos(midYaw)) * wk.vStrafe;
+      const pvz = (-Math.cos(midYaw)) * wk.vFwd + (-Math.sin(midYaw)) * wk.vStrafe;
+      const predX = wk.tx + pvx * extrapSec;
+      const predZ = wk.tz + pvz * extrapSec;
+
+      wk.yaw = wrapA(wk.yaw + wk.angVel * dt);
+      const curVx = (-Math.sin(wk.yaw)) * wk.vFwd + (Math.cos(wk.yaw)) * wk.vStrafe;
+      const curVz = (-Math.cos(wk.yaw)) * wk.vFwd + (-Math.sin(wk.yaw)) * wk.vStrafe;
+      wk.x += curVx * dt;
+      wk.z += curVz * dt;
+
+      if (Math.hypot(predX - wk.x, predZ - wk.z) > 16) {
+        wk.x = predX; wk.z = predZ; wk.yaw = predYaw;
+      } else {
+        const corr = 1 - Math.exp(-12 * dt);
+        wk.x += (predX - wk.x) * corr;
+        wk.z += (predZ - wk.z) * corr;
+        wk.yaw = lerpA(wk.yaw, predYaw, corr);
+      }
+      wk.y = getDesertHeight(wk.x, wk.z, activeWorldSeed);
+
+      wk.root.position.set(wk.x, wk.y, wk.z);
+      wk.root.rotation.set(0, wk.yaw, 0);
 
       const isExternalWalker = ws.id !== myCurrentWalkerId;
       const farWalker = isExternalWalker && distSq > 220 * 220;
@@ -3381,10 +3426,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (!farWalker || wk.ikAccum >= 0.055) {
         const ikDt = farWalker ? wk.ikAccum : dt;
         wk.ikAccum = 0;
-        const wvx = (-Math.sin(ws.yaw)) * (ws.vFwd || 0) + (Math.cos(ws.yaw)) * (ws.vStrafe || 0);
-        const wvz = (-Math.cos(ws.yaw)) * (ws.vFwd || 0) + (-Math.sin(ws.yaw)) * (ws.vStrafe || 0);
         solveIKSet(
-          wk.ik, wk.root, ikDt, wvx, wvz, activeWorldSeed, false,
+          wk.ik, wk.root, ikDt, curVx, curVz, activeWorldSeed, false,
           callbacks.onLegStep, false, ws.maxSpeed || 18, callbacks.onLegArtStart, lastCamPos, isExternalWalker
         );
       }
@@ -3582,13 +3625,11 @@ export function createWorld3D(canvas, callbacks = {}) {
     }
 
     renderer.render(scene, camera);
-    return {
-      worldYaw,
-      aimPitch,
-      camPos: lastCamPos,
-      camFwd: { x: dirX, y: dirY, z: dirZ },
-      shelter: cachedShelter
-    };
+    camFwdObj.x = dirX; camFwdObj.y = dirY; camFwdObj.z = dirZ;
+    camResObj.worldYaw = worldYaw;
+    camResObj.aimPitch = aimPitch;
+    camResObj.shelter = cachedShelter;
+    return camResObj;
   }
 
   function resize() {
