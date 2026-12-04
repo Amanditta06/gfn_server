@@ -3481,7 +3481,7 @@ export function attachODNR(app, server, db = null) {
 
     for (const [sid, pState] of w.players.entries()) {
       const ms = sessions.get(sid);
-      if (!ms || !ms.ws || ms.ws.readyState !== 1 || ms.ws.bufferedAmount > 32768) continue;
+      if (!ms) continue;
       const myWkRaw = w.walkers.get(pState.homeWalkerId) || null;
       const myWk = (myWkRaw && !myWkRaw.destroyed) ? myWkRaw : null;
       const onWkRaw = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
