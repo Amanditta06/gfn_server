@@ -1,10 +1,9 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller & UI
-// Bertha-X 420mm [CHROMIUM] World Prop Pickup [F] & Two-Handed Carry [X]
-// Tank Armor (Epic) 3-Way Material Swap (Wood ⇄ Metal ⇄ Tank)
-// Outlaw Pass (20 Levels, 2000 XP/Lv) • Hold [H] 3D Walker Horn
-// 3-Walker Hangar Fleet Main Menu • Shared Squad Chests & Private Stash/Bag
-// Persistent Damage / Phantom Wrecks • Repair, Rebuild & Permanent Delete
+// Squad 20-Min Gradual Storm • Solo 5-Min Server Transfer (Mist + Fade)
+// Global & Per-Map Player Counters • Cancelable Extract & Emergency Return
+// Squad Circle Extraction (5s Grace Warning) • Bertha-X 420mm [CHROMIUM]
+// Tank Armor (Epic) 3-Way Swap • Outlaw Pass (2000 XP/Lv) • Hold [H] Horn
 // =========================================================================
 
 import {
@@ -62,6 +61,7 @@ let joined = false;
 let mySessionId = null;
 let myNameLower = "";
 let savedNick = "", savedPass = "";
+let globalMapPlayers = 0;
 
 let profile = null;
 let party = null;
@@ -81,6 +81,10 @@ let myPlayerState = null;
 let prevOnWalkerId = null;
 let hoveredHit = null;
 const trackedHornWalkers = new Set();
+
+// Gradual Server Transfer Fade Tracking
+let transferDarkening = false;
+let transferSwapping = false;
 
 // Cached Static Offscreen Minimap & Throttles
 let minimapBaseCanvas = null;
@@ -165,6 +169,15 @@ function addFeed(text, color = "#facc15") {
 
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
 
+function updateGlobalPopulationUI(count) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  globalMapPlayers = n;
+  const topTxt = document.getElementById("globalPlayersTxt");
+  if (topTxt) topTxt.textContent = `Players in Maps: ${n}`;
+  const fleetNum = document.getElementById("fleetGlobalPlayersNum");
+  if (fleetNum) fleetNum.textContent = String(n);
+}
+
 function isCarryingNow() {
   return Boolean(inExpedition && myPlayerState && myPlayerState.carryingPartId && !myPlayerState.dead);
 }
@@ -208,14 +221,12 @@ function getNextMaterialSwapTarget(partId) {
   const grp = MAT_SWAP_GROUPS.find((g) => g.includes(partId));
   if (!grp) return null;
   const idx = grp.indexOf(partId);
-  // Prefer the next material in cycle that the player has spare stock for
   for (let step = 1; step < grp.length; step++) {
     const cand = grp[(idx + step) % grp.length];
     if (PARTS[cand] && (getPartStock(cand) - getPartUsed(cand)) > 0) {
       return { partId: cand, avail: getPartStock(cand) - getPartUsed(cand) };
     }
   }
-  // Otherwise show the next tier in cycle as disabled (0 available)
   const fallback = grp[(idx + 1) % grp.length];
   return PARTS[fallback] ? { partId: fallback, avail: 0 } : null;
 }
@@ -362,11 +373,16 @@ function drawMinimapSelfOnly(worldYaw) {
   minimapCtx.restore();
 }
 
-// ==================== BLACK FADE SCREEN TRANSITION ====================
-let fadeTimer1 = null, fadeTimer2 = null;
+// ==================== BLACK FADE SCREEN TRANSITIONS (STANDARD + GRADUAL TRANSFER) ====================
+let fadeTimer1 = null, fadeTimer2 = null, fadeTimer3 = null;
+
 function runFadeTransition(label, midFn) {
   clearTimeout(fadeTimer1);
   clearTimeout(fadeTimer2);
+  clearTimeout(fadeTimer3);
+  transferDarkening = false;
+  transferSwapping = false;
+  fadeOverlay.classList.remove("slow-fade");
   fadeTextEl.textContent = label || "LOADING...";
   fadeOverlay.classList.add("active");
   fadeTimer1 = setTimeout(() => {
@@ -375,6 +391,35 @@ function runFadeTransition(label, midFn) {
       fadeOverlay.classList.remove("active");
     }, 220);
   }, 390);
+}
+
+function runGradualTransferTransition(label, swapFn) {
+  clearTimeout(fadeTimer1);
+  clearTimeout(fadeTimer2);
+  clearTimeout(fadeTimer3);
+  const alreadyDark = transferDarkening && fadeOverlay.classList.contains("active");
+  transferSwapping = true;
+  transferDarkening = true;
+
+  fadeOverlay.classList.add("slow-fade");
+  fadeTextEl.textContent = label || "TRANSFERRING SERVER...";
+  fadeOverlay.classList.add("active");
+
+  const darkWaitMs = alreadyDark ? 360 : 1350;
+  fadeTimer1 = setTimeout(() => {
+    try { if (swapFn) swapFn(); } catch (e) { console.error(e); }
+    fadeTimer2 = setTimeout(() => {
+      // Gradually brighten screen once map swap is complete; white mist clears smoothly afterwards!
+      fadeOverlay.classList.remove("active");
+      transferDarkening = false;
+      transferSwapping = false;
+      fadeTimer3 = setTimeout(() => {
+        if (!transferDarkening && !transferSwapping) {
+          fadeOverlay.classList.remove("slow-fade");
+        }
+      }, 1450);
+    }, 320);
+  }, darkWaitMs);
 }
 
 // ==================== CORNER 3D HOVER ITEM PREVIEW ====================
@@ -546,7 +591,11 @@ const net = createNetClient({
   onMessage: (msg) => {
     if (msg.type === "welcome") {
       document.getElementById("authSubmitBtn").disabled = false;
+      if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
       if (joined && savedNick && savedPass) net.send({ type: "login", name: savedNick, password: savedPass });
+    }
+    else if (msg.type === "pop_sync") {
+      updateGlobalPopulationUI(msg.totalMapPlayers);
     }
     else if (msg.type === "auth_error") {
       const e = document.getElementById("authError");
@@ -562,6 +611,7 @@ const net = createNetClient({
     else if (msg.type === "profile_sync") {
       profile = msg;
       myNameLower = String(msg.name || "").toLowerCase();
+      if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
 
       const sel = getSelectedFleetEntry();
       const walkerSwitched = (sel?.id || null) !== draftWalkerId;
@@ -633,14 +683,54 @@ const net = createNetClient({
 
         const sv = document.getElementById("stormVignette");
         sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+        sv.style.opacity = "0";
+        sv.classList.add("hidden");
 
         bakeMinimapBase(msg.world);
+        world.setTransferMist(0);
         world.loadProceduralWorld(msg.world);
         world.setExpeditionWalkers(msg.walkers || []);
         world.setSceneMode("expedition");
 
         SFX.unlock();
         SFX.updateWind(true, 0);
+        updateLockUI();
+      });
+    }
+    else if (msg.type === "expedition_transfer") {
+      // Seamless solo-squad server transfer: gradually darken -> swap map -> gradually brighten & clear mist!
+      const biomeLabel = (msg.world?.biome?.name || "ACTIVE SERVER").toUpperCase();
+      runGradualTransferTransition(`TRANSFERRING TO ${biomeLabel}...`, () => {
+        inExpedition = true;
+        prevOnWalkerId = msg.walkerId;
+        hoveredHit = null;
+        for (const wid of Array.from(trackedHornWalkers)) {
+          SFX.setWalkerHorn(wid, false, "train", 0, 0, 0);
+        }
+        trackedHornWalkers.clear();
+        SFX.stopAllLoops3D();
+
+        closeSplitModal();
+        closeCannonSupplyModal(false);
+        closeExpeditionInventory(false, false);
+        priorityPickerOpen = false;
+        priorityOptions = [];
+        lastPrioSig = "";
+        setZoom("none");
+        keys.horn = false;
+        leftMouseHeld = false;
+
+        const sv = document.getElementById("stormVignette");
+        sv.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+        sv.style.opacity = "0";
+        sv.classList.add("hidden");
+
+        bakeMinimapBase(msg.world);
+        world.loadProceduralWorld(msg.world);
+        world.setExpeditionWalkers(msg.walkers || []);
+        world.setSceneMode("expedition");
+        // Start arriving in thick harmless mist that gradually fades away!
+        world.setTransferMist(1.0);
         updateLockUI();
       });
     }
@@ -664,6 +754,21 @@ const net = createNetClient({
     else if (msg.type === "exp_frame") {
       if (!inExpedition) return;
       latestExpFrame = msg;
+
+      if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
+
+      // Gradual screen darkening while harmless solo-transfer fog thickens
+      if (msg.transferring && !transferSwapping) {
+        if ((msg.transferFog || 0) >= 0.48 && !transferDarkening) {
+          transferDarkening = true;
+          fadeOverlay.classList.add("slow-fade");
+          fadeTextEl.textContent = "TRANSFERRING TO ACTIVE SERVER...";
+          fadeOverlay.classList.add("active");
+        }
+      } else if (!msg.transferring && transferDarkening && !transferSwapping) {
+        transferDarkening = false;
+        fadeOverlay.classList.remove("active");
+      }
 
       if (msg.players && profile) {
         const self = msg.players.find((p) => p.name === profile.name);
@@ -863,6 +968,7 @@ function showHangarScreen(area = "fleet") {
   canvas.classList.remove("hidden");
   document.getElementById("hangarHud").classList.remove("hidden");
 
+  updateGlobalPopulationUI(globalMapPlayers);
   world.rebuildHangarWalker(draftBp, null);
   world.setSceneMode("hangar");
   setHangarArea(area);
@@ -2042,6 +2148,10 @@ function updateExpHud(f) {
   document.getElementById("hpFill").style.background = hp > 35 ? "linear-gradient(90deg, #16a34a, #4ade80)" : "#ef4444";
   document.getElementById("regenBadge").classList.toggle("hidden", !f.regenActive);
 
+  // Dual player counters (This Map & All Maps)
+  document.getElementById("hudMapPlayers").textContent = `This Map: ${f.mapPlayers ?? 1}`;
+  document.getElementById("hudTotalPlayers").textContent = `All Maps: ${f.totalMapPlayers ?? (f.mapPlayers ?? 1)}`;
+
   // Two-handed carry banner & UI locks
   const carrying = isCarryingNow();
   const carryBanner = document.getElementById("carryBanner");
@@ -2101,37 +2211,96 @@ function updateExpHud(f) {
     }
   }
 
+  // Per-squad 20-min timer & gradual storm / transfer status line
   const wsEl = document.getElementById("worldStatusLine");
-  wsEl.classList.remove("closing", "storm");
-  if (f.stormActive) {
+  wsEl.classList.remove("transfer", "closing", "storm");
+  const sqSec = f.squadTimerSec ?? 0;
+  if (f.transferring) {
+    wsEl.classList.add("transfer");
+    wsEl.textContent = `TRANSFERRING TO ACTIVE SERVER... (${f.worldId})`;
+  } else if (f.stormActive) {
     wsEl.classList.add("storm");
-    wsEl.textContent = `${stormTag} ACTIVE (${f.worldId}) — EXTRACT!`;
-  } else if (f.worldClosing) {
+    const pct = Math.round((f.stormIntensity || 0) * 100);
+    wsEl.textContent = `SQUAD ${stormTag} (${pct}%) • ${f.worldId} — EXTRACT!`;
+  } else if (sqSec <= 180) {
     wsEl.classList.add("closing");
-    wsEl.textContent = `CLOSING ${f.worldId} • ${stormTag} IN ${formatMMSS(f.worldTimerSec)}`;
+    wsEl.textContent = `${f.worldId} • Squad ${stormTag} in ${formatMMSS(sqSec)}`;
   } else {
-    wsEl.textContent = `${f.worldId} • ${stormTag} in ${formatMMSS(f.worldTimerSec)}`;
+    wsEl.textContent = `${f.worldId} • Squad ${stormTag} in ${formatMMSS(sqSec)}`;
   }
-  document.getElementById("stormVignette").classList.toggle("hidden", !f.stormActive);
 
-  document.getElementById("extractBtn").classList.toggle("hidden", !f.inExtractZone || Boolean(f.exitStatus));
+  // Smooth gradual storm vignette
+  const sv = document.getElementById("stormVignette");
+  const sInt = Math.max(0, Math.min(1, Number(f.stormIntensity) || 0));
+  if (sInt > 0.01) {
+    sv.classList.remove("hidden");
+    sv.style.opacity = String(Math.round(sInt * 100) / 100);
+  } else {
+    sv.style.opacity = "0";
+    sv.classList.add("hidden");
+  }
+
+  // Cancelable & Mutually Exclusive Extraction / Emergency Return Buttons
+  const extBtn = document.getElementById("extractBtn");
+  const retBtn = document.getElementById("hangarReturnBtn");
+  const exitMode = f.exitStatus?.mode || null;
+
+  if (exitMode === "extract") {
+    extBtn.classList.remove("hidden");
+    extBtn.className = "btn btn-red";
+    extBtn.textContent = "Cancel Extraction";
+    retBtn.classList.add("hidden");
+  } else if (exitMode === "retreat") {
+    extBtn.classList.add("hidden");
+    retBtn.classList.remove("hidden");
+    retBtn.className = "btn btn-red";
+    retBtn.textContent = "Cancel Return";
+  } else {
+    if (f.inExtractZone) {
+      extBtn.classList.remove("hidden");
+      extBtn.className = f.allSquadInExtractZone ? "btn btn-green" : "btn btn-gold";
+      extBtn.textContent = f.allSquadInExtractZone ? "[G] Extract (2:00)" : "[G] Extract (Gather Squad)";
+    } else {
+      extBtn.classList.add("hidden");
+    }
+    retBtn.classList.remove("hidden");
+    retBtn.className = "btn btn-orange";
+    retBtn.textContent = "Emergency Return";
+  }
+
   document.getElementById("returnWalkerBtn").classList.toggle("hidden", !f.stranded);
 
   const eb = document.getElementById("exitTimerBanner");
+  const graceEl = document.getElementById("exitGraceWarn");
   if (f.exitStatus) {
     eb.classList.remove("hidden");
     const isExt = f.exitStatus.mode === "extract";
+    const hasGrace = isExt && (f.exitStatus.graceRemainingSec || 0) > 0;
     eb.classList.toggle("retreat", !isExt);
+    eb.classList.toggle("warning", hasGrace);
+
     document.getElementById("exitTimerTitle").textContent = isExt
       ? `EXTRACTING (100% LOOT, +10% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`
       : `EMERGENCY RETURN (50% LOOT, -40% XP) — ${formatMMSS(f.exitStatus.remainingSec)}`;
-    document.getElementById("exitTimerSub").textContent = "Keep Walker stopped — moving cancels!";
+    document.getElementById("exitTimerSub").textContent = isExt
+      ? "Keep Walker & all squad members inside the green circle!"
+      : "Keep Walker stopped — moving cancels!";
+
+    if (hasGrace) {
+      graceEl.classList.remove("hidden");
+      graceEl.textContent = `${f.exitStatus.graceReason || "LEFT EXTRACTION CIRCLE!"} Return in ${f.exitStatus.graceRemainingSec}s!`;
+    } else {
+      graceEl.classList.add("hidden");
+    }
+
     const pct = Math.min(100, Math.round(((f.exitStatus.totalSec - f.exitStatus.remainingSec) / Math.max(1, f.exitStatus.totalSec)) * 100));
     const fill = document.getElementById("exitTimerFill");
     fill.style.width = `${pct}%`;
-    fill.style.background = isExt ? "#22c55e" : "#f97316";
+    fill.style.background = hasGrace ? "#ef4444" : isExt ? "#22c55e" : "#f97316";
   } else {
     eb.classList.add("hidden");
+    eb.classList.remove("warning");
+    graceEl.classList.add("hidden");
   }
 
   const claimBox = document.getElementById("bedClaimBox");
@@ -2329,7 +2498,9 @@ function updateCrosshairInteraction() {
   } else {
     if (latestExpFrame?.inExtractZone && !latestExpFrame?.exitStatus) {
       promptEl.classList.remove("hidden");
-      promptEl.textContent = "[G] Start Extraction (2:00) — Stop Walker First";
+      promptEl.textContent = latestExpFrame.allSquadInExtractZone
+        ? "[G] Start Extraction (2:00) — Keep Walker & Squad in Circle"
+        : "Extraction Zone — Wait for all Squad members to enter the circle";
     } else {
       promptEl.classList.add("hidden");
     }
@@ -2346,7 +2517,13 @@ function updateCrosshairInteraction() {
 }
 
 // ==================== TOP-RIGHT & IN-GAME MODAL BUTTONS ====================
-document.getElementById("extractBtn").onclick = () => net.send({ type: "start_extract" });
+document.getElementById("extractBtn").onclick = () => {
+  if (latestExpFrame?.exitStatus?.mode === "extract") {
+    net.send({ type: "cancel_exit" });
+  } else {
+    net.send({ type: "start_extract" });
+  }
+};
 
 document.getElementById("returnWalkerBtn").onclick = () => {
   setZoom("none");
@@ -2367,15 +2544,16 @@ document.getElementById("confirmReturnWalkerBtn").onclick = () => {
 };
 
 document.getElementById("hangarReturnBtn").onclick = () => {
-  if (latestExpFrame?.inExtractZone) {
-    net.send({ type: "start_extract" });
-  } else {
-    setZoom("none");
-    keys.horn = false;
-    if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-    document.getElementById("retreatOverlay").classList.remove("hidden");
-    updateLockUI();
+  if (latestExpFrame?.exitStatus?.mode === "retreat") {
+    net.send({ type: "cancel_exit" });
+    return;
   }
+  if (latestExpFrame?.exitStatus?.mode === "extract") return;
+  setZoom("none");
+  keys.horn = false;
+  if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
+  document.getElementById("retreatOverlay").classList.remove("hidden");
+  updateLockUI();
 };
 document.getElementById("cancelRetreatBtn").onclick = () => {
   document.getElementById("retreatOverlay").classList.add("hidden");
@@ -2565,7 +2743,9 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (k === "g") {
-    net.send({ type: "start_extract" });
+    if (!latestExpFrame?.exitStatus) {
+      net.send({ type: "start_extract" });
+    }
     return;
   }
 
