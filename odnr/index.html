@@ -48,31 +48,28 @@
   .scroll-list::-webkit-scrollbar-thumb:hover,
   #passLevelsGrid::-webkit-scrollbar-thumb:hover { background: #facc15; }
 
-  /* BLACK FADE LOADING SCREEN (STANDARD + GRADUAL SERVER TRANSFER MODE) */
+  /* BLACK FADE LOADING SCREEN */
   #fadeOverlay {
     position: fixed; inset: 0; background: #000; opacity: 0;
     pointer-events: none; z-index: 120;
     display: flex; flex-direction: column; justify-content: center; align-items: center;
     transition: opacity 0.36s ease-in-out;
   }
-  #fadeOverlay.slow-fade {
-    transition: opacity 1.35s ease-in-out;
-  }
+  #fadeOverlay.slow-fade { transition: opacity 1.35s ease-in-out; }
   #fadeOverlay.active { opacity: 1; pointer-events: auto; }
   #fadeText {
     color: #facc15; font-size: 1.05rem; font-weight: 900; letter-spacing: 2px;
     text-transform: uppercase; opacity: 0.92; text-align: center; padding: 0 18px;
   }
 
-  /* GRADUAL STORM VIGNETTE (OPACITY CONTROLLED SMOOTHLY BY SQUAD STORM INTENSITY) */
+  /* GRADUAL STORM VIGNETTE */
   #stormVignette {
     position: fixed; inset: 0; pointer-events: none; z-index: 9;
     background: radial-gradient(circle at center, rgba(194, 96, 22, 0.08) 38%, rgba(154, 52, 18, 0.72) 100%);
-    opacity: 0;
-    transition: opacity 0.25s linear;
+    opacity: 0; transition: opacity 0.25s linear;
   }
 
-  /* BINOCULARS ELLIPTICAL ZOOM OVERLAY */
+  /* BINOCULARS & SNIPER ZOOM OVERLAYS */
   #binoOverlay {
     position: fixed; inset: 0; pointer-events: none; z-index: 10;
     background: radial-gradient(ellipse 46% 38% at center, rgba(0,0,0,0) 64%, rgba(0,0,0,0.82) 78%, rgba(0,0,0,0.98) 92%);
@@ -94,7 +91,6 @@
     font-size: 0.68rem; font-weight: 800; letter-spacing: 0.8px;
   }
 
-  /* SNIPER CIRCULAR SCOPE OVERLAY WITH RED CENTER DOT */
   #sniperOverlay {
     position: fixed; inset: 0; pointer-events: none; z-index: 10;
     background: radial-gradient(circle min(34vw, 34vh) at center, rgba(0,0,0,0) 86%, rgba(0,0,0,0.88) 92%, #000 98%);
@@ -116,7 +112,7 @@
     box-shadow: 0 0 8px #ef4444, 0 0 2px #fff;
   }
 
-  /* UNOBSTRUCTED CENTER CROSSHAIR */
+  /* CENTER CROSSHAIR */
   #crosshair {
     position: fixed; top: 50%; left: 50%; width: 22px; height: 22px;
     transform: translate(-50%, -50%); pointer-events: none; z-index: 20;
@@ -133,7 +129,7 @@
     border-radius: 50%; background: #ef4444; box-shadow: 0 0 4px #000;
   }
 
-  /* SUBTLE PROMPTS KEPT AWAY FROM CENTER SIGHTLINE */
+  /* PROMPTS & PROGRESS BARS */
   #lockPrompt {
     position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
     background: rgba(24, 17, 11, 0.85); border: 1px solid rgba(234, 179, 8, 0.45);
@@ -148,8 +144,8 @@
     pointer-events: none; z-index: 21; white-space: nowrap;
   }
   #bedClaimBox {
-    position: fixed; bottom: 94px; left: 50%; transform: translateX(-50%);
-    width: 240px; background: rgba(20, 14, 9, 0.92);
+    position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
+    width: 250px; background: rgba(20, 14, 9, 0.92);
     border: 1.5px solid #38bdf8; border-radius: 10px; padding: 6px 10px;
     text-align: center; pointer-events: none; z-index: 22;
   }
@@ -180,7 +176,7 @@
     font-size: 0.68rem; font-weight: 700; color: #cbd5e1; margin-top: 4px;
   }
 
-  /* DYNAMIC PROGRESSIVE SUPPLY CRATE TRANSFER BAR (ABOVE CARRY BANNER) */
+  /* PROGRESSIVE SUPPLY CRATE TRANSFER BAR */
   #supplyTransferBox {
     position: fixed; bottom: 186px; left: 50%; transform: translateX(-50%);
     min-width: 300px; max-width: 430px;
@@ -194,6 +190,28 @@
     font-size: 0.78rem; font-weight: 800; color: #bbf7d0;
     margin-bottom: 5px; letter-spacing: 0.3px;
   }
+
+  /* PROGRESSIVE CASTLE VAULT HEIST BAR (CHROMIUM) */
+  #vaultTransferBox {
+    position: fixed; bottom: 108px; left: 50%; transform: translateX(-50%);
+    min-width: 310px; max-width: 440px;
+    padding: 8px 14px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(22, 26, 32, 0.94), rgba(38, 46, 56, 0.94));
+    backdrop-filter: blur(8px);
+    border: 2px solid #d4dce6;
+    box-shadow: 0 0 18px rgba(212, 220, 230, 0.32), 0 8px 24px rgba(0, 0, 0, 0.6);
+    text-align: center; pointer-events: none; z-index: 26;
+  }
+  #vaultTransferTxt {
+    font-size: 0.78rem; font-weight: 900; color: #f1f5f9;
+    margin-bottom: 5px; letter-spacing: 0.35px;
+  }
+  #vaultTransferFill {
+    width: 0%; height: 100%;
+    background: linear-gradient(90deg, #94a3b8, #d4dce6, #6ee7b7);
+    transition: width 0.09s linear;
+  }
+
   .supply-transfer-track {
     width: 100%; height: 9px; background: rgba(255, 255, 255, 0.14);
     border-radius: 999px; overflow: hidden;
@@ -203,7 +221,7 @@
     transition: width 0.09s linear;
   }
 
-  /* HANGAR METAL SUPPLY RACK BAR (INSIDE SHARED CHEST/RACK COLUMN) */
+  /* HANGAR METAL SUPPLY RACK BAR */
   #hangarRackBar {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
     padding: 6px 8px; margin-bottom: 7px; border-radius: 8px;
@@ -255,9 +273,7 @@
     border: 1px solid rgba(34, 197, 94, 0.45); color: #86efac;
   }
   .vital-pill.dead { background: rgba(220, 38, 38, 0.25); border-color: #ef4444; color: #fca5a5; }
-  #hudPlayersRow {
-    display: flex; gap: 5px; margin: 4px 0;
-  }
+  #hudPlayersRow { display: flex; gap: 5px; margin: 4px 0; }
   .players-pill {
     flex: 1; text-align: center; font-size: 0.64rem; font-weight: 800;
     padding: 3px 5px; border-radius: 6px;
@@ -364,7 +380,7 @@
   }
   .prio-pill.active { box-shadow: 0 0 8px rgba(250, 204, 21, 0.6); background: rgba(255,255,255,0.18); }
 
-  /* COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP (4 SLOTS) */
+  /* COMPACT BOTTOM-CENTER WEAPON & TOOL STRIP */
   #weaponBar {
     position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 5px;
@@ -388,13 +404,14 @@
   }
   .btn:hover:not(:disabled) { filter: brightness(1.15); transform: translateY(-1px); }
   .btn:disabled { opacity: 0.42; cursor: not-allowed; }
-  .btn-gold   { background: #eab308; color: #1c130b; }
-  .btn-green  { background: #22c55e; color: #052e16; }
-  .btn-blue   { background: #2563eb; color: #fff; }
-  .btn-purple { background: #9333ea; color: #fff; }
-  .btn-orange { background: #ea580c; color: #fff; }
-  .btn-red    { background: #dc2626; color: #fff; }
-  .btn-sm     { padding: 4px 7px; font-size: 0.63rem; }
+  .btn-gold     { background: #eab308; color: #1c130b; }
+  .btn-green    { background: #22c55e; color: #052e16; }
+  .btn-blue     { background: #2563eb; color: #fff; }
+  .btn-purple   { background: #9333ea; color: #fff; }
+  .btn-chromium { background: linear-gradient(135deg, #475569, #334155); color: #f1f5f9; border-color: #cbd5e1; }
+  .btn-orange   { background: #ea580c; color: #fff; }
+  .btn-red      { background: #dc2626; color: #fff; }
+  .btn-sm       { padding: 4px 7px; font-size: 0.63rem; }
   .hidden { display: none !important; }
 
   #passNavBadge {
@@ -402,12 +419,18 @@
     background: #ef4444; color: #fff; font-size: 0.6rem; font-weight: 900;
   }
 
-  /* GLOBAL ACTIVE PLAYERS PILL IN HANGAR / MAIN MENU */
+  /* GLOBAL ACTIVE PLAYERS & DIRTY MONEY PILLS */
   #globalPlayersPill {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 4px 10px; border-radius: 999px;
     background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(74, 222, 128, 0.5);
     color: #bbf7d0; font-size: 0.7rem; font-weight: 900; white-space: nowrap;
+  }
+  #topDirtyMoneyPill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(212, 220, 230, 0.14); border: 1px solid #d4dce6;
+    color: #f1f5f9; font-size: 0.7rem; font-weight: 900; white-space: nowrap;
   }
   .online-dot {
     width: 7px; height: 7px; border-radius: 50%; background: #4ade80;
@@ -447,7 +470,7 @@
     background: rgba(153, 27, 27, 0.5); border: 1px solid #ef4444; color: #fecaca;
     padding: 8px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 700; margin-bottom: 10px;
   }
-  input[type="text"], input[type="password"], input[type="number"] {
+  input[type="text"], input[type="password"], input[type="number"], select {
     width: 100%; padding: 7px 10px; margin: 4px 0 8px; background: #100b07;
     border: 1px solid rgba(217, 169, 92, 0.3); color: #fff; border-radius: 8px;
     font-size: 0.84rem; user-select: text;
@@ -467,11 +490,8 @@
     z-index: 20;
   }
 
-  /* AREA 0: MAIN MENU (FLEET SELECTION OVER 3D HANGAR) */
-  #fleetSquadPanel {
-    position: fixed; top: 70px; left: 10px; width: 274px;
-    z-index: 18;
-  }
+  /* AREA 0: MAIN MENU (FLEET SELECTION OVER 3D CONCRETE HANGAR) */
+  #fleetSquadPanel { position: fixed; top: 70px; left: 10px; width: 274px; z-index: 18; }
   #fleetWorldPopBox {
     margin-top: 8px; padding: 6px 8px; border-radius: 8px;
     background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(74, 222, 128, 0.38);
@@ -480,17 +500,13 @@
   }
   #fleetDock {
     position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
-    width: min(940px, 94vw);
-    z-index: 18;
+    width: min(960px, 94vw); z-index: 18;
   }
   .fleet-dock-head {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     margin-bottom: 8px; flex-wrap: wrap;
   }
-  #fleetCardsWrap {
-    display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
-    margin-bottom: 10px;
-  }
+  #fleetCardsWrap { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
   .fleet-card {
     flex: 1 1 220px; max-width: 295px;
     background: rgba(255, 255, 255, 0.045);
@@ -500,26 +516,15 @@
   }
   .fleet-card:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(250, 204, 21, 0.65); }
   .fleet-card.selected {
-    background: rgba(234, 179, 8, 0.14);
-    border-color: #facc15;
+    background: rgba(234, 179, 8, 0.14); border-color: #facc15;
     box-shadow: 0 0 18px rgba(250, 204, 21, 0.25);
   }
-  .fleet-card.destroyed {
-    border-color: rgba(56, 189, 248, 0.55);
-    background: rgba(14, 116, 144, 0.16);
-  }
-  .fleet-card.destroyed.selected {
-    border-color: #38bdf8;
-    box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
-  }
+  .fleet-card.destroyed { border-color: rgba(56, 189, 248, 0.55); background: rgba(14, 116, 144, 0.16); }
+  .fleet-card.destroyed.selected { border-color: #38bdf8; box-shadow: 0 0 18px rgba(56, 189, 248, 0.35); }
   .fleet-card.readonly { cursor: default; }
-  .fleet-card-top {
-    display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px;
-  }
+  .fleet-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
   .fleet-card-name { font-size: 0.84rem; font-weight: 900; color: #fef3c7; }
-  .fleet-status-pill {
-    font-size: 0.6rem; font-weight: 900; padding: 2px 6px; border-radius: 999px; text-transform: uppercase;
-  }
+  .fleet-status-pill { font-size: 0.6rem; font-weight: 900; padding: 2px 6px; border-radius: 999px; text-transform: uppercase; }
   .fleet-pill-ok      { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #86efac; }
   .fleet-pill-dmg     { background: rgba(249, 115, 22, 0.22); border: 1px solid #f97316; color: #fdba74; }
   .fleet-pill-broken  { background: rgba(239, 68, 68, 0.24); border: 1px solid #ef4444; color: #fca5a5; }
@@ -545,30 +550,77 @@
     border: 1px solid rgba(234, 179, 8, 0.32); border-radius: 12px; padding: 11px;
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
   }
-  .scroll-list {
-    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-    padding-right: 6px;
-  }
+  .scroll-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 6px; }
 
   /* AREA 2: 3D WALKER FORGE */
-  #hangarLeftCol {
-    position: fixed; top: 68px; left: 10px; width: 274px; max-height: calc(100vh - 134px); overflow-y: auto;
-  }
-  #hangarRightCol {
-    position: fixed; top: 68px; right: 10px; width: 332px; max-height: calc(100vh - 134px); overflow-y: auto;
-  }
+  #hangarLeftCol { position: fixed; top: 68px; left: 10px; width: 274px; max-height: calc(100vh - 134px); overflow-y: auto; }
+  #hangarRightCol { position: fixed; top: 68px; right: 10px; width: 332px; max-height: calc(100vh - 134px); overflow-y: auto; }
   #hangarGizmoBar {
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; align-items: center;
     max-width: 96vw;
   }
 
-  /* AREA 3: OUTLAW PASS */
+  /* AREA 3: BLACK MARKET */
+  #hangarMarketArea {
+    position: fixed; top: 68px; left: 10px; right: 10px; bottom: 12px;
+    pointer-events: auto;
+    display: flex; flex-direction: column; gap: 10px; min-height: 0;
+  }
+  .bm-header-card {
+    background: linear-gradient(135deg, rgba(20, 24, 30, 0.94), rgba(32, 38, 46, 0.94));
+    backdrop-filter: blur(10px);
+    border: 1.5px solid #d4dce6; border-radius: 12px; padding: 11px 15px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  #bmBrowseControls {
+    background: rgba(20, 15, 11, 0.9);
+    border: 1px solid rgba(212, 220, 230, 0.28);
+    border-radius: 10px; padding: 8px 12px;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .bm-pane {
+    flex: 1; min-height: 0;
+    background: rgba(18, 15, 12, 0.92); backdrop-filter: blur(10px);
+    border: 1px solid rgba(212, 220, 230, 0.28); border-radius: 12px; padding: 11px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .bm-table-head {
+    display: grid; grid-template-columns: 2.2fr 1.5fr 1fr 96px; gap: 10px;
+    padding: 5px 10px 7px; border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 0.66rem; font-weight: 900; color: #94a3b8; text-transform: uppercase;
+    letter-spacing: 0.5px; flex-shrink: 0;
+  }
+  .bm-row {
+    display: grid; grid-template-columns: 2.2fr 1.5fr 1fr 96px; gap: 10px; align-items: center;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.09);
+    border-left: 3px solid #d4dce6;
+    border-radius: 8px; padding: 8px 10px; margin-top: 6px; font-size: 0.74rem;
+  }
+  .bm-row:hover { background: rgba(255, 255, 255, 0.085); border-color: rgba(212, 220, 230, 0.45); }
+  .bm-col-price { text-align: right; }
+  .bm-col-act { text-align: right; }
+  .bm-sell-grid {
+    display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px;
+    flex: 1; min-height: 0; overflow: hidden;
+  }
+  .bm-sell-col {
+    background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(212, 220, 230, 0.22);
+    border-radius: 10px; padding: 11px;
+    display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+  }
+  .bm-pick-active {
+    border-color: #facc15 !important;
+    background: rgba(234, 179, 8, 0.14) !important;
+  }
+
+  /* AREA 4: OUTLAW PASS */
   #hangarPassArea {
     position: fixed; top: 68px; left: 10px; right: 10px; bottom: 12px;
     pointer-events: auto;
-    display: flex; flex-direction: column; gap: 10px;
-    min-height: 0;
+    display: flex; flex-direction: column; gap: 10px; min-height: 0;
   }
   .pass-header-card {
     background: rgba(22, 15, 10, 0.92); backdrop-filter: blur(10px);
@@ -585,9 +637,7 @@
     background: linear-gradient(90deg, #9333ea, #eab308, #ef4444);
     transition: width 0.25s;
   }
-  .pass-xp-guide {
-    font-size: 0.69rem; color: #cbb696; line-height: 1.4; max-width: 440px;
-  }
+  .pass-xp-guide { font-size: 0.69rem; color: #cbb696; line-height: 1.4; max-width: 440px; }
   #passLevelsGrid {
     flex: 1; min-height: 0; overflow-y: auto;
     display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
@@ -604,9 +654,7 @@
   .pass-card.locked { opacity: 0.64; }
   .pass-card.claimable { box-shadow: 0 0 16px rgba(250, 204, 21, 0.35); background: rgba(45, 31, 14, 0.94); }
   .pass-card.claimed { opacity: 0.82; background: rgba(16, 26, 18, 0.86); }
-  .pass-card-top {
-    display: flex; justify-content: space-between; align-items: center; gap: 6px;
-  }
+  .pass-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .pass-lv-num { font-size: 0.72rem; font-weight: 900; color: #facc15; text-transform: uppercase; }
   .pass-perm-badge {
     font-size: 0.58rem; font-weight: 900; padding: 2px 6px; border-radius: 999px;
@@ -646,10 +694,7 @@
   }
 
   /* IN-EXPEDITION INVENTORY / CHEST / LOOT / SUPPLY CRATE MODAL */
-  .inv-cols {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
-    flex: 1; min-height: 0; overflow: hidden;
-  }
+  .inv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
   .inv-pane {
     background: rgba(0,0,0,0.34); border: 1px solid rgba(217, 169, 92, 0.25);
     border-radius: 10px; padding: 10px;
@@ -674,6 +719,7 @@
 
   @media (max-width: 960px) {
     #hangarMainArea { grid-template-columns: 1fr 1fr; overflow-y: auto; }
+    .bm-sell-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -702,6 +748,12 @@
 <div id="supplyTransferBox" class="hidden">
   <div id="supplyTransferTxt">LOADING [ALL] — 0 moved • 0 left (0%)</div>
   <div class="supply-transfer-track"><div id="supplyTransferFill"></div></div>
+</div>
+
+<!-- PROGRESSIVE CASTLE VAULT DIRTY MONEY HEIST BAR -->
+<div id="vaultTransferBox" class="hidden">
+  <div id="vaultTransferTxt">STEALING DIRTY MONEY [HOLD F] — +0 stolen</div>
+  <div class="supply-transfer-track"><div id="vaultTransferFill"></div></div>
 </div>
 
 <!-- TWO-HANDED CARRY BANNER (SUPPLY CRATE & BERTHA-X) -->
@@ -763,7 +815,7 @@
     <button id="hangarReturnBtn" class="btn btn-red">Hangar</button>
     <button id="muteBtn" class="btn">SFX</button>
   </div>
-  <div id="deckInspector">Look at Helm, Cannon, Chest, Supply Crate, Bed, Door or Ladder &amp; press [F] ([G] Lift)</div>
+  <div id="deckInspector">Look at Vault, Helm, Cannon, Chest, Supply Crate, Bed, Door or Ladder &amp; press [F] ([G] Lift)</div>
   <div id="exitTimerBanner" class="hidden">
     <div id="exitTimerTitle">EXTRACTING — 02:00</div>
     <div id="exitTimerSub">Keep Walker &amp; all squad members inside the green circle!</div>
@@ -785,7 +837,7 @@
   <div class="gauge-hint">[W/S] Power • [A/D] Turn • [Q/E] Strafe • [X] Stop • [Hold H] Horn • [F] Release</div>
 </div>
 
-<!-- BOTTOM-RIGHT CANNON / AUTOCANNON / BERTHA-X HUD + [B] AMMO PRIORITY SELECTOR -->
+<!-- BOTTOM-RIGHT CANNON / AUTOCANNON / BERTHA-X HUD -->
 <div id="cannonHud" class="hidden">
   <div class="cannon-top">
     <span id="cannonNameTxt">WW2 CANNON</span>
@@ -952,27 +1004,29 @@
 <!-- HANGAR HUD -->
 <div id="hangarHud" class="hidden">
   <div id="hangarTopBar" class="hangar-float">
-    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
       <div>
         <h2>Outlaw Hangar</h2>
-        <small id="hangarMeta" style="color:#cbb696;">Season #1 • 0 Cr</small>
+        <small id="hangarMeta" style="color:#cbb696;">Season #1 • 0 Dirty Money</small>
       </div>
       <div id="globalPlayersPill"><span class="online-dot"></span><span id="globalPlayersTxt">Players in Maps: 0</span></div>
+      <div id="topDirtyMoneyPill">💵 <span id="topDirtyMoneyTxt">0 Dirty Money</span></div>
       <div style="display:flex; gap:5px; flex-wrap:wrap;">
         <button id="navFleetBtn" class="btn btn-gold">Main Menu (Fleet)</button>
         <button id="navMainBtn" class="btn">Items &amp; Loadout</button>
         <button id="navForgeBtn" class="btn">3D Walker Forge</button>
-        <button id="navPassBtn" class="btn">Outlaw Pass<span id="passNavBadge" class="hidden">0</span></button>
+        <button id="navMarketBtn" class="btn btn-chromium">Black Market</button>
+        <button id="navPassBtn" class="btn btn-purple">Outlaw Pass<span id="passNavBadge" class="hidden">0</span></button>
       </div>
     </div>
     <div style="display:flex; gap:7px; align-items:center; flex-wrap:wrap;">
-      <input type="text" id="walkerNameInput" maxlength="24" style="width:155px; margin:0; padding:6px 9px;" placeholder="Walker Name" />
+      <input type="text" id="walkerNameInput" maxlength="24" style="width:150px; margin:0; padding:6px 9px;" placeholder="Walker Name" />
       <button id="saveBpBtn" class="btn btn-blue">Save</button>
       <button id="deployBtn" class="btn btn-green">Deploy Expedition</button>
     </div>
   </div>
 
-  <!-- AREA 0: MAIN MENU (FLEET SELECTION OVER 3D VIEW) -->
+  <!-- AREA 0: MAIN MENU (FLEET SELECTION OVER 3D CONCRETE HANGAR) -->
   <div id="hangarFleetArea">
     <div id="fleetSquadPanel" class="hangar-float">
       <h3 style="margin-top:0;">Expedition Squad (1–4)</h3>
@@ -987,7 +1041,7 @@
         <b id="fleetGlobalPlayersNum" style="color:#4ade80; font-size:0.84rem;">0</b>
       </div>
       <p style="font-size:0.69rem; color:#cbb696; margin:8px 0 0;">
-        Only the Squad Leader selects, edits, repairs, rebuilds, or deletes Walkers. Install a <b>Metal Supply Rack</b> in 3D Forge to deploy with Supply Crates!
+        Raid the <b>Castle Vault</b> [Hold F] for <b>Dirty Money</b> and trade any item, part, or permanent gear in the <b>Black Market</b>!
       </p>
     </div>
 
@@ -1008,6 +1062,7 @@
           <button id="fleetOpenLoadoutBtn" class="btn btn-blue">Items &amp; Loadout</button>
           <button id="fleetOpenForgeBtn" class="btn btn-gold">Edit Walker (3D Forge)</button>
           <button id="fleetOpenCraftBtn" class="btn">Craft Parts / Ammo</button>
+          <button id="fleetOpenMarketBtn" class="btn btn-chromium">Black Market</button>
           <button id="fleetRepairBtn" class="btn btn-orange hidden">Repair Walker</button>
           <button id="fleetRebuildBtn" class="btn btn-green hidden">Rebuild Walker</button>
           <button id="fleetDeleteBtn" class="btn btn-red">Delete Walker</button>
@@ -1016,7 +1071,7 @@
     </div>
   </div>
 
-  <!-- AREA 1: ITEMS & LOADOUT (INDIVIDUAL STASH & BAG + SHARED SQUAD CHESTS & SUPPLY RACKS) -->
+  <!-- AREA 1: ITEMS & LOADOUT -->
   <div id="hangarMainArea" class="hidden">
     <div class="hub-col">
       <h3 style="margin-top:0;">Expedition Squad (1–4)</h3>
@@ -1086,7 +1141,7 @@
 
     <div id="hangarRightCol" class="hangar-float">
       <h3 style="margin-top:0;">4-Leg Spider Chassis</h3>
-      <select id="legsSelect" style="width:100%; background:#100b07; color:#fef08a; border:1px solid #eab308; border-radius:7px; padding:6px 8px; font-weight:700; margin-bottom:8px;"></select>
+      <select id="legsSelect" style="width:100%; background:#100b07; color:#fef08a; border:1px solid #eab308; border-radius:7px; padding:6px 8px; font-weight:700; margin-bottom:8px; margin-top:0;"></select>
 
       <div class="tabs">
         <button id="tabBuildBtn" class="btn btn-gold">Base</button>
@@ -1113,7 +1168,94 @@
     </div>
   </div>
 
-  <!-- AREA 3: OUTLAW PASS (20 LEVELS + PERMANENT COSMETICS & CANNON) -->
+  <!-- AREA 3: BLACK MARKET (ANY ITEM • DIRTY MONEY CHROMIUM CURRENCY • 7-DAY EXPIRY) -->
+  <div id="hangarMarketArea" class="hidden">
+    <div class="bm-header-card">
+      <div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="color:#f1f5f9; font-size:1.15rem;">OUTLAW BLACK MARKET</h2>
+          <span class="chromium-badge">CHROMIUM CURRENCY</span>
+        </div>
+        <small style="color:#cbd5e1; font-size:0.71rem;">
+          Trade any item, Walker structure, gear, Outlaw Pass reward, or permanent item for <b>Dirty Money</b> (stolen from the Castle Vault). Unsold listings return after <b>7 days</b>.
+        </small>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div style="padding:5px 11px; border-radius:8px; background:rgba(110,231,183,0.12); border:1px solid #d4dce6; font-size:0.78rem; font-weight:900; color:#f1f5f9;">
+          💵 <span id="bmDirtyMoneyTxt">0 Dirty Money</span>
+        </div>
+        <button id="bmTabBrowseBtn" class="btn btn-gold">Market (0)</button>
+        <button id="bmTabMineBtn" class="btn">My Listings (0)</button>
+        <button id="bmTabSellBtn" class="btn btn-green">+ List Item</button>
+      </div>
+    </div>
+
+    <div id="bmBrowseControls">
+      <span style="font-size:0.71rem; font-weight:800; color:#cbd5e1;">Sort by:</span>
+      <select id="bmSortBySelect" style="width:155px; margin:0; padding:5px 8px; font-size:0.74rem;">
+        <option value="time" selected>Post Time</option>
+        <option value="rarity">Rarity</option>
+        <option value="type">Item Type</option>
+      </select>
+      <button id="bmSortDirBtn" class="btn btn-chromium">↓ Newest → Oldest</button>
+      <input type="text" id="bmSearchInput" placeholder="Search item, seller or type..." style="width:220px; margin:0; padding:5px 9px; font-size:0.74rem;" />
+      <button id="bmRefreshBtn" class="btn" style="margin-left:auto;">↻ Refresh</button>
+    </div>
+
+    <!-- TAB 1: BROWSE ALL LISTINGS -->
+    <div id="bmBrowsePane" class="bm-pane">
+      <div class="bm-table-head">
+        <div>Item &amp; Quantity</div>
+        <div>Seller &amp; Posted</div>
+        <div style="text-align:right;">Total Price</div>
+        <div style="text-align:right;">Action</div>
+      </div>
+      <div id="bmBrowseList" class="scroll-list"></div>
+    </div>
+
+    <!-- TAB 2: MY LISTINGS -->
+    <div id="bmMinePane" class="bm-pane hidden">
+      <div class="bm-table-head">
+        <div>Your Listed Item</div>
+        <div>Posted &amp; Expiry (7d)</div>
+        <div style="text-align:right;">Total Price</div>
+        <div style="text-align:right;">Remove</div>
+      </div>
+      <div id="bmMineList" class="scroll-list"></div>
+    </div>
+
+    <!-- TAB 3: LIST AN ITEM FROM HANGAR -->
+    <div id="bmSellPane" class="bm-pane hidden">
+      <div class="bm-sell-grid">
+        <div class="bm-sell-col">
+          <h3 style="margin-top:0;">Pick Any Unmounted Hangar Item / Part / Permanent Gear</h3>
+          <div id="bmSellPickerList" class="scroll-list"></div>
+        </div>
+        <div class="bm-sell-col" style="justify-content:space-between;">
+          <div>
+            <h3 style="margin-top:0;">Create Black Market Listing</h3>
+            <div id="bmSellSelName" style="font-size:0.96rem; font-weight:900; color:#facc15; margin:6px 0;">Select an item on the left</div>
+            <p id="bmSellMaxNote" style="font-size:0.73rem; color:#cbd5e1; margin-bottom:12px;">
+              Unsold listings automatically return to your Hangar after 7 days.
+            </p>
+
+            <label for="bmSellQtyInput" style="font-size:0.74rem; font-weight:800; color:#e2e8f0;">Stack Quantity to Sell</label>
+            <div style="display:flex; gap:6px; align-items:center; margin-bottom:10px;">
+              <input type="number" id="bmSellQtyInput" min="1" max="1" value="1" style="margin:0; flex:1;" />
+              <button id="bmSellMaxBtn" class="btn btn-gold">Max</button>
+            </div>
+
+            <label for="bmSellPriceInput" style="font-size:0.74rem; font-weight:800; color:#e2e8f0;">Total Price for Entire Stack (Dirty Money)</label>
+            <input type="number" id="bmSellPriceInput" min="1" max="9999999" value="25" placeholder="e.g. 50" />
+          </div>
+
+          <button id="bmSellSubmitBtn" class="btn btn-green" style="width:100%; padding:11px; font-size:0.78rem;">Post on Black Market (7 Days)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AREA 4: OUTLAW PASS (20 LEVELS + PERMANENT COSMETICS & CANNON) -->
   <div id="hangarPassArea" class="hidden">
     <div class="pass-header-card">
       <div>
