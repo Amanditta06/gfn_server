@@ -4527,7 +4527,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         if (mustSnap) {
           localSim.initialized = true;
           localSim.posSeq = srvPosSeq;
-          localSim.onWalkerId = entry.srvOnWalkerId ?? entry.onWalkerId ?? null;
+          localSim.onWalkerId = entry.srvOnWalkerId || null;
           localSim.lx = entry.tlx; localSim.ly = entry.tly; localSim.lz = entry.tlz;
           localSim.wx = entry.twx; localSim.wy = entry.twy; localSim.wz = entry.twz;
           localSim.lvx = 0; localSim.lvz = 0; localSim.wvx = 0; localSim.wvz = 0;
