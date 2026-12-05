@@ -1,14 +1,15 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
-// Live Minimap Tracking (Works on Helm/Cannon) • Cached HUD Dirty-Check
+// Supply Crates ([G] Lift • [F] Open/Rack • [X] Drop • [C]/1-5 Filter • Hold [R]/[T])
+// Dynamic Progressive Transfer Bar • Metal Supply Rack Hangar Loader (2+2)
+// Bertha-X ([G] Lift • [X] Drop) • Live Minimap • Cached HUD Dirty-Check
 // Squad 20-Min Gradual Storm • Solo 5-Min Server Transfer (Mist + Fade)
-// Global & Per-Map Player Counters • Cancelable Extract & Emergency Return
-// Squad Circle Extraction (5s Grace Warning) • Bertha-X 420mm [CHROMIUM]
-// Tank Armor (Epic) 3-Way Swap • Outlaw Pass (2000 XP/Lv) • Hold [H] Horn
 // =========================================================================
 
 import {
   ODNR_CONFIG,
+  SUPPLY_FILTER_ORDER,
+  SUPPLY_FILTERS,
   PARTS,
   ITEMS,
   RARITIES,
@@ -35,6 +36,59 @@ const fadeTextEl = document.getElementById("fadeText");
 const minimapCanvas = document.getElementById("minimapCanvas");
 const minimapCtx = minimapCanvas.getContext("2d");
 
+// ==================== DYNAMICALLY ENSURE SUPPLY CRATE HUD ELEMENTS ====================
+function ensureSupplyHudElements() {
+  const carryBanner = document.getElementById("carryBanner");
+  let carryHintEl = document.getElementById("carryHintTxt");
+  let supplyFilterBar = document.getElementById("supplyFilterBar");
+
+  if (carryBanner && !supplyFilterBar) {
+    supplyFilterBar = document.createElement("div");
+    supplyFilterBar.id = "supplyFilterBar";
+    supplyFilterBar.className = "hidden";
+    supplyFilterBar.style.cssText = "display:flex;gap:5px;justify-content:center;flex-wrap:wrap;margin-top:5px;";
+    carryBanner.appendChild(supplyFilterBar);
+  }
+  if (carryBanner && !carryHintEl) {
+    carryHintEl = document.createElement("div");
+    carryHintEl.id = "carryHintTxt";
+    carryHintEl.style.cssText = "font-size:0.72rem;color:#e2e8f0;margin-top:4px;opacity:0.92;";
+    carryBanner.appendChild(carryHintEl);
+  }
+
+  let stBox = document.getElementById("supplyTransferBox");
+  let stTxt = document.getElementById("supplyTransferTxt");
+  let stFill = document.getElementById("supplyTransferFill");
+  if (!stBox) {
+    stBox = document.createElement("div");
+    stBox.id = "supplyTransferBox";
+    stBox.className = "hidden";
+    stBox.style.cssText = [
+      "position:fixed", "left:50%", "bottom:124px", "transform:translateX(-50%)",
+      "min-width:290px", "max-width:410px", "padding:8px 14px", "border-radius:10px",
+      "background:rgba(15,12,8,0.88)", "border:2px solid #22c55e",
+      "box-shadow:0 6px 24px rgba(0,0,0,0.55)", "z-index:26", "pointer-events:none",
+      "text-align:center", "font-family:inherit"
+    ].join(";");
+    stTxt = document.createElement("div");
+    stTxt.id = "supplyTransferTxt";
+    stTxt.style.cssText = "font-size:0.80rem;font-weight:800;color:#bbf7d0;margin-bottom:5px;letter-spacing:0.3px;";
+    const barWrap = document.createElement("div");
+    barWrap.style.cssText = "width:100%;height:9px;background:rgba(255,255,255,0.14);border-radius:99px;overflow:hidden;";
+    stFill = document.createElement("div");
+    stFill.id = "supplyTransferFill";
+    stFill.style.cssText = "width:0%;height:100%;background:#22c55e;transition:width 0.09s linear;";
+    barWrap.appendChild(stFill);
+    stBox.appendChild(stTxt);
+    stBox.appendChild(barWrap);
+    document.body.appendChild(stBox);
+  }
+
+  return { carryHintEl, supplyFilterBar, stBox, stTxt, stFill };
+}
+
+const SUPPLY_UI = ensureSupplyHudElements();
+
 // ==================== CACHED HIGH-FREQUENCY HUD ELEMENTS ====================
 const HUD = {
   hpText:             document.getElementById("hpText"),
@@ -44,6 +98,11 @@ const HUD = {
   totalPlayers:       document.getElementById("hudTotalPlayers"),
   carryBanner:        document.getElementById("carryBanner"),
   carryTitle:         document.getElementById("carryTitle"),
+  carryHintTxt:       SUPPLY_UI.carryHintEl,
+  supplyFilterBar:    SUPPLY_UI.supplyFilterBar,
+  supplyTransferBox:  SUPPLY_UI.stBox,
+  supplyTransferTxt:  SUPPLY_UI.stTxt,
+  supplyTransferFill: SUPPLY_UI.stFill,
   weaponBar:          document.getElementById("weaponBar"),
   openInvBtn:         document.getElementById("openInvBtn"),
   titleEl:            document.querySelector("#hudTopLeft .hud-title"),
@@ -177,6 +236,10 @@ let prevOnWalkerId = null;
 let hoveredHit = null;
 const trackedHornWalkers = new Set();
 
+// Supply Crate Client Filter State
+let activeSupplyFilter = "all";
+let lastSupplyFilterSig = "";
+
 // Gradual Server Transfer Fade Tracking
 let transferDarkening = false;
 let transferSwapping = false;
@@ -225,7 +288,8 @@ let lastFrameMs = performance.now();
 const keys = {
   up: false, down: false, left: false, right: false,
   strafeLeft: false, strafeRight: false, sprint: false,
-  jump: false, allStop: false, holdingF: false, horn: false
+  jump: false, allStop: false, holdingF: false,
+  holdingR: false, holdingT: false, horn: false
 };
 
 const world = createWorld3D(canvas, {
@@ -274,8 +338,28 @@ function updateGlobalPopulationUI(count) {
   setTxt("fleetGlobalNum", HUD.fleetGlobalNum, n);
 }
 
-function isCarryingNow() {
+function isCarryingBertha() {
   return Boolean(inExpedition && myPlayerState && myPlayerState.carryingPartId && !myPlayerState.dead);
+}
+
+function isCarryingSupply() {
+  return Boolean(inExpedition && myPlayerState && myPlayerState.carryingSupplyCrate && !myPlayerState.dead);
+}
+
+function isCarryingNow() {
+  return isCarryingBertha() || isCarryingSupply();
+}
+
+function setSupplyFilter(filterId) {
+  if (!SUPPLY_FILTERS[filterId]) return;
+  activeSupplyFilter = filterId;
+  net.send({ type: "set_supply_filter", filter: filterId });
+}
+
+function cycleSupplyFilter() {
+  const idx = SUPPLY_FILTER_ORDER.indexOf(activeSupplyFilter);
+  const next = SUPPLY_FILTER_ORDER[(idx + 1) % SUPPLY_FILTER_ORDER.length];
+  setSupplyFilter(next);
 }
 
 // ==================== FLEET & PERMISSION HELPERS ====================
@@ -343,7 +427,7 @@ function tryRelockPointer() {
   } catch (e) {}
 }
 
-// ==================== OPTICAL ZOOM (BINOCULARS ELLIPSE / SNIPER CIRCLE + RED DOT) ====================
+// ==================== OPTICAL ZOOM (BINOCULARS / SNIPER) ====================
 function setZoom(mode) {
   const next = (!isCarryingNow() && (mode === "binoculars" || mode === "sniper")) ? mode : "none";
   if (zoomMode === next) return;
@@ -356,7 +440,7 @@ function setZoom(mode) {
 
 function selectWeapon(wKey) {
   if (isCarryingNow()) {
-    addFeed("Hands full! Press [X] to drop Bertha-X before using weapons or tools.", "#f59e0b");
+    addFeed("Hands full! Press [X] to drop what you are carrying before using weapons or tools.", "#f59e0b");
     return;
   }
   if (!["sniper", "pistol", "wrench", "binoculars"].includes(wKey)) return;
@@ -623,7 +707,7 @@ function openDeleteWalkerModal(entry) {
   } else {
     const hasDamaged = (entry.damagedCount || 0) > 0;
     const hasBroken = (entry.destroyedCount || 0) > 0;
-    let extra = `All <b style="color:#86efac;">100% intact parts</b>, <b style="color:#fde047;">Permanent items</b>, and any items inside its Walker Chests will be returned to your Hangar.`;
+    let extra = `All <b style="color:#86efac;">100% intact parts</b>, <b style="color:#fde047;">Permanent items</b>, Supply Crates on Racks, and items inside its Walker Chests will be returned to your Hangar.`;
     if (hasDamaged || hasBroken) {
       extra += `<br/><br/><b style="color:#fdba74;">Damage Refund Rule:</b> `;
       if (hasDamaged) {
@@ -755,6 +839,8 @@ const net = createNetClient({
         lastCamX = null;
         lastCamZ = null;
         trackedHornWalkers.clear();
+        activeSupplyFilter = "all";
+        lastSupplyFilterSig = "";
         invOpen = false;
         activeContainerSeq = 0;
         closedContainerSeq = 0;
@@ -767,6 +853,8 @@ const net = createNetClient({
         lastSentShelter = -1;
         forgeDirty = false;
         keys.horn = false;
+        keys.holdingR = false;
+        keys.holdingT = false;
         setZoom("none");
         closeSplitModal();
         closeDeleteWalkerModal();
@@ -778,6 +866,7 @@ const net = createNetClient({
         for (const id of ["hangarHud", "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay", "cannonSupplyOverlay", "deleteWalkerOverlay", "carryBanner"]) {
           document.getElementById(id).classList.add("hidden");
         }
+        HUD.supplyTransferBox.classList.add("hidden");
         canvas.classList.remove("hidden");
         document.getElementById("hudTopLeft").classList.remove("hidden");
         document.getElementById("minimapBox").classList.remove("hidden");
@@ -825,8 +914,11 @@ const net = createNetClient({
         lastPrioSig = "";
         setZoom("none");
         keys.horn = false;
+        keys.holdingR = false;
+        keys.holdingT = false;
         leftMouseHeld = false;
 
+        HUD.supplyTransferBox.classList.add("hidden");
         HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
         HUD.stormVignette.style.opacity = "0";
         HUD.stormVignette.classList.add("hidden");
@@ -883,8 +975,12 @@ const net = createNetClient({
             const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
             localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
           }
-          if (self.stationType || self.carryingPartId) setZoom("none");
-          if (self.carryingPartId && invOpen) closeExpeditionInventory(false, false);
+          const carryingAnything = Boolean(self.carryingPartId || self.carryingSupplyCrate);
+          if (self.stationType || carryingAnything) setZoom("none");
+          if (carryingAnything && invOpen) closeExpeditionInventory(false, false);
+          if (self.supplyFilter && SUPPLY_FILTERS[self.supplyFilter]) {
+            activeSupplyFilter = self.supplyFilter;
+          }
           if (self.stationType === "cannon" && myPlayerState?.stationUid !== self.stationUid && self.onWalkerId) {
             localYaw = world.getExpeditionModuleBaseRot(self.onWalkerId, self.stationUid);
             priorityPickerOpen = false;
@@ -918,6 +1014,7 @@ const net = createNetClient({
       }
 
       world.syncWorldProps(msg.worldProps || []);
+      world.syncSupplyCrates(msg.supplyCrates || []);
       world.syncBots(msg.bots);
       world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
@@ -948,12 +1045,15 @@ const net = createNetClient({
     else if (msg.type === "player_died") {
       leftMouseHeld = false;
       keys.horn = false;
+      keys.holdingR = false;
+      keys.holdingT = false;
       priorityPickerOpen = false;
       setZoom("none");
       closeSplitModal();
       closeCannonSupplyModal(false);
       closeExpeditionInventory(false, false);
       setToggleCls("carry_hid", HUD.carryBanner, "hidden", true);
+      setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", true);
       HUD.returnOverlay.classList.add("hidden");
       HUD.retreatOverlay.classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -988,6 +1088,8 @@ const net = createNetClient({
         priorityPickerOpen = false;
         forgeDirty = false;
         keys.horn = false;
+        keys.holdingR = false;
+        keys.holdingT = false;
         trackedHornWalkers.clear();
         setZoom("none");
         SFX.updateWind(false, 0);
@@ -1066,6 +1168,7 @@ function showHangarScreen(area = "fleet") {
   ]) {
     document.getElementById(id).classList.add("hidden");
   }
+  HUD.supplyTransferBox.classList.add("hidden");
   promptEl.classList.add("hidden");
   hideItemPreview();
   canvas.classList.remove("hidden");
@@ -1125,7 +1228,6 @@ document.getElementById("joinPartyBtn").onclick = () => sendJoinPartyFrom("party
 document.getElementById("newPartyBtn").onclick = () => net.send({ type: "new_party" });
 document.getElementById("joinPartyBtnFleet").onclick = () => sendJoinPartyFrom("partyCodeInputFleet");
 document.getElementById("newPartyBtnFleet").onclick = () => net.send({ type: "new_party" });
-
 // ==================== HANGAR AREA 3: OUTLAW PASS (20 LEVELS) ====================
 function renderOutlawPassArea() {
   if (!profile) return;
@@ -1218,7 +1320,7 @@ function renderFleetMainMenu() {
     : `${(profile.fleetOwnerName || "LEADER").toUpperCase()}'S WALKER FLEET (${fleet.length} / ${MAX_HANGAR_WALKERS})`;
 
   document.getElementById("fleetSubTxt").textContent = isLeader
-    ? "Click a Walker to select it, then edit in 3D Forge, load items, repair, rebuild, or delete."
+    ? "Click a Walker to select it, then edit in 3D Forge, load items/crates, repair, rebuild, or delete."
     : `Squad member view — only ${profile.fleetOwnerName || "the Squad Leader"} can select or edit Walkers.`;
 
   const createBtn = document.getElementById("createWalkerBtn");
@@ -1257,7 +1359,7 @@ function renderFleetMainMenu() {
         </div>
         <div class="fleet-card-meta">
           Chassis: <b>${escapeHtml(PARTS[entry.blueprint?.legsId]?.name || "Legs")}</b><br/>
-          Speed: <b>${(st.maxSpeed || 0).toFixed(1)} u/s</b> • Chests: <b>${st.chestCount || 0}</b> (${(entry.chestLoadout || []).length}/${entry.maxChestSlots || 0})
+          Speed: <b>${(st.maxSpeed || 0).toFixed(1)} u/s</b> • Chests: <b>${st.chestCount || 0}</b> • Racks: <b>${entry.rackCrates || 0}/${entry.maxRackCrates || 0}</b>
         </div>`;
 
       card.onclick = () => {
@@ -1356,12 +1458,32 @@ document.getElementById("fleetDeleteBtn").onclick = () => {
   if (sel) openDeleteWalkerModal(sel);
 };
 
-// ==================== HANGAR AREA 1: ITEMS & LOADOUT ====================
+// ==================== HANGAR AREA 1: ITEMS, CHESTS & SUPPLY RACK LOADOUT ====================
+function ensureHangarRackBar(cListEl) {
+  let bar = document.getElementById("hangarRackBar");
+  if (!bar && cListEl && cListEl.parentElement) {
+    bar = document.createElement("div");
+    bar.id = "hangarRackBar";
+    bar.style.cssText = [
+      "display:flex", "align-items:center", "justify-content:space-between", "gap:6px",
+      "padding:6px 8px", "margin-bottom:6px", "border-radius:7px",
+      "background:rgba(34,197,94,0.12)", "border:1px solid rgba(74,222,128,0.45)",
+      "font-size:0.72rem"
+    ].join(";");
+    cListEl.parentElement.insertBefore(bar, cListEl);
+  }
+  return bar;
+}
+
 function renderMainLoadoutArea() {
   if (!profile) return;
   const sel = getSelectedFleetEntry();
   const chestActive = Boolean(sel && !sel.destroyed && (profile.maxChestSlots || 0) > 0);
   const maxChestSlots = profile.maxChestSlots || 0;
+  const rackCrates = profile.rackCrates || 0;
+  const maxRackCrates = profile.maxRackCrates || 0;
+  const rackActive = Boolean(sel && !sel.destroyed && maxRackCrates > 0);
+  const stashSupplyCrates = profile.hangarStash?.supply_crate || 0;
   const st = sel?.walkerStats || (draftBp ? computeWalkerStats(draftBp, null, getAvailablePartInventoryForDraft()) : null);
 
   if (!sel) {
@@ -1377,8 +1499,8 @@ function renderMainLoadoutArea() {
     document.getElementById("mainQuickStats").innerHTML =
       `<div>Walker: <b style="color:#facc15;">${escapeHtml(sel.blueprint?.name || "Walker")}</b> (${escapeHtml(profile.fleetOwnerName || profile.name)})</div>` +
       `<div>Status: ${statusHtml}</div>` +
-      `<div>Chests: <b>${st?.chestCount || 0}</b> (${maxChestSlots} slots) • Speed: <b>${(st?.maxSpeed || 0).toFixed(1)} u/s</b></div>`;
-    document.getElementById("chestPanelTitle").textContent = `${sel.blueprint?.name || "Walker"} Chests (Squad Shared)`;
+      `<div>Chests: <b>${st?.chestCount || 0}</b> (${maxChestSlots} slots) • Supply Racks: <b style="color:#4ade80;">${rackCrates}/${maxRackCrates}</b> • Speed: <b>${(st?.maxSpeed || 0).toFixed(1)} u/s</b></div>`;
+    document.getElementById("chestPanelTitle").textContent = `${sel.blueprint?.name || "Walker"} Chests & Racks`;
   }
 
   const stashEl = document.getElementById("stashList");
@@ -1394,6 +1516,24 @@ function renderMainLoadoutArea() {
       const rCol = RARITIES[def.rarity]?.color || "#22c55e";
       const row = document.createElement("div");
       row.className = "item-row";
+
+      if (itemId === "supply_crate") {
+        const canLoadRack = rackActive && rackCrates < maxRackCrates;
+        row.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(def.name)}</strong> <span style="color:#cbd5e1;">x${qty}</span></div>
+          <div style="display:flex;gap:3px;">
+            <button class="btn btn-green btn-sm" data-act="to_rack" ${!canLoadRack ? "disabled" : ""}>${maxRackCrates <= 0 ? "Need Rack" : "+Rack"}</button>
+          </div>`;
+        bindHoverPreview(row, itemId);
+        if (canLoadRack) {
+          row.querySelector('[data-act="to_rack"]').onclick = () => {
+            hideItemPreview();
+            net.send({ type: "hangar_rack_crate", dir: "load" });
+          };
+        }
+        stashEl.appendChild(row);
+        continue;
+      }
+
       row.innerHTML = `<div><strong style="color:${rCol};">${escapeHtml(def.name)}</strong> <span style="color:#cbd5e1;">x${qty}</span></div>
         <div style="display:flex;gap:3px;">
           <button class="btn btn-green btn-sm" data-act="to_p">+Bag</button>
@@ -1468,6 +1608,25 @@ function renderMainLoadoutArea() {
   const cLoad = profile.chestLoadout || [];
   document.getElementById("chestLoadoutCount").textContent = `${cLoad.length} / ${maxChestSlots}`;
   const cListEl = document.getElementById("chestLoadoutList");
+  const rackBar = ensureHangarRackBar(cListEl);
+  if (rackBar) {
+    if (!sel || sel.destroyed || maxRackCrates <= 0) {
+      rackBar.innerHTML = `<span style="color:#94a3b8;">Metal Supply Rack: <b>0 slots</b> (Install a Rack in 3D Forge to deploy with Supply Crates)</span>`;
+    } else {
+      rackBar.innerHTML = `
+        <div><strong style="color:#4ade80;">Supply Rack Crates: ${rackCrates} / ${maxRackCrates}</strong> <span style="color:#cbd5e1;">(Stash: x${stashSupplyCrates})</span></div>
+        <div style="display:flex;gap:4px;">
+          <button class="btn btn-green btn-sm" id="rackLoadOneBtn" ${rackCrates >= maxRackCrates || stashSupplyCrates <= 0 ? "disabled" : ""}>+Load</button>
+          <button class="btn btn-sm" id="rackUnloadOneBtn" ${rackCrates <= 0 ? "disabled" : ""}>-Store</button>
+        </div>`;
+      bindHoverPreview(rackBar, "supply_crate");
+      const lb = rackBar.querySelector("#rackLoadOneBtn");
+      const ub = rackBar.querySelector("#rackUnloadOneBtn");
+      if (lb) lb.onclick = () => net.send({ type: "hangar_rack_crate", dir: "load" });
+      if (ub) ub.onclick = () => net.send({ type: "hangar_rack_crate", dir: "unload" });
+    }
+  }
+
   const prevCScroll = cListEl.scrollTop;
   cListEl.innerHTML = "";
   if (!sel || sel.destroyed) {
@@ -1660,7 +1819,7 @@ function renderEngineeringSpecs() {
   const tBar = document.getElementById("engTorqueBar");
   tBar.style.width = `${tPct}%`; tBar.style.background = st.torque < st.reqTorque ? "#ef4444" : "#facc15";
 
-  document.getElementById("engPanelsTxt").textContent = `${st.panelCount} panels (Max 5×5, 3 floors)`;
+  document.getElementById("engPanelsTxt").textContent = `${st.panelCount} panels • ${st.rackCount || 0} rack(s)`;
   document.getElementById("engSpeedTxt").textContent = `${st.maxSpeed.toFixed(1)} u/s`;
   const rInfo = RARITIES[st.smokeRarity] || RARITIES.common;
   document.getElementById("engSmokeTxt").innerHTML = `<span style="color:${rInfo.color};font-weight:900;">● ${rInfo.name}</span>`;
@@ -1767,6 +1926,7 @@ const ARCH_CATS = new Set(["panel", "wall", "door", "fence", "roof", "stairs", "
 function formatPartSpecs(pt) {
   if (pt.category === "horn") return "0kg • Musical Horn [Hold H]";
   if (pt.category === "cosmetic") return "0kg • Animated Mini-Bot";
+  if (pt.category === "rack") return `${pt.weight}kg • 4 Supply Crate Slots (2+2)`;
   const bits = [`${pt.weight}kg`];
   if (pt.powerOut) bits.push(`+${pt.powerOut}W`);
   else if (pt.powerUse) bits.push(`-${pt.powerUse}W`);
@@ -1806,7 +1966,7 @@ function renderCatalogTabs() {
 
     document.getElementById("catalogHint").textContent = hangarTab === "build"
       ? "Wood (Basic), Metal (Rare), Tank Armor (Epic — stops Bertha-X 420mm blast!)."
-      : "Max 1 Engine & 1 Generator. Chromium Bertha-X, Cosmetics & Musical Horn appear here!";
+      : "Engines, Generators, Cannons, Chests, Metal Supply Racks (4 crates), Bertha-X & Cosmetics.";
 
     const list = Object.values(PARTS).filter((pt) =>
       pt.slot === "deck" &&
@@ -1832,7 +1992,7 @@ function renderCatalogTabs() {
   }
 
   if (hangarTab === "ammo") {
-    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Golden, Legendary & Chromium 420mm shells are LOOT ONLY!";
+    document.getElementById("catalogHint").textContent = "Basic, Rare & Epic shells can be crafted. Higher rarity = stronger 3-plank blast vs players/NPCs!";
     const ammos = Object.values(ITEMS).filter((it) => it.kind === "ammo");
     for (const it of ammos) {
       const rInfo = RARITIES[it.rarity] || RARITIES.common;
@@ -1863,7 +2023,7 @@ function renderCatalogTabs() {
     return;
   }
 
-  document.getElementById("catalogHint").textContent = "Craft Epic Tank Armor using Tank Armor Alloy & Ballistic Tungsten! Bertha-X is a rare Castle prop.";
+  document.getElementById("catalogHint").textContent = "Craft Metal Supply Racks (4 Supply Crates) & Epic Tank Armor! Bertha-X is a rare Castle prop.";
   for (const pt of Object.values(PARTS)) {
     const ownedTotal = (profile.partInventory && profile.partInventory[pt.id]) || 0;
     const rInfo = RARITIES[pt.rarity] || RARITIES.common;
@@ -1872,7 +2032,7 @@ function renderCatalogTabs() {
     chip.className = "part-chip";
 
     if (pt.worldPropOnly) {
-      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#cbd5e1;">Unique Chromium Class • Rare prop beside Castle cranes</small></div>
+      chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#cbd5e1;">Unique Chromium Class • Rare prop beside Castle cranes ([G] Lift)</small></div>
         <span class="chromium-badge">CHROMIUM PROP</span>`;
     } else if (pt.passReward) {
       chip.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(pt.name)}</strong> <small style="color:#94a3b8;">[Own: ${ownedTotal}]</small><br/><small style="color:#e9d5ff;">Permanent cosmetic/item — unlock in the Outlaw Pass!</small></div>
@@ -1960,10 +2120,10 @@ canvas.addEventListener("pointerup", (e) => {
   updateSelectedTag();
 });
 
-// ==================== IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL ====================
+// ==================== IN-EXPEDITION INVENTORY / CHEST / LOOT / SUPPLY CRATE MODAL ====================
 function openExpeditionInventory() {
   if (isCarryingNow()) {
-    addFeed("Hands full! Press [X] to drop Bertha-X before opening bag or chests.", "#f59e0b");
+    addFeed("Hands full! Press [X] to drop what you are carrying before opening bag or containers.", "#f59e0b");
     return;
   }
   setZoom("none");
@@ -2071,7 +2231,7 @@ function renderExpeditionInventory(f) {
   if (!cv) {
     cTitle.textContent = "No Container Open";
     cCount.textContent = "-";
-    cList.innerHTML = `<p style="opacity:0.6;">Press [F] while looking at a Walker Chest or Loot Crate to inspect &amp; loot items here.</p>`;
+    cList.innerHTML = `<p style="opacity:0.6;">Press [F] while looking at a Walker Chest, Loot Crate, or Supply Crate to inspect &amp; loot items here.</p>`;
   } else {
     cTitle.textContent = cv.title;
     cCount.textContent = `${(cv.items || []).length} / ${cv.maxSlots || 30}`;
@@ -2162,7 +2322,7 @@ function renderCannonSupplyModal(f) {
       const canLoadMax = Math.min(s.qty, freeSpace);
       const row = document.createElement("div");
       row.className = "item-row";
-      row.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span>x${s.qty}</span><br/><small style="color:#cbd5e1;">${ch.isBertha ? "420mm Siege Mortar (3× Blast)" : `${def.dmgMult.toFixed(2)}x Damage`}</small></div>
+      row.innerHTML = `<div><strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span>x${s.qty}</span><br/><small style="color:#cbd5e1;">${ch.isBertha ? "420mm Siege Mortar (3× Blast)" : `${def.dmgMult.toFixed(2)}x Damage (3-Plank Splash)`}</small></div>
         <div style="display:flex;gap:4px;">
           <button class="btn btn-gold btn-sm" data-a="split" ${canLoadMax <= 0 ? "disabled" : ""}>Split Load</button>
           <button class="btn btn-green btn-sm" data-a="all" ${canLoadMax <= 0 ? "disabled" : ""}>Load All</button>
@@ -2232,6 +2392,21 @@ function renderCannonPriorityPicker(ch) {
   });
 }
 
+// ==================== SUPPLY CRATE FILTER BAR RENDERER ====================
+function renderSupplyFilterBar(show) {
+  if (!HUD.supplyFilterBar) return;
+  setToggleCls("sfb_hid", HUD.supplyFilterBar, "hidden", !show);
+  if (!show) { lastSupplyFilterSig = ""; return; }
+  if (lastSupplyFilterSig === activeSupplyFilter) return;
+  lastSupplyFilterSig = activeSupplyFilter;
+
+  HUD.supplyFilterBar.innerHTML = SUPPLY_FILTER_ORDER.map((fid, idx) => {
+    const fDef = SUPPLY_FILTERS[fid];
+    const active = fid === activeSupplyFilter;
+    return `<span style="padding:2px 7px;border-radius:6px;font-size:0.68rem;font-weight:800;border:1px solid ${active ? fDef.color : "rgba(255,255,255,0.22)"};background:${active ? "rgba(34,197,94,0.26)" : "rgba(0,0,0,0.42)"};color:${active ? fDef.color : "#cbd5e1"};">[${idx + 1}] ${escapeHtml(fDef.name)}</span>`;
+  }).join("");
+}
+
 // ==================== EXPEDITION CORNER HUD (DIRTY-CHECKED ZERO-THRASH) ====================
 function getActiveWalkerSummary(f) {
   const list = f.walkers || [];
@@ -2253,13 +2428,41 @@ function updateExpHud(f) {
   setTxt("mp_c", HUD.mapPlayers, `This Map: ${f.mapPlayers ?? 1}`);
   setTxt("tp_c", HUD.totalPlayers, `All Maps: ${f.totalMapPlayers ?? (f.mapPlayers ?? 1)}`);
 
-  const carrying = isCarryingNow();
+  const carryB = isCarryingBertha();
+  const carryS = isCarryingSupply();
+  const carrying = carryB || carryS;
+
   setToggleCls("carry_hid", HUD.carryBanner, "hidden", !carrying);
   setToggleCls("wbar_lock", HUD.weaponBar, "locked", carrying);
   setDisabled("inv_dis", HUD.openInvBtn, carrying);
-  if (carrying) {
+
+  if (carryB) {
     const cName = PARTS[myPlayerState.carryingPartId]?.name || "Bertha-X (420mm)";
     setTxt("carry_t", HUD.carryTitle, `CARRYING: ${cName.toUpperCase()} [CHROMIUM]`);
+    setStyleProp("carry_bc", HUD.carryBanner, "borderColor", "#d4dce6");
+    setTxt("carry_ht", HUD.carryHintTxt, "[X] Set Down on Ground/Deck • [F] Doors & Ladders • Heavy Speed");
+    renderSupplyFilterBar(false);
+  } else if (carryS) {
+    const slotsUsed = myPlayerState.carryingSupplySlots || 0;
+    const fDef = SUPPLY_FILTERS[activeSupplyFilter] || SUPPLY_FILTERS.all;
+    setTxt("carry_t", HUD.carryTitle, `SUPPLY CRATE (${slotsUsed}/${ODNR_CONFIG.supplyCrateSlots} SLOTS) • FILTER: ${fDef.name.toUpperCase()}`);
+    setStyleProp("carry_bc", HUD.carryBanner, "borderColor", "#22c55e");
+    setTxt("carry_ht", HUD.carryHintTxt, "[C] / [1-5] Filter • Hold [R] Loot • Hold [T] Unload • [F] Place in Rack • [X] Drop • No Sprint");
+    renderSupplyFilterBar(true);
+  } else {
+    renderSupplyFilterBar(false);
+  }
+
+  // Dynamic Progressive Supply Transfer Bar
+  const stHud = f.supplyTransferHud;
+  setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", !stHud);
+  if (stHud) {
+    const fDef = SUPPLY_FILTERS[stHud.filter] || SUPPLY_FILTERS.all;
+    const verb = stHud.dir === "pull" ? "LOADING" : "UNLOADING";
+    setTxt("st_t", HUD.supplyTransferTxt, `${verb} [${fDef.name.toUpperCase()}] — ${stHud.movedUnits} moved • ${stHud.remainingUnits} left (${stHud.pct}%)`);
+    setStyleProp("st_w", HUD.supplyTransferFill, "width", `${stHud.pct}%`);
+    setStyleProp("st_bg", HUD.supplyTransferFill, "background", stHud.dir === "pull" ? "#22c55e" : "#38bdf8");
+    setStyleProp("st_bc", HUD.supplyTransferBox, "borderColor", stHud.dir === "pull" ? "#22c55e" : "#38bdf8");
   }
 
   const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
@@ -2444,6 +2647,24 @@ function updateExpHud(f) {
   }
 }
 
+function getSupplyTargetFromHit(hit) {
+  if (!hit) return null;
+  if (hit.kind === "crate") {
+    return { targetKind: "crate", targetId: hit.crateId, targetWalkerId: "", label: "Loot Crate" };
+  }
+  if (hit.kind === "supply_crate") {
+    return { targetKind: "supply_crate", targetId: hit.crateId, targetWalkerId: hit.onWalkerId || "", label: `Supply Crate (${hit.slotCount}/${hit.maxSlots})` };
+  }
+  if (hit.kind === "module" && hit.category === "cargo") {
+    const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
+    const maxHp = PARTS[hit.partId]?.hp || 240;
+    const curHp = wkSum?.moduleHps?.[hit.uid] ?? maxHp;
+    if (curHp <= 0) return null;
+    return { targetKind: "chest", targetId: hit.uid, targetWalkerId: hit.walkerId || "", label: "Walker Chest" };
+  }
+  return null;
+}
+
 function updateCrosshairInteraction() {
   if (!inExpedition || isAnyModalOpen()) {
     setToggleCls("pr_h", promptEl, "hidden", true);
@@ -2464,13 +2685,51 @@ function updateCrosshairInteraction() {
     return;
   }
 
-  const carrying = isCarryingNow();
+  const carryB = isCarryingBertha();
+  const carryS = isCarryingSupply();
+  const carrying = carryB || carryS;
   const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
   const holdingWrench = !carrying && activeWeapon === "wrench" && !isOnGround;
   const hit = world.raycastExpeditionCrosshair(isOnGround, holdingWrench);
   hoveredHit = hit;
 
-  if (carrying) {
+  if (carryS) {
+    const fName = (SUPPLY_FILTERS[activeSupplyFilter]?.name || "All").toUpperCase();
+    const sTgt = getSupplyTargetFromHit(hit);
+    setToggleCls("pr_h", promptEl, "hidden", false);
+
+    if (sTgt) {
+      setTxt("pr_t", promptEl, `[Hold R] Loot ${fName} from ${sTgt.label} • [Hold T] Unload ${fName} • [C] Filter`);
+      setTxt("insp_t", HUD.deckInspector, `Quick Transfer (${sTgt.label}) — Hold [R] to pull, Hold [T] to push, [C]/1-5 to change filter`);
+    } else if (hit && hit.kind === "module" && hit.category === "rack") {
+      const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
+      const curHp = wkSum?.moduleHps?.[hit.uid] ?? (PARTS[hit.partId]?.hp || 220);
+      setTxt("pr_t", promptEl, curHp <= 0
+        ? "Metal Supply Rack DESTROYED (0 HP) — Drop crate [X] & repair"
+        : "[F] Place Supply Crate in Metal Rack • [X] Drop on Deck");
+      setTxt("insp_t", HUD.deckInspector, "Metal Supply Rack (4 Crate Slots: 2 Upper + 2 Lower)");
+    } else if (hit && hit.kind === "module" && hit.category === "ladder") {
+      setTxt("pr_t", promptEl, hit.ladderType === "interior"
+        ? "[F] Climb Roof Ladder (Carrying Supply Crate)"
+        : (isOnGround ? "[F] Climb Aboard Walker (Carrying Supply Crate)" : "[F] Descend to Ground"));
+      setTxt("insp_t", HUD.deckInspector, "Carrying Supply Crate (20 Slots) — [X] Set Down • [C]/1-5 Filter");
+    } else if (hit && hit.kind === "module" && hit.category === "door") {
+      const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
+      const mat = PARTS[hit.partId]?.material;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
+      setTxt("pr_t", promptEl, isArmoredLocked
+        ? "Locked (Armored Door — Squad Only)"
+        : (isOpen ? "[F] Close Door" : "[F] Open Door"));
+      setTxt("insp_t", HUD.deckInspector, "Carrying Supply Crate (20 Slots) — [X] Set Down • [C]/1-5 Filter");
+    } else {
+      setTxt("pr_t", promptEl, `[X] Set Down Supply Crate • [C] Filter (${fName}) • Aim at Chest/Loot & Hold [R]/[T]`);
+      setTxt("insp_t", HUD.deckInspector, "Carrying Supply Crate (Indestructible, Stealable) — Walk Speed Normal, Sprint Disabled");
+    }
+    return;
+  }
+
+  if (carryB) {
     setToggleCls("pr_h", promptEl, "hidden", false);
     if (hit && hit.kind === "module" && hit.category === "ladder") {
       setTxt("pr_t", promptEl, hit.ladderType === "interior"
@@ -2491,9 +2750,13 @@ function updateCrosshairInteraction() {
     return;
   }
 
-  if (hit && hit.kind === "world_prop") {
+  if (hit && hit.kind === "supply_crate") {
     setToggleCls("pr_h", promptEl, "hidden", false);
-    setTxt("pr_t", promptEl, `[F] Lift ${hit.name} [CHROMIUM] (Two Hands)`);
+    setTxt("pr_t", promptEl, `[F] Open Supply Crate (${hit.slotCount}/${hit.maxSlots}) • [G] Lift Supply Crate`);
+    setTxt("insp_t", HUD.deckInspector, `Supply Crate [Basic] (${hit.slotCount}/${hit.maxSlots} slots, ${hit.distance.toFixed(1)}m) — Indestructible & Stealable`);
+  } else if (hit && hit.kind === "world_prop") {
+    setToggleCls("pr_h", promptEl, "hidden", false);
+    setTxt("pr_t", promptEl, `[G] Lift ${hit.name} [CHROMIUM] (Two Hands)`);
     setTxt("insp_t", HUD.deckInspector, `${hit.name} [CHROMIUM] (${hit.distance.toFixed(1)}m) — Unique 420mm Siege Mortar`);
   } else if (hit && hit.kind === "crate") {
     const rName = RARITIES[hit.topRarity]?.name || "Basic";
@@ -2521,6 +2784,8 @@ function updateCrosshairInteraction() {
         : (isOpen ? "[F] Close Door" : "[F] Open Door");
     } else if (hit.category === "cargo") {
       pTxt = "[F] Open Walker Loot Chest (30 Slots)";
+    } else if (hit.category === "rack") {
+      pTxt = "Metal Supply Rack (4 Slots) — Carry a Supply Crate & press [F] to rack it";
     } else if (hit.category === "bed") {
       const owner = wkSum?.bedOwners?.[hit.uid];
       pTxt = owner === myNameLower
@@ -2565,8 +2830,8 @@ function updateCrosshairInteraction() {
       setTxt("insp_t", HUD.deckInspector, "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire");
     } else {
       setTxt("insp_t", HUD.deckInspector, isOnGround
-        ? "On Foot — Enter furnished houses, storm the Cliff Castle, [F] Loot / Lift Props"
-        : "[Hold H] Horn • [Space] Jump • [Tab] Bag • [G] Extract • [4] Binoculars • [F] Interact");
+        ? "On Foot — [F] Open Crates • [G] Lift Supply Crates / Bertha-X • [4] Binoculars"
+        : "[Hold H] Horn • [F] Interact/Open • [G] Lift Crate/Extract • [Tab] Bag • [4] Binoculars");
     }
   }
 }
@@ -2635,7 +2900,7 @@ document.querySelectorAll(".w-slot").forEach((el) => {
 
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
-  keys.up = keys.down = keys.left = keys.right = keys.strafeLeft = keys.strafeRight = keys.sprint = keys.jump = keys.allStop = keys.holdingF = keys.horn = rightDragging = leftMouseHeld = false;
+  keys.up = keys.down = keys.left = keys.right = keys.strafeLeft = keys.strafeRight = keys.sprint = keys.jump = keys.allStop = keys.holdingF = keys.holdingR = keys.holdingT = keys.horn = rightDragging = leftMouseHeld = false;
 });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -2661,7 +2926,7 @@ canvas.addEventListener("mousedown", (e) => {
       return;
     }
     if (isCarryingNow()) {
-      addFeed("Hands full! Press [X] to drop Bertha-X before using weapons or tools.", "#f59e0b");
+      addFeed("Hands full! Press [X] to drop what you are carrying before using weapons or tools.", "#f59e0b");
       return;
     }
     leftMouseHeld = true;
@@ -2718,6 +2983,25 @@ window.addEventListener("mousemove", (e) => {
   }
 });
 
+function startSupplyTransferFromCrosshair(dir) {
+  const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
+  const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
+  hoveredHit = hitNow;
+  const sTgt = getSupplyTargetFromHit(hitNow);
+  if (!sTgt) {
+    addFeed("Look directly at a Loot Crate, Walker Chest, or Supply Crate to transfer items!", "#f59e0b");
+    return;
+  }
+  net.send({
+    type: "start_supply_transfer",
+    dir,
+    targetKind: sTgt.targetKind,
+    targetId: sTgt.targetId,
+    targetWalkerId: sTgt.targetWalkerId,
+    filter: activeSupplyFilter
+  });
+}
+
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   SFX.unlock();
@@ -2742,7 +3026,7 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (!e.repeat && HUD.deathOverlay.classList.contains("hidden") && !splitState) {
       if (isCarryingNow()) {
-        addFeed("Hands full! Press [X] to drop Bertha-X before opening bag or chests.", "#f59e0b");
+        addFeed("Hands full! Press [X] to drop what you are carrying before opening bag or containers.", "#f59e0b");
         return;
       }
       if (cannonSupplyOpen) closeCannonSupplyModal(false);
@@ -2760,6 +3044,8 @@ window.addEventListener("keydown", (e) => {
   if (k === "e") keys.strafeRight = true;
   if (k === "x") keys.allStop = true;
   if (k === "f") keys.holdingF = true;
+  if (k === "r") keys.holdingR = true;
+  if (k === "t") keys.holdingT = true;
   if (k === "h") keys.horn = true;
   if (e.key === "Shift") keys.sprint = true;
   if (e.code === "Space") {
@@ -2795,7 +3081,25 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
+  if (k === "c" && !myPlayerState?.stationType && isCarryingSupply()) {
+    cycleSupplyFilter();
+    return;
+  }
+
   if (k === "g") {
+    if (!myPlayerState?.stationType && !isCarryingNow()) {
+      const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
+      const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
+      hoveredHit = hitNow;
+      if (hitNow && hitNow.kind === "supply_crate") {
+        net.send({ type: "pickup_supply_crate", crateId: hitNow.crateId });
+        return;
+      }
+      if (hitNow && hitNow.kind === "world_prop") {
+        net.send({ type: "pickup_world_prop", propId: hitNow.propId });
+        return;
+      }
+    }
     if (!latestExpFrame?.exitStatus) {
       net.send({ type: "start_extract" });
     }
@@ -2813,10 +3117,22 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (k === "r" && myPlayerState?.stationType === "cannon") {
-    net.send({ type: "reload_cannon" });
+  if (k === "r") {
+    if (myPlayerState?.stationType === "cannon") {
+      net.send({ type: "reload_cannon" });
+      return;
+    }
+    if (isCarryingSupply() && !myPlayerState?.stationType) {
+      startSupplyTransferFromCrosshair("pull");
+      return;
+    }
+  }
+
+  if (k === "t" && isCarryingSupply() && !myPlayerState?.stationType) {
+    startSupplyTransferFromCrosshair("push");
     return;
   }
+
   if (k === "v" && myPlayerState?.stationType === "cannon") {
     openCannonSupplyModal(myPlayerState.stationUid);
     return;
@@ -2831,7 +3147,19 @@ window.addEventListener("keydown", (e) => {
       const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
       hoveredHit = hitNow;
 
-      if (isCarryingNow()) {
+      if (isCarryingSupply()) {
+        if (hitNow && hitNow.kind === "module") {
+          if (hitNow.category === "rack") net.send({ type: "place_supply_crate_rack", modUid: hitNow.uid });
+          else if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
+          else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
+          else addFeed("Hands full! Hold [R]/[T] to transfer, [F] on Metal Rack, or [X] to drop.", "#f59e0b");
+        } else {
+          addFeed("Hold [R] to loot, [T] to unload, [F] on a Metal Supply Rack, or [X] to drop.", "#f59e0b");
+        }
+        return;
+      }
+
+      if (isCarryingBertha()) {
         if (hitNow && hitNow.kind === "module") {
           if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
           else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
@@ -2842,8 +3170,10 @@ window.addEventListener("keydown", (e) => {
         return;
       }
 
-      if (hitNow && hitNow.kind === "world_prop") {
-        net.send({ type: "pickup_world_prop", propId: hitNow.propId });
+      if (hitNow && hitNow.kind === "supply_crate") {
+        net.send({ type: "open_container", kind: "supply_crate", id: hitNow.crateId });
+      } else if (hitNow && hitNow.kind === "world_prop") {
+        addFeed(`Press [G] to lift ${hitNow.name}!`, "#d4dce6");
       } else if (hitNow && hitNow.kind === "crate") {
         net.send({ type: "open_container", kind: "crate", id: hitNow.crateId });
       } else if (hitNow && hitNow.kind === "module") {
@@ -2852,13 +3182,21 @@ window.addEventListener("keydown", (e) => {
         else if (hitNow.category === "bed") net.send({ type: "start_bed_claim", modUid: hitNow.uid });
         else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
         else if (hitNow.category === "helm" || hitNow.category === "cannon") net.send({ type: "toggle_station", modUid: hitNow.uid });
+        else if (hitNow.category === "rack") addFeed("Carry a Supply Crate and press [F] here to store it in the Metal Rack!", "#4ade80");
       } else {
-        addFeed("Look directly at a Helm, Cannon, Chest, Bed, Door, Ladder, Crate or World Prop & press [F].", "#f59e0b");
+        addFeed("Look at a Helm, Cannon, Chest, Supply Crate, Bed, Door, Ladder or Loot Crate & press [F] ([G] to lift Crates/Bertha).", "#f59e0b");
       }
     }
-  } else if (k === "1" || k === "2" || k === "3" || k === "4") {
-    const map = { "1": "sniper", "2": "pistol", "3": "wrench", "4": "binoculars" };
-    selectWeapon(map[k]);
+  } else if (["1", "2", "3", "4", "5"].includes(k)) {
+    if (isCarryingSupply() && !myPlayerState?.stationType) {
+      const idx = parseInt(k, 10) - 1;
+      if (SUPPLY_FILTER_ORDER[idx]) setSupplyFilter(SUPPLY_FILTER_ORDER[idx]);
+      return;
+    }
+    if (k !== "5") {
+      const map = { "1": "sniper", "2": "pistol", "3": "wrench", "4": "binoculars" };
+      selectWeapon(map[k]);
+    }
   }
 });
 
@@ -2872,6 +3210,14 @@ window.addEventListener("keyup", (e) => {
   if (k === "e") keys.strafeRight = false;
   if (k === "x") keys.allStop = false;
   if (k === "f") keys.holdingF = false;
+  if (k === "r") {
+    keys.holdingR = false;
+    if (inExpedition && isCarryingSupply()) net.send({ type: "stop_supply_transfer" });
+  }
+  if (k === "t") {
+    keys.holdingT = false;
+    if (inExpedition && isCarryingSupply()) net.send({ type: "stop_supply_transfer" });
+  }
   if (k === "h") keys.horn = false;
   if (e.key === "Shift") keys.sprint = false;
   if (e.code === "Space") keys.jump = false;
@@ -2892,6 +3238,8 @@ setInterval(() => {
     jump: keys.jump && !blocked,
     allStop: keys.allStop && !blocked && Boolean(myPlayerState?.stationType === "helm"),
     holdingF: keys.holdingF && !blocked,
+    holdingR: keys.holdingR && !blocked,
+    holdingT: keys.holdingT && !blocked,
     horn: keys.horn && !blocked,
     localYaw,
     weapon: activeWeapon
@@ -2913,18 +3261,25 @@ function animate(nowMs) {
     world.renderHangar(nowMs, dt, smokeCol, {
       hasWalker: Boolean(draftBp),
       destroyed: Boolean(sel?.destroyed),
-      moduleHps: sel?.moduleHps || null
+      moduleHps: sel?.moduleHps || null,
+      rackCrates: sel?.rackCrates || 0
     });
     return;
   }
 
   if (inExpedition && latestExpFrame) {
     const onStation = Boolean(myPlayerState && myPlayerState.stationType);
-    const carrying = isCarryingNow();
+    const carryB = isCarryingBertha();
+    const carryS = isCarryingSupply();
+    const carrying = carryB || carryS;
     const moving = !onStation && !isAnyModalOpen() && (keys.up || keys.down || keys.left || keys.right);
     if (moving) {
       stepAccum += dt;
-      const stepPeriod = carrying ? (keys.sprint ? 0.42 : 0.56) : (keys.sprint ? 0.25 : 0.36);
+      const stepPeriod = carryB
+        ? (keys.sprint ? 0.42 : 0.56)
+        : carryS
+          ? 0.36
+          : (keys.sprint ? 0.25 : 0.36);
       if (stepAccum >= stepPeriod) { stepAccum = 0; SFX.play("step"); }
     }
 
