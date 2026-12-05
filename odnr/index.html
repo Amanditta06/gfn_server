@@ -721,6 +721,15 @@
     #hangarMainArea { grid-template-columns: 1fr 1fr; overflow-y: auto; }
     .bm-sell-grid { grid-template-columns: 1fr; }
   }
+  /* AJUSTE AUTOMATICO ABAIXO DA BARRA SUPERIOR DO HANGAR (ZERO SOBREPOSICAO) */
+  :root { --hangar-top: 84px; }
+  #hangarTopBar { padding: 8px 11px; gap: 6px; }
+  #fleetSquadPanel { top: var(--hangar-top) !important; }
+  #hangarMainArea, #hangarMarketArea, #hangarPassArea { top: var(--hangar-top) !important; }
+  #hangarLeftCol, #hangarRightCol {
+    top: var(--hangar-top) !important;
+    max-height: calc(100vh - var(--hangar-top) - 66px) !important;
+  }
 </style>
 </head>
 <body>
