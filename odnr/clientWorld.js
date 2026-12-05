@@ -1,5 +1,6 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Clean & Smooth)
+// Anti-ESP Walker Visibility Sync • Client-Driven 60FPS Fade-In/Out Motion
 // Concrete Hangar Interior + Captive Struggling Red Bot • Castle Vault 3D
 // 1P & 3P Visible Arms + 3D Held Tools (Sniper, Pistol, Wrench, Binoculars)
 // Zero Z-Fighting Chest & Compact Bertha-X • Supply Crates & Metal Racks
@@ -2462,7 +2463,6 @@ function buildConcreteHangarInterior() {
 
   // Painted Concrete Floor Arrows pointing to the Front Hangar Exit (-Z)
   for (const az of [-18, -30, -42]) {
-    // Arrow shaft + angled chevron wings pointing -Z
     addPart(staging, UNIT_BOX, MAT_HANGAR_YELLOW, 0,    0.025, az + 2.2, 1.15, 0.03, 4.4);
     addPart(staging, UNIT_BOX, MAT_HANGAR_YELLOW, -1.6, 0.025, az - 0.6, 1.15, 0.03, 4.6, 0, -0.78, 0);
     addPart(staging, UNIT_BOX, MAT_HANGAR_YELLOW,  1.6, 0.025, az - 0.6, 1.15, 0.03, 4.6, 0,  0.78, 0);
@@ -2478,7 +2478,6 @@ function buildConcreteHangarInterior() {
   addPart(staging, UNIT_BOX, MAT_CONCRETE_WALL, -44, H * 0.5, -hd, 40, H, 2.4);
   addPart(staging, UNIT_BOX, MAT_CONCRETE_WALL,  44, H * 0.5, -hd, 40, H, 2.4);
   addPart(staging, UNIT_BOX, MAT_CONCRETE_WALL,   0, 38,      -hd, 50, 16, 2.4);
-  // Giant Steel Blast Door Panels (slightly recessed) + Hazard Trim
   addPart(staging, UNIT_BOX, MAT_IRON,  -12.4, 15, -hd - 0.5, 24.4, 30, 1.2);
   addPart(staging, UNIT_BOX, MAT_IRON,   12.4, 15, -hd - 0.5, 24.4, 30, 1.2);
   addPart(staging, UNIT_BOX, MAT_DARK,      0, 15, -hd + 0.2,  0.6, 30, 0.5);
@@ -2524,7 +2523,7 @@ function buildConcreteHangarInterior() {
   }
   buildHangarStaircase(-hw + 5.8, -9, -1, 11.0);
 
-  // Right Wall Catwalk (y=11) + Double Stairs + Decorative Supply Crates & Workbenches
+  // Right Wall Catwalk (y=11) + Double Stairs
   addPart(staging, UNIT_BOX, MAT_IRON, hw - 5.8, 11.0, -4, 7.6, 0.55, 76);
   addPart(staging, UNIT_BOX, MAT_HANGAR_YELLOW, hw - 9.5, 12.2, -4, 0.18, 0.18, 76);
   for (let cz = -38; cz <= 30; cz += 17) {
@@ -2543,7 +2542,6 @@ function buildConcreteHangarInterior() {
   const cB = Math.cos(botRotY), sB = Math.sin(botRotY);
   const toBotW = (lx, lz) => ({ x: botX + lx * cB + lz * sB, z: botZ - lx * sB + lz * cB });
 
-  // 2 High-Tech Study Scanner Towers flanking the captive bot
   for (const side of [-1, 1]) {
     const tp = toBotW(side * 10.6, -1.5);
     addPart(staging, UNIT_BOX, MAT_DARK,  tp.x, 4.8, tp.z, 2.8, 9.6, 3.2, 0, botRotY, 0);
@@ -2551,14 +2549,12 @@ function buildConcreteHangarInterior() {
     const mon = toBotW(side * 9.0, 3.5);
     addPart(staging, UNIT_BOX, MAT_DARK,  mon.x, 1.8, mon.z, 2.2, 3.6, 1.6, 0, botRotY - side * 0.4, 0);
     addPart(staging, UNIT_BOX, MAT_LASER_CYAN, mon.x, 2.6, mon.z, 1.7, 1.1, 1.66, 0, botRotY - side * 0.4, 0);
-    // Overhead mechanical scanner arm reaching inward
     const arm = toBotW(side * 6.8, -1.2);
     addPart(staging, UNIT_BOX, MAT_IRON, arm.x, 12.2, arm.z, 7.6, 0.75, 0.75, 0, botRotY, -side * 0.22);
     const emitter = toBotW(side * 3.6, -1.2);
     addPart(staging, UNIT_SPH, MAT_LASER_CYAN, emitter.x, 11.1, emitter.z, 0.55, 0.55, 0.55);
   }
 
-  // Exit Label & Containment Lab Label
   const exitLbl = makeNameTag("▲ HANGAR EXIT (FRONT / BOW)", "#facc15", 13.5, 2.2);
   exitLbl.position.set(0, 31.8, -hd + 2.4);
   staging.add(exitLbl);
@@ -2589,7 +2585,6 @@ function buildConcreteHangarInterior() {
     addPart(st, UNIT_BOX, MAT_DARK,          0, deckH + 4.4, 0, 9.4, 0.75, 11.4);
     addPart(st, UNIT_BOX, MAT_RED_EYE,       0, deckH + 2.2, -6.58, 5.6, 0.62, 0.16);
     addPart(st, UNIT_BOX, MAT_RED_EYE,       0, deckH + 3.9,  0, 11.1, 0.24, 13.3);
-    // Menacing twin crimson cannons on top
     addPart(st, UNIT_CYL, MAT_CRIMSON_ARMOR, -2.7, deckH + 5.2, -2.5, 1.3, 1.3, 1.3);
     addPart(st, UNIT_CYL, MAT_DARK,          -2.7, deckH + 5.3, -4.8, 0.26, 3.8, 0.26, Math.PI * 0.5, 0, 0);
     addPart(st, UNIT_CYL, MAT_CRIMSON_ARMOR,  2.7, deckH + 5.2, -2.5, 1.3, 1.3, 1.3);
@@ -2598,7 +2593,6 @@ function buildConcreteHangarInterior() {
     addPart(st, UNIT_CYL, MAT_RED_EYE,        0,   deckH + 7.9,  3.5, 0.82, 0.42, 0.82);
   });
 
-  // 4 Clamped Spider Legs + Heavy Steel Restraint Clamps + Cyan Containment Lasers
   const hipY = ODNR_CONFIG.chassisHipY * botScale;
   const captiveLegs = [];
   const laserBeams = [];
@@ -2607,7 +2601,6 @@ function buildConcreteHangarInterior() {
     const footPos = new THREE.Vector3(dx * 9.8 * botScale, 0, dz * 8.2 * botScale);
     const hipLocal = new THREE.Vector3(dx * 2.95 * botScale, hipY, dz * 3.1 * botScale);
 
-    // Heavy floor restraint clamp locking this foot down
     const clamp = new THREE.Group();
     clamp.position.copy(footPos);
     addBakedCached(clamp, "hangar_foot_clamp", (st) => {
@@ -2638,7 +2631,6 @@ function buildConcreteHangarInterior() {
     captiveLegs.push({ upper, knee, lower, hipLocal, footPos });
   }
 
-  // Twin animated cyan scan beams from the flanking scanner arms to the struggling bot hull
   for (const side of [-1, 1]) {
     const beam = new THREE.Mesh(UNIT_CYL, MAT_LASER_CYAN);
     beam.scale.set(0.11, 1, 0.11);
@@ -2656,7 +2648,6 @@ function buildConcreteHangarInterior() {
 
   function animateCaptiveRedBot(nowMs) {
     const t = nowMs * 0.001;
-    // Periodic violent thrashing bursts mixed with tense straining
     const burst = Math.pow(Math.max(0, Math.sin(t * 1.15)), 3);
     const tremor = 0.22 + burst * 0.78;
 
@@ -2961,6 +2952,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   let localPlayerId = null;
   const PLAYER_ACCEL_RATE = 9.0;  // Fade-in ao começar a andar/correr
   const PLAYER_DECEL_RATE = 18.0; // Fade-out curto ao soltar a tecla (maior = para mais rápido)
+
   const localSim = {
     initialized: false,
     posSeq: -1,
@@ -3205,7 +3197,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     else selectedUid = null;
   }
 
-  // ==================== EXPEDITION MULTI-WALKER MANAGEMENT ====================
+  // ==================== EXPEDITION MULTI-WALKER MANAGEMENT (ANTI-ESP VISIBILITY) ====================
   function addExpeditionWalker(meta) {
     if (!meta || !meta.id) return;
     if (expWalkers.has(meta.id)) removeExpeditionWalker(meta.id);
@@ -3226,9 +3218,11 @@ export function createWorld3D(canvas, callbacks = {}) {
     playersGroup.matrixAutoUpdate = false;
     playersGroup.updateMatrix();
     root.add(coreChassis, deckGroup, smokeGroup, playersGroup);
+    root.visible = false;
     expWalkersGroup.add(root);
 
     const ik = createSpiderIKSet(scene);
+    ik.group.visible = false;
     const smokeMat = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.56 });
     const smokePuffs = [];
     for (let i = 0; i < 8; i++) {
@@ -3306,7 +3300,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     npcsGroup.visible = !isH;
     expWalkersGroup.visible = !isH;
     groundPlayersGroup.visible = !isH;
-    for (const wk of expWalkers.values()) wk.ik.group.visible = !isH;
+    for (const wk of expWalkers.values()) {
+      if (isH) { wk.root.visible = false; wk.ik.group.visible = false; }
+    }
     for (const b of botEntries.values()) b.ik.group.visible = !isH;
     stormPoints.visible = false;
     if (isH) {
@@ -3528,7 +3524,6 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
   }
-
   // ==================== CHUNKED + INTERIOR-LOD 2700x2700 3-BIOME WORLD BUILDER ====================
   function loadProceduralWorld(worldData) {
     activeWorldSeed = worldData.worldSeed || "DEFAULT";
@@ -3983,6 +3978,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     const farSq = (farDist + 22) ** 2;
     for (const wk of expWalkers.values()) {
+      if (!wk.root.visible) continue;
       const dx = wk.x - cx, dz = wk.z - cz;
       const dSq = dx * dx + dz * dz;
       if (!wk.destroyed && dSq <= 36 * 36) rayTargets.push(wk.deckGroup);
@@ -4167,7 +4163,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     fpCarryGroup.visible = false;
     fpCarrySupplyGroup.visible = false;
 
-    // Animate the struggling captive Red Bot being studied by machines!
     hangarEnv.animateCaptiveRedBot(nowMs);
 
     const hasWalker = hangarState ? hangarState.hasWalker !== false : true;
@@ -4234,7 +4229,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderer.render(scene, camera);
   }
 
-  // ==================== EXPEDITION RENDER (SMOOTH LERP + 1P/3P ARMS & TOOLS) ====================
+  // ==================== EXPEDITION RENDER (ANTI-ESP + 60FPS FADE-IN/OUT MOTION) ====================
   function renderExpedition(nowMs, dt, frame, localYaw, aimPitch, localWeapon = "sniper", localKeys = null) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
@@ -4268,7 +4263,6 @@ export function createWorld3D(canvas, callbacks = {}) {
     stormPoints.visible = showStormParticles;
     if (showStormParticles) stormPointsMat.opacity = 0.78 * curStormVis;
 
-    // Smooth jitter-absorbing interpolation for network frames
     const s = 1 - Math.exp(-12 * dt);
     const wkLerp = 1 - Math.exp(-13 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
@@ -4277,10 +4271,14 @@ export function createWorld3D(canvas, callbacks = {}) {
     const myCurrentWalkerId = localRigEntry ? localRigEntry.onWalkerId : null;
     const camX = lastCamPos.x, camZ = lastCamPos.z;
 
-    // 1. Update All Walkers
+    // 1. Update All Visible Walkers (Anti-ESP: hide Walkers outside server vision radius)
+    const visibleWalkerIds = new Set();
     for (const ws of (frame.walkers || [])) {
       const wk = expWalkers.get(ws.id);
       if (!wk) continue;
+      visibleWalkerIds.add(ws.id);
+      wk.root.visible = true;
+      wk.ik.group.visible = true;
 
       if (ws !== wk.lastWsObj) {
         wk.lastWsObj = ws;
@@ -4430,6 +4428,15 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
+    for (const [wid, wk] of expWalkers.entries()) {
+      if (!visibleWalkerIds.has(wid)) {
+        wk.root.visible = false;
+        wk.ik.group.visible = false;
+        wk.poseInitialized = false;
+        stopIKLoops(wk.ik);
+      }
+    }
+
     // Keep deck-attached Bertha-X props & Supply Crates smoothly glued to their moving Walker
     for (const entry of worldPropMeshes.values()) {
       if (!entry.onWalkerId) continue;
@@ -4516,7 +4523,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (npc.armR) npc.armR.rotation.x = sw * 0.35;
     }
 
-    // 4. Update Players (3rd-Person Arms + Held Tools + Two-Handed Carry Poses)
+    // 4. Update Players (Client-Driven 60FPS Motion with Smooth Fade-In & Short Fade-Out)
     let myEntry = null;
     let overrideWorldYaw = null;
     const srvPosSeq = frame.myPosSeq || 1;
@@ -4650,6 +4657,7 @@ export function createWorld3D(canvas, callbacks = {}) {
             if (localSim.grounded && !hasMove && Math.hypot(localSim.wvx, localSim.wvz) < 0.18) {
               localSim.wvx = 0; localSim.wvz = 0;
             }
+
             localSim.spd = Math.hypot(localSim.wvx, localSim.wvz);
             localSim.vy -= 26.0 * dt;
             localSim.wx += localSim.wvx * dt;
@@ -4660,7 +4668,7 @@ export function createWorld3D(canvas, callbacks = {}) {
             let landedOnWk = false;
             if (!localSim.grounded && localSim.vy <= 0) {
               for (const wk of expWalkers.values()) {
-                if (wk.destroyed) continue;
+                if (wk.destroyed || !wk.root.visible) continue;
                 const rad = (wk.blueprint ? 18 : 14);
                 if (Math.hypot(localSim.wx - wk.x, localSim.wz - wk.z) > rad + 2.0) continue;
                 const relX = localSim.wx - wk.x, relZ = localSim.wz - wk.z;
@@ -4720,7 +4728,7 @@ export function createWorld3D(canvas, callbacks = {}) {
                 if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = bot.x + (dx / d) * md; localSim.wz = bot.z + (dz / d) * md; }
               }
               for (const wk of expWalkers.values()) {
-                if (!wk.destroyed) continue;
+                if (!wk.destroyed || !wk.root.visible) continue;
                 const dx = localSim.wx - wk.x, dz = localSim.wz - wk.z, md = 9.5;
                 if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = wk.x + (dx / d) * md; localSim.wz = wk.z + (dz / d) * md; }
               }
