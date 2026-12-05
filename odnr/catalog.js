@@ -1,7 +1,7 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
 // Dirty Money (Chromium, 50 Stack) • Castle Vault (50% Cash Spawn)
-// Black Market Helpers • Supply Crates (20 Slots) • Metal Supply Rack (2+2)
+// Black Market Helpers • Fast O(N) Supply Crate Transfer Estimator
 // Bertha-X Rebalanced Reach • 3-Plank Human/NPC Cannon Splash
 // Outlaw Pass (20 Levels, 2000 XP/Level) • Permanent Items • Mini-Bots
 // =========================================================================
@@ -609,6 +609,7 @@ export function getOutlawPassProgress(totalXp = 0) {
   const pct = level >= maxLv ? 100 : Math.round((curLevelXp / per) * 100);
   return { xp, level, maxLevel: maxLv, curLevelXp, nextLevelXp: per, pct };
 }
+
 // ==================== UNIFIED INVENTORY ITEM CATALOG ====================
 export const ITEMS = {};
 
@@ -781,7 +782,7 @@ export function getMarketItemType(itemId) {
   return MARKET_TYPES.gear;
 }
 
-// ==================== SUPPLY CRATE FILTER & PROGRESSIVE TRANSFER HELPERS ====================
+// ==================== SUPPLY CRATE FILTER & FAST O(N) TRANSFER HELPERS ====================
 export function getSupplyFilterForItem(itemId) {
   const def = ITEMS[itemId];
   if (!def) return null;
@@ -815,18 +816,45 @@ function canFitAtLeastOne(dstSlots, itemId, dstMaxSlots) {
   return false;
 }
 
+// Fast O(N) calculation — zero array cloning and zero 600-iteration simulation!
 export function estimateTransferableUnits(srcSlots, dstSlots, dstMaxSlots, filterId = "all") {
   if (!Array.isArray(srcSlots) || !Array.isArray(dstSlots) || dstMaxSlots <= 0) return 0;
-  const simSrc = srcSlots.map((s) => ({ itemId: s.itemId, qty: s.qty }));
-  const simDst = dstSlots.map((s) => ({ itemId: s.itemId, qty: s.qty }));
+
+  let freeSlots = Math.max(0, dstMaxSlots - dstSlots.length);
+  const partialSpace = Object.create(null);
+  for (let i = 0; i < dstSlots.length; i++) {
+    const d = dstSlots[i];
+    if (!d || d.qty <= 0) continue;
+    const maxS = ITEMS[d.itemId]?.maxStack || 1;
+    if (d.qty < maxS) partialSpace[d.itemId] = (partialSpace[d.itemId] || 0) + (maxS - d.qty);
+  }
+
+  const srcByItem = Object.create(null);
+  for (let i = 0; i < srcSlots.length; i++) {
+    const s = srcSlots[i];
+    if (!s || s.qty <= 0) continue;
+    if (!itemMatchesSupplyFilter(s.itemId, filterId)) continue;
+    srcByItem[s.itemId] = (srcByItem[s.itemId] || 0) + s.qty;
+  }
+
   let total = 0;
-  let rr = 0;
-  let safety = 0;
-  while (safety++ < 600) {
-    const res = transferOneSupplyStep(simSrc, simDst, dstMaxSlots, filterId, rr);
-    if (res.moved <= 0) break;
-    total += res.moved;
-    rr = res.nextRrIdx;
+  for (const itemId of Object.keys(srcByItem)) {
+    let need = srcByItem[itemId];
+    const maxS = ITEMS[itemId]?.maxStack || 1;
+    const pSpace = partialSpace[itemId] || 0;
+    if (pSpace > 0) {
+      const take = Math.min(need, pSpace);
+      total += take;
+      need -= take;
+      partialSpace[itemId] = pSpace - take;
+    }
+    if (need > 0 && freeSlots > 0) {
+      const slotsNeeded = Math.ceil(need / maxS);
+      const slotsUsed = Math.min(freeSlots, slotsNeeded);
+      const fit = Math.min(need, slotsUsed * maxS);
+      total += fit;
+      freeSlots -= slotsUsed;
+    }
   }
   return total;
 }
