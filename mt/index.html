@@ -329,7 +329,28 @@
     border: 2px solid #f43f5e; opacity: 0; pointer-events: none; z-index: 26;
     transition: opacity 0.08s;
   }
-
+  #missileLockHud {
+    position: fixed; top: calc(50% + 28px); left: 50%; transform: translateX(-50%);
+    min-width: 170px; padding: 4px 10px; border-radius: 4px;
+    background: rgba(8, 15, 29, 0.86); border: 1px solid #facc15;
+    text-align: center; pointer-events: none; z-index: 26;
+  }
+  #missileLockHud.locked {
+    border-color: #22d3ee;
+    box-shadow: 0 0 14px rgba(34, 211, 238, 0.6);
+  }
+  #missileLockTxt {
+    font-size: 0.66rem; font-weight: 900; letter-spacing: 0.8px; color: #facc15;
+  }
+  #missileLockHud.locked #missileLockTxt { color: #22d3ee; }
+  #missileLockTrack {
+    height: 4px; margin-top: 3px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16); overflow: hidden;
+  }
+  #missileLockFill {
+    height: 100%; width: 0%; background: #facc15; transition: width 0.05s linear;
+  }
+  #missileLockHud.locked #missileLockFill { background: #22d3ee; }
   #lockPrompt {
     position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
     background: rgba(8, 15, 29, 0.88); border: 1px solid #38bdf8;
@@ -647,6 +668,10 @@
 <div id="battleHud" class="hidden">
   <div id="crosshair"><div id="crosshairCenter"></div></div>
   <div id="hitmarker"></div>
+  <div id="missileLockHud" class="hidden">
+    <div id="missileLockTxt">LOCKING TARGET...</div>
+    <div id="missileLockTrack"><div id="missileLockFill"></div></div>
+  </div>
   <div id="lockPrompt" class="hidden">Click screen to lock aim • ESC to unlock</div>
 
   <!-- TOP-LEFT RADAR -->
