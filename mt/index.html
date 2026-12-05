@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MECHSTRIKE — Cyber Arena</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+  }
+}
+</script>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #050a14; color: #e2e8f0;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  }
+  #gameCanvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh;
+    display: block; z-index: 4;
+  }
+  .hidden { display: none !important; }
+
+  /* CLEAN CYBER SCROLLBARS */
+  .scroll-y {
+    overflow-y: auto; overflow-x: hidden; min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: #0ea5e9 rgba(15, 23, 42, 0.7);
+  }
+  .scroll-y::-webkit-scrollbar { width: 6px; }
+  .scroll-y::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.65); }
+  .scroll-y::-webkit-scrollbar-thumb { background: #0ea5e9; border-radius: 999px; }
+
+  /* CYBER BUTTONS & INPUTS */
+  .btn {
+    padding: 7px 12px; border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 4px; background: rgba(15, 23, 42, 0.9);
+    color: #e2e8f0; font-weight: 800; font-size: 0.72rem;
+    letter-spacing: 0.7px; text-transform: uppercase; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s, transform 0.08s;
+  }
+  .btn:hover:not(:disabled) {
+    background: rgba(30, 41, 59, 0.96); border-color: #38bdf8;
+    transform: translateY(-1px);
+  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-cyan   { background: #0284c7; border-color: #38bdf8; color: #f8fafc; }
+  .btn-cyan:hover:not(:disabled) { background: #0ea5e9; }
+  .btn-green  { background: #16a34a; border-color: #4ade80; color: #f8fafc; }
+  .btn-green:hover:not(:disabled) { background: #22c55e; }
+  .btn-rose   { background: #be123c; border-color: #fb7185; color: #fff; }
+  .btn-rose:hover:not(:disabled) { background: #e11d48; }
+  .btn-amber  { background: #d97706; border-color: #facc15; color: #0b1120; }
+  .btn-amber:hover:not(:disabled) { background: #f59e0b; }
+  .btn-sm     { padding: 4px 8px; font-size: 0.65rem; }
+
+  input[type="text"], input[type="password"], select {
+    width: 100%; padding: 8px 10px; margin: 4px 0 10px;
+    background: #070d19; color: #f8fafc;
+    border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 4px;
+    font-size: 0.84rem; user-select: text; outline: none;
+  }
+  input[type="text"]:focus, input[type="password"]:focus, select:focus {
+    border-color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+  }
+  input[type="color"] {
+    width: 38px; height: 28px; padding: 1px; background: #070d19;
+    border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 4px; cursor: pointer;
+  }
+
+  .cyber-card {
+    background: rgba(8, 15, 29, 0.88);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    border-top: 2px solid #38bdf8;
+    border-radius: 6px;
+    padding: 12px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  }
+
+  h1, h2, h3 { margin: 0; text-transform: uppercase; letter-spacing: 1px; }
+  h2 { font-size: 1rem; color: #38bdf8; font-weight: 900; }
+  h3 { font-size: 0.7rem; color: #94a3b8; font-weight: 800; margin-bottom: 6px; }
+  .muted { color: #94a3b8; font-size: 0.74rem; }
+
+  /* ==================== LOGIN SCREEN ==================== */
+  #loginScreen {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; justify-content: center; align-items: center; padding: 20px;
+    background:
+      radial-gradient(circle at 50% 20%, rgba(14, 165, 233, 0.18), transparent 55%),
+      linear-gradient(180deg, #060d1c 0%, #030711 100%);
+  }
+  .login-box {
+    width: 100%; max-width: 420px;
+    background: rgba(9, 17, 32, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-top: 3px solid #38bdf8;
+    border-radius: 8px; padding: 24px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.8);
+  }
+  .brand-title {
+    font-size: 1.75rem; font-weight: 900; letter-spacing: 3px;
+    color: #f8fafc; text-shadow: 0 0 18px rgba(56, 189, 248, 0.55);
+  }
+  .brand-sub {
+    font-size: 0.72rem; letter-spacing: 2px; color: #38bdf8;
+    font-weight: 800; margin: 2px 0 14px; text-transform: uppercase;
+  }
+  .tab-row { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tab-row .btn { flex: 1; }
+  .auth-err {
+    background: rgba(190, 18, 60, 0.25); border: 1px solid #fb7185;
+    color: #fecdd3; padding: 8px 10px; border-radius: 4px;
+    font-size: 0.76rem; font-weight: 700; margin-bottom: 10px;
+  }
+
+  /* ==================== HANGAR HUD ==================== */
+  #hangarHud {
+    position: fixed; inset: 0; z-index: 15; pointer-events: none;
+  }
+  #hangarHud .cyber-card { pointer-events: auto; }
+
+  #hangarTopBar {
+    position: fixed; top: 10px; left: 10px; right: 10px; z-index: 22;
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; flex-wrap: wrap; padding: 9px 14px;
+  }
+  .top-left-brand { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .credits-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 4px;
+    background: rgba(250, 204, 21, 0.14); border: 1px solid #facc15;
+    color: #fef08a; font-size: 0.74rem; font-weight: 900;
+  }
+  .online-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 4px;
+    background: rgba(34, 197, 94, 0.14); border: 1px solid #4ade80;
+    color: #bbf7d0; font-size: 0.7rem; font-weight: 800;
+  }
+  .online-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: #4ade80;
+    box-shadow: 0 0 8px #4ade80;
+  }
+  .deploy-controls {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .deploy-controls select {
+    width: auto; margin: 0; padding: 6px 8px; font-size: 0.72rem; font-weight: 800;
+  }
+
+  /* AREA 0: FLEET OVERVIEW */
+  #fleetInfoPanel {
+    position: fixed; top: 76px; left: 10px; width: 274px; z-index: 18;
+  }
+  .stat-kv {
+    display: flex; justify-content: space-between; font-size: 0.74rem;
+    padding: 3px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  }
+  .stat-kv b { color: #f8fafc; }
+
+  #fleetDock {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: min(980px, 95vw); z-index: 18;
+  }
+  #fleetCards {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0 10px;
+  }
+  .mech-card {
+    background: rgba(15, 23, 42, 0.85);
+    border: 1.5px solid rgba(56, 189, 248, 0.25);
+    border-radius: 6px; padding: 10px 12px; cursor: pointer;
+    transition: border-color 0.12s, background 0.12s, transform 0.08s;
+  }
+  .mech-card:hover { border-color: #38bdf8; background: rgba(30, 41, 59, 0.92); }
+  .mech-card.selected {
+    border-color: #38bdf8; background: rgba(14, 165, 233, 0.16);
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.28);
+  }
+  .mech-card.invalid { border-color: #f43f5e; }
+  .mech-card-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    margin-bottom: 4px;
+  }
+  .mech-card-name { font-size: 0.86rem; font-weight: 900; color: #f8fafc; }
+  .badge {
+    font-size: 0.6rem; font-weight: 900; padding: 2px 6px; border-radius: 3px;
+    text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .badge-ok  { background: rgba(34, 197, 94, 0.2); border: 1px solid #4ade80; color: #86efac; }
+  .badge-err { background: rgba(244, 63, 94, 0.22); border: 1px solid #fb7185; color: #fecdd3; }
+  .badge-cd  { background: rgba(250, 204, 21, 0.2); border: 1px solid #facc15; color: #fef08a; }
+
+  .fleet-dock-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; flex-wrap: wrap; border-top: 1px solid rgba(56, 189, 248, 0.18); padding-top: 8px;
+  }
+
+  /* AREA 1: MODULAR MECH FORGE */
+  #forgeLeftCol {
+    position: fixed; top: 76px; left: 10px; bottom: 14px; width: 295px;
+    display: flex; flex-direction: column; gap: 6px; z-index: 18;
+  }
+  #forgeRightCol {
+    position: fixed; top: 76px; right: 10px; bottom: 14px; width: 375px;
+    display: flex; flex-direction: column; z-index: 18;
+  }
+  .meter-wrap { margin: 3px 0 7px; }
+  .meter-head {
+    display: flex; justify-content: space-between; font-size: 0.72rem; font-weight: 800;
+  }
+  .meter-track {
+    height: 7px; background: rgba(148, 163, 184, 0.16);
+    border-radius: 999px; overflow: hidden; margin-top: 3px;
+  }
+  .meter-fill { height: 100%; width: 0%; transition: width 0.15s; }
+  .paint-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin: 6px 0; font-size: 0.73rem; font-weight: 700;
+  }
+  .forge-part-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    background: rgba(15, 23, 42, 0.84);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+    border-radius: 5px; padding: 8px 9px; margin-bottom: 6px; font-size: 0.73rem;
+  }
+  .forge-part-item.equipped {
+    border-color: #38bdf8; background: rgba(14, 165, 233, 0.18);
+  }
+  .slot-block {
+    background: rgba(15, 23, 42, 0.84);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-radius: 5px; padding: 8px 9px; margin-bottom: 7px;
+  }
+  .slot-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 5px; font-size: 0.72rem; font-weight: 900;
+  }
+  .slot-block select { margin: 0; padding: 6px 8px; font-size: 0.75rem; }
+
+  /* AREA 2: ARMORY SHOP */
+  #hangarShopArea {
+    position: fixed; top: 76px; left: 10px; right: 10px; bottom: 14px;
+    z-index: 18; display: flex; flex-direction: column; gap: 10px;
+    pointer-events: auto;
+  }
+  #shopGrid {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 10px; padding-right: 4px; align-content: start;
+  }
+  .shop-card {
+    background: rgba(9, 17, 32, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 6px; padding: 11px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
+  }
+  .shop-card.owned { border-color: rgba(74, 222, 128, 0.45); opacity: 0.85; }
+
+  /* ==================== OVERLAYS (QUEUE / REDEPLOY / MATCH END) ==================== */
+  .overlay {
+    position: fixed; inset: 0; z-index: 60;
+    background: rgba(3, 7, 17, 0.82); backdrop-filter: blur(7px);
+    display: flex; justify-content: center; align-items: center; padding: 16px;
+  }
+  .modal-box {
+    width: 100%; max-width: 520px;
+    background: #080f1d;
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    border-top: 3px solid #38bdf8;
+    border-radius: 8px; padding: 20px;
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.88);
+  }
+  .modal-wide { max-width: 780px; }
+  .queue-timer {
+    font-size: 2.3rem; font-weight: 900; color: #38bdf8;
+    letter-spacing: 2px; text-align: center; margin: 10px 0;
+  }
+
+  .redeploy-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0;
+  }
+  .redeploy-card {
+    background: rgba(15, 23, 42, 0.9);
+    border: 1.5px solid rgba(56, 189, 248, 0.35);
+    border-radius: 6px; padding: 10px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
+  }
+  .redeploy-card.disabled { opacity: 0.55; border-color: rgba(148, 163, 184, 0.25); }
+
+  table.score-table {
+    width: 100%; border-collapse: collapse; font-size: 0.74rem; margin: 10px 0;
+  }
+  table.score-table th, table.score-table td {
+    padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  }
+  table.score-table th { color: #94a3b8; font-size: 0.66rem; text-transform: uppercase; }
+  tr.team-blue td:first-child { border-left: 3px solid #38bdf8; }
+  tr.team-red  td:first-child { border-left: 3px solid #f43f5e; }
+
+  /* ==================== IN-BATTLE HUD ==================== */
+  #battleHud {
+    position: fixed; inset: 0; z-index: 20; pointer-events: none;
+  }
+  #battleHud button { pointer-events: auto; }
+
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 28px; height: 28px;
+    transform: translate(-50%, -50%); pointer-events: none; z-index: 25;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ""; position: absolute; background: rgba(56, 189, 248, 0.92);
+    box-shadow: 0 0 6px #0284c7;
+  }
+  #crosshair::before { top: 13px; left: 2px; width: 24px; height: 2px; }
+  #crosshair::after  { left: 13px; top: 2px; width: 2px; height: 24px; }
+  #crosshairCenter {
+    position: absolute; top: 11px; left: 11px; width: 6px; height: 6px;
+    border-radius: 50%; background: #f8fafc; box-shadow: 0 0 6px #38bdf8;
+  }
+  #hitmarker {
+    position: fixed; top: 50%; left: 50%; width: 24px; height: 24px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    border: 2px solid #f43f5e; opacity: 0; pointer-events: none; z-index: 26;
+    transition: opacity 0.08s;
+  }
+
+  #lockPrompt {
+    position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
+    background: rgba(8, 15, 29, 0.88); border: 1px solid #38bdf8;
+    color: #7dd3fc; padding: 4px 12px; border-radius: 999px;
+    font-size: 0.72rem; font-weight: 800; pointer-events: none; z-index: 25;
+  }
+
+  /* TOP-CENTER SCOREBOARD & SECTORS */
+  #scoreHud {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .score-bar {
+    display: flex; align-items: center; gap: 14px;
+    background: rgba(8, 15, 29, 0.88); backdrop-filter: blur(8px);
+    border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 6px;
+    padding: 6px 16px;
+  }
+  .team-score { display: flex; flex-direction: column; align-items: center; min-width: 78px; }
+  .team-score .pts { font-size: 1.35rem; font-weight: 900; line-height: 1; }
+  .team-score .sub { font-size: 0.62rem; font-weight: 800; opacity: 0.85; margin-top: 2px; }
+  .team-score.blue .pts { color: #38bdf8; }
+  .team-score.red  .pts { color: #fb7185; }
+  .match-clock { text-align: center; min-width: 112px; }
+  #matchTimerTxt { font-size: 1.1rem; font-weight: 900; color: #f8fafc; letter-spacing: 1px; }
+  #matchModeTxt  { font-size: 0.6rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; }
+
+  #sectorStrip { display: flex; gap: 6px; }
+  .sec-pill {
+    width: 34px; height: 26px; border-radius: 4px;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    font-size: 0.72rem; font-weight: 900;
+    background: rgba(15, 23, 42, 0.88); border: 1.5px solid #64748b; color: #cbd5e1;
+  }
+  .sec-pill.blue { background: rgba(2, 132, 199, 0.38); border-color: #38bdf8; color: #e0f2fe; }
+  .sec-pill.red  { background: rgba(225, 29, 72, 0.38); border-color: #fb7185; color: #ffe4e6; }
+  .sec-pill.contested { border-color: #facc15; box-shadow: 0 0 10px rgba(250, 204, 21, 0.65); }
+
+  /* TOP-LEFT RADAR & BATTLE ACTIONS */
+  #radarWrap {
+    position: fixed; top: 10px; left: 10px; width: 174px;
+    padding: 8px; pointer-events: auto;
+  }
+  #radarCanvas {
+    display: block; width: 156px; height: 156px;
+    background: #060d19; border: 1px solid rgba(56, 189, 248, 0.38); border-radius: 4px;
+  }
+  .battle-top-btns {
+    display: flex; gap: 5px; margin-top: 6px;
+  }
+  .battle-top-btns .btn { flex: 1; }
+
+  /* TOP-RIGHT KILL FEED */
+  #killFeed {
+    position: fixed; top: 10px; right: 10px; width: 310px;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  }
+  .kf-item {
+    background: rgba(8, 15, 29, 0.86); border-right: 3px solid #38bdf8;
+    padding: 4px 10px; border-radius: 4px; font-size: 0.7rem; font-weight: 800;
+  }
+
+  /* BOTTOM-LEFT MECH VITALS */
+  #vitalsHud {
+    position: fixed; bottom: 14px; left: 14px; width: 310px;
+    padding: 10px 12px;
+  }
+  #vitalsMechName { font-size: 0.84rem; font-weight: 900; color: #38bdf8; margin-bottom: 6px; }
+
+  /* BOTTOM-RIGHT WEAPON RACK (UP TO 5 SLOTS) */
+  #weaponsHud {
+    position: fixed; bottom: 14px; right: 14px; width: 325px;
+    padding: 10px 12px;
+  }
+  .wpn-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 4px 6px; margin-bottom: 4px; border-radius: 4px;
+    background: rgba(15, 23, 42, 0.72); border-left: 3px solid #38bdf8;
+    font-size: 0.71rem; font-weight: 800;
+  }
+  .wpn-row.reloading { border-left-color: #facc15; color: #fef08a; }
+  .wpn-hint {
+    margin-top: 6px; font-size: 0.63rem; color: #94a3b8;
+    text-align: center; font-weight: 700;
+  }
+
+  /* SPECTATOR BAR */
+  #spectateBar {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 9px 14px; pointer-events: auto; z-index: 30;
+  }
+
+  /* TOAST NOTIFICATIONS */
+  #toastFeed {
+    position: fixed; bottom: 158px; left: 14px; width: 330px;
+    display: flex; flex-direction: column-reverse; gap: 4px;
+    pointer-events: none; z-index: 75;
+  }
+  .toast-item {
+    background: rgba(8, 15, 29, 0.94); border: 1px solid rgba(56, 189, 248, 0.4);
+    border-left: 3px solid #38bdf8; padding: 6px 10px; border-radius: 4px;
+    font-size: 0.73rem; font-weight: 800;
+  }
+
+  @media (max-width: 900px) {
+    #fleetCards, .redeploy-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas" class="hidden"></canvas>
+
+<!-- ==================== LOGIN SCREEN ==================== -->
+<div id="loginScreen">
+  <div class="login-box">
+    <div class="brand-title">MECHSTRIKE</div>
+    <div class="brand-sub">Cyber Arena • 5v5 Modular Mech Warfare</div>
+    <div id="connStatus" class="muted" style="margin-bottom:12px;">Connecting to orbital relay...</div>
+
+    <div class="tab-row">
+      <button id="tabLoginBtn" class="btn btn-cyan">Sign In</button>
+      <button id="tabRegBtn" class="btn">New Pilot</button>
+    </div>
+
+    <div id="authError" class="auth-err hidden"></div>
+
+    <label class="muted" for="nickInput">PILOT CALLSIGN</label>
+    <input type="text" id="nickInput" maxlength="18" placeholder="e.g. ZeroStrike" autocomplete="username" />
+
+    <label class="muted" for="passInput">ACCESS CODE (PASSWORD)</label>
+    <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
+
+    <button id="authSubmitBtn" class="btn btn-green" style="width:100%; padding:11px; margin-top:4px;" disabled>
+      Enter Cyber Hangar
+    </button>
+  </div>
+</div>
+
+<!-- ==================== CYBER HANGAR HUD ==================== -->
+<div id="hangarHud" class="hidden">
+
+  <!-- TOP NAVIGATION & DEPLOY BAR -->
+  <div id="hangarTopBar" class="cyber-card">
+    <div class="top-left-brand">
+      <div>
+        <div style="font-size:1.05rem; font-weight:900; letter-spacing:2px; color:#f8fafc;">MECHSTRIKE</div>
+        <div id="pilotMetaTxt" class="muted" style="font-size:0.68rem;">Pilot • 0 Wins • 0 Kills</div>
+      </div>
+
+      <div class="credits-pill">⚡ <span id="creditsTxt">600 CR</span></div>
+      <div class="online-pill"><span class="online-dot"></span><span id="onlineTxt">1 Pilot Online</span></div>
+
+      <div style="display:flex; gap:5px; flex-wrap:wrap;">
+        <button id="navFleetBtn" class="btn btn-cyan">Fleet Hangar</button>
+        <button id="navForgeBtn" class="btn">Mech Forge</button>
+        <button id="navShopBtn" class="btn">Armory Shop</button>
+      </div>
+    </div>
+
+    <div class="deploy-controls">
+      <select id="modeSelect" title="Game Mode">
+        <option value="domination">Mode: Capture Sectors (5v5)</option>
+        <option value="tdm">Mode: Team Deathmatch (5v5)</option>
+      </select>
+      <select id="mapSelect" title="Arena Preference">
+        <option value="random">Map: Random Arena</option>
+        <option value="neo_foundry">Map: Neo-Tokyo Foundry</option>
+        <option value="helios_orbital">Map: Helios Orbital Deck</option>
+        <option value="aether_canyon">Map: Aether Canyon Base</option>
+      </select>
+      <button id="deployQueueBtn" class="btn btn-green" style="padding:8px 16px;">Deploy 5v5</button>
+      <button id="hangarMuteBtn" class="btn btn-sm">SFX</button>
+    </div>
+  </div>
+
+  <!-- AREA 0: FLEET OVERVIEW (OVER 3D CYBER HANGAR) -->
+  <div id="hangarFleetArea">
+    <div id="fleetInfoPanel" class="cyber-card">
+      <h2 id="fleetSelName" style="margin-bottom:2px;">TITAN-X (Tank)</h2>
+      <div id="fleetSelRole" class="muted" style="margin-bottom:8px;">Close-Range Tank</div>
+
+      <div class="stat-kv"><span>Chassis Legs</span><b id="fiLegs">-</b></div>
+      <div class="stat-kv"><span>Torso Core</span><b id="fiTorso">-</b></div>
+      <div class="stat-kv"><span>Hull HP</span><b id="fiHp" style="color:#4ade80;">0</b></div>
+      <div class="stat-kv"><span>Energy Armor</span><b id="fiArmor" style="color:#38bdf8;">0</b></div>
+      <div class="stat-kv"><span>Speed / Dash</span><b id="fiSpeed">0</b></div>
+      <div class="stat-kv"><span>Weight</span><b id="fiWeight">0 / 0 t</b></div>
+      <div class="stat-kv"><span>Energy</span><b id="fiPower">0 / 0 GW</b></div>
+      <div class="stat-kv"><span>Est. Burst DPS</span><b id="fiDps" style="color:#facc15;">0/s</b></div>
+
+      <div id="fiWeaponsBox" style="margin-top:8px; font-size:0.69rem; color:#cbd5e1; line-height:1.45;"></div>
+      <div id="fiStatusTxt" style="margin-top:8px; font-size:0.71rem; font-weight:800;"></div>
+    </div>
+
+    <div id="fleetDock" class="cyber-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div>
+          <h2 style="font-size:0.86rem;">YOUR COMBAT FLEET (3 MECHS)</h2>
+          <div class="muted" style="font-size:0.69rem;">
+            Drag mouse to orbit 3D Hangar • All valid Mechs deploy with you into 5v5 battles!
+          </div>
+        </div>
+        <div id="fleetReadyCount" class="badge badge-ok">3 / 3 COMBAT READY</div>
+      </div>
+
+      <div id="fleetCards"></div>
+
+      <div class="fleet-dock-foot">
+        <div class="muted" style="font-size:0.7rem;">
+          <b>Capture Sectors:</b> Hold all 5 sectors or eliminate enemy fleet • <b>Deathmatch:</b> 40s Mech repair cooldown, first to 50 kills or 20:00 timer.
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="fleetEditBtn" class="btn btn-cyan">Customize in Forge</button>
+          <button id="fleetResetBtn" class="btn btn-amber">Reset Preset</button>
+          <button id="fleetShopBtn" class="btn">Buy New Parts</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AREA 1: MODULAR MECH FORGE (LEGS • TORSO • SHOULDERS • UP TO 5 WEAPONS) -->
+  <div id="hangarForgeArea" class="hidden">
+    <div id="forgeLeftCol" class="cyber-card scroll-y">
+      <h2 style="margin-bottom:6px;">MODULAR SPECS</h2>
+
+      <label class="muted" for="forgeNameInput">MECH CALLSIGN</label>
+      <input type="text" id="forgeNameInput" maxlength="26" style="margin-bottom:6px;" />
+
+      <div class="paint-row">
+        <span>Armor Paint <input type="color" id="forgePaintInput" value="#2563eb" /></span>
+        <span>Neon Trim <input type="color" id="forgeAccentInput" value="#38bdf8" /></span>
+      </div>
+
+      <div class="meter-wrap">
+        <div class="meter-head"><span>WEIGHT LOAD</span><span id="fgWeightTxt">0 / 500 t</span></div>
+        <div class="meter-track"><div id="fgWeightBar" class="meter-fill" style="background:#38bdf8;"></div></div>
+      </div>
+
+      <div class="meter-wrap">
+        <div class="meter-head"><span>REACTOR ENERGY</span><span id="fgPowerTxt">0 / 160 GW</span></div>
+        <div class="meter-track"><div id="fgPowerBar" class="meter-fill" style="background:#a855f7;"></div></div>
+      </div>
+
+      <div class="stat-kv"><span>Hull HP</span><b id="fgHp" style="color:#4ade80;">0</b></div>
+      <div class="stat-kv"><span>Regen Armor</span><b id="fgArmor" style="color:#38bdf8;">0</b></div>
+      <div class="stat-kv"><span>Move Speed</span><b id="fgSpeed">0 u/s</b></div>
+      <div class="stat-kv"><span>Dash Burst</span><b id="fgDash">0 u/s</b></div>
+      <div class="stat-kv"><span>Jet Fuel</span><b id="fgFuel">100</b></div>
+      <div class="stat-kv"><span>Weapon Slots</span><b id="fgSlots">0 / 5</b></div>
+      <div class="stat-kv"><span>Est. Burst DPS</span><b id="fgDps" style="color:#facc15;">0/s</b></div>
+
+      <div id="fgIssuesBox" style="margin:8px 0; font-size:0.72rem; font-weight:800; line-height:1.4;"></div>
+
+      <div style="display:flex; gap:6px; margin-top:auto; padding-top:8px;">
+        <button id="forgeSaveBtn" class="btn btn-green" style="flex:1.4;">Save Preset</button>
+        <button id="forgeRevertBtn" class="btn" style="flex:1;">Revert</button>
+      </div>
+    </div>
+
+    <div id="forgeRightCol" class="cyber-card">
+      <h2 style="margin-bottom:8px;">HARDPOINT ASSEMBLY</h2>
+      <div class="tab-row" style="margin-bottom:8px;">
+        <button id="ftLegsBtn" class="btn btn-cyan btn-sm">Legs</button>
+        <button id="ftTorsoBtn" class="btn btn-sm">Torso</button>
+        <button id="ftLeftBtn" class="btn btn-sm">L-Arm</button>
+        <button id="ftRightBtn" class="btn btn-sm">R-Arm</button>
+        <button id="ftWeaponsBtn" class="btn btn-sm">Weapons</button>
+      </div>
+      <div id="forgeTabHint" class="muted" style="font-size:0.69rem; margin-bottom:8px;">
+        Legs define weight capacity &amp; speed. Heavier legs move slower but carry more armor and weapons.
+      </div>
+      <div id="forgeCatalogList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+    </div>
+  </div>
+
+  <!-- AREA 2: CYBER ARMORY SHOP -->
+  <div id="hangarShopArea" class="hidden">
+    <div class="cyber-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; flex-shrink:0;">
+      <div>
+        <h2>CYBER ARMORY SHOP</h2>
+        <div class="muted" style="font-size:0.71rem;">Unlock advanced Chassis Legs, High-Energy Reactors, Dual-Heavy Pauldrons &amp; Railguns with battle Credits.</div>
+      </div>
+      <div style="display:flex; gap:5px; flex-wrap:wrap;">
+        <button id="shopCatAll" class="btn btn-cyan btn-sm">All</button>
+        <button id="shopCatLegs" class="btn btn-sm">Legs</button>
+        <button id="shopCatTorsos" class="btn btn-sm">Torsos</button>
+        <button id="shopCatShoulders" class="btn btn-sm">Shoulders</button>
+        <button id="shopCatWeapons" class="btn btn-sm">Weapons</button>
+      </div>
+    </div>
+    <div id="shopGrid" class="scroll-y"></div>
+  </div>
+
+</div>
+
+<!-- ==================== MATCHMAKING QUEUE OVERLAY ==================== -->
+<div id="queueOverlay" class="overlay hidden">
+  <div class="modal-box" style="text-align:center;">
+    <h2 id="queueTitle" style="font-size:1.15rem;">SEARCHING 5v5 MATCH</h2>
+    <div id="queueSub" class="muted" style="margin-top:4px;">Waiting for pilots — AI bots will backfill automatically at 00:00.</div>
+    <div id="queueTimerTxt" class="queue-timer">02:00</div>
+    <div id="queueCountTxt" style="font-size:0.9rem; font-weight:900; color:#f8fafc; margin-bottom:16px;">
+      Pilots Found: 1 / 10
+    </div>
+    <div style="display:flex; gap:8px; justify-content:center;">
+      <button id="queueForceBtn" class="btn btn-cyan" style="flex:1; padding:10px;">Launch Now (Fill Bots)</button>
+      <button id="queueCancelBtn" class="btn btn-rose" style="flex:1; padding:10px;">Cancel Search</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== IN-BATTLE HUD ==================== -->
+<div id="battleHud" class="hidden">
+  <div id="crosshair"><div id="crosshairCenter"></div></div>
+  <div id="hitmarker"></div>
+  <div id="lockPrompt" class="hidden">Click screen to lock aim • ESC to unlock</div>
+
+  <!-- TOP-LEFT RADAR -->
+  <div id="radarWrap" class="cyber-card">
+    <canvas id="radarCanvas" width="156" height="156"></canvas>
+    <div class="battle-top-btns">
+      <button id="battleMuteBtn" class="btn btn-sm">SFX</button>
+      <button id="battleLeaveBtn" class="btn btn-rose btn-sm">Hangar</button>
+    </div>
+  </div>
+
+  <!-- TOP-CENTER SCOREBOARD & SECTORS -->
+  <div id="scoreHud">
+    <div class="score-bar">
+      <div class="team-score blue">
+        <span class="pts" id="scoreBlueTxt">0</span>
+        <span class="sub" id="mechsBlueTxt">BLUE • 15 MECHS</span>
+      </div>
+      <div class="match-clock">
+        <div id="matchTimerTxt">20:00</div>
+        <div id="matchModeTxt">CAPTURE SECTORS</div>
+      </div>
+      <div class="team-score red">
+        <span class="pts" id="scoreRedTxt">0</span>
+        <span class="sub" id="mechsRedTxt">RED • 15 MECHS</span>
+      </div>
+    </div>
+    <div id="sectorStrip"></div>
+  </div>
+
+  <!-- TOP-RIGHT KILL FEED -->
+  <div id="killFeed"></div>
+
+  <!-- BOTTOM-LEFT MECH VITALS -->
+  <div id="vitalsHud" class="cyber-card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div id="vitalsMechName">TITAN-X</div>
+      <span id="vitalsKdaTxt" class="muted" style="font-size:0.68rem; font-weight:800;">0K / 0D / 0C</span>
+    </div>
+
+    <div class="meter-wrap">
+      <div class="meter-head"><span style="color:#38bdf8;">ARMOR SHIELD</span><span id="hudArmorTxt">0 / 0</span></div>
+      <div class="meter-track"><div id="hudArmorFill" class="meter-fill" style="background:linear-gradient(90deg,#0284c7,#38bdf8);"></div></div>
+    </div>
+
+    <div class="meter-wrap">
+      <div class="meter-head"><span style="color:#4ade80;">HULL INTEGRITY</span><span id="hudHpTxt">0 / 0</span></div>
+      <div class="meter-track"><div id="hudHpFill" class="meter-fill" style="background:linear-gradient(90deg,#16a34a,#4ade80);"></div></div>
+    </div>
+
+    <div class="meter-wrap" style="margin-bottom:0;">
+      <div class="meter-head">
+        <span style="color:#facc15;">JET THRUSTER</span>
+        <span id="hudDashTxt" style="color:#4ade80;">DASH [SHIFT] READY</span>
+      </div>
+      <div class="meter-track"><div id="hudFuelFill" class="meter-fill" style="background:linear-gradient(90deg,#d97706,#facc15);"></div></div>
+    </div>
+  </div>
+
+  <!-- BOTTOM-RIGHT WEAPON RACK (UP TO 5 HARDPOINTS) -->
+  <div id="weaponsHud" class="cyber-card">
+    <h3 style="margin-top:0;">WEAPON HARDPOINTS</h3>
+    <div id="weaponsList"></div>
+    <div class="wpn-hint">[L-Click] Arm Weapons • [R-Click] Full Alpha Salvo • [R] Reload • [Space] Jet • [Shift] Dash</div>
+  </div>
+
+  <!-- BOTTOM-CENTER SPECTATOR CONTROLS -->
+  <div id="spectateBar" class="cyber-card hidden">
+    <span style="font-size:0.76rem; font-weight:900; color:#38bdf8;">SPECTATING:</span>
+    <b id="spectateNameTxt" style="font-size:0.8rem; color:#f8fafc;">-</b>
+    <button id="specPrevBtn" class="btn btn-sm">◀ Prev</button>
+    <button id="specNextBtn" class="btn btn-sm">Next ▶</button>
+    <button id="specDeployBtn" class="btn btn-green btn-sm">Deploy Mech</button>
+    <button id="specHangarBtn" class="btn btn-rose btn-sm">Return to Hangar</button>
+  </div>
+</div>
+
+<!-- ==================== MECH DESTROYED / REDEPLOY SELECTOR ==================== -->
+<div id="redeployOverlay" class="overlay hidden">
+  <div class="modal-box modal-wide">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <h2 style="color:#fb7185; font-size:1.15rem;">MECH DESTROYED — SELECT NEXT UNIT</h2>
+      <span id="redeployReasonTxt" class="muted">Eliminated by Enemy Mech</span>
+    </div>
+    <div id="redeployModeNote" class="muted" style="margin-top:4px;">
+      Choose an available Mech from your fleet to drop back into the fight, or spectate your team.
+    </div>
+
+    <div id="redeployGrid" class="redeploy-grid"></div>
+
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px;">
+      <button id="redeploySpectateBtn" class="btn btn-cyan">Spectate Team</button>
+      <button id="redeployHangarBtn" class="btn btn-rose">Return to Hangar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MATCH END SCOREBOARD ==================== -->
+<div id="matchEndOverlay" class="overlay hidden">
+  <div class="modal-box modal-wide">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+      <div>
+        <h2 id="endResultTitle" style="font-size:1.45rem;">VICTORY</h2>
+        <div id="endResultReason" class="muted">All Sectors Captured!</div>
+      </div>
+      <div style="text-align:right;">
+        <div id="endScoreLine" style="font-size:1.1rem; font-weight:900;">BLUE 0 — 0 RED</div>
+        <div id="endRewardTxt" style="color:#facc15; font-weight:900; font-size:0.84rem;">+350 Credits Earned</div>
+      </div>
+    </div>
+
+    <div class="scroll-y" style="max-height:330px; margin:10px 0;">
+      <table class="score-table">
+        <thead>
+          <tr>
+            <th>Pilot</th>
+            <th>Team</th>
+            <th>Kills</th>
+            <th>Deaths</th>
+            <th>Captures</th>
+            <th>Damage</th>
+          </tr>
+        </thead>
+        <tbody id="matchEndTableBody"></tbody>
+      </table>
+    </div>
+
+    <div style="text-align:right;">
+      <button id="endReturnHangarBtn" class="btn btn-cyan" style="padding:10px 20px;">Return to Hangar</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST FEED -->
+<div id="toastFeed"></div>
+
+<script type="module" src="/mt/clientMain.js"></script>
+</body>
+</html>
