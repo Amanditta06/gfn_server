@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
+// Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
+// Client-Driven Smooth Movement (posSeq) + TCP_NODELAY + Buffer Guard
 // Black Market (Any Item, 7-Day Auto-Return, Permanent Safe Transfer)
-// Castle Vault Heist (50% Dirty Money Chance, Progressive [Hold F])
-// Fixed Instant Supply Crate Transfers ([R]/[T]) • Dirty-Flag Prop Sync
 // Metal Supply Rack (2+2) • 3-Plank Human/NPC Splash • Try/Catch Guarded
 // =========================================================================
 
@@ -62,6 +62,8 @@ const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
 const SPRINT_SPEED = 17.5;
+const CARRY_WALK_SPEED = 5.4;
+const CARRY_SPRINT_SPEED = 7.6;
 const PLAYER_ACCEL = 8.5;
 const JUMP_VEL = 10.6;
 const CARRY_JUMP_VEL = 8.4;
@@ -87,8 +89,8 @@ const HUMAN_SPLASH_RADIUS  = ODNR_CONFIG.humanSplashRadius || (ODNR_CONFIG.deckT
 const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
 
 // Progressive transfer step intervals & grace against stale exp_input packets
-const SUPPLY_TRANSFER_STEP_MS = 135;
-const VAULT_TRANSFER_STEP_MS  = 145;
+const SUPPLY_TRANSFER_STEP_MS = 145;
+const VAULT_TRANSFER_STEP_MS  = 150;
 const HOLD_KEY_GRACE_MS       = 300;
 
 const ALLOWED_CLIENT_FILES = new Set([
@@ -1283,7 +1285,6 @@ export function attachODNR(app, server, db = null) {
     seasonStartedAt = now;
     for (const w of Array.from(worlds.values())) destroyWorldForcefully(w);
 
-    // Return permanent items from Black Market before clearing season listings
     for (const l of blackMarket) {
       if (l && l.permUnits > 0) returnMarketListingToSeller(l);
     }
@@ -1481,7 +1482,7 @@ export function attachODNR(app, server, db = null) {
     res.sendFile(path.join(__dirname, file));
   });
 
-  // --- SAFE MULTI-PATH WEBSOCKET UPGRADE ROUTING ---
+  // --- SAFE MULTI-PATH WEBSOCKET UPGRADE ROUTING (WITH TCP_NODELAY) ---
   const wss = new WebSocketServer({ noServer: true });
   setImmediate(() => {
     const existing = server.listeners("upgrade").slice();
@@ -1629,6 +1630,7 @@ export function attachODNR(app, server, db = null) {
       stats: p.stats
     });
   }
+
   // ==================== OUTLAW PASS XP & REWARD CLAIMING ====================
   function awardMatchPassXp(w, pState, amount, reason = "") {
     if (!pState || amount <= 0) return;
@@ -1737,7 +1739,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
   }
-
   // ==================== CRATES, SUPPLY CRATES, HEAVY PROPS, SPAWNS & BOTS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
@@ -1757,14 +1758,24 @@ export function attachODNR(app, server, db = null) {
     return crate;
   }
 
+  // Only broadcasts crate_updated when visual topRarity actually changes (prevents WS spam during [R]/[T])
   function syncCrateState(w, crate) {
     if (!crate.items || crate.items.length === 0) {
       w.crates.delete(crate.id);
       broadcastToWorld(w, { type: "crate_looted", crateId: crate.id });
     } else {
-      crate.topRarity = getHighestRarityOfItems(crate.items);
-      broadcastToWorld(w, { type: "crate_updated", crate: serializeCratePublic(crate) });
+      const nextRarity = getHighestRarityOfItems(crate.items);
+      if (crate.topRarity !== nextRarity) {
+        crate.topRarity = nextRarity;
+        broadcastToWorld(w, { type: "crate_updated", crate: serializeCratePublic(crate) });
+      }
     }
+  }
+
+  function clearPlayerSupplyTransfer(w, pState) {
+    if (!pState || !pState.supplyTransfer) return;
+    if (pState.supplyTransfer.dirtySc && w) w._propsDirty = true;
+    pState.supplyTransfer = null;
   }
 
   function dropPlayerCarriedProp(w, pState, forceGround = false) {
@@ -1808,7 +1819,7 @@ export function attachODNR(app, server, db = null) {
     if (!w || !pState || !pState.carryingSupplyCrate) return null;
     const scData = pState.carryingSupplyCrate;
     pState.carryingSupplyCrate = null;
-    pState.supplyTransfer = null;
+    clearPlayerSupplyTransfer(w, pState);
 
     const curW = (!forceGround && pState.onWalkerId) ? w.walkers.get(pState.onWalkerId) : null;
     const onIntactWalker = Boolean(curW && !curW.destroyed);
@@ -2087,7 +2098,7 @@ export function attachODNR(app, server, db = null) {
         return { ok: false, extract: ex, reason: "Walker left the extraction circle!" };
       }
     } else {
-      ex = w.extractions.find((e) => Math.hypot(wk.x - e.x, wk.z - e.z) <= e.radius) || null;
+      ex = w.extractions.find((e) => Math.hypot(wk.x - e.x, wk.z - e.z) <= ex.radius) || null;
       if (!ex) return { ok: false, extract: null, reason: "Drive your Walker inside a green Extraction Beacon!" };
     }
 
@@ -2208,7 +2219,7 @@ export function attachODNR(app, server, db = null) {
 
       pState.openContainer = null;
       pState.bedClaim = null;
-      pState.supplyTransfer = null;
+      clearPlayerSupplyTransfer(oldW, pState);
       pState.vaultTransfer = null;
       pState.stationUid = null;
       pState.stationType = null;
@@ -2221,7 +2232,7 @@ export function attachODNR(app, server, db = null) {
         pState.lx = safeDeck.lx; pState.ly = safeDeck.ly; pState.lz = safeDeck.lz;
       }
       syncPlayerWorldPosOnWalker(pState, wk);
-      pState.vy = 0; pState.wvx = 0; pState.wvz = 0;
+      pState.vy = 0; pState.lvx = 0; pState.lvz = 0; pState.wvx = 0; pState.wvz = 0;
       pState.grounded = true;
       pState.fallPeakY = pState.wy;
       pState.posSeq = (pState.posSeq || 1) + 1;
@@ -2267,7 +2278,8 @@ export function attachODNR(app, server, db = null) {
 
     pState.hp = 0; pState.dead = true;
     pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null;
-    pState.supplyTransfer = null; pState.vaultTransfer = null;
+    clearPlayerSupplyTransfer(w, pState);
+    pState.vaultTransfer = null;
 
     if (pState.carryingPartId) {
       const droppedName = PARTS[pState.carryingPartId]?.name || "Heavy Weapon";
@@ -2297,6 +2309,7 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "player_died", reason: reasonText, canRespawn: Boolean(bedInfo) });
     }
   }
+
   function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false) {
     const w = getWorldById(session.worldId);
     if (w) {
@@ -2313,7 +2326,7 @@ export function attachODNR(app, server, db = null) {
           releasePlayerStation(curW, pState);
         }
 
-        pState.supplyTransfer = null;
+        clearPlayerSupplyTransfer(w, pState);
         pState.vaultTransfer = null;
         finalizeMatchPassXp(session, pState, exitMode);
 
@@ -2541,7 +2554,7 @@ export function attachODNR(app, server, db = null) {
       for (const cid of Array.from(wk.crewIds)) {
         const ms = sessions.get(cid);
         const ps = w.players.get(cid);
-        if (ps) { ps.dead = true; ps.hp = 0; ps.stationUid = null; ps.stationType = null; ps.supplyTransfer = null; ps.vaultTransfer = null; }
+        if (ps) { ps.dead = true; ps.hp = 0; ps.stationUid = null; ps.stationType = null; clearPlayerSupplyTransfer(w, ps); ps.vaultTransfer = null; }
         if (ms) {
           sendJson(ms.ws, {
             type: "player_died",
@@ -3213,6 +3226,7 @@ export function attachODNR(app, server, db = null) {
       if (hit) w.projectiles.splice(i, 1);
     }
   }
+
   function applyClientPlayerPose(w, pState, pose, now) {
     if (!w || !pState || !pose || pState.dead || pState.stationType) return;
     if (Number(pose.seq) !== (pState.posSeq || 1)) return;
@@ -3275,6 +3289,7 @@ export function attachODNR(app, server, db = null) {
       pState.fallPeakY = ny;
     }
   }
+
   function applyFallDamage(w, pState, dropDist) {
     if (dropDist <= 5.0) return;
     const dmg = Math.min(50, Math.round((dropDist - 5.0) * 3.8));
@@ -3287,7 +3302,6 @@ export function attachODNR(app, server, db = null) {
     }
     if (pState.hp <= 0) killPlayer(w, pState, "Fell to your death!");
   }
-
   function tickSingleWorld(w, now, dt, totalMapPlayers) {
     if (!w || w.players.size === 0) return;
     const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
@@ -3759,7 +3773,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (Supply Crate & Castle Vault progressive transfers, storm, beds, physics)
+    // 4. Step Players (Zero-Lag Supply Crate & Castle Vault transfers, storm, beds, physics)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -3801,17 +3815,17 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
-      // Progressive Supply Crate Transfer (with HOLD_KEY_GRACE_MS so 1st press never drops!)
+      // Zero-Lag Progressive Supply Crate Transfer (O(1) remaining counter, no mid-transfer WS spam!)
       if (pState.supplyTransfer) {
         const st = pState.supplyTransfer;
         const keyStillHeld = st.dir === "pull" ? Boolean(inp.holdingR) : Boolean(inp.holdingT);
         const withinGrace = (now - (st.startedAt || 0)) < HOLD_KEY_GRACE_MS;
         if (!carryingSupply || (!keyStillHeld && !withinGrace) || pState.stationType) {
-          pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
         } else {
           const tgt = resolveSupplyTransferTarget(w, pState, st.targetKind, st.targetId, st.targetWalkerId);
           if (!tgt) {
-            pState.supplyTransfer = null;
+            clearPlayerSupplyTransfer(w, pState);
           } else if (now >= st.nextStepAt) {
             st.nextStepAt = now + SUPPLY_TRANSFER_STEP_MS;
             const srcSlots = st.dir === "pull" ? tgt.slots : pState.carryingSupplyCrate.items;
@@ -3822,33 +3836,34 @@ export function attachODNR(app, server, db = null) {
             st.rrIdx = stepRes.nextRrIdx;
             if (stepRes.moved > 0) {
               st.movedUnits += stepRes.moved;
-              st.stepCount = (st.stepCount || 0) + 1;
+              st.remainingUnits = Math.max(0, (st.remainingUnits ?? 0) - stepRes.moved);
               if (tgt.crateObj) syncCrateState(w, tgt.crateObj);
-              if (tgt.scObj) w._propsDirty = true;
-              if (st.stepCount % 2 === 1) sendJson(ms.ws, { type: "sfx", k: "step" });
+              if (tgt.scObj) st.dirtySc = true;
             }
 
-            const remAfter = estimateTransferableUnits(srcSlots, dstSlots, dstMax, st.filter);
-            st.remainingUnits = remAfter;
-            if (stepRes.moved <= 0 || remAfter <= 0) {
-              if (st.movedUnits > 0) {
+            if (stepRes.moved <= 0 || st.remainingUnits <= 0) {
+              const movedFinal = st.movedUnits;
+              const filterFinal = st.filter;
+              const dirFinal = st.dir;
+              const labelFinal = tgt.label;
+              clearPlayerSupplyTransfer(w, pState);
+              if (movedFinal > 0) {
                 sendJson(ms.ws, { type: "sfx", k: "loot" });
-                const fName = SUPPLY_FILTERS[st.filter]?.name || "All";
+                const fName = SUPPLY_FILTERS[filterFinal]?.name || "All";
                 sendJson(ms.ws, {
                   type: "toast",
-                  text: st.dir === "pull"
-                    ? `Loaded ${st.movedUnits} ${fName} item(s) into Supply Crate (${pState.carryingSupplyCrate.items.length}/20 slots).`
-                    : `Unloaded ${st.movedUnits} ${fName} item(s) into ${tgt.label} (${pState.carryingSupplyCrate.items.length}/20 slots left).`,
+                  text: dirFinal === "pull"
+                    ? `Loaded ${movedFinal} ${fName} item(s) into Supply Crate (${pState.carryingSupplyCrate.items.length}/20 slots).`
+                    : `Unloaded ${movedFinal} ${fName} item(s) into ${labelFinal} (${pState.carryingSupplyCrate.items.length}/20 slots left).`,
                   color: "#4ade80"
                 });
               }
-              pState.supplyTransfer = null;
             }
           }
         }
       }
 
-      // Progressive Castle Vault Dirty Money Heist (Hold [F])
+      // Zero-Lag Progressive Castle Vault Dirty Money Heist (Hold [F])
       if (pState.vaultTransfer) {
         const vt = pState.vaultTransfer;
         const vault = w.vault;
@@ -3868,8 +3883,6 @@ export function attachODNR(app, server, db = null) {
             if (moved > 0) {
               vault.cash = Math.max(0, vault.cash - moved);
               vt.movedCash += moved;
-              vt.stepCount = (vt.stepCount || 0) + 1;
-              if (vt.stepCount % 2 === 1) sendJson(ms.ws, { type: "sfx", k: "step" });
             }
           }
           const spaceAfter = calcDirtyMoneyInvSpace(pState.inventory, ODNR_CONFIG.playerInvSlots);
@@ -3963,8 +3976,7 @@ export function attachODNR(app, server, db = null) {
           targetLvz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd;
         }
         if (pState.grounded && !hasMove) {
-          pState.lvx = 0;
-          pState.lvz = 0;
+          pState.lvx = 0; pState.lvz = 0;
         } else {
           const deckRate = pState.grounded ? PLAYER_ACCEL : 2.6;
           const deckAlpha = 1 - Math.exp(-deckRate * dt);
@@ -4036,8 +4048,7 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (pState.grounded && !hasMove) {
-          pState.wvx = 0;
-          pState.wvz = 0;
+          pState.wvx = 0; pState.wvz = 0;
         } else {
           const gRate = pState.grounded ? PLAYER_ACCEL : 2.2;
           const gAlpha = 1 - Math.exp(-gRate * dt);
@@ -4116,7 +4127,7 @@ export function attachODNR(app, server, db = null) {
     const walkersOut = [];
     for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
-    // Dirty-flag throttled prop sync (avoids sending static props 20x/sec while keeping instant pickup/drop updates!)
+    // Dirty-flag throttled prop sync (only resends every 4s unless a prop/crate is actually picked up or dropped)
     const sendPropsNow = Boolean(w._propsDirty) || !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 4000;
     let worldPropsOut = null;
     let supplyCratesOut = null;
@@ -4314,6 +4325,7 @@ export function attachODNR(app, server, db = null) {
         stormIntensity,
         transferring,
         transferFog,
+        homeWalkerId: pState.homeWalkerId,
         myPosSeq: pState.posSeq || 1,
         walkers: walkersOut,
         ...(worldPropsOut ? { worldProps: worldPropsOut } : {}),
@@ -4352,7 +4364,12 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
-  function ensureLoop() { if (!loopTimer) loopTimer = setInterval(serverTick, TICK_MS); }
+  function ensureLoop() {
+    if (!loopTimer) {
+      lastTickAt = Date.now();
+      loopTimer = setInterval(serverTick, TICK_MS);
+    }
+  }
 
   function consumeRepairScrap(pState, wk, scrapKey) {
     const itemId = SCRAPS[scrapKey]?.itemId || "scrap_metal";
@@ -5110,7 +5127,7 @@ export function attachODNR(app, server, db = null) {
           if (!bedInfo) { sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Return to Hangar.", color: "#ef4444" }); return; }
           const safePt = findSafeDeckPoint(bedInfo.walker, bedInfo.bedUid);
           pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0; pState.carryingPartId = null;
-          pState.carryingSupplyCrate = null; pState.supplyTransfer = null; pState.vaultTransfer = null;
+          pState.carryingSupplyCrate = null; clearPlayerSupplyTransfer(w, pState); pState.vaultTransfer = null;
           pState.onWalkerId = bedInfo.walker.id;
           pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
           syncPlayerWorldPosOnWalker(pState, bedInfo.walker);
@@ -5178,8 +5195,7 @@ export function attachODNR(app, server, db = null) {
             nextStepAt: now + 90,
             initialCash: avail,
             remainingCash: avail,
-            movedCash: 0,
-            stepCount: 0
+            movedCash: 0
           };
           return;
         }
@@ -5244,7 +5260,7 @@ export function attachODNR(app, server, db = null) {
           pState.carryingSupplyCrate = { id: sc.id, items: sc.items || [] };
           pState.openContainer = null;
           pState.bedClaim = null;
-          pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
           pState.vaultTransfer = null;
           sendJson(ws, { type: "sfx", k: "step" });
           sendJson(ws, {
@@ -5274,7 +5290,7 @@ export function attachODNR(app, server, db = null) {
           }
           const scData = pState.carryingSupplyCrate;
           pState.carryingSupplyCrate = null;
-          pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
 
           const pose = computeRackSlotLocalPose(mod, slotIdx);
           const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
@@ -5302,7 +5318,7 @@ export function attachODNR(app, server, db = null) {
           const f = String(msg.filter || "all");
           if (!SUPPLY_FILTERS[f]) return;
           pState.supplyFilter = f;
-          if (pState.supplyTransfer) pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
           sendJson(ws, { type: "sfx", k: "step" });
           return;
         }
@@ -5339,10 +5355,10 @@ export function attachODNR(app, server, db = null) {
           }
 
           const now = Date.now();
-          // Immediately mark the held key active server-side so stale exp_input packets never cancel the transfer!
           if (dir === "pull") s.input.holdingR = true;
           else s.input.holdingT = true;
 
+          clearPlayerSupplyTransfer(w, pState);
           pState.supplyTransfer = {
             dir,
             targetKind,
@@ -5354,14 +5370,14 @@ export function attachODNR(app, server, db = null) {
             remainingUnits: availUnits,
             movedUnits: 0,
             rrIdx: 0,
-            stepCount: 0,
+            dirtySc: false,
             nextStepAt: now + 90
           };
           return;
         }
 
         if (msg.type === "stop_supply_transfer") {
-          pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
           return;
         }
 
@@ -5405,7 +5421,7 @@ export function attachODNR(app, server, db = null) {
           syncPlayerWorldPosOnWalker(pState, destWk);
           pState.vy = 0; pState.grounded = true;
           pState.openContainer = null;
-          pState.supplyTransfer = null;
+          clearPlayerSupplyTransfer(w, pState);
           pState.vaultTransfer = null;
           pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
           pState.posSeq = (pState.posSeq || 1) + 1;
@@ -5820,7 +5836,7 @@ export function attachODNR(app, server, db = null) {
           const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
           const wx = curWk.x + mp.lx * c + mp.lz * sn;
           const wz = curWk.z - mp.lx * sn + mp.lz * c;
-          const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + (isBertha ? 1.38 : 1.38);
+          const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + 1.38;
 
           const speed = spec.projSpeed || (isBertha ? 120 : cs.isAuto ? 245 : 155);
           const maxAge = isBertha ? 8.5 : Math.min(5.5, (spec.range || 260) / Math.max(80, speed) + 0.6);
