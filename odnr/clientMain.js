@@ -1013,8 +1013,8 @@ const net = createNetClient({
         }
       }
 
-      world.syncWorldProps(msg.worldProps || []);
-      world.syncSupplyCrates(msg.supplyCrates || []);
+      if (msg.worldProps) world.syncWorldProps(msg.worldProps);
+      if (msg.supplyCrates) world.syncSupplyCrates(msg.supplyCrates);
       world.syncBots(msg.bots);
       world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
