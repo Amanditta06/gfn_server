@@ -1,6 +1,7 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// Squad 20-Min Timer • 5-Min Solo Transfer • 5s Extract Circle Grace
+// Supply Crates (20 Slots, 5 Filters) • Metal Supply Rack (4 Slots: 2+2)
+// 3-Plank Human/NPC Cannon Splash • Squad 20-Min Timer • 5-Min Transfer
 // Equal 3-Biome Odds • 40% Bertha-X Spawn • Chromium Class • Tank Armor
 // Outlaw Pass (20 Levels, 2000 XP/Level) • Permanent Items • Mini-Bots
 // =========================================================================
@@ -22,7 +23,11 @@ export const ODNR_CONFIG = {
   cannonMaxYawDeg: 70,
   cannonMaxYawRad: (70 * Math.PI) / 180,
   cannonMaxReserveAmmo: 50,
+  humanSplashPlanks: 3,              // 3 planks (10.2 units) blast radius vs players & human NPCs
+  humanSplashRadius: 3.4 * 3,        // 10.2 world units
   playerInvSlots: 10,
+  supplyCrateSlots: 20,              // Double player inventory (20 slots)
+  rackMaxCrates: 4,                  // 2 upper + 2 lower shelf slots per Metal Supply Rack
   chestInvSlots: 30,
   extractionRadius: 44,
   squadDurationMs: 20 * 60 * 1000,   // 20 minutes per squad on a map
@@ -32,6 +37,24 @@ export const ODNR_CONFIG = {
   retreatDurationSec: 60,
   bedClaimHoldSec: 10,
   strandedReturnDist: 46
+};
+
+// Local positions for the 4 Supply Crates seated on a Metal Supply Rack (2 bottom + 2 top)
+export const RACK_SLOT_OFFSETS = [
+  { lx: -0.58, ly: 0.16, lz: 0 }, // Bottom Left
+  { lx:  0.58, ly: 0.16, lz: 0 }, // Bottom Right
+  { lx: -0.58, ly: 1.16, lz: 0 }, // Top Left
+  { lx:  0.58, ly: 1.16, lz: 0 }  // Top Right
+];
+
+// Supply Crate Quick-Transfer Filter Classes (cycled with [C])
+export const SUPPLY_FILTER_ORDER = ["all", "health", "materials", "ammo", "parts"];
+export const SUPPLY_FILTERS = {
+  all:       { id: "all",       name: "All (Mixed)", color: "#facc15" },
+  health:    { id: "health",    name: "Health",      color: "#4ade80" },
+  materials: { id: "materials", name: "Materials",   color: "#38bdf8" },
+  ammo:      { id: "ammo",      name: "Ammo",        color: "#fb923c" },
+  parts:     { id: "parts",     name: "Parts",       color: "#c084fc" }
 };
 
 // ==================== 3 BIOMES (EQUAL PROBABILITY: 1/3 EACH) ====================
@@ -359,17 +382,17 @@ export const PARTS = {
     id: "cannon_bertha_chromium", slot: "deck", category: "cannon",
     cannonType: "bertha", caliber: "bertha", rarity: "chromium", uniqueClass: true,
     name: "Bertha-X (420mm)",
-    damage: 230.4,       // 3x Heavy Cannon (76.8 * 3)
+    damage: 230.4,
     range: 310,
     reloadSec: 4.5,
-    projSpeed: 96,       // Mortar velocity (requires high aim compensation)
-    gravity: 58,         // Steep parabolic mortar drop
-    spreadRad: 0.088,    // Wild long-range inaccuracy (~5 deg random cone)
-    splashRadius: 16.5,  // 3x Heavy Cannon splash (5.5 * 3)
-    playerSplashMult: 3, // 3x splash damage against players (including self!)
+    projSpeed: 96,
+    gravity: 58,
+    spreadRad: 0.088,
+    splashRadius: 16.5,
+    playerSplashMult: 3,
     penetratesMetal: true,
-    weight: 420,         // 3x Crimson 155mm (140 * 3)
-    powerUse: 144,       // 3x Crimson 155mm (48 * 3)
+    weight: 420,
+    powerUse: 144,
     hp: 640,
     craft: null, lootOnly: true, worldPropOnly: true, carryable: true,
     repairMat: "tungsten"
@@ -409,6 +432,11 @@ export const PARTS = {
   cargo_common: {
     id: "cargo_common", slot: "deck", category: "cargo", rarity: "common", name: "Iron Loot Chest (30 Slots)",
     weight: 22, powerUse: 0, hp: 240, craft: { wood: 26, metal: 24, brass: 8 }, craftQty: 1, repairMat: "metal"
+  },
+  rack_common: {
+    id: "rack_common", slot: "deck", category: "rack", material: "metal", rarity: "common",
+    name: "Metal Supply Rack (4 Crates)", weight: 18, powerUse: 0, hp: 220,
+    craft: { metal: 28, brass: 8 }, craftQty: 1, repairMat: "metal"
   },
 
   // ==================== PERMANENT OUTLAW PASS COSMETICS & MUSICAL HORN ====================
@@ -579,7 +607,6 @@ export function getOutlawPassProgress(totalXp = 0) {
   const pct = level >= maxLv ? 100 : Math.round((curLevelXp / per) * 100);
   return { xp, level, maxLevel: maxLv, curLevelXp, nextLevelXp: per, pct };
 }
-
 // ==================== UNIFIED INVENTORY ITEM CATALOG ====================
 export const ITEMS = {};
 
@@ -628,14 +655,14 @@ for (const rKey of STANDARD_RARITY_ORDER) {
     name: `${r.name} Heavy Naval Shell`, dmgMult: r.ammoDmgMult, maxStack: 25,
     craft: craftable ? AMMO_CRAFT_HEAVY[rKey] : null, craftQty: 8, lootOnly: !craftable,
     previewShape: "ammo_heavy",
-    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, full blast splash). Fits any Heavy Cannon.${!craftable ? " Loot-only!" : ""}`
+    desc: `Heavy Field Cannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, 3-plank blast vs humans). Fits any Heavy Cannon.${!craftable ? " Loot-only!" : ""}`
   };
   ITEMS[`ammo_auto_${rKey}`] = {
     id: `ammo_auto_${rKey}`, kind: "ammo", caliber: "auto", rarity: rKey,
     name: `${r.name} Autocannon Shell`, dmgMult: r.ammoDmgMult, maxStack: 50,
     craft: craftable ? AMMO_CRAFT_AUTO[rKey] : null, craftQty: 18, lootOnly: !craftable,
     previewShape: "ammo_auto",
-    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, tight splash). Rapid-fire high-velocity rounds.${!craftable ? " Loot-only!" : ""}`
+    desc: `OTO Melara Autocannon caliber (${r.ammoDmgMult.toFixed(2)}x damage, 3-plank blast vs humans). Rapid-fire high-velocity rounds.${!craftable ? " Loot-only!" : ""}`
   };
 }
 
@@ -645,7 +672,14 @@ ITEMS.ammo_bertha_chromium = {
   uniqueClass: true,
   name: "420mm Bertha-X Mortar Shell", dmgMult: 1.0, maxStack: 5,
   craft: null, lootOnly: true, previewShape: "ammo_bertha",
-  desc: "UNIQUE CHROMIUM SHELL (420mm). Steep mortar drop, 3x blast splash that penetrates houses & metal walls (stopped ONLY by Tank Armor). Found beside the Castle Throne or very rarely from Citadel Knights."
+  desc: "UNIQUE CHROMIUM SHELL (420mm). Steep mortar drop, massive 3x blast splash that penetrates houses & metal walls (stopped ONLY by Tank Armor). Found beside the Castle Throne or very rarely from Citadel Knights."
+};
+
+// Portable Supply Crate (20 Slots, indestructible, stealable, requires Metal Supply Rack to bring from Hangar)
+ITEMS.supply_crate = {
+  id: "supply_crate", kind: "supply_crate", rarity: "common",
+  name: "Supply Crate (20 Slots)", maxStack: 10, previewShape: "supply_crate",
+  desc: "Portable 20-slot lidded wooden supply crate. Hold in both hands to quick-loot or unload chests & crates with [R]/[T] and filter with [C]. Load onto a Metal Supply Rack in Hangar to bring on expeditions!"
 };
 
 function buildPartTooltip(pt) {
@@ -653,7 +687,7 @@ function buildPartTooltip(pt) {
   const tag = pt.permanent
     ? " PERMANENT (Outlaw Pass) — survives wipes & Walker loss!"
     : pt.worldPropOnly
-      ? " UNIQUE CHROMIUM CLASS — rare carryable world prop beside Castle cranes!"
+      ? " UNIQUE CHROMIUM CLASS — rare carryable world prop beside Castle cranes ([G] to lift)!"
       : (pt.lootOnly ? " Loot-only component!" : "");
   const blastNote = pt.material === "tank"
     ? " EPIC TANK ARMOR — stops 100% of ALL blast splash, including Bertha-X 420mm!"
@@ -667,7 +701,7 @@ function buildPartTooltip(pt) {
   if (pt.category === "cosmetic") return `Animated miniature Fortress Bot figurine (${pt.hp} HP, 0kg, no smoke). Looks around & bobs gently on your deck!${tag}`;
   if (pt.category === "cannon") {
     if (pt.cannonType === "bertha") {
-      return `UNIQUE CHROMIUM 420mm Siege Mortar (${pt.damage} dmg, 3x blast splash, 3x player blast, steep mortar drop, poor long-range accuracy, ${pt.weight}kg, -${pt.powerUse}W). Penetrates houses & metal; watch out for self-splash at point-blank!${tag}`;
+      return `UNIQUE CHROMIUM 420mm Siege Mortar (${pt.damage} dmg, 3x blast splash, steep mortar drop, poor long-range accuracy, ${pt.weight}kg, -${pt.powerUse}W). Penetrates houses & metal; watch out for self-splash!${tag}`;
     }
     return pt.cannonType === "auto"
       ? `${rName} Autocannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
@@ -681,6 +715,7 @@ function buildPartTooltip(pt) {
   }
   if (pt.category === "bed") return `Respawn Bed (${pt.hp} HP, ${pt.weight}kg). Lets you respawn aboard your Walker when killed if intact and unclaimed.${blastNote}`;
   if (pt.category === "cargo") return `Walker Loot Chest (30 slots, ${pt.hp} HP). Stores loot, repair scrap, and reserve shells.`;
+  if (pt.category === "rack") return `Wide Metal Supply Rack (4 Supply Crate slots: 2 upper + 2 lower, ${pt.hp} HP, ${pt.weight}kg). Required to deploy with Supply Crates from Hangar. Drops crates stacked on deck if destroyed.`;
   if (pt.category === "helm") return `Ship's Helm (${pt.hp} HP, -${pt.powerUse}W). Locks autonomous throttle, rudder, and lateral strafe.`;
   if (pt.category === "stairs") return `Walkable Diagonal Stairs (${pt.hp} HP, ${pt.weight}kg). Smooth ramp connecting floors; open storage space underneath.${blastNote}`;
   if (pt.category === "fence") return `Safety Guardrail (${pt.hp} HP, ${pt.weight}kg). Prevents accidental falls while allowing you to jump over.${blastNote}`;
@@ -706,6 +741,104 @@ export function getHighestRarityOfItems(items = []) {
     if (rank > bestRank) { bestRank = rank; best = ITEMS[it.itemId].rarity; }
   }
   return best;
+}
+
+// ==================== SUPPLY CRATE FILTER & PROGRESSIVE TRANSFER HELPERS ====================
+export function getSupplyFilterForItem(itemId) {
+  const def = ITEMS[itemId];
+  if (!def) return null;
+  if (def.kind === "food" || def.kind === "medkit") return "health";
+  if (def.kind === "scrap") return "materials";
+  if (def.kind === "ammo") return "ammo";
+  if (def.kind === "part") {
+    if (def.partId === "cannon_bertha_chromium") return null; // Bertha-X excluded from Supply Crates
+    return "parts";
+  }
+  return null;
+}
+
+export function itemMatchesSupplyFilter(itemId, filterId = "all") {
+  const cls = getSupplyFilterForItem(itemId);
+  if (!cls) return false;
+  if (!filterId || filterId === "all") return true;
+  return cls === filterId;
+}
+
+const MIXED_CLASSES = ["health", "materials", "ammo", "parts"];
+
+function canFitAtLeastOne(dstSlots, itemId, dstMaxSlots) {
+  const def = ITEMS[itemId];
+  if (!def) return false;
+  if (dstSlots.length < dstMaxSlots) return true;
+  const maxStack = def.maxStack || 1;
+  for (let i = 0; i < dstSlots.length; i++) {
+    if (dstSlots[i].itemId === itemId && dstSlots[i].qty < maxStack) return true;
+  }
+  return false;
+}
+
+export function estimateTransferableUnits(srcSlots, dstSlots, dstMaxSlots, filterId = "all") {
+  if (!Array.isArray(srcSlots) || !Array.isArray(dstSlots) || dstMaxSlots <= 0) return 0;
+  const simSrc = srcSlots.map((s) => ({ itemId: s.itemId, qty: s.qty }));
+  const simDst = dstSlots.map((s) => ({ itemId: s.itemId, qty: s.qty }));
+  let total = 0;
+  let rr = 0;
+  let safety = 0;
+  while (safety++ < 600) {
+    const res = transferOneSupplyStep(simSrc, simDst, dstMaxSlots, filterId, rr);
+    if (res.moved <= 0) break;
+    total += res.moved;
+    rr = res.nextRrIdx;
+  }
+  return total;
+}
+
+export function transferOneSupplyStep(srcSlots, dstSlots, dstMaxSlots, filterId = "all", rrIdx = 0) {
+  if (!Array.isArray(srcSlots) || !Array.isArray(dstSlots) || dstMaxSlots <= 0) {
+    return { moved: 0, nextRrIdx: rrIdx };
+  }
+
+  let pickSlotIdx = -1;
+  let nextRrIdx = rrIdx;
+
+  if (!filterId || filterId === "all") {
+    for (let attempt = 0; attempt < MIXED_CLASSES.length; attempt++) {
+      const cIdx = (rrIdx + attempt) % MIXED_CLASSES.length;
+      const cls = MIXED_CLASSES[cIdx];
+      for (let i = 0; i < srcSlots.length; i++) {
+        const sl = srcSlots[i];
+        if (!sl || sl.qty <= 0) continue;
+        if (getSupplyFilterForItem(sl.itemId) !== cls) continue;
+        if (canFitAtLeastOne(dstSlots, sl.itemId, dstMaxSlots)) {
+          pickSlotIdx = i;
+          nextRrIdx = (cIdx + 1) % MIXED_CLASSES.length;
+          break;
+        }
+      }
+      if (pickSlotIdx >= 0) break;
+    }
+  } else {
+    for (let i = 0; i < srcSlots.length; i++) {
+      const sl = srcSlots[i];
+      if (!sl || sl.qty <= 0) continue;
+      if (!itemMatchesSupplyFilter(sl.itemId, filterId)) continue;
+      if (canFitAtLeastOne(dstSlots, sl.itemId, dstMaxSlots)) {
+        pickSlotIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (pickSlotIdx < 0) return { moved: 0, nextRrIdx };
+
+  const sl = srcSlots[pickSlotIdx];
+  const def = ITEMS[sl.itemId];
+  const stepChunk = (def && (def.kind === "scrap" || def.kind === "ammo")) ? 3 : 1;
+  const req = Math.min(sl.qty, stepChunk);
+  const rem = addItemToSlots(dstSlots, sl.itemId, req, dstMaxSlots);
+  const moved = req - rem;
+  if (moved > 0) removeSlotQty(srcSlots, pickSlotIdx, moved);
+  return { moved, nextRrIdx };
 }
 
 export function addItemToSlots(slots, itemId, qty, maxSlots) {
@@ -804,7 +937,8 @@ export function createStarterPartInventory() {
     ladder_common: 1, ladder_interior: 1,
     bed_wood: 1, bed_metal: 0, bed_tank: 0,
     engine_common: 1, gen_common: 1,
-    cannon_common: 1, autocannon_common: 1, helm_common: 1, cargo_common: 1
+    cannon_common: 1, autocannon_common: 1, helm_common: 1, cargo_common: 1,
+    rack_common: 1
   };
 }
 
@@ -925,6 +1059,7 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
   }
   else if (spec.category === "helm")      { hx = 0.52; hz = 0.45; maxH = 1.65; }
   else if (spec.category === "cargo")     { hx = 0.92; hz = 0.64; maxH = 1.48; }
+  else if (spec.category === "rack")      { hx = 1.12; hz = 0.54; maxH = 2.05; }
 
   return Math.abs(mx) <= hx + radius && Math.abs(mz) <= hz + radius && y1 >= 0 && y0 <= maxH;
 }
@@ -1147,6 +1282,7 @@ export function getPartLocalBox(mod) {
   }
   else if (spec.category === "helm")      { w = 1.2; d = 1.0; minY = p.ly; maxY = p.ly + 1.65; }
   else if (spec.category === "cargo")     { w = 1.9; d = 1.3; minY = p.ly; maxY = p.ly + 1.5; }
+  else if (spec.category === "rack")      { w = 2.25; d = 1.10; minY = p.ly; maxY = p.ly + 2.05; }
   else if (spec.category === "horn")      { w = 0.95; d = 0.95; minY = p.ly; maxY = p.ly + 1.25; }
   else if (spec.category === "cosmetic")  { w = 1.15; d = 1.35; minY = p.ly; maxY = p.ly + 1.48; }
 
@@ -1291,7 +1427,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
   const maxFloorY = (ODNR_CONFIG.maxStories - 1) * ODNR_CONFIG.storyHeight + 0.35;
 
   let weight = 0, powerUse = 0, powerOut = 0, totalTorque = 0;
-  let hasHelm = false, hasEngine = false, hasLadder = false, panelCount = 0, chestCount = 0;
+  let hasHelm = false, hasEngine = false, hasLadder = false, panelCount = 0, chestCount = 0, rackCount = 0;
   let totalEngineCount = 0, totalGenCount = 0;
   let aliveEngineCount = 0, aliveGenCount = 0;
   let bestEngineRarity = "common", bestEngineRank = 0;
@@ -1309,6 +1445,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
     weight += spec.weight || 0;
     if (spec.category === "panel") panelCount++;
     if (spec.category === "cargo") chestCount++;
+    if (spec.category === "rack") rackCount++;
     if (spec.category === "engine") totalEngineCount++;
     if (spec.category === "generator") totalGenCount++;
 
@@ -1410,7 +1547,7 @@ export function computeWalkerStats(blueprint, liveModuleHps = null, partInventor
     : Math.round((legs.maxSpeed * (1 - loadRatio * 0.25)) * 10) / 10;
 
   return {
-    legs, footprint, panelCount, chestCount, weight, maxWeight: legs.maxWeight,
+    legs, footprint, panelCount, chestCount, rackCount, weight, maxWeight: legs.maxWeight,
     powerUse, powerOut, torque: totalTorque, reqTorque: legs.reqTorque,
     maxSpeed: effSpeed, turnRate: legs.turnRate,
     smokeRarity: bestEngineRarity,
@@ -1604,6 +1741,7 @@ export function generateProceduralDesertWorld(worldSeed) {
   const cranes = [];
   const radioTowers = [];
   const initialCrates = [];
+  const initialSupplyCrates = [];
   const npcSpawns = [];
   let crateSeq = 1;
   let bldSeq = 1;
@@ -1643,6 +1781,16 @@ export function generateProceduralDesertWorld(worldSeed) {
   initialCrates.push(
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot1.x, z: kLoot1.z, y: k.topY },
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot2.x, z: kLoot2.z, y: k.topY }
+  );
+
+  // Empty portable Supply Crates spawned in the Castle Kingdom
+  const kSc1 = toKWorld(34, -7.2);
+  const kSc2 = toKWorld(12, 8.0);
+  const kSc3 = toKWorld(-18, 6.2);
+  initialSupplyCrates.push(
+    { x: kSc1.x, y: k.topY, z: kSc1.z, rotY: keepRot + 0.3 },
+    { x: kSc2.x, y: k.topY, z: kSc2.z, rotY: keepRot - 0.5 },
+    { x: kSc3.x, y: k.topY, z: kSc3.z, rotY: keepRot + 1.1 }
   );
 
   const rowAlongSpots = [38, 28, -2, -12];
@@ -1742,6 +1890,16 @@ export function generateProceduralDesertWorld(worldSeed) {
         x: bx, z: bz, y: vp.y
       });
     }
+
+    // Empty portable Supply Crate spawned in each Village (near workshop / crossroads)
+    const scOx = (v % 2 === 0) ? 7.5 : -7.5;
+    const scOz = (v % 3 === 0) ? -5.5 : 5.5;
+    initialSupplyCrates.push({
+      x: Math.round((vp.x + scOx) * 10) / 10,
+      y: vp.y,
+      z: Math.round((vp.z + scOz) * 10) / 10,
+      rotY: rng() * Math.PI * 2
+    });
   }
 
   for (let t = 0; t < 14; t++) {
@@ -1844,6 +2002,7 @@ export function generateProceduralDesertWorld(worldSeed) {
     wrecks,
     obstacles,
     initialCrates,
+    initialSupplyCrates,
     npcSpawns,
     botSpawns
   };
