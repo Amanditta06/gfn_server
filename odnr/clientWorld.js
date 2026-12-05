@@ -4516,7 +4516,6 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     // 4. Update Players (3rd-Person Arms + Held Tools + Two-Handed Carry Poses)
     let myEntry = null;
-    let myEntry = null;
     let overrideWorldYaw = null;
     const srvPosSeq = frame.myPosSeq || 1;
     const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
