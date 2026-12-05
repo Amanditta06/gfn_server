@@ -2224,6 +2224,7 @@ export function attachODNR(app, server, db = null) {
       pState.vy = 0; pState.wvx = 0; pState.wvz = 0;
       pState.grounded = true;
       pState.fallPeakY = pState.wy;
+      pState.posSeq = (pState.posSeq || 1) + 1;
 
       newW.players.set(cid, pState);
       movedSessions.push(ms);
@@ -2987,6 +2988,7 @@ export function attachODNR(app, server, db = null) {
         lx: safeDeck.lx, ly: safeDeck.ly, lz: safeDeck.lz,
         wx: sp.x, wy: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly, wz: sp.z,
         lvx: 0, lvz: 0, wvx: 0, wvz: 0, vy: 0, grounded: true,
+        posSeq: 1, clientDriven: false, lastPosAt: 0,
         fallPeakY: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly,
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
@@ -3211,7 +3213,68 @@ export function attachODNR(app, server, db = null) {
       if (hit) w.projectiles.splice(i, 1);
     }
   }
+  function applyClientPlayerPose(w, pState, pose, now) {
+    if (!w || !pState || !pose || pState.dead || pState.stationType) return;
+    if (Number(pose.seq) !== (pState.posSeq || 1)) return;
 
+    const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
+    const prevWx = pState.wx, prevWz = pState.wz;
+    const wasGrounded = pState.grounded;
+    const dtPos = Math.min(0.8, Math.max(0.03, (now - (pState.lastPosAt || (now - 50))) / 1000));
+    const maxStep = Math.max(18.0, dtPos * 42.0);
+
+    const reqWid = pose.onWalkerId ? String(pose.onWalkerId) : null;
+    const tgtWk = reqWid ? w.walkers.get(reqWid) : null;
+    let nextOnWid = null;
+    let nx = pState.wx, ny = pState.wy, nz = pState.wz;
+    let nlx = pState.lx, nly = pState.ly, nlz = pState.lz;
+
+    if (tgtWk && !tgtWk.destroyed) {
+      const lx = Number(pose.lx), ly = Number(pose.ly), lz = Number(pose.lz);
+      if (!Number.isFinite(lx) || !Number.isFinite(ly) || !Number.isFinite(lz)) return;
+      const maxDeckR = (tgtWk.footprint?.collisionRadius || 16) + 6.0;
+      if (Math.hypot(lx, lz) <= maxDeckR && ly >= -2.5 && ly <= 22.0) {
+        const c = Math.cos(tgtWk.yaw), sn = Math.sin(tgtWk.yaw);
+        nx = tgtWk.x + lx * c + lz * sn;
+        nz = tgtWk.z - lx * sn + lz * c;
+        ny = tgtWk.y + ODNR_CONFIG.deckHeight + ly;
+        nlx = lx; nly = ly; nlz = lz;
+        nextOnWid = tgtWk.id;
+      }
+    } else {
+      const wx = Number(pose.wx), wy = Number(pose.wy), wz = Number(pose.wz);
+      if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return;
+      nx = wx; nz = wz;
+      const r = Math.hypot(nx, nz);
+      if (r > halfWorld) { nx = (nx / r) * halfWorld; nz = (nz / r) * halfWorld; }
+      const gy = getDesertHeight(nx, nz, w.seed);
+      ny = Math.max(gy, Math.min(gy + 42, wy));
+    }
+
+    if (pState.onWalkerId === nextOnWid && Math.hypot(nx - prevWx, nz - prevWz) > maxStep) {
+      pState.posSeq = (pState.posSeq || 1) + 1;
+      return;
+    }
+
+    pState.clientDriven = true;
+    pState.onWalkerId = nextOnWid;
+    if (nextOnWid) {
+      pState.lx = nlx; pState.ly = nly; pState.lz = nlz;
+    }
+    pState.wx = nx; pState.wy = ny; pState.wz = nz;
+    pState.yaw = Number.isFinite(Number(pose.yaw)) ? wrapAngle(Number(pose.yaw)) : pState.yaw;
+    pState.spd = Math.max(0, Math.min(25, Number(pose.spd) || 0));
+    pState.grounded = Boolean(pose.grounded);
+    pState.vy = 0; pState.lvx = 0; pState.lvz = 0; pState.wvx = 0; pState.wvz = 0;
+    pState.lastPosAt = now;
+
+    if (!pState.grounded) {
+      pState.fallPeakY = Math.max(pState.fallPeakY ?? ny, ny);
+    } else {
+      if (!wasGrounded) applyFallDamage(w, pState, (pState.fallPeakY ?? ny) - ny);
+      pState.fallPeakY = ny;
+    }
+  }
   function applyFallDamage(w, pState, dropDist) {
     if (dropDist <= 5.0) return;
     const dmg = Math.min(50, Math.round((dropDist - 5.0) * 3.8));
@@ -3714,6 +3777,7 @@ export function attachODNR(app, server, db = null) {
         releasePlayerStation(curW, pState);
         pState.onWalkerId = null;
         pState.grounded = false;
+        pState.posSeq = (pState.posSeq || 1) + 1;
         curW = null;
       }
 
@@ -3867,6 +3931,9 @@ export function attachODNR(app, server, db = null) {
         pState.spd = 0; pState.lvx = 0; pState.lvz = 0; pState.vy = 0; pState.grounded = true;
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
         syncPlayerWorldPosOnWalker(pState, curW);
+      } else if (pState.clientDriven) {
+        pState.weapon = inp.weapon || pState.weapon;
+        if (curW) syncPlayerWorldPosOnWalker(pState, curW);
       } else if (curW) {
         const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
@@ -4247,7 +4314,7 @@ export function attachODNR(app, server, db = null) {
         stormIntensity,
         transferring,
         transferFog,
-        homeWalkerId: pState.homeWalkerId,
+        myPosSeq: pState.posSeq || 1,
         walkers: walkersOut,
         ...(worldPropsOut ? { worldProps: worldPropsOut } : {}),
         ...(supplyCratesOut ? { supplyCrates: supplyCratesOut } : {}),
@@ -5049,6 +5116,7 @@ export function attachODNR(app, server, db = null) {
           syncPlayerWorldPosOnWalker(pState, bedInfo.walker);
           pState.vy = 0; pState.grounded = true;
           pState.fallPeakY = bedInfo.walker.y + ODNR_CONFIG.deckHeight + safePt.ly;
+          pState.posSeq = (pState.posSeq || 1) + 1;
           sendJson(ws, { type: "respawn_ok" });
           sendJson(ws, { type: "toast", text: "Respawned at your Walker bed!", color: "#4ade80" });
           return;
@@ -5073,6 +5141,7 @@ export function attachODNR(app, server, db = null) {
             localYaw: typeof msg.localYaw === "number" && Number.isFinite(msg.localYaw) ? msg.localYaw : 0,
             weapon: String(msg.weapon || "sniper")
           };
+          if (msg.pos) applyClientPlayerPose(w, pState, msg.pos, Date.now());
           return;
         }
 
@@ -5339,6 +5408,7 @@ export function attachODNR(app, server, db = null) {
           pState.supplyTransfer = null;
           pState.vaultTransfer = null;
           pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
+          pState.posSeq = (pState.posSeq || 1) + 1;
           sendJson(ws, { type: "teleported_walker" });
           sendJson(ws, { type: "toast", text: "Returned aboard your Walker! Carried loot dropped on the ground.", color: "#f59e0b" });
           return;
@@ -5568,6 +5638,7 @@ export function attachODNR(app, server, db = null) {
             pState.ly = Math.abs(pState.ly - mp.ly) < 1.5 ? upY : mp.ly;
             syncPlayerWorldPosOnWalker(pState, tw);
             pState.vy = 0; pState.grounded = true;
+            pState.posSeq = (pState.posSeq || 1) + 1;
             sendJson(ws, { type: "sfx", k: "ladder" });
             return;
           }
@@ -5583,6 +5654,7 @@ export function attachODNR(app, server, db = null) {
             pState.wx = ladWx + outDirX * 2.2; pState.wz = ladWz + outDirZ * 2.2;
             pState.wy = getDesertHeight(pState.wx, pState.wz, w.seed);
             pState.vy = 0; pState.grounded = true; pState.fallPeakY = pState.wy;
+            pState.posSeq = (pState.posSeq || 1) + 1;
             sendJson(ws, { type: "sfx", k: "ladder" });
           } else if (!pState.onWalkerId) {
             if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 11.5) return;
@@ -5590,6 +5662,7 @@ export function attachODNR(app, server, db = null) {
             pState.lx = mp.lx * 0.78; pState.ly = 0; pState.lz = mp.lz;
             syncPlayerWorldPosOnWalker(pState, tw);
             pState.vy = 0; pState.grounded = true; pState.fallPeakY = tw.y + ODNR_CONFIG.deckHeight;
+            pState.posSeq = (pState.posSeq || 1) + 1;
             sendJson(ws, { type: "sfx", k: "ladder" });
           }
           return;
@@ -5625,6 +5698,7 @@ export function attachODNR(app, server, db = null) {
           const standBack = spec.cannonType === "bertha" ? 1.50 : (spec.category === "cannon" ? 1.38 : 1.05);
           pState.lx = mp.lx + Math.sin(rot) * standBack; pState.ly = mp.ly; pState.lz = mp.lz + Math.cos(rot) * standBack;
           pState.yaw = rot;
+          pState.posSeq = (pState.posSeq || 1) + 1;
           syncPlayerWorldPosOnWalker(pState, curWk);
           sendJson(ws, { type: "sfx", k: "helm" });
           return;
