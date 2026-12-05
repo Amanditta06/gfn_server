@@ -1,9 +1,9 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Full Anti-Cheat: Authoritative Gun Raycast (No Magic Bullet / Wallbang)
-// Anti-Speedhack, Anti-NoClip & Anti-Fly • Per-Player Anti-ESP Interest Mgmt
+// Shared Squad Beds • Multi-Owner Claiming (10s Enemy / 5s Teammate)
+// Live Auto-Respawn on Repair • Up to 4 Stolen Walkers Extraction & Hangar Swap
+// Full Anti-Cheat: Authoritative Gun Raycast, Anti-Speed/NoClip/Fly, Anti-ESP
 // Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
-// Black Market (Any Item, 7-Day Auto-Return, Permanent Safe Transfer)
 // =========================================================================
 
 import path from "path";
@@ -127,6 +127,32 @@ function wrapAngle(a) {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+// ==================== MULTI-OWNER BED HELPERS ====================
+function getBedOwnerList(wk, modUid) {
+  if (!wk || !wk.bedOwners) return [];
+  const raw = wk.bedOwners[modUid];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && raw) return [raw];
+  return [];
+}
+
+function isBedOwnedBy(wk, modUid, nameLower) {
+  return Boolean(nameLower && getBedOwnerList(wk, modUid).includes(nameLower));
+}
+
+function isWalkerClaimedBySquad(wk, squadHomeWalkerId) {
+  if (!wk || wk.destroyed || !squadHomeWalkerId) return false;
+  for (const m of (wk.blueprint?.modules || [])) {
+    const spec = PARTS[m.partId];
+    if (!spec || spec.category !== "bed") continue;
+    if ((wk.moduleHps?.[m.uid] ?? spec.hp) <= 0) continue;
+    if (wk.bedSquadId?.[m.uid] === squadHomeWalkerId && getBedOwnerList(wk, m.uid).length > 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isPlayerBlockedOnDeck(lx, ly, lz, wk, radius = 0.35) {
@@ -834,7 +860,7 @@ function compactDamageMap(wk) {
     const spec = PARTS[m.partId];
     if (!spec) continue;
     const hp = wk.moduleHps[m.uid] ?? spec.hp;
-    if (hp < spec.hp) out[m.uid] = hp;
+    if (hp < spec.hp) out[m.uid] = Math.max(0, Math.round(hp));
   }
   return out;
 }
@@ -903,6 +929,7 @@ function buildWalkerSummary(wk) {
     moduleHps: compactDamageMap(wk),
     doorStates: compactOpenDoors(wk),
     bedOwners: wk.bedOwners,
+    bedSquadId: wk.bedSquadId || {},
     hornActive: Boolean(wk.hornActive),
     hornStyle: wk.hornStyle || "train",
     destroyed: Boolean(wk.destroyed),
@@ -1022,7 +1049,6 @@ function getSupplyAmmoSummary(pState, wk, caliber) {
   }
   return Object.entries(map).map(([itemId, qty]) => ({ itemId, qty }));
 }
-
 export function attachODNR(app, server, db = null) {
   let seasonId = 1;
   let seasonSeed = `ODNR-S1-${new Date().getUTCFullYear()}-${new Date().getUTCMonth() + 1}`;
@@ -1053,11 +1079,11 @@ export function attachODNR(app, server, db = null) {
 
   function countActiveSquadsInWorld(w) {
     if (!w) return 0;
-    let n = 0;
-    for (const wk of w.walkers.values()) {
-      if (!wk.destroyed && wk.crewIds.size > 0) n++;
+    const sq = new Set();
+    for (const ps of w.players.values()) {
+      if (ps.homeWalkerId) sq.add(ps.homeWalkerId);
     }
-    return n;
+    return sq.size;
   }
 
   function broadcastGlobalPopulation() {
@@ -1194,7 +1220,6 @@ export function attachODNR(app, server, db = null) {
       });
     }
 
-    // Castle Vault: 50% chance to contain random Dirty Money (25-150), 50% chance completely empty!
     let vault = null;
     if (gen.castleVault) {
       const hasCash = Math.random() < (ODNR_CONFIG.vaultCashChance ?? 0.50);
@@ -1277,7 +1302,8 @@ export function attachODNR(app, server, db = null) {
       npcs,
       projectiles: [],
       walkers: new Map(),
-      players: new Map()
+      players: new Map(),
+      squadExitTimers: new Map()
     };
     worlds.set(id, wObj);
     console.log(`[ODNR] Generated ${wObj.biome.name} world ${wObj.id} (${wObj.seed}). Bertha-X: ${wObj.worldProps.size > 0}, VaultCash: ${vault ? vault.cash : 0}, SupplyCrates: ${wObj.supplyCrates.size}`);
@@ -1333,6 +1359,7 @@ export function attachODNR(app, server, db = null) {
     }
     w.players.clear();
     w.walkers.clear();
+    w.squadExitTimers.clear();
     w.projectiles.length = 0;
     worlds.delete(w.id);
   }
@@ -1343,6 +1370,7 @@ export function attachODNR(app, server, db = null) {
       if (w.players.size === 0) {
         console.log(`[ODNR] Deleted empty world ${wid} (${w.biome.name}).`);
         w.walkers.clear();
+        w.squadExitTimers.clear();
         w.projectiles.length = 0;
         worlds.delete(wid);
         removed = true;
@@ -1412,6 +1440,7 @@ export function attachODNR(app, server, db = null) {
 
     for (const acc of accounts.values()) {
       acc.profile = createFreshProfile();
+      acc.pendingStolenWalkers = [];
       reapplyPaidLedger(acc);
       acc.wasWiped = true;
     }
@@ -1427,7 +1456,7 @@ export function attachODNR(app, server, db = null) {
     saveDirty = false; saveInFlight = true;
     try {
       const payload = {
-        version: 16,
+        version: 17,
         seasonId, seasonSeed, seasonStartedAt,
         blackMarket,
         accounts: Array.from(accounts.values())
@@ -1541,6 +1570,7 @@ export function attachODNR(app, server, db = null) {
           name: a.name, nameLower: a.nameLower, passHash: a.passHash,
           paidLedger: Array.isArray(a.paidLedger) ? a.paidLedger : [],
           permanentParts,
+          pendingStolenWalkers: Array.isArray(a.pendingStolenWalkers) ? a.pendingStolenWalkers : [],
           lastWorldId: a.lastWorldId || null,
           wasWiped: Boolean(a.wasWiped), profile: pr
         };
@@ -1723,6 +1753,20 @@ export function attachODNR(app, server, db = null) {
       : getUsedPartsAcrossActiveWalkers(p.walkers, null);
     const allUsedParts = getUsedPartsAcrossActiveWalkers(p.walkers, null);
 
+    const pendingStolen = (session.acc.pendingStolenWalkers || []).map((sw) => {
+      const st = computeWalkerStats(sw.blueprint, sw.moduleHps);
+      return {
+        id: sw.id,
+        name: sw.blueprint?.name || "Captured Walker",
+        originalOwner: sw.originalOwner || "Enemy Outlaw",
+        legsName: PARTS[sw.blueprint?.legsId]?.name || "Legs",
+        moduleCount: (sw.blueprint?.modules || []).length,
+        maxSpeed: st.maxSpeed,
+        chestCount: st.chestCount,
+        rackCount: st.rackCount || 0
+      };
+    });
+
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
@@ -1747,6 +1791,7 @@ export function attachODNR(app, server, db = null) {
       maxRackCrates: selEntry ? selEntry.maxRackCrates : 0,
       blueprint: selEntry ? selEntry.blueprint : null,
       walkerStats: selEntry ? selEntry.walkerStats : null,
+      pendingStolenWalkers: pendingStolen,
       stats: p.stats
     });
   }
@@ -1860,7 +1905,6 @@ export function attachODNR(app, server, db = null) {
     }
   }
   // ==================== CRATES, SUPPLY CRATES, HEAVY PROPS, SPAWNS & BOTS ====================
-  // Anti-ESP: crates are only announced to players within vision radius
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -1887,7 +1931,6 @@ export function attachODNR(app, server, db = null) {
     return crate;
   }
 
-  // Only updates players who already know about this crate (no map-wide ESP leak or WS spam)
   function syncCrateState(w, crate) {
     if (!crate.items || crate.items.length === 0) {
       w.crates.delete(crate.id);
@@ -2202,17 +2245,59 @@ export function attachODNR(app, server, db = null) {
     pState.stationType = null;
   }
 
-  function findValidRespawnBed(w, accNameLower) {
+  // ==================== SHARED SQUAD BEDS & MULTI-WALKER EXTRACTION ====================
+  function findValidRespawnBed(w, accNameLower, homeWalkerId = null) {
+    if (!w || !accNameLower) return null;
+    let homeFallback = null;
+
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       for (const m of (wk.blueprint.modules || [])) {
         if (PARTS[m.partId]?.category !== "bed") continue;
         const hp = wk.moduleHps[m.uid] ?? PARTS[m.partId].hp;
         if (hp <= 0) continue;
-        if (wk.bedOwners[m.uid] === accNameLower) return { walker: wk, bedUid: m.uid };
+        if (!isBedOwnedBy(wk, m.uid, accNameLower)) continue;
+
+        if (homeWalkerId && wk.id === homeWalkerId) {
+          if (!homeFallback) homeFallback = { walker: wk, bedUid: m.uid };
+        } else {
+          // Prefer newly claimed enemy bed; if lost/broken, falls back to original Walker's bed
+          return { walker: wk, bedUid: m.uid };
+        }
       }
     }
-    return null;
+    return homeFallback;
+  }
+
+  function releasePlayerOtherExtraClaimedBeds(w, accNameLower, homeWalkerId, keepWalkerId, keepModUid) {
+    let released = false;
+    for (const wk of w.walkers.values()) {
+      if (wk.id === homeWalkerId) continue;
+      for (const m of (wk.blueprint.modules || [])) {
+        if (PARTS[m.partId]?.category !== "bed") continue;
+        if (wk.id === keepWalkerId && m.uid === keepModUid) continue;
+        const owners = getBedOwnerList(wk, m.uid);
+        const idx = owners.indexOf(accNameLower);
+        if (idx >= 0) {
+          owners.splice(idx, 1);
+          wk.bedOwners[m.uid] = owners;
+          if (owners.length === 0 && wk.bedSquadId) delete wk.bedSquadId[m.uid];
+          released = true;
+        }
+      }
+    }
+    return released;
+  }
+
+  function syncDeadPlayersRespawnStatus(w) {
+    if (!w) return;
+    for (const ps of w.players.values()) {
+      if (!ps.dead) continue;
+      const ms = sessions.get(ps.id);
+      if (!ms) continue;
+      const canNow = Boolean(findValidRespawnBed(w, ps.nameLower, ps.homeWalkerId));
+      sendJson(ms.ws, { type: "respawn_status", canRespawn: canNow });
+    }
   }
 
   function collectWalkerChestItems(wk) {
@@ -2227,42 +2312,262 @@ export function attachODNR(app, server, db = null) {
     for (const uid of Object.keys(wk.chestInventories || {})) wk.chestInventories[uid] = [];
   }
 
-  function checkSquadInExtractionCircle(w, wk, specificExtractId = null) {
-    if (!w || !wk || wk.destroyed) return { ok: false, extract: null, reason: "Walker destroyed" };
+  function getSquadPlayersInWorld(w, squadId) {
+    const list = [];
+    for (const ps of w.players.values()) {
+      if (ps.homeWalkerId === squadId) list.push(ps);
+    }
+    return list;
+  }
 
-    let ex = null;
+  function getSquadExtractableWalkersAtBeacon(w, squadId, ex) {
+    const homeWkRaw = w.walkers.get(squadId) || null;
+    const homeInCircle = Boolean(
+      homeWkRaw && !homeWkRaw.destroyed && Math.hypot(homeWkRaw.x - ex.x, homeWkRaw.z - ex.z) <= ex.radius
+    );
+    const stolenInCircle = [];
+    for (const ow of w.walkers.values()) {
+      if (ow.destroyed || ow.id === squadId) continue;
+      if (Math.hypot(ow.x - ex.x, ow.z - ex.z) > ex.radius) continue;
+      if (isWalkerClaimedBySquad(ow, squadId)) {
+        stolenInCircle.push(ow);
+        if (stolenInCircle.length >= 4) break;
+      }
+    }
+    return { homeWk: homeInCircle ? homeWkRaw : null, stolenWalkers: stolenInCircle };
+  }
+
+  function checkSquadInExtractionCircle(w, squadId, specificExtractId = null) {
+    if (!w || !squadId) return { ok: false, extract: null, homeWk: null, stolenWalkers: [], reason: "No active squad" };
+
+    let chosenEx = null;
+    let chosenData = null;
+
     if (specificExtractId) {
-      ex = w.extractions.find((e) => e.id === specificExtractId) || null;
-      if (!ex) return { ok: false, extract: null, reason: "Beacon unavailable" };
-      if (Math.hypot(wk.x - ex.x, wk.z - ex.z) > ex.radius) {
-        return { ok: false, extract: ex, reason: "Walker left the extraction circle!" };
+      chosenEx = w.extractions.find((e) => e.id === specificExtractId) || null;
+      if (!chosenEx) return { ok: false, extract: null, homeWk: null, stolenWalkers: [], reason: "Beacon unavailable" };
+      chosenData = getSquadExtractableWalkersAtBeacon(w, squadId, chosenEx);
+      if (!chosenData.homeWk && chosenData.stolenWalkers.length === 0) {
+        return {
+          ok: false, extract: chosenEx, homeWk: null, stolenWalkers: [],
+          reason: "Your Walker (or a stolen Walker with a claimed bed) left the extraction circle!"
+        };
       }
     } else {
-      ex = w.extractions.find((e) => Math.hypot(wk.x - e.x, wk.z - e.z) <= ex.radius) || null;
-      if (!ex) return { ok: false, extract: null, reason: "Drive your Walker inside a green Extraction Beacon!" };
+      for (const ex of w.extractions) {
+        const data = getSquadExtractableWalkersAtBeacon(w, squadId, ex);
+        if (data.homeWk || data.stolenWalkers.length > 0) {
+          chosenEx = ex;
+          chosenData = data;
+          break;
+        }
+      }
+      if (!chosenEx || !chosenData) {
+        return {
+          ok: false, extract: null, homeWk: null, stolenWalkers: [],
+          reason: "Your Walker is not inside a green Extraction Circle (stolen Walkers require a squad-claimed bed)!"
+        };
+      }
     }
 
+    const squadPlayers = getSquadPlayersInWorld(w, squadId);
     const outsideNames = [];
-    for (const cid of wk.crewIds) {
-      const ps = w.players.get(cid);
-      if (!ps || ps.dead) continue;
+    for (const ps of squadPlayers) {
+      if (ps.dead) continue;
       if (ps.onWalkerId) {
         const onWk = w.walkers.get(ps.onWalkerId);
         if (onWk && !onWk.destroyed) syncPlayerWorldPosOnWalker(ps, onWk);
       }
-      if (Math.hypot(ps.wx - ex.x, ps.wz - ex.z) > ex.radius + 1.5) {
+      if (Math.hypot(ps.wx - chosenEx.x, ps.wz - chosenEx.z) > chosenEx.radius + 1.5) {
         outsideNames.push(ps.name);
       }
     }
     if (outsideNames.length > 0) {
       return {
         ok: false,
-        extract: ex,
+        extract: chosenEx,
+        homeWk: chosenData.homeWk,
+        stolenWalkers: chosenData.stolenWalkers,
         reason: `Waiting for squad inside circle: ${outsideNames.join(", ")}`
       };
     }
 
-    return { ok: true, extract: ex, reason: "" };
+    return {
+      ok: true,
+      extract: chosenEx,
+      homeWk: chosenData.homeWk,
+      stolenWalkers: chosenData.stolenWalkers,
+      reason: ""
+    };
+  }
+
+  function extractWalkerDeckAssets(w, wk, targetItemsArr, recipientSession) {
+    const chestAll = collectWalkerChestItems(wk);
+    for (const it of chestAll) addItemToSlots(targetItemsArr, it.itemId, it.qty, 999);
+    clearWalkerChests(wk);
+
+    for (const [pid, pr] of Array.from(w.worldProps.entries())) {
+      if (pr.onWalkerId === wk.id) {
+        addItemToSlots(targetItemsArr, `part_${pr.partId}`, 1, 999);
+        w.worldProps.delete(pid);
+        w._propsDirty = true;
+        if (recipientSession) {
+          sendJson(recipientSession.ws, { type: "toast", text: `EXTRACTED FROM DECK: ${PARTS[pr.partId]?.name || "Bertha-X"} [CHROMIUM]!`, color: "#d4dce6" });
+        }
+      }
+    }
+    let extractedCrateCount = 0;
+    for (const [scId, sc] of Array.from(w.supplyCrates.entries())) {
+      if (sc.onWalkerId === wk.id) {
+        addItemToSlots(targetItemsArr, "supply_crate", 1, 999);
+        for (const it of (sc.items || [])) addItemToSlots(targetItemsArr, it.itemId, it.qty, 999);
+        w.supplyCrates.delete(scId);
+        w._propsDirty = true;
+        extractedCrateCount++;
+      }
+    }
+    if (extractedCrateCount > 0 && recipientSession) {
+      sendJson(recipientSession.ws, {
+        type: "toast",
+        text: `EXTRACTED ${extractedCrateCount} Supply Crate(s) & contents from ${wk.blueprint?.name || "Walker"}!`,
+        color: "#4ade80"
+      });
+    }
+  }
+
+  function ejectStrangersFromWalker(w, wk, exemptSquadId) {
+    for (const ps of w.players.values()) {
+      if (ps.dead || ps.onWalkerId !== wk.id || ps.homeWalkerId === exemptSquadId) continue;
+      releasePlayerStation(wk, ps);
+      syncPlayerWorldPosOnWalker(ps, wk);
+      ps.onWalkerId = null;
+      ps.grounded = false;
+      ps.wy = getDesertHeight(ps.wx, ps.wz, w.seed);
+      ps.grounded = true;
+      ps.fallPeakY = ps.wy;
+      ps.posSeq = (ps.posSeq || 1) + 1;
+      const ms = sessions.get(ps.id);
+      if (ms) sendJson(ms.ws, { type: "toast", text: "The Walker you were standing on extracted!", color: "#f59e0b" });
+    }
+  }
+
+  function completeSquadExtraction(w, squadId, extractId) {
+    const ex = w.extractions.find((e) => e.id === extractId);
+    if (!ex) return;
+
+    w.squadExitTimers.delete(squadId);
+    const { homeWk: homeInCircle, stolenWalkers } = getSquadExtractableWalkersAtBeacon(w, squadId, ex);
+    const origHomeWk = w.walkers.get(squadId) || null;
+    const squadPlayers = getSquadPlayersInWorld(w, squadId);
+    if (squadPlayers.length === 0) return;
+
+    // Identify the Squad Leader (recipient of extracted Walker chests & stolen Walkers)
+    let leaderSession = null;
+    for (const ps of squadPlayers) {
+      const ms = sessions.get(ps.id);
+      if (!ms) continue;
+      if (origHomeWk && ms.acc.nameLower === origHomeWk.ownerNameLower) { leaderSession = ms; break; }
+      if (!leaderSession) leaderSession = ms;
+    }
+    const leaderAcc = leaderSession ? leaderSession.acc : (origHomeWk ? accounts.get(origHomeWk.ownerNameLower) : null);
+
+    const leaderBonusLoot = [];
+
+    // 1. Handle Original Walker
+    if (homeInCircle) {
+      homeInCircle.safelyExtracted = true;
+      if (leaderAcc) saveLiveDamageToHangarWalker(leaderAcc, homeInCircle.hangarWalkerId, homeInCircle.moduleHps);
+      extractWalkerDeckAssets(w, homeInCircle, leaderBonusLoot, leaderSession);
+      ejectStrangersFromWalker(w, homeInCircle, squadId);
+      w.walkers.delete(homeInCircle.id);
+      broadcastToWorld(w, { type: "walker_removed", walkerId: homeInCircle.id });
+    } else if (origHomeWk) {
+      // Original Walker was NOT in the extraction circle -> Total Loss (becomes Phantom in Hangar, its loot is NOT saved!)
+      const ownerAcc = accounts.get(origHomeWk.ownerNameLower);
+      if (ownerAcc && markHangarWalkerDestroyed(ownerAcc, origHomeWk.hangarWalkerId)) markDirty();
+      origHomeWk.safelyExtracted = false;
+
+      // Keep origHomeWk in world only if another squad has a claimed bed on it; otherwise remove & drop its loot
+      let claimedByOther = false;
+      for (const m of (origHomeWk.blueprint?.modules || [])) {
+        if (PARTS[m.partId]?.category === "bed" && (origHomeWk.moduleHps[m.uid] ?? PARTS[m.partId].hp) > 0) {
+          const bSq = origHomeWk.bedSquadId?.[m.uid];
+          if (bSq && bSq !== squadId && getBedOwnerList(origHomeWk, m.uid).length > 0) { claimedByOther = true; break; }
+        }
+      }
+      if (!claimedByOther && !origHomeWk.destroyed) {
+        detachWalkerPropsToGround(w, origHomeWk.id);
+        const leftover = collectWalkerChestItems(origHomeWk);
+        if (leftover.length > 0) spawnDroppedLootCrate(w, origHomeWk.x, origHomeWk.z, leftover, "player_wreck");
+        clearWalkerChests(origHomeWk);
+        ejectStrangersFromWalker(w, origHomeWk, squadId);
+        w.walkers.delete(origHomeWk.id);
+        broadcastToWorld(w, { type: "walker_removed", walkerId: origHomeWk.id });
+      }
+      if (leaderSession) {
+        sendJson(leaderSession.ws, {
+          type: "toast",
+          text: "Original Walker was NOT in the extraction circle — total loss (Phantom in Hangar, original chest loot lost)!",
+          color: "#ef4444"
+        });
+      }
+    }
+
+    // 2. Handle Stolen Enemy Walkers in the Extraction Circle (up to 4)
+    if (stolenWalkers.length > 0 && leaderAcc) {
+      if (!Array.isArray(leaderAcc.pendingStolenWalkers)) leaderAcc.pendingStolenWalkers = [];
+      for (const sw of stolenWalkers) {
+        extractWalkerDeckAssets(w, sw, leaderBonusLoot, leaderSession);
+
+        const prevOwnerAcc = accounts.get(sw.ownerNameLower);
+        if (prevOwnerAcc && markHangarWalkerDestroyed(prevOwnerAcc, sw.hangarWalkerId)) {
+          markDirty();
+        }
+        sw.safelyExtracted = false;
+
+        leaderAcc.pendingStolenWalkers.push({
+          id: `stolen_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
+          originalOwner: sw.ownerName,
+          blueprint: JSON.parse(JSON.stringify(sw.blueprint)),
+          moduleHps: compactDamageMap(sw)
+        });
+
+        ejectStrangersFromWalker(w, sw, squadId);
+        w.walkers.delete(sw.id);
+        broadcastToWorld(w, { type: "walker_removed", walkerId: sw.id });
+
+        // Notify original owner's crew if still in match
+        for (const cid of sw.crewIds) {
+          const oms = sessions.get(cid);
+          if (oms) {
+            sendJson(oms.ws, { type: "toast", text: `Your Walker "${sw.blueprint?.name || "Walker"}" was stolen and extracted by enemy Outlaws!`, color: "#ef4444" });
+          }
+        }
+      }
+      markDirty();
+    }
+
+    if (leaderAcc && leaderBonusLoot.length > 0) {
+      commitItemsToAccount(leaderAcc, leaderBonusLoot);
+      markDirty();
+    }
+
+    syncDeadPlayersRespawnStatus(w);
+
+    // 3. Extract all squad members back to Hangar
+    for (const ps of squadPlayers) {
+      const ms = sessions.get(ps.id);
+      if (!ms) continue;
+      const stolenNote = stolenWalkers.length > 0
+        ? ` Captured ${stolenWalkers.length} enemy Walker(s)!`
+        : "";
+      sendJson(ms.ws, {
+        type: "toast",
+        text: `EXTRACTION COMPLETE!${stolenNote} (+10% Outlaw Pass XP)`,
+        color: "#4ade80"
+      });
+      exitPlayerToHangar(ms, "extract", null, false, true);
+    }
   }
 
   // ==================== SEAMLESS SOLO-SQUAD SERVER TRANSFER ====================
@@ -2276,6 +2581,7 @@ export function attachODNR(app, server, db = null) {
     const sp = findClearSpawnInWorld(newW, wk.footprint.collisionRadius);
 
     oldW.walkers.delete(wk.id);
+    oldW.squadExitTimers.delete(wk.id);
     broadcastToWorld(oldW, { type: "walker_removed", walkerId: wk.id });
 
     const movedProps = [];
@@ -2302,7 +2608,6 @@ export function attachODNR(app, server, db = null) {
     wk.throttle = 0; wk.helmTurn = 0; wk.helmStrafe = 0;
     wk.vFwd = 0; wk.vStrafe = 0; wk.angVel = 0;
     wk.hornActive = false;
-    wk.exitTimer = null;
     wk.activeCollKeys = new Set();
     wk.stationUsers.clear();
     wk.joinedAt = now;
@@ -2366,7 +2671,7 @@ export function attachODNR(app, server, db = null) {
       pState.squadStormAt = wk.stormAt;
 
       if (pState.onWalkerId !== wk.id) {
-        const ownedBed = Object.keys(wk.bedOwners).find((u) => wk.bedOwners[u] === ms.acc.nameLower) || null;
+        const ownedBed = Object.keys(wk.bedOwners).find((u) => isBedOwnedBy(wk, u, ms.acc.nameLower)) || null;
         const safeDeck = findSafeDeckPoint(wk, ownedBed);
         pState.onWalkerId = wk.id;
         pState.lx = safeDeck.lx; pState.ly = safeDeck.ly; pState.lz = safeDeck.lz;
@@ -2453,12 +2758,12 @@ export function attachODNR(app, server, db = null) {
     }
 
     if (ms) {
-      const bedInfo = findValidRespawnBed(w, ms.acc.nameLower);
+      const bedInfo = findValidRespawnBed(w, ms.acc.nameLower, pState.homeWalkerId);
       sendJson(ms.ws, { type: "player_died", reason: reasonText, canRespawn: Boolean(bedInfo) });
     }
   }
 
-  function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false) {
+  function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false, skipWalkerCleanup = false) {
     const w = getWorldById(session.worldId);
     if (w) {
       session.acc.lastWorldId = w.id;
@@ -2482,7 +2787,7 @@ export function attachODNR(app, server, db = null) {
         const ownerAcc = homeW ? accounts.get(homeW.ownerNameLower) : null;
 
         let combined = [...pState.inventory];
-        if (isWalkerOwner && homeW && !homeW.destroyed && (exitMode === "extract" || exitMode === "retreat" || clearChestsToo)) {
+        if (!skipWalkerCleanup && isWalkerOwner && homeW && !homeW.destroyed && (exitMode === "extract" || exitMode === "retreat" || clearChestsToo)) {
           const chestAll = collectWalkerChestItems(homeW);
           for (const it of chestAll) addItemToSlots(combined, it.itemId, it.qty, 999);
           clearWalkerChests(homeW);
@@ -2500,35 +2805,8 @@ export function attachODNR(app, server, db = null) {
             sendJson(session.ws, { type: "toast", text: "EXTRACTED: Supply Crate & all its loot moved to your Hangar Stash!", color: "#4ade80" });
             pState.carryingSupplyCrate = null;
           }
-          if (isWalkerOwner && homeW && !homeW.destroyed) {
-            for (const [pid, pr] of Array.from(w.worldProps.entries())) {
-              if (pr.onWalkerId === homeW.id) {
-                addItemToSlots(combined, `part_${pr.partId}`, 1, 999);
-                w.worldProps.delete(pid);
-                w._propsDirty = true;
-                sendJson(session.ws, { type: "toast", text: `EXTRACTED FROM DECK: ${PARTS[pr.partId]?.name || "Bertha-X"} [CHROMIUM]!`, color: "#d4dce6" });
-              }
-            }
-            let extractedCrateCount = 0;
-            for (const [scId, sc] of Array.from(w.supplyCrates.entries())) {
-              if (sc.onWalkerId === homeW.id) {
-                addItemToSlots(combined, "supply_crate", 1, 999);
-                for (const it of (sc.items || [])) addItemToSlots(combined, it.itemId, it.qty, 999);
-                w.supplyCrates.delete(scId);
-                w._propsDirty = true;
-                extractedCrateCount++;
-              }
-            }
-            if (extractedCrateCount > 0) {
-              sendJson(session.ws, {
-                type: "toast",
-                text: `EXTRACTED ${extractedCrateCount} Supply Crate(s) & contents to Hangar Stash!`,
-                color: "#4ade80"
-              });
-            }
-          }
-
-          if (homeW && !homeW.destroyed) {
+          if (!skipWalkerCleanup && isWalkerOwner && homeW && !homeW.destroyed) {
+            extractWalkerDeckAssets(w, homeW, combined, session);
             homeW.safelyExtracted = true;
             if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
           }
@@ -2544,7 +2822,7 @@ export function attachODNR(app, server, db = null) {
             dropPlayerCarriedSupplyCrate(w, pState, true);
             sendJson(session.ws, { type: "toast", text: "Emergency Return dropped your carried Supply Crate on the ground!", color: "#f97316" });
           }
-          if (homeW && !homeW.destroyed) {
+          if (!skipWalkerCleanup && homeW && !homeW.destroyed) {
             detachWalkerPropsToGround(w, homeW.id);
             homeW.safelyExtracted = true;
             if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeW.hangarWalkerId, homeW.moduleHps);
@@ -2559,7 +2837,7 @@ export function attachODNR(app, server, db = null) {
           if (dropPos && combined.length > 0) {
             spawnDroppedLootCrate(w, dropPos.x, dropPos.z, combined, "player_wreck");
           }
-          if (homeW && !homeW.safelyExtracted && isWalkerOwner && ownerAcc) {
+          if (!skipWalkerCleanup && homeW && !homeW.safelyExtracted && isWalkerOwner && ownerAcc) {
             if (markHangarWalkerDestroyed(ownerAcc, homeW.hangarWalkerId)) markDirty();
           }
         }
@@ -2567,16 +2845,28 @@ export function attachODNR(app, server, db = null) {
         w.players.delete(session.id);
         if (homeW) {
           homeW.crewIds.delete(session.id);
-          if (homeW.crewIds.size === 0 && !homeW.destroyed) {
-            detachWalkerPropsToGround(w, homeW.id);
+          if (!skipWalkerCleanup && homeW.crewIds.size === 0 && !homeW.destroyed) {
+            let claimedByOther = false;
+            for (const m of (homeW.blueprint?.modules || [])) {
+              if (PARTS[m.partId]?.category === "bed" && (homeW.moduleHps[m.uid] ?? PARTS[m.partId].hp) > 0) {
+                const bSq = homeW.bedSquadId?.[m.uid];
+                if (bSq && bSq !== homeW.id && getBedOwnerList(homeW, m.uid).length > 0) { claimedByOther = true; break; }
+              }
+            }
             if (!homeW.safelyExtracted && ownerAcc) {
               if (markHangarWalkerDestroyed(ownerAcc, homeW.hangarWalkerId)) markDirty();
             }
-            const leftover = collectWalkerChestItems(homeW);
-            if (leftover.length > 0) spawnDroppedLootCrate(w, homeW.x, homeW.z, leftover, "player_wreck");
-            w.walkers.delete(homeW.id);
-            broadcastToWorld(w, { type: "walker_removed", walkerId: homeW.id });
+            if (!claimedByOther) {
+              detachWalkerPropsToGround(w, homeW.id);
+              const leftover = collectWalkerChestItems(homeW);
+              if (leftover.length > 0) spawnDroppedLootCrate(w, homeW.x, homeW.z, leftover, "player_wreck");
+              w.walkers.delete(homeW.id);
+              broadcastToWorld(w, { type: "walker_removed", walkerId: homeW.id });
+            }
           }
+        }
+        if (getSquadPlayersInWorld(w, pState.homeWalkerId).length === 0) {
+          w.squadExitTimers.delete(pState.homeWalkerId);
         }
       }
       cleanupEmptyWorlds();
@@ -2612,6 +2902,11 @@ export function attachODNR(app, server, db = null) {
       } else if (!isSplash) {
         sendJson(ms.ws, { type: "toast", text: `${spec.name} hit${causeLabel} (${nextHp}/${spec.hp} HP)`, color: "#f97316" });
       }
+    }
+
+    if (nextHp <= 0 && spec.category === "bed") {
+      // Keep bedOwners intact so repairing the bed later automatically restores respawn for owners!
+      syncDeadPlayersRespawnStatus(w);
     }
 
     if (nextHp <= 0 && wk.stationUsers.has(modUid)) {
@@ -2666,7 +2961,6 @@ export function attachODNR(app, server, db = null) {
       wk.fallTiltX = (Math.random() < 0.5 ? 1 : -1) * (0.16 + Math.random() * 0.20);
       wk.fallTiltZ = (Math.random() < 0.5 ? 1 : -1) * (0.26 + Math.random() * 0.24);
       wk.throttle = 0; wk.helmTurn = 0; wk.helmStrafe = 0; wk.vFwd = 0; wk.vStrafe = 0; wk.angVel = 0;
-      wk.exitTimer = null;
       wk.stationUsers.clear();
 
       detachWalkerPropsToGround(w, wk.id);
@@ -2683,15 +2977,6 @@ export function attachODNR(app, server, db = null) {
 
       const droppedAll = collectWalkerChestItems(wk);
       clearWalkerChests(wk);
-      for (const cid of wk.crewIds) {
-        const ps = w.players.get(cid);
-        if (ps && ps.carryingPartId) dropPlayerCarriedProp(w, ps, true);
-        if (ps && ps.carryingSupplyCrate) dropPlayerCarriedSupplyCrate(w, ps, true);
-        if (ps && ps.inventory.length > 0) {
-          for (const it of ps.inventory) addItemToSlots(droppedAll, it.itemId, it.qty, 999);
-          ps.inventory = [];
-        }
-      }
       if (droppedAll.length > 0) spawnDroppedLootCrate(w, wk.x, wk.z, droppedAll, "player_wreck");
       broadcastToWorldNear(w, wk.x, wk.z, 840, {
         type: "explosion",
@@ -2699,18 +2984,26 @@ export function attachODNR(app, server, db = null) {
         scale: 13, sfx: "destroyed"
       });
 
+      // Notify crew & update dead respawn status (players who claimed another Walker's bed can still keep fighting!)
       for (const cid of Array.from(wk.crewIds)) {
         const ms = sessions.get(cid);
         const ps = w.players.get(cid);
-        if (ps) { ps.dead = true; ps.hp = 0; ps.stationUid = null; ps.stationType = null; clearPlayerSupplyTransfer(w, ps); ps.vaultTransfer = null; }
-        if (ms) {
+        if (!ps || !ms) continue;
+        if (ps.onWalkerId === wk.id) {
+          killPlayer(
+            w, ps,
+            "Your Walker's Engine & Generator were destroyed! (Became a phantom wreck in Hangar until rebuilt).",
+            attackerSession
+          );
+        } else if (!ps.dead) {
           sendJson(ms.ws, {
-            type: "player_died",
-            reason: "DEFEAT! Both Engine and Generator were destroyed. Your Walker is now a phantom wreck in the Hangar until rebuilt (permanent items safely kept)!",
-            canRespawn: false
+            type: "toast",
+            text: "Your original Walker was DESTROYED (Phantom in Hangar)! Extract with a claimed Walker or Return!",
+            color: "#ef4444"
           });
         }
       }
+      syncDeadPlayersRespawnStatus(w);
       return "destroyed";
     }
 
@@ -2890,12 +3183,9 @@ export function attachODNR(app, server, db = null) {
         const atkState = w.players.get(attackerSession.id);
         if (atkState) {
           awardMatchPassXp(w, atkState, OUTLAW_PASS.xpRewards.fortressBot, `Destroyed ${bot.name}`);
-          const wk = w.walkers.get(atkState.homeWalkerId);
-          if (wk) {
-            for (const cid of wk.crewIds) {
-              if (cid === attackerSession.id) continue;
-              const mate = w.players.get(cid);
-              if (mate) awardMatchPassXp(w, mate, OUTLAW_PASS.xpRewards.fortressBotAssist, `Fortress Bot Assist`);
+          for (const mate of getSquadPlayersInWorld(w, atkState.homeWalkerId)) {
+            if (mate.id !== attackerSession.id) {
+              awardMatchPassXp(w, mate, OUTLAW_PASS.xpRewards.fortressBotAssist, `Fortress Bot Assist`);
             }
           }
         }
@@ -3027,13 +3317,14 @@ export function attachODNR(app, server, db = null) {
     const sp = findClearSpawnInWorld(w, footprint.collisionRadius);
     const walkerId = `wk_${nextWalkerSeq++}`;
 
-    const moduleHps = {}, doorStates = {}, bedOwners = {}, chestInventories = {}, cannonState = {};
+    const moduleHps = {}, doorStates = {}, bedOwners = {}, bedSquadId = {}, chestInventories = {}, cannonState = {};
     const squadSessions = [];
     for (const mid of party.members) { const ms = sessions.get(mid); if (ms) squadSessions.push(ms); }
+    const squadNameLowers = squadSessions.map((ms) => ms.acc.nameLower);
 
-    let bedIdx = 0;
     const chestUids = [];
     const rackMods = [];
+    let firstBedUid = null;
     for (const m of (bp.modules || [])) {
       const spec = PARTS[m.partId];
       if (!spec) continue;
@@ -3042,9 +3333,10 @@ export function attachODNR(app, server, db = null) {
       if (spec.category === "cargo") { chestInventories[m.uid] = []; chestUids.push(m.uid); }
       if (spec.category === "rack") rackMods.push(m);
       if (spec.category === "bed") {
-        const ownerS = squadSessions[bedIdx % squadSessions.length] || leaderSession;
-        bedOwners[m.uid] = ownerS.acc.nameLower;
-        bedIdx++;
+        // Whole squad shares the original bed(s) on their deployed Walker!
+        bedOwners[m.uid] = [...squadNameLowers];
+        bedSquadId[m.uid] = walkerId;
+        if (!firstBedUid) firstBedUid = m.uid;
       }
       if (spec.category === "cannon") {
         cannonState[m.uid] = {
@@ -3079,12 +3371,12 @@ export function attachODNR(app, server, db = null) {
       ownerName: leaderSession.acc.name,
       ownerNameLower: leaderSession.acc.nameLower,
       blueprint: JSON.parse(JSON.stringify(bp)),
-      footprint, moduleHps, doorStates, bedOwners, chestInventories, cannonState,
+      footprint, moduleHps, doorStates, bedOwners, bedSquadId, chestInventories, cannonState,
       stationUsers: new Map(), crewIds: new Set(),
       x: sp.x, y: getDesertHeight(sp.x, sp.z, w.seed), z: sp.z,
       yaw: 0, throttle: 0, helmTurn: 0, helmStrafe: 0, vFwd: 0, vStrafe: 0, angVel: 0,
       hornActive: false, hornStyle: "train",
-      lastBumpAt: 0, activeCollKeys: new Set(), exitTimer: null,
+      lastBumpAt: 0, activeCollKeys: new Set(),
       joinedAt: now,
       stormAt: squadStormAt,
       stormNotified: false,
@@ -3140,8 +3432,7 @@ export function attachODNR(app, server, db = null) {
 
       const pInv = JSON.parse(JSON.stringify(ms.acc.profile.playerLoadout || [])).slice(0, ODNR_CONFIG.playerInvSlots);
       ms.acc.profile.playerLoadout = [];
-      const ownedBed = Object.keys(bedOwners).find((u) => bedOwners[u] === ms.acc.nameLower) || null;
-      const safeDeck = findSafeDeckPoint(walkerObj, ownedBed);
+      const safeDeck = findSafeDeckPoint(walkerObj, firstBedUid);
 
       const pStateNew = {
         id: ms.id, name: ms.acc.name, nameLower: ms.acc.nameLower,
@@ -3452,7 +3743,6 @@ export function attachODNR(app, server, db = null) {
       ny = Math.max(gy, wy);
     }
 
-    // 1. ANTI-SPEEDHACK (instant burst + rolling 1-second speed budget)
     const realMaxSpd = pState.carryingPartId
       ? CARRY_SPRINT_SPEED
       : pState.carryingSupplyCrate
@@ -3490,7 +3780,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 2. ANTI-NOCLIP (checks segment midpoints against solid walls, locked doors & Kingdom walls)
     if (nextOnWid && tgtWk) {
       const checks = (sameFrameRef && stepDist > 0.35) ? [0.33, 0.66, 1.0] : [1.0];
       for (let i = 0; i < checks.length; i++) {
@@ -3527,7 +3816,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. ANTI-FLY, ANTI-HOVER & AUTHORITATIVE GROUNDED (deck-relative Y avoids hill false positives)
     let actualGrounded = false;
     if (nextOnWid && tgtWk) {
       const fY = getWalkerFloorHeightAt(nlx, nly + 0.55, nlz, tgtWk.blueprint, tgtWk.moduleHps);
@@ -3767,7 +4055,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Step Alive Player Walkers + Per-Squad Storm + Solo 5-Min Transfer + Extract 5s Grace
+    // 3. Step Alive Player Walkers + Per-Squad Storm + Solo 5-Min Transfer
     const activeSquadCount = countActiveSquadsInWorld(w);
 
     for (const wk of Array.from(w.walkers.values())) {
@@ -3808,7 +4096,7 @@ export function attachODNR(app, server, db = null) {
               continue;
             }
           }
-        } else if (!wk.exitTimer && (now - wk.aloneSince) >= ODNR_CONFIG.soloTransferWaitMs && now >= (wk.nextTransferCheckAt || 0)) {
+        } else if (!w.squadExitTimers.has(wk.id) && (now - wk.aloneSince) >= ODNR_CONFIG.soloTransferWaitMs && now >= (wk.nextTransferCheckAt || 0)) {
           wk.nextTransferCheckAt = now + 3500;
           const targetW = findSoloTransferTargetWorld(w.id, wk.lastWorldId);
           if (targetW) {
@@ -3950,86 +4238,86 @@ export function attachODNR(app, server, db = null) {
       for (const ps of w.players.values()) {
         if (!ps.dead && ps.onWalkerId === wk.id) syncPlayerWorldPosOnWalker(ps, wk);
       }
+    }
 
-      if (wk.exitTimer) {
-        if (wk.exitTimer.mode === "extract") {
-          const chk = checkSquadInExtractionCircle(w, wk, wk.exitTimer.extractId);
-          if (!chk.ok) {
-            if (!wk.exitTimer.graceEndsAt) {
-              wk.exitTimer.graceEndsAt = now + ODNR_CONFIG.extractLeaveGraceSec * 1000;
-              wk.exitTimer.graceReason = chk.reason;
-              for (const cid of wk.crewIds) {
-                const ms = sessions.get(cid);
-                if (ms) sendJson(ms.ws, { type: "toast", text: `WARNING: ${chk.reason} Return within 5s or extraction cancels!`, color: "#ef4444" });
-              }
-            } else {
-              wk.exitTimer.graceReason = chk.reason;
-              if (now >= wk.exitTimer.graceEndsAt) {
-                wk.exitTimer = null;
-                for (const cid of wk.crewIds) {
-                  const ms = sessions.get(cid);
-                  if (ms) sendJson(ms.ws, { type: "toast", text: "Extraction INTERRUPTED — Walker or squad member left the circle for 5s!", color: "#ef4444" });
-                }
-              }
+    // 3b. Step Per-Squad Extraction & Emergency Return Timers (Supports Stolen Walkers!)
+    for (const [squadId, timer] of Array.from(w.squadExitTimers.entries())) {
+      const squadPlayers = getSquadPlayersInWorld(w, squadId);
+      if (squadPlayers.length === 0) {
+        w.squadExitTimers.delete(squadId);
+        continue;
+      }
+
+      if (timer.mode === "extract") {
+        const chk = checkSquadInExtractionCircle(w, squadId, timer.extractId);
+        if (!chk.ok) {
+          if (!timer.graceEndsAt) {
+            timer.graceEndsAt = now + ODNR_CONFIG.extractLeaveGraceSec * 1000;
+            timer.graceReason = chk.reason;
+            for (const ps of squadPlayers) {
+              const ms = sessions.get(ps.id);
+              if (ms) sendJson(ms.ws, { type: "toast", text: `WARNING: ${chk.reason} Return within 5s or extraction cancels!`, color: "#ef4444" });
             }
           } else {
-            if (wk.exitTimer.graceEndsAt) {
-              wk.exitTimer.graceEndsAt = 0;
-              wk.exitTimer.graceReason = "";
-              for (const cid of wk.crewIds) {
-                const ms = sessions.get(cid);
-                if (ms) sendJson(ms.ws, { type: "toast", text: "Back inside the extraction circle — extraction resumed!", color: "#4ade80" });
+            timer.graceReason = chk.reason;
+            if (now >= timer.graceEndsAt) {
+              w.squadExitTimers.delete(squadId);
+              for (const ps of squadPlayers) {
+                const ms = sessions.get(ps.id);
+                if (ms) sendJson(ms.ws, { type: "toast", text: "Extraction INTERRUPTED — Walker or squad member left the circle for 5s!", color: "#ef4444" });
               }
-            }
-            if (now >= wk.exitTimer.endsAt) {
-              wk.exitTimer = null;
-              wk.safelyExtracted = true;
-              const ownerAcc = accounts.get(wk.ownerNameLower);
-              if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
-
-              for (const cid of Array.from(wk.crewIds)) {
-                const ms = sessions.get(cid);
-                if (ms) {
-                  sendJson(ms.ws, {
-                    type: "toast",
-                    text: "EXTRACTION COMPLETE! All loot, Dirty Money & Supply Crates secured (+10% Outlaw Pass XP)!",
-                    color: "#4ade80"
-                  });
-                  exitPlayerToHangar(ms, "extract", null, false);
-                }
-              }
-              if (!worlds.has(w.id)) return;
-              continue;
             }
           }
         } else {
-          const moving = Math.hypot(wk.vFwd, wk.vStrafe) > 0.75 || Math.abs(wk.throttle) > 0.08 || Math.abs(wk.helmStrafe) > 0.08 || Math.abs(wk.helmTurn) > 0.08;
-          if (moving) {
-            wk.exitTimer = null;
-            for (const cid of wk.crewIds) {
-              const ms = sessions.get(cid);
-              if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return CANCELLED — Walker moved!", color: "#ef4444" });
+          if (timer.graceEndsAt) {
+            timer.graceEndsAt = 0;
+            timer.graceReason = "";
+            for (const ps of squadPlayers) {
+              const ms = sessions.get(ps.id);
+              if (ms) sendJson(ms.ws, { type: "toast", text: "Back inside the extraction circle — extraction resumed!", color: "#4ade80" });
             }
-          } else if (now >= wk.exitTimer.endsAt) {
-            wk.exitTimer = null;
-            wk.safelyExtracted = true;
-            const ownerAcc = accounts.get(wk.ownerNameLower);
-            if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, wk.hangarWalkerId, wk.moduleHps);
-
-            for (const cid of Array.from(wk.crewIds)) {
-              const ms = sessions.get(cid);
-              if (ms) {
-                sendJson(ms.ws, {
-                  type: "toast",
-                  text: "Emergency Return complete! 50% of loot saved (-40% Outlaw Pass XP).",
-                  color: "#f59e0b"
-                });
-                exitPlayerToHangar(ms, "retreat", null, false);
-              }
-            }
+          }
+          if (now >= timer.endsAt) {
+            completeSquadExtraction(w, squadId, timer.extractId);
             if (!worlds.has(w.id)) return;
             continue;
           }
+        }
+      } else {
+        const retWk = timer.retreatWalkerId ? w.walkers.get(timer.retreatWalkerId) : w.walkers.get(squadId);
+        const moving = retWk && !retWk.destroyed && (
+          Math.hypot(retWk.vFwd, retWk.vStrafe) > 0.75 ||
+          Math.abs(retWk.throttle) > 0.08 ||
+          Math.abs(retWk.helmStrafe) > 0.08 ||
+          Math.abs(retWk.helmTurn) > 0.08
+        );
+        if (moving) {
+          w.squadExitTimers.delete(squadId);
+          for (const ps of squadPlayers) {
+            const ms = sessions.get(ps.id);
+            if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return CANCELLED — Walker moved!", color: "#ef4444" });
+          }
+        } else if (now >= timer.endsAt) {
+          w.squadExitTimers.delete(squadId);
+          const homeWk = w.walkers.get(squadId);
+          if (homeWk && !homeWk.destroyed) {
+            homeWk.safelyExtracted = true;
+            const ownerAcc = accounts.get(homeWk.ownerNameLower);
+            if (ownerAcc) saveLiveDamageToHangarWalker(ownerAcc, homeWk.hangarWalkerId, homeWk.moduleHps);
+          }
+          for (const ps of squadPlayers) {
+            const ms = sessions.get(ps.id);
+            if (ms) {
+              sendJson(ms.ws, {
+                type: "toast",
+                text: "Emergency Return complete! 50% of loot saved (-40% Outlaw Pass XP).",
+                color: "#f59e0b"
+              });
+              exitPlayerToHangar(ms, "retreat", null, false);
+            }
+          }
+          if (!worlds.has(w.id)) return;
+          continue;
         }
       }
     }
@@ -4068,7 +4356,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (Zero-Lag Supply Crate & Castle Vault transfers, storm, beds, physics)
+    // 4. Step Players (Supply Crate, Castle Vault, Multi-Owner Beds, Storm, Physics)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -4111,7 +4399,7 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
-      // Zero-Lag Progressive Supply Crate Transfer (O(1) remaining counter, no mid-transfer WS spam!)
+      // Zero-Lag Progressive Supply Crate Transfer
       if (pState.supplyTransfer) {
         const st = pState.supplyTransfer;
         const keyStillHeld = st.dir === "pull" ? Boolean(inp.holdingR) : Boolean(inp.holdingT);
@@ -4199,29 +4487,70 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
+      // Multi-Owner Bed Claiming (10s enemy = 350 × prevOwners XP; 5s teammate = co-owner, 0 XP; max 1 extra bed)
       if (pState.bedClaim) {
-        const targetWk = w.walkers.get(pState.bedClaim.walkerId);
-        const mod = (targetWk && !targetWk.destroyed) ? (targetWk.blueprint.modules || []).find((m) => m.uid === pState.bedClaim.modUid) : null;
+        const bc = pState.bedClaim;
+        const targetWk = w.walkers.get(bc.walkerId);
+        const mod = (targetWk && !targetWk.destroyed) ? (targetWk.blueprint.modules || []).find((m) => m.uid === bc.modUid) : null;
         const alive = targetWk && !targetWk.destroyed && mod && (targetWk.moduleHps[mod.uid] ?? PARTS[mod.partId]?.hp) > 0;
         const mp = mod ? getModulePos(mod) : null;
         const close = targetWk && mp && pState.onWalkerId === targetWk.id && Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) <= 5.5;
-        if (!alive || !close || !inp.holdingF || carryingAny) {
+        const withinGrace = (now - (bc.startedAt || 0)) < HOLD_KEY_GRACE_MS;
+
+        if (!alive || !close || (!inp.holdingF && !withinGrace) || carryingAny) {
           pState.bedClaim = null;
-        } else if ((now - pState.bedClaim.startedAt) >= ODNR_CONFIG.bedClaimHoldSec * 1000) {
-          const prevOwner = targetWk.bedOwners[mod.uid];
-          const isEnemyWalker = targetWk.id !== pState.homeWalkerId;
-          targetWk.bedOwners[mod.uid] = pState.nameLower;
-          pState.bedClaim = null;
-          sendJson(ms.ws, { type: "sfx", k: "extract" });
-          sendJson(ms.ws, { type: "toast", text: "Bed claimed! You will now respawn here if you die.", color: "#4ade80" });
-          if (isEnemyWalker && prevOwner !== pState.nameLower) {
-            awardMatchPassXp(w, pState, OUTLAW_PASS.xpRewards.bedClaim, "Claimed Enemy Bed");
+        } else if ((now - bc.startedAt) >= (bc.durationMs || ODNR_CONFIG.bedClaimHoldSec * 1000)) {
+          if (!targetWk.bedSquadId) targetWk.bedSquadId = {};
+          const prevOwners = getBedOwnerList(targetWk, mod.uid).slice();
+          const prevSquadId = targetWk.bedSquadId[mod.uid] || null;
+          const isSameSquadNow = Boolean(prevSquadId && prevSquadId === pState.homeWalkerId && prevOwners.length > 0);
+
+          if (targetWk.id !== pState.homeWalkerId) {
+            releasePlayerOtherExtraClaimedBeds(w, pState.nameLower, pState.homeWalkerId, targetWk.id, mod.uid);
           }
-          if (prevOwner && prevOwner !== pState.nameLower) {
-            for (const os of sessions.values()) {
-              if (os.acc.nameLower === prevOwner) sendJson(os.ws, { type: "toast", text: `WARNING: ${pState.name} claimed your respawn bed!`, color: "#ef4444" });
+
+          if (isSameSquadNow) {
+            if (!prevOwners.includes(pState.nameLower)) prevOwners.push(pState.nameLower);
+            targetWk.bedOwners[mod.uid] = prevOwners;
+            targetWk.bedSquadId[mod.uid] = pState.homeWalkerId;
+            pState.bedClaim = null;
+            sendJson(ms.ws, { type: "sfx", k: "extract" });
+            sendJson(ms.ws, {
+              type: "toast",
+              text: `Co-claimed squadmate's bed (${prevOwners.length} owners, 0 XP)! You will now respawn here.`,
+              color: "#4ade80"
+            });
+          } else {
+            targetWk.bedOwners[mod.uid] = [pState.nameLower];
+            targetWk.bedSquadId[mod.uid] = pState.homeWalkerId;
+            pState.bedClaim = null;
+            sendJson(ms.ws, { type: "sfx", k: "extract" });
+
+            const enemyOwnerCount = prevOwners.filter((o) => o !== pState.nameLower).length;
+            if (prevSquadId !== pState.homeWalkerId && enemyOwnerCount > 0) {
+              const totalXp = OUTLAW_PASS.xpRewards.bedClaim * enemyOwnerCount;
+              awardMatchPassXp(
+                w, pState, totalXp,
+                `Claimed Enemy Bed (${enemyOwnerCount} owner${enemyOwnerCount > 1 ? "s" : ""})`
+              );
+            }
+
+            const stealNote = targetWk.id !== pState.homeWalkerId
+              ? " Only you own it (teammates can co-claim in 5s). Drive it to Extraction to keep it!"
+              : " You reclaimed your Walker's bed!";
+            sendJson(ms.ws, { type: "toast", text: `Bed claimed!${stealNote}`, color: "#4ade80" });
+
+            for (const prevOwner of prevOwners) {
+              if (!prevOwner || prevOwner === pState.nameLower) continue;
+              for (const os of sessions.values()) {
+                if (os.acc.nameLower === prevOwner) {
+                  sendJson(os.ws, { type: "toast", text: `WARNING: ${pState.name} claimed your respawn bed!`, color: "#ef4444" });
+                }
+              }
             }
           }
+
+          syncDeadPlayersRespawnStatus(w);
         }
       }
 
@@ -4523,7 +4852,7 @@ export function attachODNR(app, server, db = null) {
         ? vaultState
         : null;
 
-      // Per-player Loot Crate Interest Management (every 450ms — stops Crate ESP!)
+      // Per-player Loot Crate Interest Management
       if (!pState.knownCrateIds) pState.knownCrateIds = new Set();
       if (now >= (pState.nextCrateSyncAt || 0)) {
         pState.nextCrateSyncAt = now + 450;
@@ -4542,7 +4871,7 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
-      // Per-player Bertha-X & Supply Crate Interest Management (only resends when set changes or every 3.5s)
+      // Per-player Bertha-X & Supply Crate Interest Management
       const visProps = worldPropsAll.filter((pr) =>
         pr.onWalkerId === pState.homeWalkerId || pr.onWalkerId === pState.onWalkerId || isVisible(pr.x, pr.z, 185, propZoomR)
       );
@@ -4572,24 +4901,26 @@ export function attachODNR(app, server, db = null) {
         transferFog = Math.round(transferFog * 1000) / 1000;
       }
 
-      const extCheck = myWk ? checkSquadInExtractionCircle(w, myWk, null) : { ok: false, extract: null };
-      const inExtractZone = Boolean(myWk && w.extractions.some((ex) => Math.hypot(myWk.x - ex.x, myWk.z - ex.z) <= ex.radius));
+      const extCheck = checkSquadInExtractionCircle(w, pState.homeWalkerId, null);
+      const inExtractZone = Boolean(extCheck.extract);
       const allSquadInExtractZone = Boolean(extCheck.ok);
 
-      const exitStatus = (myWk && myWk.exitTimer)
+      const sqTimer = w.squadExitTimers.get(pState.homeWalkerId) || null;
+      const exitStatus = sqTimer
         ? {
-            mode: myWk.exitTimer.mode,
-            remainingSec: Math.max(0, Math.ceil((myWk.exitTimer.endsAt - now) / 1000)),
-            totalSec: myWk.exitTimer.durationSec,
-            graceRemainingSec: myWk.exitTimer.graceEndsAt
-              ? Math.max(0, Math.ceil((myWk.exitTimer.graceEndsAt - now) / 1000))
+            mode: sqTimer.mode,
+            remainingSec: Math.max(0, Math.ceil((sqTimer.endsAt - now) / 1000)),
+            totalSec: sqTimer.durationSec,
+            graceRemainingSec: sqTimer.graceEndsAt
+              ? Math.max(0, Math.ceil((sqTimer.graceEndsAt - now) / 1000))
               : 0,
-            graceReason: myWk.exitTimer.graceReason || ""
+            graceReason: sqTimer.graceReason || ""
           }
         : null;
 
-      const distToHome = myWk ? Math.hypot(pState.wx - myWk.x, pState.wz - myWk.z) : 0;
-      const stranded = !pState.dead && !pState.onWalkerId && Boolean(myWk) && distToHome >= ODNR_CONFIG.strandedReturnDist;
+      const returnTargetWk = myWk || (findValidRespawnBed(w, pState.nameLower, pState.homeWalkerId)?.walker || null);
+      const distToHome = returnTargetWk ? Math.hypot(pState.wx - returnTargetWk.x, pState.wz - returnTargetWk.z) : 0;
+      const stranded = !pState.dead && !pState.onWalkerId && Boolean(returnTargetWk) && distToHome >= ODNR_CONFIG.strandedReturnDist;
 
       let cannonHud = null;
       if (onWk && pState.stationType === "cannon" && pState.stationUid) {
@@ -4650,8 +4981,9 @@ export function attachODNR(app, server, db = null) {
       }
 
       const bedClaimPct = pState.bedClaim
-        ? Math.min(100, Math.round(((now - pState.bedClaim.startedAt) / (ODNR_CONFIG.bedClaimHoldSec * 1000)) * 100))
+        ? Math.min(100, Math.round(((now - pState.bedClaim.startedAt) / Math.max(500, pState.bedClaim.durationMs || 10000)) * 100))
         : 0;
+      const bedClaimIsTeammate = Boolean(pState.bedClaim?.isTeammate);
 
       let supplyTransferHud = null;
       if (pState.supplyTransfer) {
@@ -4679,6 +5011,8 @@ export function attachODNR(app, server, db = null) {
         };
       }
 
+      const canRespawnLive = pState.dead ? Boolean(findValidRespawnBed(w, pState.nameLower, pState.homeWalkerId)) : false;
+
       sendJson(ms.ws, {
         type: "exp_frame",
         worldId: w.id,
@@ -4704,7 +5038,8 @@ export function attachODNR(app, server, db = null) {
         maxInvSlots: ODNR_CONFIG.playerInvSlots,
         matchXp: Math.round(pState.matchXp || 0),
         inExtractZone, allSquadInExtractZone, exitStatus, stranded,
-        cannonHud, containerView, bedClaimPct, supplyTransferHud, vaultTransferHud,
+        canRespawn: canRespawnLive,
+        cannonHud, containerView, bedClaimPct, bedClaimIsTeammate, supplyTransferHud, vaultTransferHud,
         regenActive: pState.regenHpLeft > 0.5
       });
     }
@@ -4823,7 +5158,7 @@ export function attachODNR(app, server, db = null) {
           if (password.length < 4 || password.length > 32) { sendJson(ws, { type: "auth_error", message: "Password must be 4–32 characters." }); return; }
           const key = name.toLowerCase();
           if (accounts.has(key)) { sendJson(ws, { type: "auth_error", message: "Callsign already exists. Switch to Sign In." }); return; }
-          const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], permanentParts: {}, lastWorldId: null, wasWiped: false, profile: createFreshProfile() };
+          const acc = { name, nameLower: key, passHash: hashPassword(key, password), paidLedger: [], permanentParts: {}, pendingStolenWalkers: [], lastWorldId: null, wasWiped: false, profile: createFreshProfile() };
           accounts.set(key, acc); markDirty(); saveAllToDb();
           spawnSession(ws, acc);
           return;
@@ -4859,6 +5194,134 @@ export function attachODNR(app, server, db = null) {
           if (s.worldId) return;
           leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s); sendProfileSync(s);
           sendJson(ws, { type: "toast", text: "Created new solo/squad lobby.", color: "#38bdf8" });
+          return;
+        }
+
+        // ==================== RESOLVE CAPTURED ENEMY WALKERS IN HANGAR ====================
+        if (msg.type === "resolve_stolen_walkers") {
+          if (s.worldId) return;
+          const pending = Array.isArray(s.acc.pendingStolenWalkers) ? s.acc.pendingStolenWalkers : [];
+          if (pending.length === 0) return;
+
+          if (msg.discardAll) {
+            s.acc.pendingStolenWalkers = [];
+            markDirty();
+            sendJson(ws, { type: "toast", text: "Kept your current Hangar fleet — captured Walker(s) discarded.", color: "#facc15" });
+            syncPartyHangar(s);
+            return;
+          }
+
+          const rawChoices = Array.isArray(msg.choices) ? msg.choices : [];
+          const choiceMap = new Map();
+          for (const ch of rawChoices) {
+            if (ch && ch.id) choiceMap.set(String(ch.id), ch);
+          }
+
+          let plannedAdds = 0;
+          const usedReplaceTargets = new Set();
+          const actions = [];
+
+          for (const sw of pending) {
+            const ch = choiceMap.get(sw.id) || { action: "discard" };
+            const act = String(ch.action || "discard");
+            if (act === "add") {
+              plannedAdds++;
+              actions.push({ sw, act: "add", targetId: null });
+            } else if (act === "replace") {
+              const tid = String(ch.targetWalkerId || "");
+              const exists = (p.walkers || []).some((w) => w.id === tid);
+              if (!exists) {
+                sendJson(ws, { type: "toast", text: "Invalid Hangar Walker chosen to replace!", color: "#ef4444" });
+                return;
+              }
+              if (usedReplaceTargets.has(tid)) {
+                sendJson(ws, { type: "toast", text: "Two captured Walkers cannot replace the same Hangar slot!", color: "#ef4444" });
+                return;
+              }
+              usedReplaceTargets.add(tid);
+              actions.push({ sw, act: "replace", targetId: tid });
+            } else {
+              actions.push({ sw, act: "discard", targetId: null });
+            }
+          }
+
+          if ((p.walkers || []).length + plannedAdds > MAX_HANGAR_WALKERS) {
+            sendJson(ws, {
+              type: "toast",
+              text: `Hangar max is ${MAX_HANGAR_WALKERS} Walkers! Choose "Replace" or "Discard" for extra captured Walkers.`,
+              color: "#ef4444"
+            });
+            return;
+          }
+
+          let keptCount = 0;
+          let lastNewId = null;
+
+          for (const item of actions) {
+            if (item.act === "discard") continue;
+            const sw = item.sw;
+            const newId = `hw_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
+            const newHw = {
+              id: newId,
+              blueprint: JSON.parse(JSON.stringify(sw.blueprint)),
+              chestLoadout: [],
+              rackCrates: 0,
+              moduleHps: { ...(sw.moduleHps || {}) },
+              destroyed: false
+            };
+
+            if (item.act === "replace") {
+              const idx = p.walkers.findIndex((w) => w.id === item.targetId);
+              if (idx >= 0) {
+                const oldHw = p.walkers[idx];
+                if (Array.isArray(oldHw.chestLoadout) && oldHw.chestLoadout.length > 0) {
+                  commitItemsToAccount(s.acc, oldHw.chestLoadout);
+                  oldHw.chestLoadout = [];
+                }
+                if ((oldHw.rackCrates || 0) > 0) {
+                  commitItemsToAccount(s.acc, [{ itemId: "supply_crate", qty: oldHw.rackCrates }]);
+                  oldHw.rackCrates = 0;
+                }
+                if (!oldHw.destroyed) {
+                  for (const m of (oldHw.blueprint?.modules || [])) {
+                    const spec = PARTS[m.partId];
+                    if (!spec) continue;
+                    const curHp = oldHw.moduleHps?.[m.uid] ?? spec.hp;
+                    if (curHp < spec.hp) dismantleDamagedOrDestroyedModule(s.acc, m.partId, curHp, null);
+                  }
+                }
+                const stolenParts = countBlueprintParts(newHw.blueprint);
+                for (const [pid, qty] of Object.entries(stolenParts)) {
+                  if (PARTS[pid]) p.partInventory[pid] = (p.partInventory[pid] || 0) + qty;
+                }
+                p.walkers[idx] = newHw;
+                lastNewId = newId;
+                keptCount++;
+              }
+            } else if (item.act === "add") {
+              const stolenParts = countBlueprintParts(newHw.blueprint);
+              for (const [pid, qty] of Object.entries(stolenParts)) {
+                if (PARTS[pid]) p.partInventory[pid] = (p.partInventory[pid] || 0) + qty;
+              }
+              p.walkers.push(newHw);
+              lastNewId = newId;
+              keptCount++;
+            }
+          }
+
+          ensurePermanentPartsFloor(s.acc);
+          if (lastNewId) p.selectedWalkerId = lastNewId;
+          s.acc.pendingStolenWalkers = [];
+          markDirty();
+          sendJson(ws, { type: "sfx", k: keptCount > 0 ? "craft" : "step" });
+          sendJson(ws, {
+            type: "toast",
+            text: keptCount > 0
+              ? `Added ${keptCount} captured Walker(s) to your Hangar fleet!`
+              : "Kept your current Hangar fleet.",
+            color: keptCount > 0 ? "#4ade80" : "#facc15"
+          });
+          syncPartyHangar(s);
           return;
         }
 
@@ -5489,8 +5952,8 @@ export function attachODNR(app, server, db = null) {
 
         if (msg.type === "respawn_bed") {
           if (!pState.dead) return;
-          const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
-          if (!bedInfo) { sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Return to Hangar.", color: "#ef4444" }); return; }
+          const bedInfo = findValidRespawnBed(w, s.acc.nameLower, pState.homeWalkerId);
+          if (!bedInfo) { sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Wait for a repair or return to Hangar.", color: "#ef4444" }); return; }
           const safePt = findSafeDeckPoint(bedInfo.walker, bedInfo.bedUid);
           pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0; pState.carryingPartId = null;
           pState.carryingSupplyCrate = null; clearPlayerSupplyTransfer(w, pState); pState.vaultTransfer = null;
@@ -5773,25 +6236,27 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (msg.type === "return_to_walker") {
-          if (!homeWk || pState.onWalkerId) return;
-          if (Math.hypot(pState.wx - homeWk.x, pState.wz - homeWk.z) < ODNR_CONFIG.strandedReturnDist) return;
+          if (pState.onWalkerId) return;
+          const bedInfo = findValidRespawnBed(w, s.acc.nameLower, pState.homeWalkerId);
+          const destWk = homeWk || (bedInfo ? bedInfo.walker : null);
+          if (!destWk) return;
+          if (Math.hypot(pState.wx - destWk.x, pState.wz - destWk.z) < ODNR_CONFIG.strandedReturnDist) return;
           if (pState.carryingPartId) dropPlayerCarriedProp(w, pState, true);
           if (pState.carryingSupplyCrate) dropPlayerCarriedSupplyCrate(w, pState, true);
           if (pState.inventory.length > 0) {
             spawnDroppedLootCrate(w, pState.wx, pState.wz, pState.inventory, "player_wreck");
             pState.inventory = [];
           }
-          const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
-          const destWk = bedInfo ? bedInfo.walker : homeWk;
-          const safePt = findSafeDeckPoint(destWk, bedInfo ? bedInfo.bedUid : null);
-          pState.onWalkerId = destWk.id;
+          const spawnWk = bedInfo ? bedInfo.walker : destWk;
+          const safePt = findSafeDeckPoint(spawnWk, bedInfo ? bedInfo.bedUid : null);
+          pState.onWalkerId = spawnWk.id;
           pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
-          syncPlayerWorldPosOnWalker(pState, destWk);
+          syncPlayerWorldPosOnWalker(pState, spawnWk);
           pState.vy = 0; pState.grounded = true;
           pState.openContainer = null;
           clearPlayerSupplyTransfer(w, pState);
           pState.vaultTransfer = null;
-          pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
+          pState.fallPeakY = spawnWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
           pState.posSeq = (pState.posSeq || 1) + 1;
           pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
           sendJson(ws, { type: "teleported_walker" });
@@ -5952,9 +6417,27 @@ export function attachODNR(app, server, db = null) {
           const modUid = String(msg.modUid || "");
           const mod = (curWk.blueprint.modules || []).find((m) => m.uid === modUid);
           if (!mod || PARTS[mod.partId]?.category !== "bed") return;
-          if ((curWk.moduleHps[modUid] ?? PARTS[mod.partId].hp) <= 0) { sendJson(ws, { type: "toast", text: "That bed is destroyed (0 HP)!", color: "#ef4444" }); return; }
-          if (curWk.bedOwners[modUid] === pState.nameLower) { sendJson(ws, { type: "toast", text: "You already own this respawn bed.", color: "#4ade80" }); return; }
-          pState.bedClaim = { walkerId: curWk.id, modUid, startedAt: Date.now() };
+          if ((curWk.moduleHps[modUid] ?? PARTS[mod.partId].hp) <= 0) {
+            sendJson(ws, { type: "toast", text: "That bed is destroyed (0 HP)! Repair it first.", color: "#ef4444" });
+            return;
+          }
+          if (isBedOwnedBy(curWk, modUid, pState.nameLower)) {
+            sendJson(ws, { type: "toast", text: "You already own this respawn bed.", color: "#4ade80" });
+            return;
+          }
+          const owners = getBedOwnerList(curWk, modUid);
+          const isTeammateBed = Boolean(curWk.bedSquadId?.[modUid] === pState.homeWalkerId && owners.length > 0);
+          const durationMs = isTeammateBed
+            ? Math.round(ODNR_CONFIG.bedClaimHoldSec * 500)
+            : Math.round(ODNR_CONFIG.bedClaimHoldSec * 1000);
+          s.input.holdingF = true;
+          pState.bedClaim = {
+            walkerId: curWk.id,
+            modUid,
+            startedAt: Date.now(),
+            durationMs,
+            isTeammate: isTeammateBed
+          };
           return;
         }
 
@@ -5967,9 +6450,10 @@ export function attachODNR(app, server, db = null) {
           if ((curWk.moduleHps[modUid] ?? spec.hp) <= 0) return;
           const mp = getModulePos(mod);
           if (Math.hypot(pState.lx - mp.lx, pState.lz - mp.lz) > 6.2 || Math.abs(pState.ly - mp.ly) > 2.4) return;
-          if ((spec.material === "metal" || spec.material === "tank") && !curWk.crewIds.has(s.id) && pState.homeWalkerId !== curWk.id) {
+          const hasAccess = curWk.crewIds.has(s.id) || pState.homeWalkerId === curWk.id || isWalkerClaimedBySquad(curWk, pState.homeWalkerId);
+          if ((spec.material === "metal" || spec.material === "tank") && !hasAccess) {
             sendJson(ws, { type: "sfx", k: "bump" });
-            sendJson(ws, { type: "toast", text: "Locked! Only this Walker's squad can open armored doors.", color: "#ef4444" });
+            sendJson(ws, { type: "toast", text: "Locked! Claim a bed on this Walker or belong to its squad to open armored doors.", color: "#ef4444" });
             return;
           }
           curWk.doorStates[modUid] = !curWk.doorStates[modUid];
@@ -6004,6 +6488,20 @@ export function attachODNR(app, server, db = null) {
           curWk.moduleHps[modUid] = nextHp;
           sendJson(ws, { type: "sfx", k: "repair" });
           sendJson(ws, { type: "toast", text: `Repaired ${spec.name} (-1 ${SCRAPS[matKey]?.name}): ${nextHp}/${spec.hp} HP`, color: "#4ade80" });
+
+          // Auto-restore respawn option for dead bed owners as soon as their bed is repaired above 0 HP!
+          if (spec.category === "bed" && curHp <= 0 && nextHp > 0) {
+            syncDeadPlayersRespawnStatus(w);
+            const owners = getBedOwnerList(curWk, modUid);
+            for (const oLower of owners) {
+              for (const ps of w.players.values()) {
+                if (ps.dead && ps.nameLower === oLower) {
+                  const oms = sessions.get(ps.id);
+                  if (oms) sendJson(oms.ws, { type: "toast", text: "Your respawn bed was repaired! You can Respawn now!", color: "#4ade80" });
+                }
+              }
+            }
+          }
           return;
         }
 
@@ -6275,21 +6773,22 @@ export function attachODNR(app, server, db = null) {
           return;
         }
 
-        // ==================== EXTRACTION, EMERGENCY RETURN & CANCEL ====================
+        // ==================== EXTRACTION (WITH STOLEN WALKERS), EMERGENCY RETURN & CANCEL ====================
         if (msg.type === "start_extract") {
-          if (!homeWk) return;
-          if (homeWk.exitTimer) {
+          const squadId = pState.homeWalkerId;
+          if (!squadId) return;
+          if (w.squadExitTimers.has(squadId)) {
             sendJson(ws, { type: "toast", text: "An exit countdown is already active — cancel it first!", color: "#f59e0b" });
             return;
           }
-          const chk = checkSquadInExtractionCircle(w, homeWk, null);
+          const chk = checkSquadInExtractionCircle(w, squadId, null);
           if (!chk.ok || !chk.extract) {
-            sendJson(ws, { type: "toast", text: chk.reason || "Walker and all squad members must be inside the green Extraction Circle!", color: "#f59e0b" });
+            sendJson(ws, { type: "toast", text: chk.reason || "Your Walker is not inside the green Extraction Circle!", color: "#f59e0b" });
             return;
           }
           const now = Date.now();
-          homeWk.transferState = null;
-          homeWk.exitTimer = {
+          if (homeWk) homeWk.transferState = null;
+          w.squadExitTimers.set(squadId, {
             mode: "extract",
             extractId: chk.extract.id,
             startedAt: now,
@@ -6297,14 +6796,20 @@ export function attachODNR(app, server, db = null) {
             endsAt: now + ODNR_CONFIG.extractDurationSec * 1000,
             graceEndsAt: 0,
             graceReason: ""
-          };
+          });
           sendJson(ws, { type: "sfx", k: "extract" });
-          for (const cid of homeWk.crewIds) {
-            const ms = sessions.get(cid);
+          const stolenCnt = chk.stolenWalkers.length;
+          const extraNote = stolenCnt > 0
+            ? (chk.homeWk
+              ? ` Original + ${stolenCnt} stolen Walker(s) in circle!`
+              : ` Extracting ${stolenCnt} stolen Walker(s) — original Walker NOT in circle (will be lost)!`)
+            : "";
+          for (const sp of getSquadPlayersInWorld(w, squadId)) {
+            const ms = sessions.get(sp.id);
             if (ms) {
               sendJson(ms.ws, {
                 type: "toast",
-                text: "EXTRACTION STARTED (2:00)! Keep Walker & all squad members inside the green circle (+10% Pass XP)!",
+                text: `EXTRACTION STARTED (2:00)!${extraNote} Keep Walker & squad inside the green circle (+10% Pass XP)!`,
                 color: "#4ade80"
               });
             }
@@ -6313,38 +6818,47 @@ export function attachODNR(app, server, db = null) {
         }
 
         if (msg.type === "start_emergency_retreat") {
-          if (!homeWk) return;
-          if (homeWk.exitTimer) {
+          const squadId = pState.homeWalkerId;
+          if (!squadId) return;
+          if (w.squadExitTimers.has(squadId)) {
             sendJson(ws, { type: "toast", text: "An exit countdown is already active — cancel it first!", color: "#f59e0b" });
             return;
           }
-          const moving = Math.hypot(homeWk.vFwd, homeWk.vStrafe) > 0.75 || Math.abs(homeWk.throttle) > 0.08 || Math.abs(homeWk.helmStrafe) > 0.08 || Math.abs(homeWk.helmTurn) > 0.08;
+          const retWk = homeWk || (curWk && isWalkerClaimedBySquad(curWk, squadId) ? curWk : null);
+          if (!retWk) {
+            sendJson(ws, { type: "toast", text: "No intact Walker available for Emergency Return!", color: "#ef4444" });
+            return;
+          }
+          const moving = Math.hypot(retWk.vFwd, retWk.vStrafe) > 0.75 || Math.abs(retWk.throttle) > 0.08 || Math.abs(retWk.helmStrafe) > 0.08 || Math.abs(retWk.helmTurn) > 0.08;
           if (moving) { sendJson(ws, { type: "toast", text: "Stop Walker completely at Helm [X] first!", color: "#ef4444" }); return; }
           const now = Date.now();
-          homeWk.transferState = null;
-          homeWk.exitTimer = {
+          if (homeWk) homeWk.transferState = null;
+          w.squadExitTimers.set(squadId, {
             mode: "retreat",
+            retreatWalkerId: retWk.id,
             startedAt: now,
             durationSec: ODNR_CONFIG.retreatDurationSec,
             endsAt: now + ODNR_CONFIG.retreatDurationSec * 1000,
             graceEndsAt: 0,
             graceReason: ""
-          };
+          });
           sendJson(ws, { type: "sfx", k: "helm" });
-          for (const cid of homeWk.crewIds) {
-            const ms = sessions.get(cid);
+          for (const sp of getSquadPlayersInWorld(w, squadId)) {
+            const ms = sessions.get(sp.id);
             if (ms) sendJson(ms.ws, { type: "toast", text: "Emergency Return started (1:00). 50% of loot saved (-40% Outlaw Pass XP)!", color: "#f59e0b" });
           }
           return;
         }
 
         if (msg.type === "cancel_exit") {
-          if (!homeWk || !homeWk.exitTimer) return;
-          const wasExtract = homeWk.exitTimer.mode === "extract";
-          homeWk.exitTimer = null;
+          const squadId = pState.homeWalkerId;
+          const timer = squadId ? w.squadExitTimers.get(squadId) : null;
+          if (!timer) return;
+          const wasExtract = timer.mode === "extract";
+          w.squadExitTimers.delete(squadId);
           sendJson(ws, { type: "sfx", k: "helm" });
-          for (const cid of homeWk.crewIds) {
-            const ms = sessions.get(cid);
+          for (const sp of getSquadPlayersInWorld(w, squadId)) {
+            const ms = sessions.get(sp.id);
             if (ms) {
               sendJson(ms.ws, {
                 type: "toast",
