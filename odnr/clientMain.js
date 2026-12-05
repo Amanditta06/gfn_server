@@ -251,6 +251,7 @@ let inExpedition = false;
 let latestExpFrame = null;
 let myPlayerState = null;
 let prevOnWalkerId = null;
+let lastServerPosSeq = -1;
 let hoveredHit = null;
 const trackedHornWalkers = new Set();
 
@@ -311,6 +312,12 @@ const keys = {
 };
 
 const world = createWorld3D(canvas, {
+  onLocalWalkerChange: (oldWid, newWid, oldYaw, newYaw) => {
+    const worldYawNow = oldWid ? (oldYaw + localYaw) : localYaw;
+    localYaw = newWid ? wrapAngle(worldYawNow - newYaw) : wrapAngle(worldYawNow);
+    prevOnWalkerId = newWid;
+    sendExpInputNow();
+  },
   onBlueprintTransform: (uid, lx, ly, lz, rotRad) => {
     if (!draftBp || !canEditSelectedWalker()) return;
     const m = draftBp.modules.find((x) => x.uid === uid);
@@ -418,7 +425,8 @@ function sendExpInputNow() {
     holdingT: keys.holdingT && !blocked,
     horn: keys.horn && !blocked,
     localYaw,
-    weapon: activeWeapon
+    weapon: activeWeapon,
+    pos: world.getLocalPlayerPose()
   });
 }
 
@@ -1040,11 +1048,24 @@ const net = createNetClient({
       if (msg.players && profile) {
         const self = msg.players.find((p) => p.name === profile.name);
         if (self) {
-          if (prevOnWalkerId !== self.onWalkerId) {
-            const oldW = prevOnWalkerId ? (msg.walkers || []).find((wk) => wk.id === prevOnWalkerId) : null;
-            const newW = self.onWalkerId ? (msg.walkers || []).find((wk) => wk.id === self.onWalkerId) : null;
-            const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
-            localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
+          const srvSeq = msg.myPosSeq || 1;
+          const seqChanged = srvSeq !== lastServerPosSeq;
+          if (seqChanged) {
+            lastServerPosSeq = srvSeq;
+            if (prevOnWalkerId !== self.onWalkerId) {
+              const oldW = prevOnWalkerId ? (msg.walkers || []).find((wk) => wk.id === prevOnWalkerId) : null;
+              const newW = self.onWalkerId ? (msg.walkers || []).find((wk) => wk.id === self.onWalkerId) : null;
+              const worldYawNow = oldW ? (oldW.yaw + localYaw) : localYaw;
+              localYaw = newW ? wrapAngle(worldYawNow - newW.yaw) : wrapAngle(worldYawNow);
+            }
+            prevOnWalkerId = self.onWalkerId;
+          } else if (!self.dead && !self.stationType) {
+            const lp = world.getLocalPlayerPose();
+            if (lp && lp.seq === srvSeq) {
+              self.onWalkerId = lp.onWalkerId;
+              self.lx = lp.lx; self.ly = lp.ly; self.lz = lp.lz;
+              self.wx = lp.wx; self.wy = lp.wy; self.wz = lp.wz;
+            }
           }
           const carryingAnything = Boolean(self.carryingPartId || self.carryingSupplyCrate);
           if (self.stationType || carryingAnything) setZoom("none");
@@ -1060,7 +1081,6 @@ const net = createNetClient({
             priorityPickerOpen = false;
             if (cannonSupplyOpen) closeCannonSupplyModal(false);
           }
-          prevOnWalkerId = self.onWalkerId;
           mySessionId = self.id;
           myPlayerState = self;
         }
