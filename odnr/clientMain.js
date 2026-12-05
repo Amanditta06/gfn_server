@@ -1,9 +1,8 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
-// Supply Crates ([G] Lift • [F] Open/Rack • [X] Drop • [C]/1-5 Filter • Hold [R]/[T])
-// Dynamic Progressive Transfer Bar • Metal Supply Rack Hangar Loader (2+2)
-// Bertha-X ([G] Lift • [X] Drop) • Live Minimap • Cached HUD Dirty-Check
-// Squad 20-Min Gradual Storm • Solo 5-Min Server Transfer (Mist + Fade)
+// Black Market (Browse/Sort/My Listings/Sell Any Item) • Dirty Money HUD
+// Castle Vault Heist (Hold [F]) • Fixed Instant Supply Crate Transfers [R]/[T]
+// First-Person Tool Action Anim • Safe Reconnect Hangar Reset • Live Minimap
 // =========================================================================
 
 import {
@@ -20,6 +19,8 @@ import {
   getOutlawPassProgress,
   isRarityCraftable,
   getItemDef,
+  getItemRarityRank,
+  getMarketItemType,
   computeWalkerStats,
   countBlueprintParts,
   getModulePos,
@@ -36,8 +37,8 @@ const fadeTextEl = document.getElementById("fadeText");
 const minimapCanvas = document.getElementById("minimapCanvas");
 const minimapCtx = minimapCanvas.getContext("2d");
 
-// ==================== DYNAMICALLY ENSURE SUPPLY CRATE HUD ELEMENTS ====================
-function ensureSupplyHudElements() {
+// ==================== ENSURE DYNAMIC HUD ELEMENTS ====================
+function ensureTransferHudElements() {
   const carryBanner = document.getElementById("carryBanner");
   let carryHintEl = document.getElementById("carryHintTxt");
   let supplyFilterBar = document.getElementById("supplyFilterBar");
@@ -46,13 +47,11 @@ function ensureSupplyHudElements() {
     supplyFilterBar = document.createElement("div");
     supplyFilterBar.id = "supplyFilterBar";
     supplyFilterBar.className = "hidden";
-    supplyFilterBar.style.cssText = "display:flex;gap:5px;justify-content:center;flex-wrap:wrap;margin-top:5px;";
     carryBanner.appendChild(supplyFilterBar);
   }
   if (carryBanner && !carryHintEl) {
     carryHintEl = document.createElement("div");
     carryHintEl.id = "carryHintTxt";
-    carryHintEl.style.cssText = "font-size:0.72rem;color:#e2e8f0;margin-top:4px;opacity:0.92;";
     carryBanner.appendChild(carryHintEl);
   }
 
@@ -63,31 +62,41 @@ function ensureSupplyHudElements() {
     stBox = document.createElement("div");
     stBox.id = "supplyTransferBox";
     stBox.className = "hidden";
-    stBox.style.cssText = [
-      "position:fixed", "left:50%", "bottom:124px", "transform:translateX(-50%)",
-      "min-width:290px", "max-width:410px", "padding:8px 14px", "border-radius:10px",
-      "background:rgba(15,12,8,0.88)", "border:2px solid #22c55e",
-      "box-shadow:0 6px 24px rgba(0,0,0,0.55)", "z-index:26", "pointer-events:none",
-      "text-align:center", "font-family:inherit"
-    ].join(";");
     stTxt = document.createElement("div");
     stTxt.id = "supplyTransferTxt";
-    stTxt.style.cssText = "font-size:0.80rem;font-weight:800;color:#bbf7d0;margin-bottom:5px;letter-spacing:0.3px;";
     const barWrap = document.createElement("div");
-    barWrap.style.cssText = "width:100%;height:9px;background:rgba(255,255,255,0.14);border-radius:99px;overflow:hidden;";
+    barWrap.className = "supply-transfer-track";
     stFill = document.createElement("div");
     stFill.id = "supplyTransferFill";
-    stFill.style.cssText = "width:0%;height:100%;background:#22c55e;transition:width 0.09s linear;";
     barWrap.appendChild(stFill);
     stBox.appendChild(stTxt);
     stBox.appendChild(barWrap);
     document.body.appendChild(stBox);
   }
 
-  return { carryHintEl, supplyFilterBar, stBox, stTxt, stFill };
+  let vtBox = document.getElementById("vaultTransferBox");
+  let vtTxt = document.getElementById("vaultTransferTxt");
+  let vtFill = document.getElementById("vaultTransferFill");
+  if (!vtBox) {
+    vtBox = document.createElement("div");
+    vtBox.id = "vaultTransferBox";
+    vtBox.className = "hidden";
+    vtTxt = document.createElement("div");
+    vtTxt.id = "vaultTransferTxt";
+    const barWrap = document.createElement("div");
+    barWrap.className = "supply-transfer-track";
+    vtFill = document.createElement("div");
+    vtFill.id = "vaultTransferFill";
+    barWrap.appendChild(vtFill);
+    vtBox.appendChild(vtTxt);
+    vtBox.appendChild(barWrap);
+    document.body.appendChild(vtBox);
+  }
+
+  return { carryHintEl, supplyFilterBar, stBox, stTxt, stFill, vtBox, vtTxt, vtFill };
 }
 
-const SUPPLY_UI = ensureSupplyHudElements();
+const TRANSFER_UI = ensureTransferHudElements();
 
 // ==================== CACHED HIGH-FREQUENCY HUD ELEMENTS ====================
 const HUD = {
@@ -98,11 +107,14 @@ const HUD = {
   totalPlayers:       document.getElementById("hudTotalPlayers"),
   carryBanner:        document.getElementById("carryBanner"),
   carryTitle:         document.getElementById("carryTitle"),
-  carryHintTxt:       SUPPLY_UI.carryHintEl,
-  supplyFilterBar:    SUPPLY_UI.supplyFilterBar,
-  supplyTransferBox:  SUPPLY_UI.stBox,
-  supplyTransferTxt:  SUPPLY_UI.stTxt,
-  supplyTransferFill: SUPPLY_UI.stFill,
+  carryHintTxt:       TRANSFER_UI.carryHintEl,
+  supplyFilterBar:    TRANSFER_UI.supplyFilterBar,
+  supplyTransferBox:  TRANSFER_UI.stBox,
+  supplyTransferTxt:  TRANSFER_UI.stTxt,
+  supplyTransferFill: TRANSFER_UI.stFill,
+  vaultTransferBox:   TRANSFER_UI.vtBox,
+  vaultTransferTxt:   TRANSFER_UI.vtTxt,
+  vaultTransferFill:  TRANSFER_UI.vtFill,
   weaponBar:          document.getElementById("weaponBar"),
   openInvBtn:         document.getElementById("openInvBtn"),
   titleEl:            document.querySelector("#hudTopLeft .hud-title"),
@@ -149,7 +161,6 @@ const HUD = {
   deathOverlay:       document.getElementById("deathOverlay")
 };
 
-// Dirty-check cache so DOM attributes are ONLY written when values actually change
 const domCache = new Map();
 function resetDomCache() { domCache.clear(); }
 
@@ -190,7 +201,6 @@ function setDisabled(key, el, flag) {
 
 const MAX_HANGAR_WALKERS = 3;
 
-// 3-Way Material Upgrade/Swap Cycles in 3D Forge: Wood -> Metal -> Tank Armor -> Wood
 const MAT_SWAP_GROUPS = [
   ["panel_wood", "panel_iron", "panel_tank"],
   ["wall_wood", "wall_metal", "wall_tank"],
@@ -222,12 +232,20 @@ let party = null;
 let draftBp = null;
 let draftWalkerId = null;
 let forgeDirty = false;
-let hangarArea = "fleet";       // "fleet" | "main" | "forge" | "pass"
+let hangarArea = "fleet";       // "fleet" | "main" | "forge" | "market" | "pass"
 let hangarTab = "build";        // "build" | "tech" | "craft" | "ammo"
 let selectedModUid = null;
 let snapEnabled = true;
 let gizmoMode = "translate";
 let pendingDeleteWalkerId = null;
+
+// Black Market client state
+let marketListings = [];
+let marketTab = "browse";       // "browse" | "mine" | "sell"
+let marketSortBy = "time";      // "type" | "rarity" | "time"
+let marketSortDir = "desc";     // "desc" | "asc"
+let marketSearch = "";
+let marketSellSelectedId = null;
 
 let inExpedition = false;
 let latestExpFrame = null;
@@ -318,6 +336,25 @@ function formatMMSS(sec) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function formatTimeAgo(ts) {
+  const sec = Math.max(0, Math.floor((Date.now() - (ts || 0)) / 1000));
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return `${Math.floor(hr / 24)}d ago`;
+}
+
+function formatTimeLeft(expTs) {
+  const sec = Math.max(0, Math.floor(((expTs || 0) - Date.now()) / 1000));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  if (d > 0) return `${d}d ${h}h left`;
+  const m = Math.floor((sec % 3600) / 60);
+  return `${h}h ${m}m left`;
+}
+
 function addFeed(text, color = "#facc15") {
   const el = document.createElement("div");
   el.className = "feed-item";
@@ -360,6 +397,29 @@ function cycleSupplyFilter() {
   const idx = SUPPLY_FILTER_ORDER.indexOf(activeSupplyFilter);
   const next = SUPPLY_FILTER_ORDER[(idx + 1) % SUPPLY_FILTER_ORDER.length];
   setSupplyFilter(next);
+}
+
+function sendExpInputNow() {
+  if (!inExpedition) return;
+  const blocked = isAnyModalOpen();
+  net.send({
+    type: "exp_input",
+    up: keys.up && !blocked,
+    down: keys.down && !blocked,
+    left: keys.left && !blocked,
+    right: keys.right && !blocked,
+    strafeLeft: keys.strafeLeft && !blocked,
+    strafeRight: keys.strafeRight && !blocked,
+    sprint: keys.sprint && !blocked,
+    jump: keys.jump && !blocked,
+    allStop: keys.allStop && !blocked && Boolean(myPlayerState?.stationType === "helm"),
+    holdingF: keys.holdingF && !blocked,
+    holdingR: keys.holdingR && !blocked,
+    holdingT: keys.holdingT && !blocked,
+    horn: keys.horn && !blocked,
+    localYaw,
+    weapon: activeWeapon
+  });
 }
 
 // ==================== FLEET & PERMISSION HELPERS ====================
@@ -451,7 +511,7 @@ function selectWeapon(wKey) {
   document.querySelectorAll(".w-slot").forEach((s) => s.classList.toggle("active", s.dataset.w === activeWeapon));
 }
 
-// ==================== PERSONAL MINIMAP (BAKED STATIC LANDMARKS + LIVE TRACKING) ====================
+// ==================== PERSONAL MINIMAP ====================
 function bakeMinimapBase(worldData) {
   const size = minimapCanvas.width || 152;
   const half = ODNR_CONFIG.worldHalfSize;
@@ -559,7 +619,7 @@ function drawMinimapSelfOnly(worldYaw, liveX = null, liveZ = null) {
   minimapCtx.restore();
 }
 
-// ==================== BLACK FADE SCREEN TRANSITIONS (STANDARD + GRADUAL TRANSFER) ====================
+// ==================== BLACK FADE SCREEN TRANSITIONS ====================
 let fadeTimer1 = null, fadeTimer2 = null, fadeTimer3 = null;
 
 function runFadeTransition(label, midFn) {
@@ -819,6 +879,13 @@ const net = createNetClient({
         updateSelectedTag();
       }
     }
+    else if (msg.type === "market_sync") {
+      marketListings = Array.isArray(msg.listings) ? msg.listings : [];
+      if (profile && msg.dirtyMoney !== undefined) {
+        profile.dirtyMoney = msg.dirtyMoney;
+      }
+      if (!inExpedition) renderBlackMarketArea();
+    }
     else if (msg.type === "party_sync") {
       party = msg;
       if (msg.members && profile) {
@@ -855,6 +922,7 @@ const net = createNetClient({
         keys.horn = false;
         keys.holdingR = false;
         keys.holdingT = false;
+        keys.holdingF = false;
         setZoom("none");
         closeSplitModal();
         closeDeleteWalkerModal();
@@ -867,6 +935,7 @@ const net = createNetClient({
           document.getElementById(id).classList.add("hidden");
         }
         HUD.supplyTransferBox.classList.add("hidden");
+        HUD.vaultTransferBox.classList.add("hidden");
         canvas.classList.remove("hidden");
         document.getElementById("hudTopLeft").classList.remove("hidden");
         document.getElementById("minimapBox").classList.remove("hidden");
@@ -916,9 +985,11 @@ const net = createNetClient({
         keys.horn = false;
         keys.holdingR = false;
         keys.holdingT = false;
+        keys.holdingF = false;
         leftMouseHeld = false;
 
         HUD.supplyTransferBox.classList.add("hidden");
+        HUD.vaultTransferBox.classList.add("hidden");
         HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
         HUD.stormVignette.style.opacity = "0";
         HUD.stormVignette.classList.add("hidden");
@@ -1015,6 +1086,7 @@ const net = createNetClient({
 
       if (msg.worldProps) world.syncWorldProps(msg.worldProps);
       if (msg.supplyCrates) world.syncSupplyCrates(msg.supplyCrates);
+      if (msg.vaultState) world.syncVault(msg.vaultState);
       world.syncBots(msg.bots);
       world.syncNpcs(msg.npcs);
       world.syncPlayers(msg.players, mySessionId);
@@ -1047,6 +1119,7 @@ const net = createNetClient({
       keys.horn = false;
       keys.holdingR = false;
       keys.holdingT = false;
+      keys.holdingF = false;
       priorityPickerOpen = false;
       setZoom("none");
       closeSplitModal();
@@ -1054,6 +1127,7 @@ const net = createNetClient({
       closeExpeditionInventory(false, false);
       setToggleCls("carry_hid", HUD.carryBanner, "hidden", true);
       setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", true);
+      setToggleCls("vt_hid", HUD.vaultTransferBox, "hidden", true);
       HUD.returnOverlay.classList.add("hidden");
       HUD.retreatOverlay.classList.add("hidden");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
@@ -1090,6 +1164,7 @@ const net = createNetClient({
         keys.horn = false;
         keys.holdingR = false;
         keys.holdingT = false;
+        keys.holdingF = false;
         trackedHornWalkers.clear();
         setZoom("none");
         SFX.updateWind(false, 0);
@@ -1107,10 +1182,10 @@ const net = createNetClient({
 });
 net.connect();
 
-// ==================== HANGAR AREAS (FLEET • ITEMS • 3D FORGE • OUTLAW PASS) ====================
+// ==================== HANGAR AREAS (FLEET • ITEMS • 3D FORGE • BLACK MARKET • OUTLAW PASS) ====================
 function setHangarArea(area) {
   const prevArea = hangarArea;
-  hangarArea = (area === "main" || area === "forge" || area === "pass") ? area : "fleet";
+  hangarArea = (area === "main" || area === "forge" || area === "market" || area === "pass") ? area : "fleet";
 
   if (prevArea === "forge" && hangarArea !== "forge" && forgeDirty && canEditSelectedWalker()) {
     draftBp.name = document.getElementById("walkerNameInput").value.trim() || draftBp.name || "Walker";
@@ -1118,21 +1193,28 @@ function setHangarArea(area) {
     net.send({ type: "save_blueprint", walkerId: draftWalkerId, blueprint: draftBp });
   }
 
-  const isFleet = hangarArea === "fleet";
-  const isMain  = hangarArea === "main";
-  const isForge = hangarArea === "forge";
-  const isPass  = hangarArea === "pass";
+  const isFleet  = hangarArea === "fleet";
+  const isMain   = hangarArea === "main";
+  const isForge  = hangarArea === "forge";
+  const isMarket = hangarArea === "market";
+  const isPass   = hangarArea === "pass";
 
-  document.getElementById("navFleetBtn").className = isFleet ? "btn btn-gold" : "btn";
-  document.getElementById("navMainBtn").className  = isMain  ? "btn btn-gold" : "btn";
-  document.getElementById("navForgeBtn").className = isForge ? "btn btn-gold" : "btn";
-  document.getElementById("navPassBtn").className  = isPass  ? "btn btn-gold" : "btn btn-purple";
+  document.getElementById("navFleetBtn").className  = isFleet  ? "btn btn-gold" : "btn";
+  document.getElementById("navMainBtn").className   = isMain   ? "btn btn-gold" : "btn";
+  document.getElementById("navForgeBtn").className  = isForge  ? "btn btn-gold" : "btn";
+  document.getElementById("navMarketBtn").className = isMarket ? "btn btn-gold" : "btn btn-chromium";
+  document.getElementById("navPassBtn").className   = isPass   ? "btn btn-gold" : "btn btn-purple";
 
   document.getElementById("hangarFleetArea").classList.toggle("hidden", !isFleet);
   document.getElementById("hangarMainArea").classList.toggle("hidden", !isMain);
   document.getElementById("hangarForgeArea").classList.toggle("hidden", !isForge);
+  document.getElementById("hangarMarketArea").classList.toggle("hidden", !isMarket);
   document.getElementById("hangarPassArea").classList.toggle("hidden", !isPass);
   hideItemPreview();
+
+  if (isMarket) {
+    net.send({ type: "market_get" });
+  }
 
   if (isForge) {
     if (!canEditSelectedWalker() && (hangarTab === "build" || hangarTab === "tech")) {
@@ -1149,12 +1231,23 @@ function setHangarArea(area) {
   updateSelectedTag();
 }
 
-document.getElementById("navFleetBtn").onclick = () => setHangarArea("fleet");
-document.getElementById("navMainBtn").onclick  = () => setHangarArea("main");
-document.getElementById("navForgeBtn").onclick = () => setHangarArea("forge");
-document.getElementById("navPassBtn").onclick  = () => setHangarArea("pass");
+document.getElementById("navFleetBtn").onclick  = () => setHangarArea("fleet");
+document.getElementById("navMainBtn").onclick   = () => setHangarArea("main");
+document.getElementById("navForgeBtn").onclick  = () => setHangarArea("forge");
+document.getElementById("navMarketBtn").onclick = () => setHangarArea("market");
+document.getElementById("navPassBtn").onclick   = () => setHangarArea("pass");
 
 function showHangarScreen(area = "fleet") {
+  clearTimeout(fadeTimer1);
+  clearTimeout(fadeTimer2);
+  clearTimeout(fadeTimer3);
+  fadeOverlay.classList.remove("active", "slow-fade");
+  transferDarkening = false;
+  transferSwapping = false;
+  inExpedition = false;
+  latestExpFrame = null;
+  myPlayerState = null;
+
   resetDomCache();
   setZoom("none");
   SFX.updateWind(false, 0);
@@ -1166,9 +1259,11 @@ function showHangarScreen(area = "fleet") {
     "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay",
     "cannonSupplyOverlay", "splitOverlay", "deleteWalkerOverlay", "bedClaimBox"
   ]) {
-    document.getElementById(id).classList.add("hidden");
+    const el = document.getElementById(id);
+    if (el) el.classList.add("hidden");
   }
   HUD.supplyTransferBox.classList.add("hidden");
+  HUD.vaultTransferBox.classList.add("hidden");
   promptEl.classList.add("hidden");
   hideItemPreview();
   canvas.classList.remove("hidden");
@@ -1228,6 +1323,289 @@ document.getElementById("joinPartyBtn").onclick = () => sendJoinPartyFrom("party
 document.getElementById("newPartyBtn").onclick = () => net.send({ type: "new_party" });
 document.getElementById("joinPartyBtnFleet").onclick = () => sendJoinPartyFrom("partyCodeInputFleet");
 document.getElementById("newPartyBtnFleet").onclick = () => net.send({ type: "new_party" });
+
+// ==================== BLACK MARKET UI (BROWSE • MY LISTINGS • LIST ITEM) ====================
+function getListableHangarItems() {
+  if (!profile) return [];
+  const out = [];
+  const stash = profile.hangarStash || {};
+  for (const [itemId, qty] of Object.entries(stash)) {
+    if (itemId === "dirty_money") continue;
+    if (qty > 0 && ITEMS[itemId]) {
+      out.push({ itemId, qty, isPart: false, permQty: 0 });
+    }
+  }
+  const partInv = profile.partInventory || {};
+  const allUsed = profile.allUsedParts || {};
+  const permMap = profile.permanentParts || {};
+  for (const [partId, owned] of Object.entries(partInv)) {
+    const free = Math.max(0, (owned || 0) - (allUsed[partId] || 0));
+    const itemId = `part_${partId}`;
+    if (free > 0 && ITEMS[itemId]) {
+      const permQty = Math.min(free, permMap[partId] || 0);
+      out.push({ itemId, qty: free, isPart: true, permQty });
+    }
+  }
+  out.sort((a, b) => {
+    const rd = getItemRarityRank(b.itemId) - getItemRarityRank(a.itemId);
+    if (rd !== 0) return rd;
+    return (ITEMS[a.itemId]?.name || "").localeCompare(ITEMS[b.itemId]?.name || "");
+  });
+  return out;
+}
+
+function sortMarketListings(list) {
+  const dir = marketSortDir === "asc" ? 1 : -1;
+  return list.slice().sort((a, b) => {
+    let cmp = 0;
+    if (marketSortBy === "type") {
+      const ta = getMarketItemType(a.itemId), tb = getMarketItemType(b.itemId);
+      cmp = (ta.rank - tb.rank) || (ITEMS[a.itemId]?.name || "").localeCompare(ITEMS[b.itemId]?.name || "");
+    } else if (marketSortBy === "rarity") {
+      cmp = (getItemRarityRank(a.itemId) - getItemRarityRank(b.itemId)) || ((a.price || 0) - (b.price || 0));
+    } else {
+      cmp = (a.listedAt || 0) - (b.listedAt || 0);
+    }
+    return cmp * dir;
+  });
+}
+
+function updateSortDirBtnLabel() {
+  const btn = document.getElementById("bmSortDirBtn");
+  if (!btn) return;
+  if (marketSortBy === "time") {
+    btn.textContent = marketSortDir === "desc" ? "↓ Newest → Oldest" : "↑ Oldest → Newest";
+  } else {
+    btn.textContent = marketSortDir === "desc" ? "↓ High → Low" : "↑ Low → High";
+  }
+}
+
+function renderBlackMarketArea() {
+  if (!profile) return;
+  const myCash = profile.hangarStash?.dirty_money ?? profile.dirtyMoney ?? 0;
+  const cashEl = document.getElementById("bmDirtyMoneyTxt");
+  if (cashEl) cashEl.textContent = `${myCash} Dirty Money`;
+
+  const mineCount = marketListings.filter((l) => l.sellerLower === myNameLower).length;
+  const bBrowse = document.getElementById("bmTabBrowseBtn");
+  const bMine   = document.getElementById("bmTabMineBtn");
+  const bSell   = document.getElementById("bmTabSellBtn");
+  if (!bBrowse) return;
+
+  bBrowse.className = marketTab === "browse" ? "btn btn-gold" : "btn";
+  bMine.className   = marketTab === "mine"   ? "btn btn-gold" : "btn";
+  bSell.className   = marketTab === "sell"   ? "btn btn-gold" : "btn btn-green";
+  bBrowse.textContent = `Market (${marketListings.length})`;
+  bMine.textContent   = `My Listings (${mineCount})`;
+
+  document.getElementById("bmBrowseControls").classList.toggle("hidden", marketTab !== "browse");
+  document.getElementById("bmBrowsePane").classList.toggle("hidden", marketTab !== "browse");
+  document.getElementById("bmMinePane").classList.toggle("hidden", marketTab !== "mine");
+  document.getElementById("bmSellPane").classList.toggle("hidden", marketTab !== "sell");
+
+  updateSortDirBtnLabel();
+
+  if (marketTab === "browse") {
+    const listEl = document.getElementById("bmBrowseList");
+    const prevScroll = listEl.scrollTop;
+    listEl.innerHTML = "";
+    const q = marketSearch.trim().toLowerCase();
+    const filtered = marketListings.filter((l) => {
+      if (!q) return true;
+      const def = ITEMS[l.itemId];
+      const mType = getMarketItemType(l.itemId);
+      return (def?.name || "").toLowerCase().includes(q)
+        || (l.sellerName || "").toLowerCase().includes(q)
+        || mType.label.toLowerCase().includes(q);
+    });
+    const sorted = sortMarketListings(filtered);
+
+    if (sorted.length === 0) {
+      listEl.innerHTML = `<p style="opacity:0.68;padding:12px;">No Black Market listings found. Be the first to list an item or raid the Castle Vault for Dirty Money!</p>`;
+    } else {
+      for (const l of sorted) {
+        const def = ITEMS[l.itemId];
+        if (!def) continue;
+        const rInfo = RARITIES[def.rarity] || RARITIES.common;
+        const mType = getMarketItemType(l.itemId);
+        const isMine = l.sellerLower === myNameLower;
+        const canAfford = myCash >= l.price;
+        const permTag = l.permUnits > 0 ? `<span class="perm-tag">PERM ×${l.permUnits}</span>` : "";
+
+        const row = document.createElement("div");
+        row.className = "bm-row";
+        row.style.borderLeftColor = rInfo.color;
+        row.innerHTML = `
+          <div class="bm-col-item">
+            <strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span style="color:#fef08a;font-weight:800;">×${l.qty}</span>${permTag}<br/>
+            <small style="color:#94a3b8;">${escapeHtml(mType.label)} • <span style="color:${rInfo.color};">${rInfo.name}</span></small>
+          </div>
+          <div class="bm-col-seller">
+            <span style="color:#cbd5e1;font-weight:800;">${escapeHtml(l.sellerName)}</span><br/>
+            <small style="color:#94a3b8;">${formatTimeAgo(l.listedAt)} • ${formatTimeLeft(l.expiresAt)}</small>
+          </div>
+          <div class="bm-col-price">
+            <span style="color:#d4dce6;font-weight:900;font-size:0.84rem;">${l.price}</span><br/>
+            <small style="color:#6ee7b7;">Dirty Money</small>
+          </div>
+          <div class="bm-col-act">
+            ${isMine
+              ? `<button class="btn btn-red btn-sm" data-cancel="${escapeHtml(l.id)}">Remove</button>`
+              : `<button class="btn btn-green btn-sm" data-buy="${escapeHtml(l.id)}" ${!canAfford ? "disabled" : ""}>Buy</button>`}
+          </div>`;
+        bindHoverPreview(row, l.itemId);
+        const buyBtn = row.querySelector("[data-buy]");
+        if (buyBtn) buyBtn.onclick = () => { hideItemPreview(); net.send({ type: "market_buy", listingId: l.id }); };
+        const canBtn = row.querySelector("[data-cancel]");
+        if (canBtn) canBtn.onclick = () => { hideItemPreview(); net.send({ type: "market_cancel", listingId: l.id }); };
+        listEl.appendChild(row);
+      }
+    }
+    listEl.scrollTop = prevScroll;
+    return;
+  }
+
+  if (marketTab === "mine") {
+    const listEl = document.getElementById("bmMineList");
+    const prevScroll = listEl.scrollTop;
+    listEl.innerHTML = "";
+    const mine = marketListings.filter((l) => l.sellerLower === myNameLower).sort((a, b) => (b.listedAt || 0) - (a.listedAt || 0));
+    if (mine.length === 0) {
+      listEl.innerHTML = `<p style="opacity:0.68;padding:12px;">You have no active listings on the Black Market. Click <b>+ List Item</b> to sell parts, items, or permanent gear!</p>`;
+    } else {
+      for (const l of mine) {
+        const def = ITEMS[l.itemId];
+        if (!def) continue;
+        const rInfo = RARITIES[def.rarity] || RARITIES.common;
+        const mType = getMarketItemType(l.itemId);
+        const permTag = l.permUnits > 0 ? `<span class="perm-tag">PERM ×${l.permUnits}</span>` : "";
+        const row = document.createElement("div");
+        row.className = "bm-row";
+        row.style.borderLeftColor = rInfo.color;
+        row.innerHTML = `
+          <div class="bm-col-item">
+            <strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong> <span style="color:#fef08a;font-weight:800;">×${l.qty}</span>${permTag}<br/>
+            <small style="color:#94a3b8;">${escapeHtml(mType.label)} • ${rInfo.name}</small>
+          </div>
+          <div class="bm-col-seller">
+            <span style="color:#cbd5e1;font-weight:700;">Posted ${formatTimeAgo(l.listedAt)}</span><br/>
+            <small style="color:#facc15;">Returns in ${formatTimeLeft(l.expiresAt)}</small>
+          </div>
+          <div class="bm-col-price">
+            <span style="color:#d4dce6;font-weight:900;font-size:0.84rem;">${l.price}</span><br/>
+            <small style="color:#6ee7b7;">Dirty Money</small>
+          </div>
+          <div class="bm-col-act">
+            <button class="btn btn-red btn-sm" data-cancel="${escapeHtml(l.id)}">Remove</button>
+          </div>`;
+        bindHoverPreview(row, l.itemId);
+        row.querySelector("[data-cancel]").onclick = () => {
+          hideItemPreview();
+          net.send({ type: "market_cancel", listingId: l.id });
+        };
+        listEl.appendChild(row);
+      }
+    }
+    listEl.scrollTop = prevScroll;
+    return;
+  }
+
+  // SELL / LIST ITEM TAB
+  const listable = getListableHangarItems();
+  const pickerEl = document.getElementById("bmSellPickerList");
+  const prevScroll = pickerEl.scrollTop;
+  pickerEl.innerHTML = "";
+
+  if (!listable.some((x) => x.itemId === marketSellSelectedId)) {
+    marketSellSelectedId = listable[0]?.itemId || null;
+  }
+
+  if (listable.length === 0) {
+    pickerEl.innerHTML = `<p style="opacity:0.65;">No unmounted items or parts available in your Hangar to list. Unmount parts in 3D Forge to list them!</p>`;
+  } else {
+    for (const entry of listable) {
+      const def = ITEMS[entry.itemId];
+      const rInfo = RARITIES[def.rarity] || RARITIES.common;
+      const mType = getMarketItemType(entry.itemId);
+      const isSel = entry.itemId === marketSellSelectedId;
+      const permTag = entry.permQty > 0 ? `<span class="perm-tag">PERM</span>` : "";
+      const row = document.createElement("div");
+      row.className = "item-row" + (isSel ? " bm-pick-active" : "");
+      row.style.cursor = "pointer";
+      row.innerHTML = `
+        <div>
+          <strong style="color:${rInfo.color};">${escapeHtml(def.name)}</strong>${permTag} <span style="color:#cbd5e1;">×${entry.qty}</span><br/>
+          <small style="color:#94a3b8;">${escapeHtml(mType.label)} • ${rInfo.name}</small>
+        </div>
+        <button class="btn ${isSel ? "btn-gold" : ""} btn-sm">${isSel ? "Selected" : "Pick"}</button>`;
+      bindHoverPreview(row, entry.itemId);
+      row.onclick = () => {
+        marketSellSelectedId = entry.itemId;
+        const qtyIn = document.getElementById("bmSellQtyInput");
+        if (qtyIn) qtyIn.value = "1";
+        renderBlackMarketArea();
+      };
+      pickerEl.appendChild(row);
+    }
+  }
+  pickerEl.scrollTop = prevScroll;
+
+  const selEntry = listable.find((x) => x.itemId === marketSellSelectedId) || null;
+  const selNameEl = document.getElementById("bmSellSelName");
+  const selNoteEl = document.getElementById("bmSellMaxNote");
+  const qtyIn = document.getElementById("bmSellQtyInput");
+  const priceIn = document.getElementById("bmSellPriceInput");
+  const subBtn = document.getElementById("bmSellSubmitBtn");
+
+  if (!selEntry) {
+    selNameEl.textContent = "Select an item on the left";
+    selNoteEl.textContent = "Unsold listings automatically return to your Hangar after 7 days.";
+    qtyIn.value = "1"; qtyIn.max = "1"; qtyIn.disabled = true;
+    priceIn.disabled = true; subBtn.disabled = true;
+  } else {
+    const def = ITEMS[selEntry.itemId];
+    const rInfo = RARITIES[def.rarity] || RARITIES.common;
+    selNameEl.innerHTML = `<span style="color:${rInfo.color};">${escapeHtml(def.name)}</span> (${rInfo.name})`;
+    selNoteEl.textContent = `Available in Hangar: ×${selEntry.qty}${selEntry.permQty > 0 ? " (includes Permanent ownership — transfers to buyer if sold!)" : ""}. Price applies to the ENTIRE stack listed. Unsold items return after 7 days.`;
+    qtyIn.disabled = false;
+    qtyIn.min = "1";
+    qtyIn.max = String(selEntry.qty);
+    const curQ = Math.max(1, Math.min(selEntry.qty, parseInt(qtyIn.value, 10) || 1));
+    qtyIn.value = String(curQ);
+    priceIn.disabled = false;
+    subBtn.disabled = false;
+  }
+}
+
+document.getElementById("bmTabBrowseBtn").onclick = () => { marketTab = "browse"; hideItemPreview(); renderBlackMarketArea(); };
+document.getElementById("bmTabMineBtn").onclick   = () => { marketTab = "mine"; hideItemPreview(); renderBlackMarketArea(); };
+document.getElementById("bmTabSellBtn").onclick   = () => { marketTab = "sell"; hideItemPreview(); renderBlackMarketArea(); };
+document.getElementById("bmSortBySelect").onchange = (e) => { marketSortBy = e.target.value; renderBlackMarketArea(); };
+document.getElementById("bmSortDirBtn").onclick = () => {
+  marketSortDir = marketSortDir === "desc" ? "asc" : "desc";
+  renderBlackMarketArea();
+};
+document.getElementById("bmSearchInput").addEventListener("input", (e) => {
+  marketSearch = e.target.value || "";
+  renderBlackMarketArea();
+});
+document.getElementById("bmRefreshBtn").onclick = () => net.send({ type: "market_get" });
+document.getElementById("bmSellMaxBtn").onclick = () => {
+  const listable = getListableHangarItems();
+  const sel = listable.find((x) => x.itemId === marketSellSelectedId);
+  if (sel) document.getElementById("bmSellQtyInput").value = String(sel.qty);
+};
+document.getElementById("bmSellSubmitBtn").onclick = () => {
+  if (!marketSellSelectedId) return;
+  const qty = Math.max(1, parseInt(document.getElementById("bmSellQtyInput").value, 10) || 1);
+  const price = Math.max(1, parseInt(document.getElementById("bmSellPriceInput").value, 10) || 0);
+  if (!price || price < 1) {
+    addFeed("Enter a valid Dirty Money price (at least 1)!", "#f59e0b");
+    return;
+  }
+  hideItemPreview();
+  net.send({ type: "market_list", itemId: marketSellSelectedId, qty, price });
+};
 // ==================== HANGAR AREA 3: OUTLAW PASS (20 LEVELS) ====================
 function renderOutlawPassArea() {
   if (!profile) return;
@@ -1320,7 +1698,7 @@ function renderFleetMainMenu() {
     : `${(profile.fleetOwnerName || "LEADER").toUpperCase()}'S WALKER FLEET (${fleet.length} / ${MAX_HANGAR_WALKERS})`;
 
   document.getElementById("fleetSubTxt").textContent = isLeader
-    ? "Click a Walker to select it, then edit in 3D Forge, load items/crates, repair, rebuild, or delete."
+    ? "Click a Walker to select it, then edit in 3D Forge, load items/crates, trade on the Black Market, repair, rebuild, or delete."
     : `Squad member view — only ${profile.fleetOwnerName || "the Squad Leader"} can select or edit Walkers.`;
 
   const createBtn = document.getElementById("createWalkerBtn");
@@ -1445,6 +1823,9 @@ document.getElementById("fleetOpenCraftBtn").onclick = () => {
   hangarTab = "craft";
   setHangarArea("forge");
 };
+const fleetMarketBtn = document.getElementById("fleetOpenMarketBtn");
+if (fleetMarketBtn) fleetMarketBtn.onclick = () => setHangarArea("market");
+
 document.getElementById("fleetRepairBtn").onclick = () => {
   const sel = getSelectedFleetEntry();
   if (sel) net.send({ type: "repair_walker", walkerId: sel.id });
@@ -1464,12 +1845,6 @@ function ensureHangarRackBar(cListEl) {
   if (!bar && cListEl && cListEl.parentElement) {
     bar = document.createElement("div");
     bar.id = "hangarRackBar";
-    bar.style.cssText = [
-      "display:flex", "align-items:center", "justify-content:space-between", "gap:6px",
-      "padding:6px 8px", "margin-bottom:6px", "border-radius:7px",
-      "background:rgba(34,197,94,0.12)", "border:1px solid rgba(74,222,128,0.45)",
-      "font-size:0.72rem"
-    ].join(";");
     cListEl.parentElement.insertBefore(bar, cListEl);
   }
   return bar;
@@ -1508,7 +1883,7 @@ function renderMainLoadoutArea() {
   stashEl.innerHTML = "";
   const stashEntries = Object.entries(profile.hangarStash || {}).filter(([id, q]) => q > 0 && ITEMS[id]);
   if (stashEntries.length === 0) {
-    stashEl.innerHTML = `<p style="opacity:0.6;">Stash empty. Scavenge expedition loot or craft items in 3D Forge!</p>`;
+    stashEl.innerHTML = `<p style="opacity:0.6;">Stash empty. Scavenge expedition loot, raid the Castle Vault, or craft items in 3D Forge!</p>`;
   } else {
     stashEntries.sort((a, b) => (RARITIES[ITEMS[b[0]]?.rarity]?.rank || 1) - (RARITIES[ITEMS[a[0]]?.rarity]?.rank || 1));
     for (const [itemId, qty] of stashEntries) {
@@ -1550,7 +1925,7 @@ function renderMainLoadoutArea() {
             title: toDest === "player" ? "Move to Your Backpack" : "Move to Shared Walker Chest",
             itemLabel: `${def.name} (Stash: x${qty})`,
             maxQty: cap,
-            defaultQty: Math.min(cap, def.kind === "ammo" ? 15 : def.kind === "scrap" ? 10 : cap),
+            defaultQty: Math.min(cap, def.kind === "currency" ? cap : def.kind === "ammo" ? 15 : def.kind === "scrap" ? 10 : cap),
             onConfirm: (chosen) => net.send({ type: "hangar_transfer", from: "stash", to: toDest, itemId, qty: chosen })
           });
         }
@@ -1730,7 +2105,11 @@ function renderHangarAll() {
   const isLeader = isSquadLeaderNow();
 
   const passProg = getOutlawPassProgress(profile.outlawPass?.xp || 0);
-  document.getElementById("hangarMeta").textContent = `${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • Pass Lv.${passProg.level}`;
+  const myCash = profile.hangarStash?.dirty_money ?? profile.dirtyMoney ?? 0;
+  document.getElementById("hangarMeta").textContent = `${profile.name} • Season #${profile.seasonId || 1} (${profile.daysUntilWipe ?? 30}d) • Pass Lv.${passProg.level} • ${myCash} Dirty Money`;
+
+  const topCashEl = document.getElementById("topDirtyMoneyTxt");
+  if (topCashEl) topCashEl.textContent = `${myCash} Dirty Money`;
 
   const nameInput = document.getElementById("walkerNameInput");
   if (document.activeElement !== nameInput) {
@@ -1754,6 +2133,7 @@ function renderHangarAll() {
 
   renderFleetMainMenu();
   renderMainLoadoutArea();
+  renderBlackMarketArea();
   renderOutlawPassArea();
 
   document.getElementById("scrapStashTxt").innerHTML = SCRAP_ORDER.map((k) => {
@@ -2465,6 +2845,14 @@ function updateExpHud(f) {
     setStyleProp("st_bc", HUD.supplyTransferBox, "borderColor", stHud.dir === "pull" ? "#22c55e" : "#38bdf8");
   }
 
+  // Progressive Castle Vault Dirty Money Heist Bar
+  const vtHud = f.vaultTransferHud;
+  setToggleCls("vt_hid", HUD.vaultTransferBox, "hidden", !vtHud);
+  if (vtHud) {
+    setTxt("vt_t", HUD.vaultTransferTxt, `STEALING DIRTY MONEY [HOLD F] — +${vtHud.movedCash} stolen • ${vtHud.remainingCash} left (${vtHud.pct}%)`);
+    setStyleProp("vt_w", HUD.vaultTransferFill, "width", `${vtHud.pct}%`);
+  }
+
   const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
   const stormTag = (f.stormName || "SANDSTORM").toUpperCase();
   setTxt("biome_t", HUD.titleEl, biomeTag);
@@ -2627,7 +3015,7 @@ function updateExpHud(f) {
         setStyleProp("cbf_w", HUD.cannonBarFill, "width", `${Math.round((ch.reserveCount / Math.max(1, ch.maxReserve)) * 100)}%`);
         setStyleProp("cbf_bg", HUD.cannonBarFill, "background", ch.reserveCount > 0 ? "#d4dce6" : "#ef4444");
       }
-      setTxt("cht_t", HUD.cannonHintTxt, "[L-Click] Fire Mortar (Aim High! Caution: Close Blast) • [V] Supply • [F] Exit");
+      setTxt("cht_t", HUD.cannonHintTxt, "[L-Click] Fire Mortar (Basic Heavy Reach • 3× Splash) • [V] Supply • [F] Exit");
     } else {
       if (ch.reloadingMs > 0) {
         setTxt("cam_t", HUD.cannonAmmoTxt, `RELOADING ${(ch.reloadingMs / 1000).toFixed(1)}s`);
@@ -2750,7 +3138,20 @@ function updateCrosshairInteraction() {
     return;
   }
 
-  if (hit && hit.kind === "supply_crate") {
+  if (hit && hit.kind === "vault") {
+    const vs = latestExpFrame?.vaultState;
+    setToggleCls("pr_h", promptEl, "hidden", false);
+    if (vs && vs.checked && vs.cash <= 0) {
+      setTxt("pr_t", promptEl, "Castle Vault is Empty (No Dirty Money left)");
+      setTxt("insp_t", HUD.deckInspector, "Armored Castle Vault — Empty this run");
+    } else if (vs && vs.checked && vs.cash > 0) {
+      setTxt("pr_t", promptEl, `[Hold F] Steal Dirty Money from Castle Vault (${vs.cash} left)`);
+      setTxt("insp_t", HUD.deckInspector, `Castle Vault [CHROMIUM] — ${vs.cash} Dirty Money remaining (stacks of 50)`);
+    } else {
+      setTxt("pr_t", promptEl, "[Hold F] Break Into Castle Vault (50% Chance for Dirty Money)");
+      setTxt("insp_t", HUD.deckInspector, "Armored Castle Vault — Hold [F] to steal Dirty Money [CHROMIUM]");
+    }
+  } else if (hit && hit.kind === "supply_crate") {
     setToggleCls("pr_h", promptEl, "hidden", false);
     setTxt("pr_t", promptEl, `[F] Open Supply Crate (${hit.slotCount}/${hit.maxSlots}) • [G] Lift Supply Crate`);
     setTxt("insp_t", HUD.deckInspector, `Supply Crate [Basic] (${hit.slotCount}/${hit.maxSlots} slots, ${hit.distance.toFixed(1)}m) — Indestructible & Stealable`);
@@ -2830,7 +3231,7 @@ function updateCrosshairInteraction() {
       setTxt("insp_t", HUD.deckInspector, "Sniper — [Right-Click] Toggle Scope • [Left-Click] Fire");
     } else {
       setTxt("insp_t", HUD.deckInspector, isOnGround
-        ? "On Foot — [F] Open Crates • [G] Lift Supply Crates / Bertha-X • [4] Binoculars"
+        ? "On Foot — [F] Open Crates / Raid Vault • [G] Lift Crates & Bertha-X • [4] Binoculars"
         : "[Hold H] Horn • [F] Interact/Open • [G] Lift Crate/Extract • [Tab] Bag • [4] Binoculars");
     }
   }
@@ -2939,12 +3340,14 @@ canvas.addEventListener("mousedown", (e) => {
       hoveredHit = hitNow;
 
       if (activeWeapon === "wrench") {
+        world.triggerToolAction();
         if (hitNow && hitNow.kind === "module") {
           net.send({ type: "repair_module", modUid: hitNow.uid });
         } else {
           addFeed("Aim your Wrench [3] directly at a damaged or ghost Walker part to repair!", "#f59e0b");
         }
       } else if (activeWeapon === "sniper" || activeWeapon === "pistol") {
+        world.triggerToolAction();
         net.send({
           type: "fire_gun",
           botId: hitNow?.kind === "bot" ? hitNow.botId : "",
@@ -2986,12 +3389,21 @@ window.addEventListener("mousemove", (e) => {
 function startSupplyTransferFromCrosshair(dir) {
   const isOnGround = Boolean(myPlayerState && !myPlayerState.onWalkerId);
   const hitNow = world.raycastExpeditionCrosshair(isOnGround, false);
-  hoveredHit = hitNow;
-  const sTgt = getSupplyTargetFromHit(hitNow);
+  let sTgt = getSupplyTargetFromHit(hitNow);
+  if (!sTgt && hoveredHit) {
+    sTgt = getSupplyTargetFromHit(hoveredHit);
+  } else if (hitNow) {
+    hoveredHit = hitNow;
+  }
   if (!sTgt) {
     addFeed("Look directly at a Loot Crate, Walker Chest, or Supply Crate to transfer items!", "#f59e0b");
     return;
   }
+  // Sync holdingR / holdingT immediately before start_supply_transfer so 1st press NEVER drops!
+  if (dir === "pull") keys.holdingR = true;
+  else keys.holdingT = true;
+  sendExpInputNow();
+
   net.send({
     type: "start_supply_transfer",
     dir,
@@ -3170,7 +3582,11 @@ window.addEventListener("keydown", (e) => {
         return;
       }
 
-      if (hitNow && hitNow.kind === "supply_crate") {
+      if (hitNow && hitNow.kind === "vault") {
+        keys.holdingF = true;
+        sendExpInputNow();
+        net.send({ type: "start_vault_transfer" });
+      } else if (hitNow && hitNow.kind === "supply_crate") {
         net.send({ type: "open_container", kind: "supply_crate", id: hitNow.crateId });
       } else if (hitNow && hitNow.kind === "world_prop") {
         addFeed(`Press [G] to lift ${hitNow.name}!`, "#d4dce6");
@@ -3179,12 +3595,16 @@ window.addEventListener("keydown", (e) => {
       } else if (hitNow && hitNow.kind === "module") {
         if (hitNow.category === "door") net.send({ type: "toggle_door", modUid: hitNow.uid });
         else if (hitNow.category === "cargo") net.send({ type: "open_container", kind: "chest", id: hitNow.uid, walkerId: hitNow.walkerId });
-        else if (hitNow.category === "bed") net.send({ type: "start_bed_claim", modUid: hitNow.uid });
+        else if (hitNow.category === "bed") {
+          keys.holdingF = true;
+          sendExpInputNow();
+          net.send({ type: "start_bed_claim", modUid: hitNow.uid });
+        }
         else if (hitNow.category === "ladder") net.send({ type: "use_ladder", walkerId: hitNow.walkerId, modUid: hitNow.uid });
         else if (hitNow.category === "helm" || hitNow.category === "cannon") net.send({ type: "toggle_station", modUid: hitNow.uid });
         else if (hitNow.category === "rack") addFeed("Carry a Supply Crate and press [F] here to store it in the Metal Rack!", "#4ade80");
       } else {
-        addFeed("Look at a Helm, Cannon, Chest, Supply Crate, Bed, Door, Ladder or Loot Crate & press [F] ([G] to lift Crates/Bertha).", "#f59e0b");
+        addFeed("Look at a Vault, Helm, Cannon, Chest, Supply Crate, Bed, Door, Ladder or Loot Crate & press [F] ([G] to lift).", "#f59e0b");
       }
     }
   } else if (["1", "2", "3", "4", "5"].includes(k)) {
@@ -3209,14 +3629,26 @@ window.addEventListener("keyup", (e) => {
   if (k === "q") keys.strafeLeft = false;
   if (k === "e") keys.strafeRight = false;
   if (k === "x") keys.allStop = false;
-  if (k === "f") keys.holdingF = false;
+  if (k === "f") {
+    keys.holdingF = false;
+    if (inExpedition) {
+      net.send({ type: "stop_vault_transfer" });
+      sendExpInputNow();
+    }
+  }
   if (k === "r") {
     keys.holdingR = false;
-    if (inExpedition && isCarryingSupply()) net.send({ type: "stop_supply_transfer" });
+    if (inExpedition && isCarryingSupply()) {
+      net.send({ type: "stop_supply_transfer" });
+      sendExpInputNow();
+    }
   }
   if (k === "t") {
     keys.holdingT = false;
-    if (inExpedition && isCarryingSupply()) net.send({ type: "stop_supply_transfer" });
+    if (inExpedition && isCarryingSupply()) {
+      net.send({ type: "stop_supply_transfer" });
+      sendExpInputNow();
+    }
   }
   if (k === "h") keys.horn = false;
   if (e.key === "Shift") keys.sprint = false;
@@ -3225,25 +3657,7 @@ window.addEventListener("keyup", (e) => {
 
 setInterval(() => {
   if (!inExpedition) return;
-  const blocked = isAnyModalOpen();
-  net.send({
-    type: "exp_input",
-    up: keys.up && !blocked,
-    down: keys.down && !blocked,
-    left: keys.left && !blocked,
-    right: keys.right && !blocked,
-    strafeLeft: keys.strafeLeft && !blocked,
-    strafeRight: keys.strafeRight && !blocked,
-    sprint: keys.sprint && !blocked,
-    jump: keys.jump && !blocked,
-    allStop: keys.allStop && !blocked && Boolean(myPlayerState?.stationType === "helm"),
-    holdingF: keys.holdingF && !blocked,
-    holdingR: keys.holdingR && !blocked,
-    holdingT: keys.holdingT && !blocked,
-    horn: keys.horn && !blocked,
-    localYaw,
-    weapon: activeWeapon
-  });
+  sendExpInputNow();
 }, 50);
 
 function animate(nowMs) {
@@ -3296,7 +3710,7 @@ function animate(nowMs) {
       net.send({ type: "fire_cannon", localYaw, aimPitch });
     }
 
-    const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch);
+    const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch, activeWeapon);
     if (camRes) {
       lastRenderedWorldYaw = camRes.worldYaw;
       if (camRes.camPos && camRes.camFwd) {
