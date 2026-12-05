@@ -1,9 +1,8 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
-// Full Anti-Cheat Sync: Authoritative Gun Aim & Anti-ESP Zoom Cone Sync
+// Fixed Hangar/Expedition Screen Switch • Shared Squad Beds & Live Respawn
+// Stolen Walkers Hangar Swap Modal • Full Anti-Cheat Aim & Zoom Sync
 // Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
-// Client-Driven Smooth Movement (posSeq) • Auto Hangar Top-Bar Offset
-// Black Market (Browse/Sort/My Listings/Sell Any Item) • Dirty Money HUD
 // =========================================================================
 
 import {
@@ -37,6 +36,19 @@ const fadeOverlay = document.getElementById("fadeOverlay");
 const fadeTextEl = document.getElementById("fadeText");
 const minimapCanvas = document.getElementById("minimapCanvas");
 const minimapCtx = minimapCanvas.getContext("2d");
+
+function hideElById(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add("hidden");
+}
+function showElById(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.remove("hidden");
+}
+function isElVisible(id) {
+  const el = document.getElementById(id);
+  return Boolean(el && !el.classList.contains("hidden"));
+}
 
 // ==================== ENSURE DYNAMIC HUD ELEMENTS ====================
 function ensureTransferHudElements() {
@@ -159,7 +171,8 @@ const HUD = {
   lockPrompt:         document.getElementById("lockPrompt"),
   retreatOverlay:     document.getElementById("retreatOverlay"),
   returnOverlay:      document.getElementById("returnWalkerOverlay"),
-  deathOverlay:       document.getElementById("deathOverlay")
+  deathOverlay:       document.getElementById("deathOverlay"),
+  respawnBedBtn:      document.getElementById("respawnBedBtn")
 };
 
 const domCache = new Map();
@@ -239,6 +252,7 @@ let selectedModUid = null;
 let snapEnabled = true;
 let gizmoMode = "translate";
 let pendingDeleteWalkerId = null;
+let lastStolenSig = "";
 
 // Black Market client state
 let marketListings = [];
@@ -372,12 +386,33 @@ function addFeed(text, color = "#facc15") {
   el.style.color = color;
   el.textContent = text;
   const feed = document.getElementById("feed");
+  if (!feed) return;
   feed.appendChild(el);
   while (feed.children.length > 5) feed.firstChild.remove();
   setTimeout(() => el.remove(), 4600);
 }
 
 function wrapAngle(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+
+function getBedOwnersList(wkSum, modUid) {
+  const raw = wkSum?.bedOwners?.[modUid];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && raw) return [raw];
+  return [];
+}
+
+function isWalkerClaimedByMySquad(wkSum, homeWalkerId) {
+  if (!wkSum || !homeWalkerId) return false;
+  if (wkSum.id === homeWalkerId) return true;
+  const sqMap = wkSum.bedSquadId || {};
+  const hps = wkSum.moduleHps || {};
+  for (const [uid, sqId] of Object.entries(sqMap)) {
+    if (sqId !== homeWalkerId) continue;
+    if (hps[uid] !== undefined && hps[uid] <= 0) continue;
+    if (getBedOwnersList(wkSum, uid).length > 0) return true;
+  }
+  return false;
+}
 
 function updateGlobalPopulationUI(count) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
@@ -506,8 +541,10 @@ function setZoom(mode) {
   if (zoomMode === next) return;
   zoomMode = next;
   world.setZoomMode(zoomMode);
-  document.getElementById("binoOverlay").classList.toggle("hidden", zoomMode !== "binoculars");
-  document.getElementById("sniperOverlay").classList.toggle("hidden", zoomMode !== "sniper");
+  const binoEl = document.getElementById("binoOverlay");
+  const snEl = document.getElementById("sniperOverlay");
+  if (binoEl) binoEl.classList.toggle("hidden", zoomMode !== "binoculars");
+  if (snEl) snEl.classList.toggle("hidden", zoomMode !== "sniper");
   updateLockUI();
   if (inExpedition) sendExpInputNow();
 }
@@ -685,7 +722,7 @@ function runGradualTransferTransition(label, swapFn) {
 function showItemPreview(itemId) {
   const def = getItemDef(itemId);
   const card = document.getElementById("itemPreviewCard");
-  if (!def) { hideItemPreview(); return; }
+  if (!def || !card) { hideItemPreview(); return; }
   if (previewItemId === itemId && !card.classList.contains("hidden")) return;
   previewItemId = itemId;
   const rInfo = RARITIES[def.rarity] || RARITIES.common;
@@ -701,7 +738,7 @@ function showItemPreview(itemId) {
 
 function hideItemPreview() {
   previewItemId = null;
-  document.getElementById("itemPreviewCard").classList.add("hidden");
+  hideElById("itemPreviewCard");
 }
 
 function bindHoverPreview(el, itemId) {
@@ -732,13 +769,13 @@ function openSplitModal({ title, itemLabel, maxQty, defaultQty, onConfirm }) {
   splitNumInput.min = "1";
   splitNumInput.max = String(maxVal);
   splitNumInput.value = String(defVal);
-  splitOverlay.classList.remove("hidden");
+  if (splitOverlay) splitOverlay.classList.remove("hidden");
   updateLockUI();
 }
 
 function closeSplitModal() {
   splitState = null;
-  splitOverlay.classList.add("hidden");
+  if (splitOverlay) splitOverlay.classList.add("hidden");
   updateLockUI();
 }
 
@@ -794,12 +831,12 @@ function openDeleteWalkerModal(entry) {
     bodyEl.innerHTML =
       `Are you sure you want to <b style="color:#fca5a5;">permanently delete</b> <b>${escapeHtml(wName)}</b>? This frees 1 fleet slot.<br/><br/>${extra}`;
   }
-  document.getElementById("deleteWalkerOverlay").classList.remove("hidden");
+  showElById("deleteWalkerOverlay");
 }
 
 function closeDeleteWalkerModal() {
   pendingDeleteWalkerId = null;
-  document.getElementById("deleteWalkerOverlay").classList.add("hidden");
+  hideElById("deleteWalkerOverlay");
 }
 
 document.getElementById("cancelDeleteWalkerBtn").onclick = closeDeleteWalkerModal;
@@ -811,15 +848,127 @@ document.getElementById("confirmDeleteWalkerBtn").onclick = () => {
   net.send({ type: "delete_walker", walkerId: wid });
 };
 
+// ==================== STOLEN WALKERS HANGAR SWAP MODAL ====================
+function closeStolenWalkersModal() {
+  hideElById("stolenWalkersOverlay");
+}
+
+function renderStolenWalkersModal() {
+  const overlay = document.getElementById("stolenWalkersOverlay");
+  const listEl = document.getElementById("stolenWalkersList");
+  if (!overlay || !listEl || !profile || inExpedition) return;
+
+  const pending = Array.isArray(profile.pendingStolenWalkers) ? profile.pendingStolenWalkers : [];
+  if (pending.length === 0) {
+    lastStolenSig = "";
+    overlay.classList.add("hidden");
+    return;
+  }
+
+  const fleet = Array.isArray(profile.fleet) ? profile.fleet : [];
+  const freeSlots = Math.max(0, MAX_HANGAR_WALKERS - fleet.length);
+  const sig = JSON.stringify({ p: pending.map((x) => x.id), f: fleet.map((w) => `${w.id}_${w.destroyed ? 1 : 0}`) });
+  if (sig === lastStolenSig && !overlay.classList.contains("hidden")) return;
+  lastStolenSig = sig;
+
+  const introEl = document.getElementById("stolenWalkersIntro");
+  if (introEl) {
+    introEl.innerHTML =
+      `You extracted <b style="color:#4ade80;">${pending.length} captured enemy Walker(s)</b>! ` +
+      `Your Hangar currently has <b>${fleet.length}/${MAX_HANGAR_WALKERS}</b> slots used` +
+      (freeSlots > 0 ? ` (<b style="color:#86efac;">${freeSlots} empty slot(s)</b> available).` : ` (Hangar full — choose a Walker to replace or discard).`);
+  }
+
+  listEl.innerHTML = "";
+  pending.forEach((sw, idx) => {
+    const card = document.createElement("div");
+    card.className = "stolen-card";
+
+    let optsHtml = "";
+    if (freeSlots > 0) {
+      optsHtml += `<option value="add" ${idx < freeSlots ? "selected" : ""}>+ Add to Empty Hangar Slot</option>`;
+    }
+    for (const hw of fleet) {
+      const tag = hw.destroyed ? " [PHANTOM]" : "";
+      optsHtml += `<option value="replace:${escapeHtml(hw.id)}">⇄ Replace: ${escapeHtml(hw.blueprint?.name || "Walker")}${tag}</option>`;
+    }
+    optsHtml += `<option value="discard" ${idx >= freeSlots ? "selected" : ""}>✕ Discard (Keep Current Hangar)</option>`;
+
+    card.innerHTML = `
+      <div class="stolen-card-top">
+        <div>
+          <strong style="color:#facc15;font-size:0.86rem;">${escapeHtml(sw.name)}</strong>
+          <span style="font-size:0.68rem;color:#94a3b8;"> (Stolen from ${escapeHtml(sw.originalOwner)})</span>
+        </div>
+        <span style="font-size:0.68rem;color:#86efac;font-weight:800;">${escapeHtml(sw.legsName)} • ${sw.moduleCount} parts • ${(sw.maxSpeed || 0).toFixed(1)} u/s</span>
+      </div>
+      <select class="stolen-choice-sel" data-sw-id="${escapeHtml(sw.id)}" style="margin:2px 0 0;">${optsHtml}</select>
+    `;
+    listEl.appendChild(card);
+  });
+
+  hideItemPreview();
+  overlay.classList.remove("hidden");
+}
+
+const stolenKeepBtn = document.getElementById("stolenKeepCurrentBtn");
+if (stolenKeepBtn) {
+  stolenKeepBtn.onclick = () => {
+    lastStolenSig = "";
+    closeStolenWalkersModal();
+    net.send({ type: "resolve_stolen_walkers", discardAll: true });
+  };
+}
+
+const stolenConfirmBtn = document.getElementById("stolenConfirmBtn");
+if (stolenConfirmBtn) {
+  stolenConfirmBtn.onclick = () => {
+    const selects = document.querySelectorAll(".stolen-choice-sel");
+    const choices = [];
+    let adds = 0;
+    const usedTargets = new Set();
+
+    for (const sel of selects) {
+      const id = sel.dataset.swId;
+      const val = sel.value || "discard";
+      if (val === "add") {
+        adds++;
+        choices.push({ id, action: "add" });
+      } else if (val.startsWith("replace:")) {
+        const targetWalkerId = val.slice(8);
+        if (usedTargets.has(targetWalkerId)) {
+          addFeed("You cannot replace the same Hangar Walker with two captured Walkers!", "#ef4444");
+          return;
+        }
+        usedTargets.add(targetWalkerId);
+        choices.push({ id, action: "replace", targetWalkerId });
+      } else {
+        choices.push({ id, action: "discard" });
+      }
+    }
+
+    const fleetLen = (profile?.fleet || []).length;
+    if (fleetLen + adds > MAX_HANGAR_WALKERS) {
+      addFeed(`Hangar max is ${MAX_HANGAR_WALKERS} Walkers! Select Replace or Discard for extra Walkers.`, "#ef4444");
+      return;
+    }
+
+    lastStolenSig = "";
+    closeStolenWalkersModal();
+    net.send({ type: "resolve_stolen_walkers", choices });
+  };
+}
+
 function isAnyModalOpen() {
   return (
     invOpen ||
     cannonSupplyOpen ||
     Boolean(splitState) ||
     Boolean(pendingDeleteWalkerId) ||
-    !HUD.retreatOverlay.classList.contains("hidden") ||
-    !HUD.returnOverlay.classList.contains("hidden") ||
-    !HUD.deathOverlay.classList.contains("hidden")
+    isElVisible("stolenWalkersOverlay") ||
+    isElVisible("retreatOverlay") ||
+    isElVisible("returnWalkerOverlay") ||
+    isElVisible("deathOverlay")
   );
 }
 
@@ -834,14 +983,39 @@ document.addEventListener("pointerlockchange", () => {
   if (!pointerLocked) leftMouseHeld = false;
   updateLockUI();
 });
+// ==================== EXPEDITION HUD SWITCH HELPER (GUARANTEED HANGAR HIDE) ====================
+function applyExpeditionHudVisibility() {
+  for (const id of [
+    "loginScreen", "hangarHud", "hangarFleetArea", "hangarMainArea",
+    "hangarForgeArea", "hangarMarketArea", "hangarPassArea",
+    "retreatOverlay", "returnWalkerOverlay", "deathOverlay",
+    "invOverlay", "cannonSupplyOverlay", "deleteWalkerOverlay",
+    "stolenWalkersOverlay", "splitOverlay", "carryBanner"
+  ]) {
+    hideElById(id);
+  }
+  if (HUD.supplyTransferBox) HUD.supplyTransferBox.classList.add("hidden");
+  if (HUD.vaultTransferBox) HUD.vaultTransferBox.classList.add("hidden");
+  showElById("gameCanvas");
+  showElById("hudTopLeft");
+  showElById("minimapBox");
+  showElById("hudTopRight");
+  if (HUD.weaponBar) {
+    HUD.weaponBar.classList.remove("hidden");
+    HUD.weaponBar.classList.remove("locked");
+  }
+  if (HUD.openInvBtn) HUD.openInvBtn.disabled = false;
+}
 
 // ==================== NETWORKING ====================
 const net = createNetClient({
   onOpen: () => {
-    document.getElementById("connStatus").textContent = "Connected! Sign in or create a new outlaw.";
+    const cs = document.getElementById("connStatus");
+    if (cs) cs.textContent = "Connected! Sign in or create a new outlaw.";
   },
   onClose: () => {
-    document.getElementById("authSubmitBtn").disabled = true;
+    const btn = document.getElementById("authSubmitBtn");
+    if (btn) btn.disabled = true;
     SFX.updateWind(false, 0);
     SFX.stopAllLoops3D();
     trackedHornWalkers.clear();
@@ -849,7 +1023,8 @@ const net = createNetClient({
   },
   onMessage: (msg) => {
     if (msg.type === "welcome") {
-      document.getElementById("authSubmitBtn").disabled = false;
+      const btn = document.getElementById("authSubmitBtn");
+      if (btn) btn.disabled = false;
       if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
       if (joined && savedNick && savedPass) net.send({ type: "login", name: savedNick, password: savedPass });
     }
@@ -858,13 +1033,15 @@ const net = createNetClient({
     }
     else if (msg.type === "auth_error") {
       const e = document.getElementById("authError");
-      e.textContent = msg.message || "Authentication failed.";
-      e.classList.remove("hidden");
+      if (e) {
+        e.textContent = msg.message || "Authentication failed.";
+        e.classList.remove("hidden");
+      }
     }
     else if (msg.type === "auth_ok") {
       joined = true;
       myNameLower = String(msg.name || "").toLowerCase();
-      document.getElementById("loginScreen").classList.add("hidden");
+      hideElById("loginScreen");
       showHangarScreen("fleet");
     }
     else if (msg.type === "profile_sync") {
@@ -891,6 +1068,7 @@ const net = createNetClient({
         if (!allowSelect) world.selectModule(null);
         renderHangarAll();
         updateSelectedTag();
+        renderStolenWalkersModal();
       }
     }
     else if (msg.type === "market_sync") {
@@ -909,6 +1087,12 @@ const net = createNetClient({
       renderPartyBox();
     }
     else if (msg.type === "expedition_enter") {
+      // Lock into expedition mode immediately so no late profile_sync can re-show Hangar!
+      inExpedition = true;
+      hideElById("hangarHud");
+      closeStolenWalkersModal();
+      hideItemPreview();
+
       const biomeLabel = (msg.world?.biome?.name || "OUTLAW DESERT").toUpperCase();
       runFadeTransition(`DEPLOYING TO ${biomeLabel}...`, () => {
         resetDomCache();
@@ -948,28 +1132,23 @@ const net = createNetClient({
         aimPitch = -0.05;
         hideItemPreview();
 
-        for (const id of ["hangarHud", "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay", "cannonSupplyOverlay", "deleteWalkerOverlay", "carryBanner"]) {
-          document.getElementById(id).classList.add("hidden");
+        applyExpeditionHudVisibility();
+
+        if (HUD.stormVignette) {
+          HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+          HUD.stormVignette.style.opacity = "0";
+          HUD.stormVignette.classList.add("hidden");
         }
-        HUD.supplyTransferBox.classList.add("hidden");
-        HUD.vaultTransferBox.classList.add("hidden");
-        canvas.classList.remove("hidden");
-        document.getElementById("hudTopLeft").classList.remove("hidden");
-        document.getElementById("minimapBox").classList.remove("hidden");
-        document.getElementById("hudTopRight").classList.remove("hidden");
-        HUD.weaponBar.classList.remove("hidden");
-        HUD.weaponBar.classList.remove("locked");
-        HUD.openInvBtn.disabled = false;
 
-        HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
-        HUD.stormVignette.style.opacity = "0";
-        HUD.stormVignette.classList.add("hidden");
-
-        bakeMinimapBase(msg.world);
-        world.setTransferMist(0);
-        world.loadProceduralWorld(msg.world);
-        world.setExpeditionWalkers(msg.walkers || []);
-        world.setSceneMode("expedition");
+        try {
+          bakeMinimapBase(msg.world);
+        } catch (err) { console.error("[ODNR] bakeMinimapBase error:", err); }
+        try {
+          world.setTransferMist(0);
+          world.loadProceduralWorld(msg.world);
+          world.setExpeditionWalkers(msg.walkers || []);
+          world.setSceneMode("expedition");
+        } catch (err) { console.error("[ODNR] world expedition init error:", err); }
 
         SFX.unlock();
         SFX.updateWind(true, 0);
@@ -977,6 +1156,8 @@ const net = createNetClient({
       });
     }
     else if (msg.type === "expedition_transfer") {
+      inExpedition = true;
+      hideElById("hangarHud");
       const biomeLabel = (msg.world?.biome?.name || "ACTIVE SERVER").toUpperCase();
       runGradualTransferTransition(`TRANSFERRING TO ${biomeLabel}...`, () => {
         resetDomCache();
@@ -1008,17 +1189,20 @@ const net = createNetClient({
         keys.holdingF = false;
         leftMouseHeld = false;
 
-        HUD.supplyTransferBox.classList.add("hidden");
-        HUD.vaultTransferBox.classList.add("hidden");
-        HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
-        HUD.stormVignette.style.opacity = "0";
-        HUD.stormVignette.classList.add("hidden");
+        applyExpeditionHudVisibility();
+        if (HUD.stormVignette) {
+          HUD.stormVignette.style.background = STORM_VIGNETTES[msg.world?.biome?.id] || STORM_VIGNETTES.desert;
+          HUD.stormVignette.style.opacity = "0";
+          HUD.stormVignette.classList.add("hidden");
+        }
 
-        bakeMinimapBase(msg.world);
-        world.loadProceduralWorld(msg.world);
-        world.setExpeditionWalkers(msg.walkers || []);
-        world.setSceneMode("expedition");
-        world.setTransferMist(1.0);
+        try { bakeMinimapBase(msg.world); } catch (err) { console.error(err); }
+        try {
+          world.loadProceduralWorld(msg.world);
+          world.setExpeditionWalkers(msg.walkers || []);
+          world.setSceneMode("expedition");
+          world.setTransferMist(1.0);
+        } catch (err) { console.error(err); }
         updateLockUI();
       });
     }
@@ -1039,8 +1223,16 @@ const net = createNetClient({
         openExpeditionInventory();
       }
     }
+    else if (msg.type === "respawn_status") {
+      if (inExpedition && HUD.respawnBedBtn) {
+        HUD.respawnBedBtn.classList.toggle("hidden", !msg.canRespawn);
+      }
+    }
     else if (msg.type === "exp_frame") {
       if (!inExpedition) return;
+      // Defensive guard: never allow Hangar overlay to sit on top of an active expedition
+      if (isElVisible("hangarHud")) applyExpeditionHudVisibility();
+
       latestExpFrame = msg;
 
       if (msg.totalMapPlayers !== undefined) updateGlobalPopulationUI(msg.totalMapPlayers);
@@ -1078,6 +1270,10 @@ const net = createNetClient({
               self.lx = lp.lx; self.ly = lp.ly; self.lz = lp.lz;
               self.wx = lp.wx; self.wy = lp.wy; self.wz = lp.wz;
             }
+          }
+
+          if (self.dead && HUD.respawnBedBtn && msg.canRespawn !== undefined) {
+            HUD.respawnBedBtn.classList.toggle("hidden", !msg.canRespawn);
           }
 
           const carryingAnything = Boolean(self.carryingPartId || self.carryingSupplyCrate);
@@ -1161,23 +1357,24 @@ const net = createNetClient({
       setToggleCls("carry_hid", HUD.carryBanner, "hidden", true);
       setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", true);
       setToggleCls("vt_hid", HUD.vaultTransferBox, "hidden", true);
-      HUD.returnOverlay.classList.add("hidden");
-      HUD.retreatOverlay.classList.add("hidden");
+      hideElById("returnWalkerOverlay");
+      hideElById("retreatOverlay");
       if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-      document.getElementById("deathReasonTxt").textContent = msg.reason || "You were eliminated.";
-      document.getElementById("respawnBedBtn").classList.toggle("hidden", !msg.canRespawn);
-      HUD.deathOverlay.classList.remove("hidden");
+      const drEl = document.getElementById("deathReasonTxt");
+      if (drEl) drEl.textContent = msg.reason || "You were eliminated.";
+      if (HUD.respawnBedBtn) HUD.respawnBedBtn.classList.toggle("hidden", !msg.canRespawn);
+      showElById("deathOverlay");
       updateLockUI();
     }
     else if (msg.type === "respawn_ok") {
       runFadeTransition("RESPAWNING AT WALKER BED...", () => {
-        HUD.deathOverlay.classList.add("hidden");
+        hideElById("deathOverlay");
         updateLockUI();
       });
     }
     else if (msg.type === "teleported_walker") {
       runFadeTransition("RETURNING TO WALKER...", () => {
-        HUD.returnOverlay.classList.add("hidden");
+        hideElById("returnWalkerOverlay");
         closeExpeditionInventory(false, false);
         updateLockUI();
       });
@@ -1230,6 +1427,7 @@ try {
 } catch (e) {}
 
 function setHangarArea(area) {
+  if (inExpedition) return;
   const prevArea = hangarArea;
   hangarArea = (area === "main" || area === "forge" || area === "market" || area === "pass") ? area : "fleet";
 
@@ -1306,15 +1504,14 @@ function showHangarScreen(area = "fleet") {
     "retreatOverlay", "returnWalkerOverlay", "deathOverlay", "invOverlay",
     "cannonSupplyOverlay", "splitOverlay", "deleteWalkerOverlay", "bedClaimBox"
   ]) {
-    const el = document.getElementById(id);
-    if (el) el.classList.add("hidden");
+    hideElById(id);
   }
-  HUD.supplyTransferBox.classList.add("hidden");
-  HUD.vaultTransferBox.classList.add("hidden");
-  promptEl.classList.add("hidden");
+  if (HUD.supplyTransferBox) HUD.supplyTransferBox.classList.add("hidden");
+  if (HUD.vaultTransferBox) HUD.vaultTransferBox.classList.add("hidden");
+  if (promptEl) promptEl.classList.add("hidden");
   hideItemPreview();
-  canvas.classList.remove("hidden");
-  document.getElementById("hangarHud").classList.remove("hidden");
+  showElById("gameCanvas");
+  showElById("hangarHud");
 
   updateGlobalPopulationUI(globalMapPlayers);
   world.rebuildHangarWalker(draftBp, null);
@@ -1322,6 +1519,7 @@ function showHangarScreen(area = "fleet") {
   setHangarArea(area);
   renderPartyBox();
   updateSelectedTag();
+  renderStolenWalkersModal();
 }
 
 // ==================== AUTH UI ====================
@@ -1330,7 +1528,7 @@ function setAuthMode(mode) {
   document.getElementById("tabLoginBtn").className = mode === "login" ? "btn btn-gold" : "btn";
   document.getElementById("tabRegBtn").className = mode === "register" ? "btn btn-gold" : "btn";
   document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Enter Hangar" : "Create Outlaw";
-  document.getElementById("authError").classList.add("hidden");
+  hideElById("authError");
 }
 document.getElementById("tabLoginBtn").onclick = () => setAuthMode("login");
 document.getElementById("tabRegBtn").onclick = () => setAuthMode("register");
@@ -1557,7 +1755,6 @@ function renderBlackMarketArea() {
     return;
   }
 
-  // SELL / LIST ITEM TAB
   const listable = getListableHangarItems();
   const pickerEl = document.getElementById("bmSellPickerList");
   const prevScroll = pickerEl.scrollTop;
@@ -1653,6 +1850,7 @@ document.getElementById("bmSellSubmitBtn").onclick = () => {
   hideItemPreview();
   net.send({ type: "market_list", itemId: marketSellSelectedId, qty, price });
 };
+
 // ==================== HANGAR AREA 3: OUTLAW PASS (20 LEVELS) ====================
 function renderOutlawPassArea() {
   if (!profile) return;
@@ -1732,7 +1930,6 @@ document.getElementById("claimAllPassBtn").onclick = () => {
   hideItemPreview();
   net.send({ type: "claim_all_pass" });
 };
-
 // ==================== HANGAR AREA 0: MAIN MENU (UP TO 3 WALKERS FLEET) ====================
 function renderFleetMainMenu() {
   if (!profile) return;
@@ -2559,7 +2756,7 @@ function openExpeditionInventory() {
   leftMouseHeld = false;
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  document.getElementById("invOverlay").classList.remove("hidden");
+  showElById("invOverlay");
   updateLockUI();
   if (latestExpFrame) renderExpeditionInventory(latestExpFrame);
 }
@@ -2568,7 +2765,7 @@ function closeExpeditionInventory(notifyServer = true, relock = true) {
   invOpen = false;
   if (activeContainerSeq > closedContainerSeq) closedContainerSeq = activeContainerSeq;
   activeContainerSeq = 0;
-  document.getElementById("invOverlay").classList.add("hidden");
+  hideElById("invOverlay");
   hideItemPreview();
   if (notifyServer && inExpedition) net.send({ type: "close_container" });
   updateLockUI();
@@ -2707,7 +2904,7 @@ function openCannonSupplyModal(modUid) {
   leftMouseHeld = false;
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  document.getElementById("cannonSupplyOverlay").classList.remove("hidden");
+  showElById("cannonSupplyOverlay");
   updateLockUI();
   if (latestExpFrame) renderCannonSupplyModal(latestExpFrame);
 }
@@ -2715,7 +2912,7 @@ function openCannonSupplyModal(modUid) {
 function closeCannonSupplyModal(relock = true) {
   cannonSupplyOpen = false;
   cannonSupplyModUid = null;
-  document.getElementById("cannonSupplyOverlay").classList.add("hidden");
+  hideElById("cannonSupplyOverlay");
   hideItemPreview();
   updateLockUI();
   if (relock) tryRelockPointer();
@@ -2880,7 +3077,6 @@ function updateExpHud(f) {
     renderSupplyFilterBar(false);
   }
 
-  // Dynamic Progressive Supply Transfer Bar + Local Zero-Spam Tick Sound
   const stHud = f.supplyTransferHud;
   setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", !stHud);
   if (stHud) {
@@ -2902,7 +3098,6 @@ function updateExpHud(f) {
     lastSupplyMoved = 0;
   }
 
-  // Progressive Castle Vault Dirty Money Heist Bar + Local Zero-Spam Tick Sound
   const vtHud = f.vaultTransferHud;
   setToggleCls("vt_hid", HUD.vaultTransferBox, "hidden", !vtHud);
   if (vtHud) {
@@ -3033,7 +3228,9 @@ function updateExpHud(f) {
   const claimPct = f.bedClaimPct || 0;
   setToggleCls("bcl_h", HUD.bedClaimBox, "hidden", claimPct <= 0);
   if (claimPct > 0) {
-    setTxt("bcl_t", HUD.bedClaimTxt, `Claiming Enemy Bed (Hold [F])... ${claimPct}%`);
+    setTxt("bcl_t", HUD.bedClaimTxt, f.bedClaimIsTeammate
+      ? `Co-claiming Squad Bed (Hold [F] 5s)... ${claimPct}%`
+      : `Claiming Bed (Hold [F] 10s)... ${claimPct}%`);
     setStyleProp("bcl_w", HUD.bedClaimFill, "width", `${claimPct}%`);
   }
 
@@ -3171,10 +3368,10 @@ function updateCrosshairInteraction() {
     } else if (hit && hit.kind === "module" && hit.category === "door") {
       const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
       const mat = PARTS[hit.partId]?.material;
-      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && !isWalkerClaimedByMySquad(wkSum, latestExpFrame?.homeWalkerId);
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
       setTxt("pr_t", promptEl, isArmoredLocked
-        ? "Locked (Armored Door — Squad Only)"
+        ? "Locked (Armored Door — Claim Bed or Squad Only)"
         : (isOpen ? "[F] Close Door" : "[F] Open Door"));
       setTxt("insp_t", HUD.deckInspector, "Carrying Supply Crate (20 Slots) — [X] Set Down • [C]/1-5 Filter");
     } else {
@@ -3193,10 +3390,10 @@ function updateCrosshairInteraction() {
     } else if (hit && hit.kind === "module" && hit.category === "door") {
       const wkSum = (latestExpFrame?.walkers || []).find((w) => w.id === hit.walkerId);
       const mat = PARTS[hit.partId]?.material;
-      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && !isWalkerClaimedByMySquad(wkSum, latestExpFrame?.homeWalkerId);
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
       setTxt("pr_t", promptEl, isArmoredLocked
-        ? "Locked (Armored Door — Squad Only)"
+        ? "Locked (Armored Door — Claim Bed or Squad Only)"
         : (isOpen ? "[F] Close Door" : "[F] Open Door"));
     } else {
       setTxt("pr_t", promptEl, "[X] Set Down Bertha-X (On Ground or Your Walker Deck)");
@@ -3245,20 +3442,30 @@ function updateCrosshairInteraction() {
       pTxt = `${hit.name} DESTROYED (Ghost) — Use Wrench [3]`;
     } else if (hit.category === "door") {
       const mat = PARTS[hit.partId]?.material;
-      const isArmoredLocked = (mat === "metal" || mat === "tank") && hit.walkerId !== latestExpFrame?.homeWalkerId;
+      const isArmoredLocked = (mat === "metal" || mat === "tank") && !isWalkerClaimedByMySquad(wkSum, latestExpFrame?.homeWalkerId);
       const isOpen = Boolean(wkSum?.doorStates?.[hit.uid]);
       pTxt = isArmoredLocked
-        ? `Locked (${mat === "tank" ? "Tank Armor" : "Metal"} Door — Squad Only)`
+        ? `Locked (${mat === "tank" ? "Tank Armor" : "Metal"} Door — Claim Bed or Squad Only)`
         : (isOpen ? "[F] Close Door" : "[F] Open Door");
     } else if (hit.category === "cargo") {
       pTxt = "[F] Open Walker Loot Chest (30 Slots)";
     } else if (hit.category === "rack") {
       pTxt = "Metal Supply Rack (4 Slots) — Carry a Supply Crate & press [F] to rack it";
     } else if (hit.category === "bed") {
-      const owner = wkSum?.bedOwners?.[hit.uid];
-      pTxt = owner === myNameLower
-        ? "Your Respawn Bed (Active)"
-        : "[Hold F 10s] Claim Enemy Respawn Bed (+350 Pass XP)";
+      const owners = getBedOwnersList(wkSum, hit.uid);
+      const ownedByMe = owners.includes(myNameLower);
+      const sameSquadBed = Boolean(wkSum?.bedSquadId?.[hit.uid] === latestExpFrame?.homeWalkerId && owners.length > 0);
+      if (ownedByMe) {
+        pTxt = `Your Respawn Bed (Active • ${owners.length} owner${owners.length > 1 ? "s" : ""})`;
+      } else if (sameSquadBed) {
+        pTxt = `[Hold F 5s] Co-claim Squadmate's Bed (${owners.length} owner${owners.length > 1 ? "s" : ""} • 0 XP)`;
+      } else {
+        const ownerCnt = owners.length;
+        const xpGain = ownerCnt > 0 ? OUTLAW_PASS.xpRewards.bedClaim * ownerCnt : 0;
+        pTxt = ownerCnt > 0
+          ? `[Hold F 10s] Claim Enemy Bed (+${xpGain} XP • ${ownerCnt} owner${ownerCnt > 1 ? "s" : ""})`
+          : "[Hold F 10s] Claim Unclaimed Bed";
+      }
     } else if (hit.category === "helm") {
       pTxt = "[F] Take Helm Controls";
     } else if (hit.category === "cannon") {
@@ -3317,16 +3524,16 @@ HUD.returnWalkerBtn.onclick = () => {
   setZoom("none");
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  HUD.returnOverlay.classList.remove("hidden");
+  showElById("returnWalkerOverlay");
   updateLockUI();
 };
 document.getElementById("cancelReturnWalkerBtn").onclick = () => {
-  HUD.returnOverlay.classList.add("hidden");
+  hideElById("returnWalkerOverlay");
   updateLockUI();
   tryRelockPointer();
 };
 document.getElementById("confirmReturnWalkerBtn").onclick = () => {
-  HUD.returnOverlay.classList.add("hidden");
+  hideElById("returnWalkerOverlay");
   updateLockUI();
   net.send({ type: "return_to_walker" });
 };
@@ -3340,16 +3547,16 @@ HUD.hangarReturnBtn.onclick = () => {
   setZoom("none");
   keys.horn = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) {} }
-  HUD.retreatOverlay.classList.remove("hidden");
+  showElById("retreatOverlay");
   updateLockUI();
 };
 document.getElementById("cancelRetreatBtn").onclick = () => {
-  HUD.retreatOverlay.classList.add("hidden");
+  hideElById("retreatOverlay");
   updateLockUI();
   tryRelockPointer();
 };
 document.getElementById("confirmRetreatBtn").onclick = () => {
-  HUD.retreatOverlay.classList.add("hidden");
+  hideElById("retreatOverlay");
   updateLockUI();
   net.send({ type: "start_emergency_retreat" });
   tryRelockPointer();
@@ -3490,7 +3697,7 @@ window.addEventListener("keydown", (e) => {
       if (pendingDeleteWalkerId) { closeDeleteWalkerModal(); return; }
       if (splitState) { closeSplitModal(); return; }
     }
-    if (hangarArea !== "forge" || e.repeat || splitState || pendingDeleteWalkerId || !canEditSelectedWalker()) return;
+    if (hangarArea !== "forge" || e.repeat || splitState || pendingDeleteWalkerId || isElVisible("stolenWalkersOverlay") || !canEditSelectedWalker()) return;
     if (k === "g") setGizmo("translate");
     else if (k === "r") setGizmo("rotate");
     else if (k === "s") toggleSnap();
@@ -3502,7 +3709,7 @@ window.addEventListener("keydown", (e) => {
 
   if (k === "tab" && inExpedition) {
     e.preventDefault();
-    if (!e.repeat && HUD.deathOverlay.classList.contains("hidden") && !splitState) {
+    if (!e.repeat && !isElVisible("deathOverlay") && !splitState) {
       if (isCarryingNow()) {
         addFeed("Hands full! Press [X] to drop what you are carrying before opening bag or containers.", "#f59e0b");
         return;
@@ -3542,11 +3749,11 @@ window.addEventListener("keydown", (e) => {
     if (splitState) { closeSplitModal(); return; }
     if (cannonSupplyOpen) { closeCannonSupplyModal(true); return; }
     if (invOpen) { closeExpeditionInventory(true, true); return; }
-    if (!HUD.returnOverlay.classList.contains("hidden")) {
-      HUD.returnOverlay.classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
+    if (isElVisible("returnWalkerOverlay")) {
+      hideElById("returnWalkerOverlay"); updateLockUI(); tryRelockPointer(); return;
     }
-    if (!HUD.retreatOverlay.classList.contains("hidden")) {
-      HUD.retreatOverlay.classList.add("hidden"); updateLockUI(); tryRelockPointer(); return;
+    if (isElVisible("retreatOverlay")) {
+      hideElById("retreatOverlay"); updateLockUI(); tryRelockPointer(); return;
     }
     if (priorityPickerOpen) {
       priorityPickerOpen = false;
