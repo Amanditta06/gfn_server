@@ -13,7 +13,7 @@ import { SFX } from "./clientNet.js";
 const CINE_SEED = "ODNR_TRAILER_DESERT_01";
 const DECK_H = ODNR_CONFIG.deckHeight || 7.2;
 const HIP_Y  = ODNR_CONFIG.chassisHipY || 4.0;
-const SKIP_HOLD_SEC = 5.0;
+const SKIP_HOLD_SEC = 2.0;
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const tmpDir = new THREE.Vector3();
@@ -655,7 +655,7 @@ export function playLoginCinematic(onRevealHangar) {
     "pointer-events:none;";
   const skipLbl = document.createElement("div");
   skipLbl.style.cssText = "font-size:0.71rem;font-weight:800;color:#fef3c7;letter-spacing:0.4px;display:flex;justify-content:space-between;";
-  skipLbl.innerHTML = `<span>Hold [SPACE] to skip</span><span id="cineSkipSec" style="color:#facc15;">5.0s</span>`;
+  skipLbl.innerHTML = `<span>Hold [SPACE] to skip</span><span id="cineSkipSec" style="color:#facc15;">2.0s</span>`;
   const skipTrack = document.createElement("div");
   skipTrack.style.cssText = "height:5px;margin-top:5px;border-radius:999px;background:rgba(255,255,255,0.16);overflow:hidden;";
   const skipFill = document.createElement("div");
