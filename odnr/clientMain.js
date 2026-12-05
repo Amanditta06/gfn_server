@@ -29,6 +29,7 @@ import {
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createWorld3D, createItemPreview3D } from "./clientWorld.js";
+import { playLoginCinematic } from "./clientCinematic.js";
 
 const canvas = document.getElementById("gameCanvas");
 const promptEl = document.getElementById("interactPrompt");
@@ -236,6 +237,8 @@ const STORM_VIGNETTES = {
 
 let authMode = "login";
 let joined = false;
+let introPlayed = false;
+let cinematicPlaying = false;
 let mySessionId = null;
 let myNameLower = "";
 let savedNick = "", savedPass = "";
@@ -1042,7 +1045,16 @@ const net = createNetClient({
       joined = true;
       myNameLower = String(msg.name || "").toLowerCase();
       hideElById("loginScreen");
-      showHangarScreen("fleet");
+      if (!introPlayed) {
+        introPlayed = true;
+        cinematicPlaying = true;
+        playLoginCinematic(() => {
+          cinematicPlaying = false;
+          showHangarScreen("fleet");
+        });
+      } else {
+        showHangarScreen("fleet");
+      }
     }
     else if (msg.type === "profile_sync") {
       profile = msg;
@@ -1062,7 +1074,7 @@ const net = createNetClient({
         }
       }
 
-      if (!inExpedition) {
+      if (!inExpedition && !cinematicPlaying) {
         const allowSelect = hangarArea === "forge" && canEditSelectedWalker();
         world.rebuildHangarWalker(draftBp, allowSelect ? selectedModUid : null);
         if (!allowSelect) world.selectModule(null);
@@ -3945,7 +3957,7 @@ function animate(nowMs) {
 
   if (previewItemId) itemPreview3D.tick(dt);
 
-  if (joined && !inExpedition) {
+  if (joined && !inExpedition && !cinematicPlaying) {
     const sel = getSelectedFleetEntry();
     const smokeCol = draftBp
       ? computeWalkerStats(draftBp, null, isSquadLeaderNow() ? getAvailablePartInventoryForDraft() : null).smokeColor
