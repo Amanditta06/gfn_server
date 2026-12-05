@@ -1,11 +1,9 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
-// Supply Crates (20 Slots, Indestructible, Stealable, 5 Progressive Filters)
-// Metal Supply Rack (4 Crate Slots: 2+2, Drops Stacked on Deck if Broken)
-// 3-Plank Human/NPC Cannon Splash Scaling with Shell Rarity & Distance
-// Destroyed Chest Loot Spill • Smooth Walker Turn • Live Station Pos Sync
-// Multi-World Pool • Per-Squad 20-Min Gradual Storm • 5-Min Solo Transfer
-// Bertha-X 420mm (40% Spawn) • Chromium Class • Tank Armor (Epic)
+// Black Market (Any Item, 7-Day Auto-Return, Permanent Safe Transfer)
+// Castle Vault Heist (50% Dirty Money Chance, Progressive [Hold F])
+// Fixed Instant Supply Crate Transfers ([R]/[T]) • Dirty-Flag Prop Sync
+// Metal Supply Rack (2+2) • 3-Plank Human/NPC Splash • Try/Catch Guarded
 // =========================================================================
 
 import path from "path";
@@ -73,9 +71,9 @@ const SEASON_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_HANGAR_WALKERS = 3;
 
 // Squad storm & solo server transfer tuning
-const STORM_RAMP_MS = 60 * 1000;      // Storm ramps up gradually over 60s
-const STORM_MAX_DPS = 2.2;            // Moderate storm damage (never instant-kill)
-const TRANSFER_FOG_MS = 4600;         // Gradual white fog build-up before server swap
+const STORM_RAMP_MS = 60 * 1000;
+const STORM_MAX_DPS = 2.2;
+const TRANSFER_FOG_MS = 4600;
 
 // Collision audio tuning
 const COLL_MIN_NORMAL_SPEED = 6.5;
@@ -86,11 +84,13 @@ const COLL_COOLDOWN_MS = 900;
 const HEAVY_SPLASH_RADIUS  = 5.5;
 const AUTO_SPLASH_RADIUS   = HEAVY_SPLASH_RADIUS * 0.40;
 const BERTHA_SPLASH_RADIUS = HEAVY_SPLASH_RADIUS * 3.0;
-const HUMAN_SPLASH_RADIUS  = ODNR_CONFIG.humanSplashRadius || (ODNR_CONFIG.deckTileSize * 3); // 3 planks = 10.2u
+const HUMAN_SPLASH_RADIUS  = ODNR_CONFIG.humanSplashRadius || (ODNR_CONFIG.deckTileSize * 3);
 const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
 
-// Progressive Supply Crate transfer step interval
+// Progressive transfer step intervals & grace against stale exp_input packets
 const SUPPLY_TRANSFER_STEP_MS = 135;
+const VAULT_TRANSFER_STEP_MS  = 145;
+const HOLD_KEY_GRACE_MS       = 300;
 
 const ALLOWED_CLIENT_FILES = new Set([
   "index.html",
@@ -501,7 +501,7 @@ function reapplyPaidLedger(acc) {
   const p = acc.profile;
   if (Array.isArray(acc.paidLedger)) {
     for (const item of acc.paidLedger) {
-      if (!item || !item.paid) continue;
+      if (!item || !item.paid || item.soldOnMarket) continue;
       if (item.kind === "credits") p.credits += Math.max(0, Number(item.amount) || 0);
       else if (item.kind === "scrap" && SCRAPS[item.key]) {
         const iid = SCRAPS[item.key].itemId;
@@ -605,10 +605,7 @@ function rollCrateItems(tier, npcRole = null) {
     add("scrap_tank_steel", 6 + Math.floor(Math.random() * 8));
     if (Math.random() < 0.72) add("scrap_tungsten", 2 + Math.floor(Math.random() * 4));
     if (Math.random() < 0.65) add("scrap_cores", 2 + Math.floor(Math.random() * 4));
-
-    if (Math.random() < 0.42) {
-      add("ammo_bertha_chromium", 1 + Math.floor(Math.random() * 3));
-    }
+    if (Math.random() < 0.42) add("ammo_bertha_chromium", 1 + Math.floor(Math.random() * 3));
 
     const ammoR = Math.random() < 0.08 ? "mythic" : Math.random() < 0.28 ? "legendary" : Math.random() < 0.65 ? "epic" : "rare";
     add(Math.random() < 0.5 ? `ammo_heavy_${ammoR}` : `ammo_auto_${ammoR}`, 10 + Math.floor(Math.random() * 12));
@@ -764,6 +761,19 @@ function computeRackSlotLocalPose(rackMod, slotIdx) {
   };
 }
 
+function calcDirtyMoneyInvSpace(slots, maxSlots) {
+  const maxStack = ITEMS.dirty_money?.maxStack || 50;
+  let cap = 0;
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i].itemId === "dirty_money" && slots[i].qty < maxStack) {
+      cap += (maxStack - slots[i].qty);
+    }
+  }
+  const freeSlots = Math.max(0, maxSlots - slots.length);
+  cap += freeSlots * maxStack;
+  return cap;
+}
+
 function buildWalkerSummary(wk) {
   const st = computeWalkerStats(wk.blueprint, wk.moduleHps);
   return {
@@ -914,6 +924,7 @@ export function attachODNR(app, server, db = null) {
   const accounts = new Map();
   const sessions = new Map();
   const parties = new Map();
+  let blackMarket = [];
 
   // Dynamic Multi-World Pool (empty worlds are automatically deleted!)
   const worlds = new Map();
@@ -950,10 +961,91 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  // ==================== BLACK MARKET HELPERS (7-DAY EXPIRY + PERMANENT SAFETY) ====================
+  function returnMarketListingToSeller(listing) {
+    const sellerAcc = accounts.get(listing.sellerLower);
+    if (!sellerAcc) return;
+    commitItemsToAccount(sellerAcc, [{ itemId: listing.itemId, qty: listing.qty }]);
+    const def = getItemDef(listing.itemId);
+    if (listing.permUnits > 0 && def?.kind === "part" && def.partId) {
+      if (!sellerAcc.permanentParts) sellerAcc.permanentParts = {};
+      sellerAcc.permanentParts[def.partId] = (sellerAcc.permanentParts[def.partId] || 0) + listing.permUnits;
+      ensurePermanentPartsFloor(sellerAcc);
+    }
+  }
+
+  function expireBlackMarketListings(now = Date.now()) {
+    let changed = false;
+    for (let i = blackMarket.length - 1; i >= 0; i--) {
+      const l = blackMarket[i];
+      if (!l || now >= (l.expiresAt || 0)) {
+        blackMarket.splice(i, 1);
+        if (l) {
+          returnMarketListingToSeller(l);
+          for (const ms of sessions.values()) {
+            if (ms.acc.nameLower === l.sellerLower) {
+              sendJson(ms.ws, {
+                type: "toast",
+                text: `Black Market listing expired (7d): ${l.qty}x ${ITEMS[l.itemId]?.name || l.itemId} returned to your Hangar!`,
+                color: "#facc15"
+              });
+              if (!ms.worldId) sendProfileSync(ms);
+            }
+          }
+        }
+        changed = true;
+      }
+    }
+    if (changed) markDirty();
+    return changed;
+  }
+
+  function serializeMarketListings() {
+    return blackMarket.map((l) => ({
+      id: l.id,
+      sellerName: l.sellerName,
+      sellerLower: l.sellerLower,
+      itemId: l.itemId,
+      qty: l.qty,
+      price: l.price,
+      permUnits: l.permUnits || 0,
+      listedAt: l.listedAt,
+      expiresAt: l.expiresAt
+    }));
+  }
+
+  function sendMarketSync(session) {
+    expireBlackMarketListings();
+    sendJson(session.ws, {
+      type: "market_sync",
+      listings: serializeMarketListings(),
+      dirtyMoney: session.acc.profile.hangarStash?.dirty_money || 0
+    });
+  }
+
+  function broadcastMarketSync() {
+    expireBlackMarketListings();
+    const list = serializeMarketListings();
+    for (const ms of sessions.values()) {
+      if (!ms.worldId && ms.ws && ms.ws.readyState === 1) {
+        sendJson(ms.ws, {
+          type: "market_sync",
+          listings: list,
+          dirtyMoney: ms.acc.profile.hangarStash?.dirty_money || 0
+        });
+      }
+    }
+  }
+
   function buildWorldLayoutPayload(w) {
     return {
       worldId: w.id, worldSeed: w.seed, biome: w.biome,
-      kingdom: w.kingdom, extractions: w.extractions,
+      kingdom: w.kingdom,
+      castleVault: w.vault ? {
+        id: w.vault.id, x: w.vault.x, y: w.vault.y, z: w.vault.z, rotY: w.vault.rotY,
+        checked: Boolean(w.vault.checked), cash: w.vault.checked ? w.vault.cash : -1
+      } : null,
+      extractions: w.extractions,
       villages: w.villages, buildings: w.buildings,
       roads: w.roads, cranes: w.cranes, radioTowers: w.radioTowers,
       wrecks: w.wrecks, obstacles: w.obstacles,
@@ -992,6 +1084,19 @@ export function attachODNR(app, server, db = null) {
         rotY: cr.rotY || 0,
         onWalkerId: null, lx: 0, ly: 0, lz: 0
       });
+    }
+
+    // Castle Vault: 50% chance to contain random Dirty Money (25-150), 50% chance completely empty!
+    let vault = null;
+    if (gen.castleVault) {
+      const hasCash = Math.random() < (ODNR_CONFIG.vaultCashChance ?? 0.50);
+      const cashAmt = hasCash ? (25 + Math.floor(Math.random() * 126)) : 0;
+      vault = {
+        ...gen.castleVault,
+        cash: cashAmt,
+        initialCash: cashAmt,
+        checked: false
+      };
     }
 
     const supplyCrates = new Map();
@@ -1040,6 +1145,7 @@ export function attachODNR(app, server, db = null) {
       id, seed,
       biome: gen.biome || BIOMES.desert,
       kingdom: gen.kingdom,
+      vault,
       createdAt: now,
       extractions: gen.extractions,
       villages: gen.villages,
@@ -1055,6 +1161,8 @@ export function attachODNR(app, server, db = null) {
       propSeq,
       supplyCrates,
       supplyCrateSeq,
+      _propsDirty: true,
+      _lastPropSyncAt: 0,
       bots,
       botSeq: gen.botSpawns.length + 1,
       nextBotRespawnAt: now + 45000 + Math.random() * 20000,
@@ -1064,7 +1172,7 @@ export function attachODNR(app, server, db = null) {
       players: new Map()
     };
     worlds.set(id, wObj);
-    console.log(`[ODNR] Generated ${wObj.biome.name} world ${wObj.id} (${wObj.seed}). Bertha-X: ${wObj.worldProps.size > 0}, SupplyCrates: ${wObj.supplyCrates.size}`);
+    console.log(`[ODNR] Generated ${wObj.biome.name} world ${wObj.id} (${wObj.seed}). Bertha-X: ${wObj.worldProps.size > 0}, VaultCash: ${vault ? vault.cash : 0}, SupplyCrates: ${wObj.supplyCrates.size}`);
     return wObj;
   }
 
@@ -1176,6 +1284,12 @@ export function attachODNR(app, server, db = null) {
     seasonStartedAt = now;
     for (const w of Array.from(worlds.values())) destroyWorldForcefully(w);
 
+    // Return permanent items from Black Market before clearing season listings
+    for (const l of blackMarket) {
+      if (l && l.permUnits > 0) returnMarketListingToSeller(l);
+    }
+    blackMarket = [];
+
     for (const acc of accounts.values()) {
       acc.profile = createFreshProfile();
       reapplyPaidLedger(acc);
@@ -1183,7 +1297,7 @@ export function attachODNR(app, server, db = null) {
     }
     for (const s of sessions.values()) {
       sendJson(s.ws, { type: "toast", text: "Monthly Season Reset — all permanent & paid items preserved!", color: "#facc15" });
-      sendProfileSync(s); sendPartySync(s);
+      sendProfileSync(s); sendPartySync(s); sendMarketSync(s);
     }
     markDirty();
   }
@@ -1192,7 +1306,12 @@ export function attachODNR(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = { version: 15, seasonId, seasonSeed, seasonStartedAt, accounts: Array.from(accounts.values()) };
+      const payload = {
+        version: 16,
+        seasonId, seasonSeed, seasonStartedAt,
+        blackMarket,
+        accounts: Array.from(accounts.values())
+      };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -1214,6 +1333,9 @@ export function attachODNR(app, server, db = null) {
       seasonId = Number(parsed.seasonId) || 1;
       seasonSeed = parsed.seasonSeed || seasonSeed;
       seasonStartedAt = Number(parsed.seasonStartedAt) || now;
+      blackMarket = Array.isArray(parsed.blackMarket)
+        ? parsed.blackMarket.filter((l) => l && l.id && ITEMS[l.itemId] && l.qty > 0 && l.price > 0)
+        : [];
 
       accounts.clear();
       for (const a of (parsed.accounts || [])) {
@@ -1306,8 +1428,10 @@ export function attachODNR(app, server, db = null) {
         for (const hw of pr.walkers) enforceWalkerChestCapacity(accObj, hw);
         accounts.set(a.nameLower, accObj);
       }
+
+      expireBlackMarketListings(now);
       if ((now - seasonStartedAt) >= SEASON_MS) performMonthlyWipe(now);
-      console.log(`[ODNR] Loaded Season #${seasonId} (${accounts.size} outlaws).`);
+      console.log(`[ODNR] Loaded Season #${seasonId} (${accounts.size} outlaws, ${blackMarket.length} market listings).`);
     } catch (e) {
       console.error("[ODNR] DB load error:", e.message);
     }
@@ -1331,13 +1455,15 @@ export function attachODNR(app, server, db = null) {
       activeWorldsSummary.push({
         id: w.id, biome: w.biome.id, players: w.players.size,
         squads: countActiveSquadsInWorld(w), bots: countAliveBots(w),
-        berthaProps: w.worldProps.size, supplyCrates: w.supplyCrates.size
+        berthaProps: w.worldProps.size, supplyCrates: w.supplyCrates.size,
+        vaultCash: w.vault ? w.vault.cash : 0
       });
     }
     res.json({
       status: "ok", game: "Outlaw Desert: No Return",
       seasonId, online: sessions.size,
       totalMapPlayers: getTotalActiveMapPlayers(),
+      blackMarketListings: blackMarket.length,
       worlds: activeWorldsSummary
     });
   });
@@ -1474,12 +1600,14 @@ export function attachODNR(app, server, db = null) {
     const otherUsedParts = isSquadLeader && selHw
       ? getUsedPartsAcrossActiveWalkers(p.walkers, selHw.id)
       : getUsedPartsAcrossActiveWalkers(p.walkers, null);
+    const allUsedParts = getUsedPartsAcrossActiveWalkers(p.walkers, null);
 
     sendJson(session.ws, {
       type: "profile_sync",
       seasonId, daysUntilWipe: daysLeft, name: session.acc.name,
       totalMapPlayers: getTotalActiveMapPlayers(),
       credits: p.credits,
+      dirtyMoney: p.hangarStash?.dirty_money || 0,
       scraps: getScrapCountsFromStash(p.hangarStash),
       hangarStash: p.hangarStash,
       playerLoadout: p.playerLoadout,
@@ -1487,6 +1615,7 @@ export function attachODNR(app, server, db = null) {
       permanentParts: session.acc.permanentParts || {},
       outlawPass: p.outlawPass,
       otherUsedParts,
+      allUsedParts,
       isSquadLeader,
       fleetOwnerName: leaderS.acc.name,
       fleet,
@@ -1592,6 +1721,23 @@ export function attachODNR(app, server, db = null) {
     return { ok: true, def };
   }
 
+  function markPaidLedgerSold(acc, partId, unitsSold) {
+    if (!acc || !Array.isArray(acc.paidLedger) || unitsSold <= 0) return;
+    let rem = unitsSold;
+    for (const entry of acc.paidLedger) {
+      if (rem <= 0) break;
+      if (!entry || !entry.paid || entry.soldOnMarket || entry.kind !== "part" || entry.partId !== partId) continue;
+      const eq = Math.max(1, Number(entry.qty) || 1);
+      if (eq <= rem) {
+        entry.soldOnMarket = true;
+        rem -= eq;
+      } else {
+        entry.qty = eq - rem;
+        rem = 0;
+      }
+    }
+  }
+
   // ==================== CRATES, SUPPLY CRATES, HEAVY PROPS, SPAWNS & BOTS ====================
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
@@ -1654,6 +1800,7 @@ export function attachODNR(app, server, db = null) {
       };
     }
     w.worldProps.set(pid, prop);
+    w._propsDirty = true;
     return prop;
   }
 
@@ -1711,15 +1858,18 @@ export function attachODNR(app, server, db = null) {
       };
     }
     w.supplyCrates.set(scId, scObj);
+    w._propsDirty = true;
     return scObj;
   }
 
   function detachWalkerPropsToGround(w, walkerId) {
     if (!w || !walkerId) return;
+    let touched = false;
     for (const pr of w.worldProps.values()) {
       if (pr.onWalkerId === walkerId) {
         pr.onWalkerId = null;
         pr.y = getDesertHeight(pr.x, pr.z, w.seed);
+        touched = true;
       }
     }
     let idx = 0;
@@ -1733,8 +1883,10 @@ export function attachODNR(app, server, db = null) {
         sc.z += Math.sin(jitterA) * 0.55;
         sc.y = getDesertHeight(sc.x, sc.z, w.seed);
         idx++;
+        touched = true;
       }
     }
+    if (touched) w._propsDirty = true;
   }
 
   function findFreeRackSlot(w, walkerId, rackUid) {
@@ -1754,8 +1906,8 @@ export function attachODNR(app, server, db = null) {
     if (targetKind === "crate") {
       const cr = w.crates.get(targetId);
       if (!cr) return null;
-      if (Math.hypot(pState.wx - cr.x, pState.wz - cr.z) > 9.5 || Math.abs(pState.wy - cr.y) > 4.5) return null;
-      return { slots: cr.items, maxSlots: 30, crateObj: cr, label: "Loot Crate" };
+      if (Math.hypot(pState.wx - cr.x, pState.wz - cr.z) > 10.5 || Math.abs(pState.wy - cr.y) > 4.8) return null;
+      return { slots: cr.items, maxSlots: 30, crateObj: cr, scObj: null, label: "Loot Crate" };
     }
     if (targetKind === "chest") {
       const tw = w.walkers.get(targetWalkerId || pState.onWalkerId || "");
@@ -1770,14 +1922,14 @@ export function attachODNR(app, server, db = null) {
       const cx = tw.x + mp.lx * c + mp.lz * sn;
       const cz = tw.z - mp.lx * sn + mp.lz * c;
       const cy = tw.y + ODNR_CONFIG.deckHeight + mp.ly;
-      if (Math.hypot(pState.wx - cx, pState.wz - cz) > 8.5 || Math.abs(pState.wy - cy) > 3.8) return null;
-      return { slots, maxSlots: ODNR_CONFIG.chestInvSlots, crateObj: null, label: "Walker Chest" };
+      if (Math.hypot(pState.wx - cx, pState.wz - cz) > 9.5 || Math.abs(pState.wy - cy) > 4.2) return null;
+      return { slots, maxSlots: ODNR_CONFIG.chestInvSlots, crateObj: null, scObj: null, label: "Walker Chest" };
     }
     if (targetKind === "supply_crate") {
       const sc = w.supplyCrates.get(targetId);
       if (!sc) return null;
-      if (Math.hypot(pState.wx - sc.x, pState.wz - sc.z) > 8.5 || Math.abs(pState.wy - sc.y) > 4.0) return null;
-      return { slots: sc.items, maxSlots: ODNR_CONFIG.supplyCrateSlots, crateObj: null, label: "Supply Crate" };
+      if (Math.hypot(pState.wx - sc.x, pState.wz - sc.z) > 9.5 || Math.abs(pState.wy - sc.y) > 4.4) return null;
+      return { slots: sc.items, maxSlots: ODNR_CONFIG.supplyCrateSlots, crateObj: null, scObj: sc, label: "Supply Crate" };
     }
     return null;
   }
@@ -1990,6 +2142,7 @@ export function attachODNR(app, server, db = null) {
         movedSupplyCrates.push(sc);
       }
     }
+    oldW._propsDirty = true;
 
     wk.x = sp.x;
     wk.z = sp.z;
@@ -2026,6 +2179,7 @@ export function attachODNR(app, server, db = null) {
       sc.y = wk.y + ODNR_CONFIG.deckHeight + (sc.ly || 0);
       newW.supplyCrates.set(newScId, sc);
     }
+    newW._propsDirty = true;
 
     broadcastToWorld(newW, {
       type: "walker_joined",
@@ -2055,6 +2209,7 @@ export function attachODNR(app, server, db = null) {
       pState.openContainer = null;
       pState.bedClaim = null;
       pState.supplyTransfer = null;
+      pState.vaultTransfer = null;
       pState.stationUid = null;
       pState.stationType = null;
       pState.squadStormAt = wk.stormAt;
@@ -2110,7 +2265,8 @@ export function attachODNR(app, server, db = null) {
     }
 
     pState.hp = 0; pState.dead = true;
-    pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null; pState.supplyTransfer = null;
+    pState.regenHpLeft = 0; pState.bedClaim = null; pState.openContainer = null;
+    pState.supplyTransfer = null; pState.vaultTransfer = null;
 
     if (pState.carryingPartId) {
       const droppedName = PARTS[pState.carryingPartId]?.name || "Heavy Weapon";
@@ -2140,7 +2296,6 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "player_died", reason: reasonText, canRespawn: Boolean(bedInfo) });
     }
   }
-
   function exitPlayerToHangar(session, exitMode = "lose", dropPos = null, clearChestsToo = false) {
     const w = getWorldById(session.worldId);
     if (w) {
@@ -2158,6 +2313,7 @@ export function attachODNR(app, server, db = null) {
         }
 
         pState.supplyTransfer = null;
+        pState.vaultTransfer = null;
         finalizeMatchPassXp(session, pState, exitMode);
 
         const isWalkerOwner = homeW && homeW.ownerNameLower === session.acc.nameLower;
@@ -2187,6 +2343,7 @@ export function attachODNR(app, server, db = null) {
               if (pr.onWalkerId === homeW.id) {
                 addItemToSlots(combined, `part_${pr.partId}`, 1, 999);
                 w.worldProps.delete(pid);
+                w._propsDirty = true;
                 sendJson(session.ws, { type: "toast", text: `EXTRACTED FROM DECK: ${PARTS[pr.partId]?.name || "Bertha-X"} [CHROMIUM]!`, color: "#d4dce6" });
               }
             }
@@ -2196,6 +2353,7 @@ export function attachODNR(app, server, db = null) {
                 addItemToSlots(combined, "supply_crate", 1, 999);
                 for (const it of (sc.items || [])) addItemToSlots(combined, it.itemId, it.qty, 999);
                 w.supplyCrates.delete(scId);
+                w._propsDirty = true;
                 extractedCrateCount++;
               }
             }
@@ -2268,6 +2426,7 @@ export function attachODNR(app, server, db = null) {
     sendJson(session.ws, { type: "hangar_enter" });
     syncPartyHangar(session);
     sendPartySync(session);
+    sendMarketSync(session);
   }
 
   function damageWalkerModule(w, wk, modUid, dmg, causeLabel = "", isSplash = false, attackerSession = null) {
@@ -2299,7 +2458,6 @@ export function attachODNR(app, server, db = null) {
       if (ps) releasePlayerStation(wk, ps);
     }
 
-    // Destroyed Chest drops its exact contents in a loot crate on the ground
     if (nextHp <= 0 && spec.category === "cargo" && wk.chestInventories?.[modUid]?.length > 0) {
       const mp = getModulePos(mod);
       const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
@@ -2313,7 +2471,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // Destroyed Metal Supply Rack drops all seated Supply Crates stacked on the deck (indestructible)
     if (nextHp <= 0 && spec.category === "rack") {
       const mp = getModulePos(mod);
       const rot = getModuleRotRad(mod);
@@ -2330,6 +2487,7 @@ export function attachODNR(app, server, db = null) {
         }
       }
       if (stackIdx > 0) {
+        w._propsDirty = true;
         for (const cid of wk.crewIds) {
           const ms = sessions.get(cid);
           if (ms) sendJson(ms.ws, { type: "toast", text: `Metal Supply Rack destroyed — ${stackIdx} Supply Crate(s) dropped stacked on deck!`, color: "#f97316" });
@@ -2382,7 +2540,7 @@ export function attachODNR(app, server, db = null) {
       for (const cid of Array.from(wk.crewIds)) {
         const ms = sessions.get(cid);
         const ps = w.players.get(cid);
-        if (ps) { ps.dead = true; ps.hp = 0; ps.stationUid = null; ps.stationType = null; ps.supplyTransfer = null; }
+        if (ps) { ps.dead = true; ps.hp = 0; ps.stationUid = null; ps.stationType = null; ps.supplyTransfer = null; ps.vaultTransfer = null; }
         if (ms) {
           sendJson(ms.ws, {
             type: "player_died",
@@ -2408,7 +2566,6 @@ export function attachODNR(app, server, db = null) {
     const rarityMult = isBertha ? 1.0 : (RARITIES[shellRarity]?.ammoDmgMult || 1.0);
     let worstSfx = isBertha ? "bertha_blast" : "blast";
 
-    // 1. Walker Modules Splash (structures)
     for (const wk of w.walkers.values()) {
       if (wk.destroyed) continue;
       if (Math.hypot(impX - wk.x, impZ - wk.z) > wk.footprint.collisionRadius + structRadius + 2.0) continue;
@@ -2460,7 +2617,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 2. Fortress Bots Splash
     for (const bot of w.bots.values()) {
       if (!bot.alive || (directHitBotId && bot.id === directHitBotId)) continue;
       const horiz = Math.max(0, Math.hypot(impX - bot.x, impZ - bot.z) - bot.radius * 0.65);
@@ -2479,7 +2635,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 3. Human Kingdom NPCs Splash (3-plank radius, scales with shell rarity & distance falloff)
     const maxNpcSplash = isBertha
       ? 135
       : isAuto
@@ -2497,7 +2652,6 @@ export function attachODNR(app, server, db = null) {
       if (npcDmg >= 1) damageNpc(w, npc.id, npcDmg, attackerSession);
     }
 
-    // 4. Players Splash (3-plank radius, strong damage scaling with shell rarity & distance falloff)
     const maxPlayerSplash = isBertha
       ? 115
       : isAuto
@@ -2780,7 +2934,6 @@ export function attachODNR(app, server, db = null) {
     };
     w.walkers.set(walkerId, walkerObj);
 
-    // Spawn any Supply Crates loaded into the Metal Supply Racks in Hangar
     let rackCratesToSpawn = Math.max(0, Math.floor(Number(selHw.rackCrates) || 0));
     selHw.rackCrates = 0;
     for (const rMod of rackMods) {
@@ -2807,6 +2960,7 @@ export function attachODNR(app, server, db = null) {
     if (rackCratesToSpawn > 0) {
       commitItemsToAccount(leaderSession.acc, [{ itemId: "supply_crate", qty: rackCratesToSpawn }]);
     }
+    w._propsDirty = true;
 
     broadcastToWorld(w, {
       type: "walker_joined",
@@ -2840,6 +2994,7 @@ export function attachODNR(app, server, db = null) {
         carryingSupplyCrate: null,
         supplyFilter: "all",
         supplyTransfer: null,
+        vaultTransfer: null,
         squadStormAt,
         stationUid: null, stationType: null, lastFireAt: 0,
         matchXp: 0, xpFinalized: false,
@@ -2855,7 +3010,7 @@ export function attachODNR(app, server, db = null) {
       sendJson(ms.ws, { type: "expedition_enter", walkerId, walkers: allWalkersMeta, world: worldLayoutPayload });
       sendJson(ms.ws, {
         type: "toast",
-        text: `Entered ${w.biome.name} (${w.id})! [G] Lift Crates/Bertha • [F] Open/Rack • [Hold H] Horn.`,
+        text: `Entered ${w.biome.name} (${w.id})! Raid the Castle Vault for Dirty Money!`,
         color: "#facc15"
       });
     }
@@ -3420,12 +3575,10 @@ export function attachODNR(app, server, db = null) {
       if (rDist > halfWorld) { wk.x = (wk.x / rDist) * halfWorld; wk.z = (wk.z / rDist) * halfWorld; }
       wk.y = getDesertHeight(wk.x, wk.z, w.seed);
 
-      // Keep every embarked player's world coordinates synced with the moving/turning Walker
       for (const ps of w.players.values()) {
         if (!ps.dead && ps.onWalkerId === wk.id) syncPlayerWorldPosOnWalker(ps, wk);
       }
 
-      // Handle Extraction (5s leave-circle grace) & Emergency Retreat (must stay stopped)
       if (wk.exitTimer) {
         if (wk.exitTimer.mode === "extract") {
           const chk = checkSquadInExtractionCircle(w, wk, wk.exitTimer.extractId);
@@ -3467,7 +3620,7 @@ export function attachODNR(app, server, db = null) {
                 if (ms) {
                   sendJson(ms.ws, {
                     type: "toast",
-                    text: "EXTRACTION COMPLETE! All loot & Supply Crates secured (+10% Outlaw Pass XP)!",
+                    text: "EXTRACTION COMPLETE! All loot, Dirty Money & Supply Crates secured (+10% Outlaw Pass XP)!",
                     color: "#4ade80"
                   });
                   exitPlayerToHangar(ms, "extract", null, false);
@@ -3509,13 +3662,13 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // Update any heavy world props (Bertha-X) resting on a moving Walker deck
     for (const pr of w.worldProps.values()) {
       if (!pr.onWalkerId) continue;
       const wk = w.walkers.get(pr.onWalkerId);
       if (!wk || wk.destroyed) {
         pr.onWalkerId = null;
         pr.y = getDesertHeight(pr.x, pr.z, w.seed);
+        w._propsDirty = true;
       } else {
         const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
         pr.x = wk.x + pr.lx * c + pr.lz * sn;
@@ -3525,7 +3678,6 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // Update any Supply Crates resting on a Walker deck or seated in a Metal Supply Rack
     for (const sc of w.supplyCrates.values()) {
       if (!sc.onWalkerId) continue;
       const wk = w.walkers.get(sc.onWalkerId);
@@ -3534,6 +3686,7 @@ export function attachODNR(app, server, db = null) {
         sc.onRackUid = null;
         sc.rackSlotIdx = -1;
         sc.y = getDesertHeight(sc.x, sc.z, w.seed);
+        w._propsDirty = true;
       } else {
         const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
         sc.x = wk.x + sc.lx * c + sc.lz * sn;
@@ -3543,7 +3696,7 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    // 4. Step Players (Supply Crate movement, progressive transfers, storm, beds, physics)
+    // 4. Step Players (Supply Crate & Castle Vault progressive transfers, storm, beds, physics)
     for (const [sid, pState] of Array.from(w.players.entries())) {
       const ms = sessions.get(sid);
       if (!ms || pState.dead) continue;
@@ -3552,7 +3705,6 @@ export function attachODNR(app, server, db = null) {
       const carryingSupply = Boolean(pState.carryingSupplyCrate);
       const carryingAny = carryingBertha || carryingSupply;
 
-      // Bertha-X slows movement; Supply Crate keeps full walk speed but disables running/sprint!
       const baseWalk = carryingBertha ? CARRY_WALK_SPEED : WALK_SPEED;
       const baseSprint = carryingBertha ? CARRY_SPRINT_SPEED : carryingSupply ? WALK_SPEED : SPRINT_SPEED;
       const jumpImpulse = carryingBertha ? CARRY_JUMP_VEL : JUMP_VEL;
@@ -3585,11 +3737,12 @@ export function attachODNR(app, server, db = null) {
         }
       }
 
-      // Step Progressive Supply Crate Transfer (while holding [R] to pull or [T] to push)
+      // Progressive Supply Crate Transfer (with HOLD_KEY_GRACE_MS so 1st press never drops!)
       if (pState.supplyTransfer) {
         const st = pState.supplyTransfer;
         const keyStillHeld = st.dir === "pull" ? Boolean(inp.holdingR) : Boolean(inp.holdingT);
-        if (!carryingSupply || !keyStillHeld || pState.stationType) {
+        const withinGrace = (now - (st.startedAt || 0)) < HOLD_KEY_GRACE_MS;
+        if (!carryingSupply || (!keyStillHeld && !withinGrace) || pState.stationType) {
           pState.supplyTransfer = null;
         } else {
           const tgt = resolveSupplyTransferTarget(w, pState, st.targetKind, st.targetId, st.targetWalkerId);
@@ -3607,6 +3760,7 @@ export function attachODNR(app, server, db = null) {
               st.movedUnits += stepRes.moved;
               st.stepCount = (st.stepCount || 0) + 1;
               if (tgt.crateObj) syncCrateState(w, tgt.crateObj);
+              if (tgt.scObj) w._propsDirty = true;
               if (st.stepCount % 2 === 1) sendJson(ms.ws, { type: "sfx", k: "step" });
             }
 
@@ -3626,6 +3780,48 @@ export function attachODNR(app, server, db = null) {
               }
               pState.supplyTransfer = null;
             }
+          }
+        }
+      }
+
+      // Progressive Castle Vault Dirty Money Heist (Hold [F])
+      if (pState.vaultTransfer) {
+        const vt = pState.vaultTransfer;
+        const vault = w.vault;
+        const keyStillHeld = Boolean(inp.holdingF);
+        const withinGrace = (now - (vt.startedAt || 0)) < HOLD_KEY_GRACE_MS;
+        const closeVault = vault && Math.hypot(pState.wx - vault.x, pState.wz - vault.z) <= 9.2 && Math.abs(pState.wy - vault.y) <= 4.5;
+        if (!vault || !closeVault || carryingAny || pState.stationType || (!keyStillHeld && !withinGrace)) {
+          pState.vaultTransfer = null;
+        } else if (now >= vt.nextStepAt) {
+          vt.nextStepAt = now + VAULT_TRANSFER_STEP_MS;
+          const spaceNow = calcDirtyMoneyInvSpace(pState.inventory, ODNR_CONFIG.playerInvSlots);
+          const takeReq = Math.min(5, vault.cash, spaceNow);
+          let moved = 0;
+          if (takeReq > 0) {
+            const rem = addItemToSlots(pState.inventory, "dirty_money", takeReq, ODNR_CONFIG.playerInvSlots);
+            moved = takeReq - rem;
+            if (moved > 0) {
+              vault.cash = Math.max(0, vault.cash - moved);
+              vt.movedCash += moved;
+              vt.stepCount = (vt.stepCount || 0) + 1;
+              if (vt.stepCount % 2 === 1) sendJson(ms.ws, { type: "sfx", k: "step" });
+            }
+          }
+          const spaceAfter = calcDirtyMoneyInvSpace(pState.inventory, ODNR_CONFIG.playerInvSlots);
+          vt.remainingCash = Math.min(vault.cash, spaceAfter);
+          if (moved <= 0 || vt.remainingCash <= 0) {
+            if (vt.movedCash > 0) {
+              sendJson(ms.ws, { type: "sfx", k: "loot" });
+              sendJson(ms.ws, {
+                type: "toast",
+                text: vault.cash <= 0
+                  ? `Emptied the Castle Vault! Stole ${vt.movedCash} Dirty Money [CHROMIUM]!`
+                  : `Stole ${vt.movedCash} Dirty Money (Backpack full — ${vault.cash} left in Vault).`,
+                color: "#d4dce6"
+              });
+            }
+            pState.vaultTransfer = null;
           }
         }
       }
@@ -3824,16 +4020,25 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    const sendPropsNow = !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 400;
+    const walkersOut = [];
+    for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
+
+    // Dirty-flag throttled prop sync (avoids sending static props 20x/sec while keeping instant pickup/drop updates!)
+    const sendPropsNow = Boolean(w._propsDirty) || !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 400;
     let worldPropsOut = null;
     let supplyCratesOut = null;
     if (sendPropsNow) {
+      w._propsDirty = false;
       w._lastPropSyncAt = now;
       worldPropsOut = [];
       for (const pr of w.worldProps.values()) worldPropsOut.push(serializeWorldPropPublic(pr));
       supplyCratesOut = [];
       for (const sc of w.supplyCrates.values()) supplyCratesOut.push(serializeSupplyCratePublic(sc));
     }
+
+    const vaultState = w.vault
+      ? { checked: Boolean(w.vault.checked), cash: w.vault.checked ? w.vault.cash : -1 }
+      : null;
 
     const botsOut = [];
     for (const b of w.bots.values()) {
@@ -3872,9 +4077,7 @@ export function attachODNR(app, server, db = null) {
         stationUid: ps.stationUid, stationType: ps.stationType
       });
     }
-    const walkersOut = [];
-for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
-    
+
     const mapPlayers = w.players.size;
 
     for (const [sid, pState] of w.players.entries()) {
@@ -3993,6 +4196,18 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
         };
       }
 
+      let vaultTransferHud = null;
+      if (pState.vaultTransfer) {
+        const vt = pState.vaultTransfer;
+        const tot = Math.max(1, (vt.movedCash || 0) + (vt.remainingCash ?? vt.initialCash ?? 1));
+        const pct = Math.min(100, Math.round(((vt.movedCash || 0) / tot) * 100));
+        vaultTransferHud = {
+          movedCash: vt.movedCash || 0,
+          remainingCash: vt.remainingCash ?? 0,
+          pct
+        };
+      }
+
       sendJson(ms.ws, {
         type: "exp_frame",
         worldId: w.id,
@@ -4010,6 +4225,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
         walkers: walkersOut,
         ...(worldPropsOut ? { worldProps: worldPropsOut } : {}),
         ...(supplyCratesOut ? { supplyCrates: supplyCratesOut } : {}),
+        vaultState,
         bots: botsOut,
         npcs: npcsOut,
         players: playersOut,
@@ -4017,7 +4233,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
         maxInvSlots: ODNR_CONFIG.playerInvSlots,
         matchXp: Math.round(pState.matchXp || 0),
         inExtractZone, allSquadInExtractZone, exitStatus, stranded,
-        cannonHud, containerView, bedClaimPct, supplyTransferHud,
+        cannonHud, containerView, bedClaimPct, supplyTransferHud, vaultTransferHud,
         regenActive: pState.regenHpLeft > 0.5
       });
     }
@@ -4109,6 +4325,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
     sendJson(ws, { type: "auth_ok", name: acc.name });
     sendProfileSync(session);
     sendPartySync(session);
+    sendMarketSync(session);
   }
 
   // ==================== WEBSOCKET HANDLERS ====================
@@ -4164,6 +4381,151 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           if (s.worldId) return;
           leaveParty(s); getOrCreatePartyForSession(s); sendPartySync(s); sendProfileSync(s);
           sendJson(ws, { type: "toast", text: "Created new solo/squad lobby.", color: "#38bdf8" });
+          return;
+        }
+
+        // ==================== BLACK MARKET HANDLERS ====================
+        if (msg.type === "market_get") {
+          if (s.worldId) return;
+          sendMarketSync(s);
+          return;
+        }
+
+        if (msg.type === "market_list") {
+          if (s.worldId) return;
+          expireBlackMarketListings();
+          const itemId = String(msg.itemId || "");
+          const qty = Math.floor(Number(msg.qty) || 0);
+          const price = Math.floor(Number(msg.price) || 0);
+          const def = getItemDef(itemId);
+          if (!def) { sendJson(ws, { type: "toast", text: "Invalid item.", color: "#ef4444" }); return; }
+          if (itemId === "dirty_money") { sendJson(ws, { type: "toast", text: "Dirty Money is the Black Market currency itself!", color: "#f59e0b" }); return; }
+          if (qty < 1 || qty > 9999) { sendJson(ws, { type: "toast", text: "Invalid quantity.", color: "#f59e0b" }); return; }
+          if (price < 1 || price > 9999999) { sendJson(ws, { type: "toast", text: "Set a price between 1 and 9,999,999 Dirty Money.", color: "#f59e0b" }); return; }
+
+          let permUnits = 0;
+          if (def.kind === "part" && def.partId && PARTS[def.partId]) {
+            const pid = def.partId;
+            const ownedBefore = p.partInventory[pid] || 0;
+            const freeInv = getFreePartInventory(p, null);
+            const freeQty = freeInv[pid] || 0;
+            if (freeQty < qty) {
+              sendJson(ws, { type: "toast", text: `Only ${freeQty} unmounted ${def.name} available! Remove mounted parts in 3D Forge first.`, color: "#f87171" });
+              return;
+            }
+            const curPerm = s.acc.permanentParts?.[pid] || 0;
+            const nonPerm = Math.max(0, ownedBefore - curPerm);
+            if (qty > nonPerm) {
+              permUnits = qty - nonPerm;
+              if (!s.acc.permanentParts) s.acc.permanentParts = {};
+              s.acc.permanentParts[pid] = Math.max(0, curPerm - permUnits);
+            }
+            p.partInventory[pid] = Math.max(0, ownedBefore - qty);
+            ensurePermanentPartsFloor(s.acc);
+          } else {
+            const have = p.hangarStash[itemId] || 0;
+            if (have < qty) {
+              sendJson(ws, { type: "toast", text: `Not enough ${def.name} in your Hangar Stash (have ${have}).`, color: "#f87171" });
+              return;
+            }
+            p.hangarStash[itemId] = have - qty;
+            if (p.hangarStash[itemId] <= 0) delete p.hangarStash[itemId];
+          }
+
+          const now = Date.now();
+          const listing = {
+            id: `bm_${now.toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
+            sellerName: s.acc.name,
+            sellerLower: s.acc.nameLower,
+            itemId,
+            qty,
+            price,
+            permUnits,
+            listedAt: now,
+            expiresAt: now + ODNR_CONFIG.marketListingMs
+          };
+          blackMarket.push(listing);
+          markDirty();
+          sendJson(ws, { type: "sfx", k: "craft" });
+          sendJson(ws, { type: "toast", text: `Listed ${qty}x ${def.name} for ${price} Dirty Money (7 days)!`, color: "#d4dce6" });
+          syncPartyHangar(s);
+          broadcastMarketSync();
+          return;
+        }
+
+        if (msg.type === "market_cancel") {
+          if (s.worldId) return;
+          expireBlackMarketListings();
+          const lid = String(msg.listingId || "");
+          const idx = blackMarket.findIndex((l) => l.id === lid);
+          if (idx < 0) { sendJson(ws, { type: "toast", text: "Listing already sold or removed.", color: "#f59e0b" }); sendMarketSync(s); return; }
+          const l = blackMarket[idx];
+          if (l.sellerLower !== s.acc.nameLower) { sendJson(ws, { type: "toast", text: "You can only remove your own listings!", color: "#ef4444" }); return; }
+
+          blackMarket.splice(idx, 1);
+          returnMarketListingToSeller(l);
+          markDirty();
+          sendJson(ws, { type: "sfx", k: "step" });
+          sendJson(ws, { type: "toast", text: `Removed ${l.qty}x ${ITEMS[l.itemId]?.name || l.itemId} — returned to your Hangar!`, color: "#4ade80" });
+          syncPartyHangar(s);
+          broadcastMarketSync();
+          return;
+        }
+
+        if (msg.type === "market_buy") {
+          if (s.worldId) return;
+          expireBlackMarketListings();
+          const lid = String(msg.listingId || "");
+          const idx = blackMarket.findIndex((l) => l.id === lid);
+          if (idx < 0) { sendJson(ws, { type: "toast", text: "Listing no longer available!", color: "#f59e0b" }); sendMarketSync(s); return; }
+          const l = blackMarket[idx];
+          if (l.sellerLower === s.acc.nameLower) { sendJson(ws, { type: "toast", text: "That's your own listing! Use Remove in My Listings.", color: "#f59e0b" }); return; }
+
+          const buyerCash = p.hangarStash.dirty_money || 0;
+          if (buyerCash < l.price) {
+            sendJson(ws, { type: "toast", text: `Need ${l.price} Dirty Money (you have ${buyerCash}). Raid the Castle Vault!`, color: "#f87171" });
+            return;
+          }
+
+          p.hangarStash.dirty_money = buyerCash - l.price;
+          if (p.hangarStash.dirty_money <= 0) delete p.hangarStash.dirty_money;
+
+          blackMarket.splice(idx, 1);
+          commitItemsToAccount(s.acc, [{ itemId: l.itemId, qty: l.qty }]);
+
+          const def = getItemDef(l.itemId);
+          const sellerAcc = accounts.get(l.sellerLower);
+          if (l.permUnits > 0 && def?.kind === "part" && def.partId) {
+            if (!s.acc.permanentParts) s.acc.permanentParts = {};
+            s.acc.permanentParts[def.partId] = (s.acc.permanentParts[def.partId] || 0) + l.permUnits;
+            ensurePermanentPartsFloor(s.acc);
+            if (sellerAcc) markPaidLedgerSold(sellerAcc, def.partId, l.permUnits);
+          }
+
+          if (sellerAcc) {
+            sellerAcc.profile.hangarStash.dirty_money = (sellerAcc.profile.hangarStash.dirty_money || 0) + l.price;
+            for (const ms of sessions.values()) {
+              if (ms.acc.nameLower === l.sellerLower) {
+                sendJson(ms.ws, { type: "sfx", k: "pass_claim" });
+                sendJson(ms.ws, {
+                  type: "toast",
+                  text: `SOLD on Black Market! ${s.acc.name} bought ${l.qty}x ${def?.name || l.itemId} for +${l.price} Dirty Money!`,
+                  color: "#4ade80"
+                });
+                if (!ms.worldId) sendProfileSync(ms);
+              }
+            }
+          }
+
+          markDirty();
+          sendJson(ws, { type: "sfx", k: "loot" });
+          sendJson(ws, {
+            type: "toast",
+            text: `Purchased ${l.qty}x ${def?.name || l.itemId} for ${l.price} Dirty Money!`,
+            color: "#4ade80"
+          });
+          syncPartyHangar(s);
+          broadcastMarketSync();
           return;
         }
 
@@ -4652,7 +5014,8 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           const bedInfo = findValidRespawnBed(w, s.acc.nameLower);
           if (!bedInfo) { sendJson(ws, { type: "toast", text: "Your bed is destroyed or claimed! Return to Hangar.", color: "#ef4444" }); return; }
           const safePt = findSafeDeckPoint(bedInfo.walker, bedInfo.bedUid);
-          pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0; pState.carryingPartId = null; pState.carryingSupplyCrate = null; pState.supplyTransfer = null;
+          pState.dead = false; pState.hp = 100; pState.regenHpLeft = 0; pState.carryingPartId = null;
+          pState.carryingSupplyCrate = null; pState.supplyTransfer = null; pState.vaultTransfer = null;
           pState.onWalkerId = bedInfo.walker.id;
           pState.lx = safePt.lx; pState.ly = safePt.ly; pState.lz = safePt.lz;
           syncPlayerWorldPosOnWalker(pState, bedInfo.walker);
@@ -4687,6 +5050,48 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
         const carryingAny = Boolean(pState.carryingPartId || pState.carryingSupplyCrate);
 
+        // ==================== CASTLE VAULT HEIST (HOLD [F]) ====================
+        if (msg.type === "start_vault_transfer") {
+          if (carryingAny || pState.stationType) {
+            sendJson(ws, { type: "toast", text: "Hands full! Press [X] to drop what you are carrying before raiding the Vault.", color: "#f59e0b" });
+            return;
+          }
+          const vault = w.vault;
+          if (!vault) return;
+          if (Math.hypot(pState.wx - vault.x, pState.wz - vault.z) > 8.6 || Math.abs(pState.wy - vault.y) > 4.2) {
+            sendJson(ws, { type: "toast", text: "Move closer to the Castle Vault!", color: "#f59e0b" });
+            return;
+          }
+          vault.checked = true;
+          if (vault.cash <= 0) {
+            sendJson(ws, { type: "sfx", k: "bump" });
+            sendJson(ws, { type: "toast", text: "The Castle Vault is empty! No Dirty Money here this run.", color: "#94a3b8" });
+            return;
+          }
+          const space = calcDirtyMoneyInvSpace(pState.inventory, ODNR_CONFIG.playerInvSlots);
+          if (space <= 0) {
+            sendJson(ws, { type: "toast", text: "Backpack full (10/10)! Free a slot to steal Dirty Money (stacks of 50).", color: "#f59e0b" });
+            return;
+          }
+          const now = Date.now();
+          s.input.holdingF = true;
+          const avail = Math.min(vault.cash, space);
+          pState.vaultTransfer = {
+            startedAt: now,
+            nextStepAt: now + 90,
+            initialCash: avail,
+            remainingCash: avail,
+            movedCash: 0,
+            stepCount: 0
+          };
+          return;
+        }
+
+        if (msg.type === "stop_vault_transfer") {
+          pState.vaultTransfer = null;
+          return;
+        }
+
         // ==================== HEAVY PROP (BERTHA-X) & SUPPLY CRATE PICKUP [G] / DROP [X] / RACK [F] ====================
         if (msg.type === "pickup_world_prop") {
           if (pState.stationType) {
@@ -4704,9 +5109,11 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             sendJson(ws, { type: "toast", text: "Move closer to lift it!", color: "#f59e0b" }); return;
           }
           w.worldProps.delete(propId);
+          w._propsDirty = true;
           pState.carryingPartId = prop.partId;
           pState.openContainer = null;
           pState.bedClaim = null;
+          pState.vaultTransfer = null;
           const pName = PARTS[prop.partId]?.name || "Chromium Weapon";
           sendJson(ws, { type: "sfx", k: "heavy_pickup" });
           sendJson(ws, {
@@ -4731,6 +5138,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             sendJson(ws, { type: "toast", text: "Move closer to pick up that Supply Crate!", color: "#f59e0b" }); return;
           }
           w.supplyCrates.delete(scId);
+          w._propsDirty = true;
           for (const otherP of w.players.values()) {
             if (otherP.openContainer?.kind === "supply_crate" && otherP.openContainer.id === scId) {
               otherP.openContainer = null;
@@ -4740,6 +5148,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           pState.openContainer = null;
           pState.bedClaim = null;
           pState.supplyTransfer = null;
+          pState.vaultTransfer = null;
           sendJson(ws, { type: "sfx", k: "step" });
           sendJson(ws, {
             type: "toast",
@@ -4786,6 +5195,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             rackSlotIdx: slotIdx,
             items: Array.isArray(scData.items) ? scData.items : []
           });
+          w._propsDirty = true;
           sendJson(ws, { type: "sfx", k: "step" });
           sendJson(ws, { type: "toast", text: `Placed Supply Crate on Rack (${slotIdx + 1}/4)!`, color: "#4ade80" });
           return;
@@ -4832,12 +5242,17 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           }
 
           const now = Date.now();
+          // Immediately mark the held key active server-side so stale exp_input packets never cancel the transfer!
+          if (dir === "pull") s.input.holdingR = true;
+          else s.input.holdingT = true;
+
           pState.supplyTransfer = {
             dir,
             targetKind,
             targetId,
             targetWalkerId,
             filter,
+            startedAt: now,
             initialUnits: availUnits,
             remainingUnits: availUnits,
             movedUnits: 0,
@@ -4894,6 +5309,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           pState.vy = 0; pState.grounded = true;
           pState.openContainer = null;
           pState.supplyTransfer = null;
+          pState.vaultTransfer = null;
           pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
           sendJson(ws, { type: "teleported_walker" });
           sendJson(ws, { type: "toast", text: "Returned aboard your Walker! Carried loot dropped on the ground.", color: "#f59e0b" });
@@ -5002,7 +5418,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
         if (msg.type === "container_transfer") {
           if (!pState.openContainer || carryingAny) return;
           const dir = String(msg.dir || ""), slotIdx = parseInt(msg.slotIdx, 10), qtyReq = Math.max(1, parseInt(msg.qty, 10) || 1);
-          let containerArr = null, containerMax = 30, crateObj = null;
+          let containerArr = null, containerMax = 30, crateObj = null, isSupplyObj = false;
           if (pState.openContainer.kind === "crate") {
             crateObj = w.crates.get(pState.openContainer.id);
             if (!crateObj) { pState.openContainer = null; return; }
@@ -5012,6 +5428,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             if (!sc) { pState.openContainer = null; return; }
             containerArr = sc.items;
             containerMax = ODNR_CONFIG.supplyCrateSlots;
+            isSupplyObj = true;
           } else {
             const tw = w.walkers.get(pState.openContainer.walkerId);
             if (!tw || tw.destroyed || !tw.chestInventories[pState.openContainer.id]) { pState.openContainer = null; return; }
@@ -5028,6 +5445,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             removeSlotQty(containerArr, slotIdx, moved);
             sendJson(ws, { type: "sfx", k: "loot" });
             if (crateObj) syncCrateState(w, crateObj);
+            if (isSupplyObj) w._propsDirty = true;
           } else if (dir === "store") {
             if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= pState.inventory.length) return;
             const id = pState.inventory[slotIdx].itemId, avail = Math.min(qtyReq, pState.inventory[slotIdx].qty);
@@ -5041,6 +5459,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
             removeSlotQty(pState.inventory, slotIdx, moved);
             sendJson(ws, { type: "sfx", k: "step" });
             if (crateObj) syncCrateState(w, crateObj);
+            if (isSupplyObj) w._propsDirty = true;
           }
           return;
         }
@@ -5175,7 +5594,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           curWk.stationUsers.set(modUid, s.id);
           pState.stationUid = modUid; pState.stationType = spec.category;
           const rot = getModuleRotRad(mod);
-          const standBack = spec.cannonType === "bertha" ? 1.65 : (spec.category === "cannon" ? 1.38 : 1.05);
+          const standBack = spec.cannonType === "bertha" ? 1.50 : (spec.category === "cannon" ? 1.38 : 1.05);
           pState.lx = mp.lx + Math.sin(rot) * standBack; pState.ly = mp.ly; pState.lz = mp.lz + Math.cos(rot) * standBack;
           pState.yaw = rot;
           syncPlayerWorldPosOnWalker(pState, curWk);
@@ -5299,11 +5718,11 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
           const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
           const wx = curWk.x + mp.lx * c + mp.lz * sn;
           const wz = curWk.z - mp.lx * sn + mp.lz * c;
-          const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + (isBertha ? 1.55 : 1.38);
+          const wy = curWk.y + ODNR_CONFIG.deckHeight + mp.ly + (isBertha ? 1.38 : 1.38);
 
-          const speed = spec.projSpeed || (cs.isAuto ? 245 : 155);
+          const speed = spec.projSpeed || (isBertha ? 120 : cs.isAuto ? 245 : 155);
           const maxAge = isBertha ? 8.5 : Math.min(5.5, (spec.range || 260) / Math.max(80, speed) + 0.6);
-          const gravity = spec.gravity || (cs.isAuto ? 17 : 25);
+          const gravity = spec.gravity || (isBertha ? 48 : cs.isAuto ? 17 : 25);
           const dmgMult = isBertha ? 1.0 : (RARITIES[shellRarity]?.ammoDmgMult || 1.0);
           const finalDmg = Math.round((spec.damage || 16) * dmgMult);
           const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
@@ -5460,6 +5879,7 @@ for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
   setInterval(async () => {
     const now = Date.now();
     cleanupEmptyWorlds();
+    if (expireBlackMarketListings(now)) broadcastMarketSync();
     for (const ws of wss.clients) {
       if (!ws.isAlive) { ws.terminate(); continue; }
       ws.isAlive = false; ws.ping();
