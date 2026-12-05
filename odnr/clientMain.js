@@ -3461,10 +3461,11 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (k === "w" || k === "arrowup") keys.up = true;
-  if (k === "s" || k === "arrowdown") keys.down = true;
-  if (k === "a" || k === "arrowleft") keys.left = true;
-  if (k === "d" || k === "arrowright") keys.right = true;
+  let moveKeyChanged = false;
+  if (k === "w" || k === "arrowup") { if (!keys.up) moveKeyChanged = true; keys.up = true; }
+  if (k === "s" || k === "arrowdown") { if (!keys.down) moveKeyChanged = true; keys.down = true; }
+  if (k === "a" || k === "arrowleft") { if (!keys.left) moveKeyChanged = true; keys.left = true; }
+  if (k === "d" || k === "arrowright") { if (!keys.right) moveKeyChanged = true; keys.right = true; }
   if (k === "q") keys.strafeLeft = true;
   if (k === "e") keys.strafeRight = true;
   if (k === "x") keys.allStop = true;
@@ -3472,7 +3473,8 @@ window.addEventListener("keydown", (e) => {
   if (k === "r") keys.holdingR = true;
   if (k === "t") keys.holdingT = true;
   if (k === "h") keys.horn = true;
-  if (e.key === "Shift") keys.sprint = true;
+  if (e.key === "Shift") { if (!keys.sprint) moveKeyChanged = true; keys.sprint = true; }
+  if (moveKeyChanged && inExpedition) sendExpInputNow();
   if (e.code === "Space") {
     if (inExpedition && !isAnyModalOpen()) {
       e.preventDefault();
@@ -3635,10 +3637,11 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("keyup", (e) => {
   const k = e.key.toLowerCase();
-  if (k === "w" || k === "arrowup") keys.up = false;
-  if (k === "s" || k === "arrowdown") keys.down = false;
-  if (k === "a" || k === "arrowleft") keys.left = false;
-  if (k === "d" || k === "arrowright") keys.right = false;
+  let moveKeyUp = false;
+  if (k === "w" || k === "arrowup") { if (keys.up) moveKeyUp = true; keys.up = false; }
+  if (k === "s" || k === "arrowdown") { if (keys.down) moveKeyUp = true; keys.down = false; }
+  if (k === "a" || k === "arrowleft") { if (keys.left) moveKeyUp = true; keys.left = false; }
+  if (k === "d" || k === "arrowright") { if (keys.right) moveKeyUp = true; keys.right = false; }
   if (k === "q") keys.strafeLeft = false;
   if (k === "e") keys.strafeRight = false;
   if (k === "x") keys.allStop = false;
@@ -3664,7 +3667,8 @@ window.addEventListener("keyup", (e) => {
     }
   }
   if (k === "h") keys.horn = false;
-  if (e.key === "Shift") keys.sprint = false;
+  if (e.key === "Shift") { if (keys.sprint) moveKeyUp = true; keys.sprint = false; }
+  if (moveKeyUp && inExpedition) sendExpInputNow();
   if (e.code === "Space") keys.jump = false;
 });
 
