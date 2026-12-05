@@ -62,8 +62,8 @@ const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
 const SPRINT_SPEED = 17.5;
-const CARRY_WALK_SPEED = 5.4;
-const CARRY_SPRINT_SPEED = 7.6;
+const PLAYER_ACCEL = 8.5;
+const PLAYER_DECEL = 13.0;
 const JUMP_VEL = 10.6;
 const CARRY_JUMP_VEL = 8.4;
 const GRAVITY = 26.0;
@@ -1490,6 +1490,7 @@ export function attachODNR(app, server, db = null) {
     server.on("upgrade", (req, socket, head) => {
       const pathname = new URL(req.url || "/", "http://localhost").pathname;
       if (pathname === "/odnr/ws") {
+        try { socket.setNoDelay(true); } catch (e) {}
         wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
         return;
       }
@@ -2986,7 +2987,7 @@ export function attachODNR(app, server, db = null) {
         homeWalkerId: walkerId, onWalkerId: walkerId,
         lx: safeDeck.lx, ly: safeDeck.ly, lz: safeDeck.lz,
         wx: sp.x, wy: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly, wz: sp.z,
-        wvx: 0, wvz: 0, vy: 0, grounded: true,
+        lvx: 0, lvz: 0, wvx: 0, wvz: 0, vy: 0, grounded: true,
         fallPeakY: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly,
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
@@ -3853,7 +3854,7 @@ export function attachODNR(app, server, db = null) {
       }
 
       if (curW && pState.stationType === "helm") {
-        pState.spd = 0; pState.vy = 0; pState.grounded = true;
+        pState.spd = 0; pState.lvx = 0; pState.lvz = 0; pState.vy = 0; pState.grounded = true;
         const thrD = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
         const turnD = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const strD = (inp.strafeRight ? 1 : 0) - (inp.strafeLeft ? 1 : 0);
@@ -3864,7 +3865,7 @@ export function attachODNR(app, server, db = null) {
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
         syncPlayerWorldPosOnWalker(pState, curW);
       } else if (curW && pState.stationType === "cannon") {
-        pState.spd = 0; pState.vy = 0; pState.grounded = true;
+        pState.spd = 0; pState.lvx = 0; pState.lvz = 0; pState.vy = 0; pState.grounded = true;
         pState.yaw = typeof inp.localYaw === "number" ? inp.localYaw : pState.yaw;
         syncPlayerWorldPosOnWalker(pState, curW);
       } else if (curW) {
@@ -3888,13 +3889,23 @@ export function attachODNR(app, server, db = null) {
         const curWorldY = curW.y + ODNR_CONFIG.deckHeight + pState.ly;
         if (!pState.grounded) pState.fallPeakY = Math.max(pState.fallPeakY, curWorldY);
 
-        pState.spd = 0;
-        let moveDlx = 0, moveDlz = 0;
-        if (fwd !== 0 || str !== 0) {
+        const hasMove = fwd !== 0 || str !== 0;
+        let targetLvx = 0, targetLvz = 0;
+        if (hasMove) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-          const dlx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd * dt;
-          const dlz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd * dt;
+          targetLvx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd;
+          targetLvz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd;
+        }
+        const deckRate = pState.grounded ? (hasMove ? PLAYER_ACCEL : PLAYER_DECEL) : 2.6;
+        const deckAlpha = 1 - Math.exp(-deckRate * dt);
+        pState.lvx = (pState.lvx || 0) + (targetLvx - (pState.lvx || 0)) * deckAlpha;
+        pState.lvz = (pState.lvz || 0) + (targetLvz - (pState.lvz || 0)) * deckAlpha;
+        if (!hasMove && Math.hypot(pState.lvx, pState.lvz) < 0.12) { pState.lvx = 0; pState.lvz = 0; }
 
+        let moveDlx = 0, moveDlz = 0;
+        const dlx = pState.lvx * dt;
+        const dlz = pState.lvz * dt;
+        if (Math.abs(dlx) > 1e-4 || Math.abs(dlz) > 1e-4) {
           const stepYAt = (tx, tz) => {
             if (!pState.grounded) return pState.ly;
             const fy = getWalkerFloorHeightAt(tx, pState.ly, tz, curW.blueprint, curW.moduleHps);
@@ -3902,13 +3913,16 @@ export function attachODNR(app, server, db = null) {
           };
 
           if (!isPlayerBlockedOnDeck(pState.lx + dlx, stepYAt(pState.lx + dlx, pState.lz + dlz), pState.lz + dlz, curW)) {
-            pState.lx += dlx; pState.lz += dlz; moveDlx = dlx / dt; moveDlz = dlz / dt; pState.spd = spd;
+            pState.lx += dlx; pState.lz += dlz; moveDlx = pState.lvx; moveDlz = pState.lvz;
           } else if (!isPlayerBlockedOnDeck(pState.lx + dlx, stepYAt(pState.lx + dlx, pState.lz), pState.lz, curW)) {
-            pState.lx += dlx; moveDlx = dlx / dt; pState.spd = spd;
+            pState.lx += dlx; moveDlx = pState.lvx; pState.lvz = 0;
           } else if (!isPlayerBlockedOnDeck(pState.lx, stepYAt(pState.lx, pState.lz + dlz), pState.lz + dlz, curW)) {
-            pState.lz += dlz; moveDlz = dlz / dt; pState.spd = spd;
+            pState.lz += dlz; moveDlz = pState.lvz; pState.lvx = 0;
+          } else {
+            pState.lvx = 0; pState.lvz = 0;
           }
         }
+        pState.spd = Math.hypot(moveDlx, moveDlz);
         pState.yaw = lyaw;
         pState.weapon = inp.weapon || pState.weapon;
 
@@ -3931,6 +3945,7 @@ export function attachODNR(app, server, db = null) {
           const pvx = moveDlx * c + moveDlz * sn, pvz = -moveDlx * sn + moveDlz * c;
           pState.onWalkerId = null; pState.grounded = false;
           pState.wvx = wvx + pvx; pState.wvz = wvz + pvz;
+          pState.lvx = 0; pState.lvz = 0;
           pState.yaw = wrapAngle(curW.yaw + lyaw);
           pState.fallPeakY = Math.max(pState.fallPeakY, pState.wy);
           pState.openContainer = null;
@@ -3942,16 +3957,22 @@ export function attachODNR(app, server, db = null) {
         const wyaw = typeof inp.localYaw === "number" ? inp.localYaw : 0;
 
         if (inp.jump && pState.grounded) { pState.vy = jumpImpulse; pState.grounded = false; pState.fallPeakY = pState.wy; }
+        const hasMove = fwd !== 0 || str !== 0;
         let inputVx = 0, inputVz = 0;
-        if (fwd !== 0 || str !== 0) {
+        if (hasMove) {
           const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
           inputVx = (-Math.sin(wyaw) * nf + Math.cos(wyaw) * ns) * spd;
           inputVz = (-Math.cos(wyaw) * nf - Math.sin(wyaw) * ns) * spd;
-          pState.spd = spd;
-        } else pState.spd = 0;
+        }
 
-        if (pState.grounded) { pState.wvx = inputVx; pState.wvz = inputVz; }
-        else { pState.wvx += (inputVx - pState.wvx) * Math.min(1, 2.2 * dt); pState.wvz += (inputVz - pState.wvz) * Math.min(1, 2.2 * dt); }
+        const gRate = pState.grounded ? (hasMove ? PLAYER_ACCEL : PLAYER_DECEL) : 2.2;
+        const gAlpha = 1 - Math.exp(-gRate * dt);
+        pState.wvx += (inputVx - pState.wvx) * gAlpha;
+        pState.wvz += (inputVz - pState.wvz) * gAlpha;
+        if (pState.grounded && !hasMove && Math.hypot(pState.wvx, pState.wvz) < 0.12) {
+          pState.wvx = 0; pState.wvz = 0;
+        }
+        pState.spd = Math.hypot(pState.wvx, pState.wvz);
 
         pState.vy -= GRAVITY * dt;
         pState.wx += pState.wvx * dt; pState.wz += pState.wvz * dt; pState.wy += pState.vy * dt;
@@ -4024,7 +4045,7 @@ export function attachODNR(app, server, db = null) {
     for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
     // Dirty-flag throttled prop sync (avoids sending static props 20x/sec while keeping instant pickup/drop updates!)
-    const sendPropsNow = Boolean(w._propsDirty) || !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 400;
+    const sendPropsNow = Boolean(w._propsDirty) || !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 4000;
     let worldPropsOut = null;
     let supplyCratesOut = null;
     if (sendPropsNow) {
@@ -4082,7 +4103,7 @@ export function attachODNR(app, server, db = null) {
 
     for (const [sid, pState] of w.players.entries()) {
       const ms = sessions.get(sid);
-      if (!ms) continue;
+      if (!ms || !ms.ws || ms.ws.bufferedAmount > 48000) continue;
       const myWkRaw = w.walkers.get(pState.homeWalkerId) || null;
       const myWk = (myWkRaw && !myWkRaw.destroyed) ? myWkRaw : null;
       const onWkRaw = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
@@ -4239,16 +4260,18 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  let lastTickAt = Date.now();
   function serverTick() {
     try {
       const now = Date.now();
+      const dt = Math.min(0.12, Math.max(0.015, (now - lastTickAt) / 1000));
+      lastTickAt = now;
       cleanupEmptyWorlds();
       const totalMapPlayers = getTotalActiveMapPlayers();
       if (totalMapPlayers === 0) {
         if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
         return;
       }
-      const dt = 1 / TICK_RATE;
       for (const w of Array.from(worlds.values())) {
         if (worlds.has(w.id)) tickSingleWorld(w, now, dt, totalMapPlayers);
       }
