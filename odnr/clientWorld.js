@@ -2930,6 +2930,9 @@ export function createWorld3D(canvas, callbacks = {}) {
   let activeBiome = BIOMES.desert;
   let worldBuildings = [];
   let worldKingdom = null;
+  let worldObstacles = [];
+  let worldRadioTowers = [];
+  let worldWrecks = [];
 
   let zoomMode = "none";
   let targetFov = 62;
@@ -2956,6 +2959,51 @@ export function createWorld3D(canvas, callbacks = {}) {
   const bursts = [];
 
   let localPlayerId = null;
+  const localSim = {
+    initialized: false,
+    posSeq: -1,
+    onWalkerId: null,
+    lx: 0, ly: 0, lz: 0,
+    wx: 0, wy: 0, wz: 0,
+    lvx: 0, lvz: 0,
+    wvx: 0, wvz: 0,
+    vy: 0,
+    grounded: true,
+    spd: 0,
+    yaw: 0
+  };
+
+  function isLocalBlockedOnDeck(lx, ly, lz, blueprint, hps, doors) {
+    let stairsTop = null;
+    for (const m of (blueprint?.modules || [])) {
+      const spec = PARTS[m.partId];
+      if (!spec || spec.category !== "stairs") continue;
+      if (hps && (hps[m.uid] ?? spec.hp) <= 0) continue;
+      const box = getPartLocalBox(m);
+      if (!box) continue;
+      const baseY = getModulePos(m).ly;
+      const topY = baseY + ODNR_CONFIG.storyHeight;
+      if (
+        lx >= box.minX - 0.88 && lx <= box.maxX + 0.88 &&
+        lz >= box.minZ - 0.88 && lz <= box.maxZ + 0.88 &&
+        ly >= baseY + 1.45 && ly <= topY + 0.70
+      ) {
+        stairsTop = stairsTop === null ? topY : Math.max(stairsTop, topY);
+      }
+    }
+    if (stairsTop === null) return isPlayerBlockedByModules(lx, ly, lz, blueprint, hps, doors);
+    const filtered = (blueprint.modules || []).filter((m) => {
+      const spec = PARTS[m.partId];
+      if (!spec) return true;
+      if (spec.category === "wall" || spec.category === "door" || spec.category === "fence") {
+        const mBaseY = getModulePos(m).ly;
+        const mTopY = mBaseY + (spec.category === "fence" ? 1.05 : ODNR_CONFIG.wallHeight);
+        if (mTopY <= stairsTop - 0.05) return false;
+      }
+      return true;
+    });
+    return isPlayerBlockedByModules(lx, ly, lz, { ...blueprint, modules: filtered }, hps, doors);
+  }
   let selectedUid = null;
   let snapEnabled = true;
   let currentMode = "hangar";
@@ -3278,6 +3326,8 @@ export function createWorld3D(canvas, callbacks = {}) {
       hangarIK.hangarSolved = false;
       lastHangarRackCount = -1;
       curStormVis = 0;
+      localSim.initialized = false;
+      localSim.posSeq = -1;
       curTransferMist = 0;
       postTransferMist = 0;
       setZoomMode("none");
@@ -3483,6 +3533,11 @@ export function createWorld3D(canvas, callbacks = {}) {
     activeBiome = worldData.biome || BIOMES.desert;
     worldBuildings = Array.isArray(worldData.buildings) ? worldData.buildings : [];
     worldKingdom = worldData.kingdom || null;
+    worldObstacles = Array.isArray(worldData.obstacles) ? worldData.obstacles : [];
+    worldRadioTowers = Array.isArray(worldData.radioTowers) ? worldData.radioTowers : [];
+    worldWrecks = Array.isArray(worldData.wrecks) ? worldData.wrecks : [];
+    localSim.initialized = false;
+    localSim.posSeq = -1;
 
     const bMats = getBiomeMaterials(activeBiome);
     stormPointsMat.color.setHex(activeBiome.stormParticleHex || 0xf97316);
@@ -3833,11 +3888,9 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (!entry) {
         const rig = buildOutlawRig(p.name, p.id);
         entry = {
-          rig, onWalkerId: p.onWalkerId, dead: p.dead,
+          rig, onWalkerId: p.onWalkerId, srvOnWalkerId: p.onWalkerId, dead: p.dead,
           lx: p.lx, ly: p.ly, lz: p.lz, tlx: p.lx, tly: p.ly, tlz: p.lz,
           wx: p.wx, wy: p.wy, wz: p.wz, twx: p.wx, twy: p.wy, twz: p.wz,
-          pLvx: 0, pLvz: 0, pWvx: 0, pWvz: 0, sincePacket: 0,
-          wasMoving: false, moveStartMs: 0, stopGraceUntil: 0, lastSrvMoveMs: 0,
           yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0,
           weapon: p.weapon || "sniper",
           carryingPartId: p.carryingPartId || null,
@@ -3847,18 +3900,13 @@ export function createWorld3D(canvas, callbacks = {}) {
         attachRigToParent(entry, p.onWalkerId);
         playerRigs.set(p.id, entry);
       } else {
-        if (entry.onWalkerId !== p.onWalkerId) {
+        entry.srvOnWalkerId = p.onWalkerId;
+        if (p.id !== localPlayerId && entry.onWalkerId !== p.onWalkerId) {
           entry.onWalkerId = p.onWalkerId;
           attachRigToParent(entry, p.onWalkerId);
           entry.lx = p.lx; entry.ly = p.ly; entry.lz = p.lz;
           entry.wx = p.wx; entry.wy = p.wy; entry.wz = p.wz;
-          entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0;
         }
-        const srvMoved =
-          Math.hypot(p.lx - entry.tlx, p.lz - entry.tlz) > 0.02 ||
-          Math.hypot(p.wx - entry.twx, p.wz - entry.twz) > 0.02;
-        if (srvMoved) entry.lastSrvMoveMs = performance.now();
-        entry.sincePacket = 0;
         entry.dead = p.dead;
         entry.tlx = p.lx; entry.tly = p.ly; entry.tlz = p.lz;
         entry.twx = p.wx; entry.twy = p.wy; entry.twz = p.wz;
@@ -4468,130 +4516,235 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     // 4. Update Players (3rd-Person Arms + Held Tools + Two-Handed Carry Poses)
     let myEntry = null;
+    let myEntry = null;
+    let overrideWorldYaw = null;
+    const srvPosSeq = frame.myPosSeq || 1;
+    const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
+
     for (const [id, entry] of playerRigs.entries()) {
-      if (id === localPlayerId && localKeys && !entry.dead && !entry.stationType) {
-        entry.sincePacket = (entry.sincePacket || 0) + dt;
-        const fwd = (localKeys.up ? 1 : 0) - (localKeys.down ? 1 : 0);
-        const str = (localKeys.right ? 1 : 0) - (localKeys.left ? 1 : 0);
-        const hasMove = fwd !== 0 || str !== 0;
-
-        if (hasMove && !entry.wasMoving) {
-          entry.moveStartMs = nowMs;
-        } else if (!hasMove && entry.wasMoving) {
-          entry.stopGraceUntil = nowMs + 250;
-        }
-        entry.wasMoving = hasMove;
-
-        const cBertha = Boolean(entry.carryingPartId);
-        const cSupply = Boolean(entry.carryingSupplyCrate);
-        const baseW = cBertha ? 5.4 : 11.5;
-        const baseS = cBertha ? 7.6 : cSupply ? 11.5 : 17.5;
-        const tgtSpd = localKeys.sprint ? baseS : baseW;
-        const accelAlpha = 1 - Math.exp(-8.5 * dt);
-        const inStartGrace = hasMove && (nowMs - (entry.moveStartMs || 0)) < 240;
-        const inStopGrace = !hasMove && nowMs < (entry.stopGraceUntil || 0);
-        const srvActive = (nowMs - (entry.lastSrvMoveMs || 0)) < 260;
-
-        if (entry.onWalkerId && expWalkers.has(entry.onWalkerId)) {
-          const wk = expWalkers.get(entry.onWalkerId);
-          if (!hasMove) {
-            entry.pLvx = 0; entry.pLvz = 0;
-          } else {
-            let tvx = 0, tvz = 0;
-            if (entry.sincePacket < 0.45) {
-              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-              tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-              tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-            }
-            entry.pLvx += (tvx - entry.pLvx) * accelAlpha;
-            entry.pLvz += (tvz - entry.pLvz) * accelAlpha;
-
-            const hps = wk.lastWsObj?.moduleHps || null;
-            const doors = wk.lastWsObj?.doorStates || null;
-            const nx = entry.lx + entry.pLvx * dt;
-            const nz = entry.lz + entry.pLvz * dt;
-            const nextFloor = getWalkerFloorHeightAt(nx, entry.ly, nz, wk.blueprint, hps);
-            const onStair = nextFloor !== null && Math.abs(nextFloor - entry.ly) > 0.08;
-            if (onStair || !isPlayerBlockedByModules(nx, entry.ly, nz, wk.blueprint, hps, doors)) {
-              if (nextFloor !== null) { entry.lx = nx; entry.lz = nz; }
-            } else {
-              entry.pLvx *= 0.25; entry.pLvz *= 0.25;
-            }
-          }
-
-          const leadSec = (hasMove && srvActive) ? 0.15 : 0;
-          const estTx = entry.tlx + entry.pLvx * leadSec;
-          const estTz = entry.tlz + entry.pLvz * leadSec;
-          const err = Math.hypot(estTx - entry.lx, estTz - entry.lz);
-          if (err > 6.0) {
-            entry.lx = entry.tlx; entry.lz = entry.tlz;
-          } else if (!inStartGrace && !inStopGrace && err > (hasMove ? 0.55 : 0.04)) {
-            const pullRate = err > 2.6 ? 9.0 : (hasMove ? 2.4 : 6.0);
-            const pull = 1 - Math.exp(-pullRate * dt);
-            entry.lx += (estTx - entry.lx) * pull;
-            entry.lz += (estTz - entry.lz) * pull;
-          }
-          entry.ly += (entry.tly - entry.ly) * s;
-          entry.wx = entry.twx; entry.wy = entry.twy; entry.wz = entry.twz;
-          entry.spd = hasMove ? Math.hypot(entry.pLvx, entry.pLvz) : 0;
+      if (id === localPlayerId) {
+        myEntry = entry;
+        const mustSnap = !localSim.initialized || localSim.posSeq !== srvPosSeq || entry.dead || Boolean(entry.stationType);
+        if (mustSnap) {
+          localSim.initialized = true;
+          localSim.posSeq = srvPosSeq;
+          localSim.onWalkerId = entry.srvOnWalkerId ?? entry.onWalkerId ?? null;
+          localSim.lx = entry.tlx; localSim.ly = entry.tly; localSim.lz = entry.tlz;
+          localSim.wx = entry.twx; localSim.wy = entry.twy; localSim.wz = entry.twz;
+          localSim.lvx = 0; localSim.lvz = 0; localSim.wvx = 0; localSim.wvz = 0;
+          localSim.vy = 0; localSim.grounded = true; localSim.spd = 0;
+          localSim.yaw = localYaw;
         } else {
-          if (!hasMove) {
-            entry.pWvx = 0; entry.pWvz = 0;
-          } else {
-            let tvx = 0, tvz = 0;
-            if (entry.sincePacket < 0.45) {
-              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-              tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-              tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-            }
-            entry.pWvx += (tvx - entry.pWvx) * accelAlpha;
-            entry.pWvz += (tvz - entry.pWvz) * accelAlpha;
+          const kIn = localKeys || {};
+          const fwd = (kIn.up ? 1 : 0) - (kIn.down ? 1 : 0);
+          const str = (kIn.right ? 1 : 0) - (kIn.left ? 1 : 0);
+          const hasMove = fwd !== 0 || str !== 0;
 
-            let nx = entry.wx + entry.pWvx * dt;
-            let nz = entry.wz + entry.pWvz * dt;
-            for (let bi = 0; bi < worldBuildings.length; bi++) {
-              const b = worldBuildings[bi];
-              const dx = nx - b.x, dz = nz - b.z;
-              if (dx * dx + dz * dz < (b.radius + 1.5) ** 2) {
-                const res = resolveOnFootBuildingCollision(nx, nz, entry.wy, b, 0.45);
-                nx = res.x; nz = res.z;
+          const cBertha = Boolean(entry.carryingPartId);
+          const cSupply = Boolean(entry.carryingSupplyCrate);
+          const baseW = cBertha ? 5.4 : 11.5;
+          const baseS = cBertha ? 7.6 : cSupply ? 11.5 : 17.5;
+          const jumpImp = cBertha ? 8.4 : 10.6;
+          const tgtSpd = kIn.sprint ? baseS : baseW;
+
+          let curWk = localSim.onWalkerId ? expWalkers.get(localSim.onWalkerId) : null;
+          if (curWk && curWk.destroyed) {
+            const oldWid = localSim.onWalkerId;
+            const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
+            localSim.wx = curWk.x + localSim.lx * c + localSim.lz * sn;
+            localSim.wz = curWk.z - localSim.lx * sn + localSim.lz * c;
+            localSim.wy = curWk.y + deckH + localSim.ly;
+            localSim.onWalkerId = null;
+            localSim.grounded = false;
+            overrideWorldYaw = wrapA(curWk.yaw + localYaw);
+            if (callbacks.onLocalWalkerChange) callbacks.onLocalWalkerChange(oldWid, null, curWk.yaw, 0);
+            curWk = null;
+          }
+
+          if (curWk) {
+            const hps = curWk.lastWsObj?.moduleHps || null;
+            const doors = curWk.lastWsObj?.doorStates || null;
+            if (kIn.jump && localSim.grounded) { localSim.vy = jumpImp; localSim.grounded = false; }
+            localSim.vy -= 26.0 * dt;
+            const nextLy = localSim.ly + localSim.vy * dt;
+            if (localSim.vy > 0 && isLocalBlockedOnDeck(localSim.lx, nextLy, localSim.lz, curWk.blueprint, hps, doors)) {
+              localSim.vy = 0;
+            } else {
+              localSim.ly = nextLy;
+            }
+
+            if (localSim.grounded && !hasMove) {
+              localSim.lvx = 0; localSim.lvz = 0;
+            } else {
+              let tvx = 0, tvz = 0;
+              if (hasMove) {
+                const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+                tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+                tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+              }
+              const a = 1 - Math.exp(-(localSim.grounded ? 9.0 : 2.6) * dt);
+              localSim.lvx += (tvx - localSim.lvx) * a;
+              localSim.lvz += (tvz - localSim.lvz) * a;
+            }
+
+            let moveDlx = 0, moveDlz = 0;
+            const dlx = localSim.lvx * dt, dlz = localSim.lvz * dt;
+            if (Math.abs(dlx) > 1e-4 || Math.abs(dlz) > 1e-4) {
+              const stepYAt = (tx, tz) => {
+                if (!localSim.grounded) return localSim.ly;
+                const fy = getWalkerFloorHeightAt(tx, localSim.ly, tz, curWk.blueprint, hps);
+                return (fy !== null && fy > localSim.ly && (fy - localSim.ly) <= 1.15) ? fy : localSim.ly;
+              };
+              if (!isLocalBlockedOnDeck(localSim.lx + dlx, stepYAt(localSim.lx + dlx, localSim.lz + dlz), localSim.lz + dlz, curWk.blueprint, hps, doors)) {
+                localSim.lx += dlx; localSim.lz += dlz; moveDlx = localSim.lvx; moveDlz = localSim.lvz;
+              } else if (!isLocalBlockedOnDeck(localSim.lx + dlx, stepYAt(localSim.lx + dlx, localSim.lz), localSim.lz, curWk.blueprint, hps, doors)) {
+                localSim.lx += dlx; moveDlx = localSim.lvx; localSim.lvz = 0;
+              } else if (!isLocalBlockedOnDeck(localSim.lx, stepYAt(localSim.lx, localSim.lz + dlz), localSim.lz + dlz, curWk.blueprint, hps, doors)) {
+                localSim.lz += dlz; moveDlz = localSim.lvz; localSim.lvx = 0;
+              } else {
+                localSim.lvx = 0; localSim.lvz = 0;
               }
             }
-            if (worldKingdom) {
-              const kr = resolveKingdomWallCollision(nx, nz, entry.wy, worldKingdom, 0.55);
-              if (kr.hit) { nx = kr.x; nz = kr.z; }
-              const rr = resolveKingdomRampCollision(nx, nz, entry.wy, worldKingdom, 0.50);
-              if (rr.hit) { nx = rr.x; nz = rr.z; }
-            }
-            entry.wx = nx; entry.wz = nz;
-          }
+            localSim.spd = Math.hypot(moveDlx, moveDlz);
+            localSim.yaw = localYaw;
 
-          const leadSec = (hasMove && srvActive) ? 0.15 : 0;
-          const estTx = entry.twx + entry.pWvx * leadSec;
-          const estTz = entry.twz + entry.pWvz * leadSec;
-          const err = Math.hypot(estTx - entry.wx, estTz - entry.wz);
-          if (err > 6.5) {
-            entry.wx = entry.twx; entry.wz = entry.twz;
-          } else if (!inStartGrace && !inStopGrace && err > (hasMove ? 0.55 : 0.04)) {
-            const pullRate = err > 2.6 ? 9.0 : (hasMove ? 2.4 : 6.0);
-            const pull = 1 - Math.exp(-pullRate * dt);
-            entry.wx += (estTx - entry.wx) * pull;
-            entry.wz += (estTz - entry.wz) * pull;
+            const floorY = getWalkerFloorHeightAt(localSim.lx, localSim.ly, localSim.lz, curWk.blueprint, hps);
+            const c = Math.cos(curWk.yaw), sn = Math.sin(curWk.yaw);
+            localSim.wx = curWk.x + localSim.lx * c + localSim.lz * sn;
+            localSim.wz = curWk.z - localSim.lx * sn + localSim.lz * c;
+            localSim.wy = curWk.y + deckH + localSim.ly;
+
+            if (floorY !== null) {
+              if (localSim.vy <= 0 && localSim.ly <= floorY + 0.15) {
+                localSim.ly = floorY; localSim.vy = 0; localSim.grounded = true;
+              } else if (localSim.grounded && Math.abs(floorY - localSim.ly) <= 1.15) {
+                localSim.ly = floorY; localSim.vy = 0;
+              }
+              localSim.wy = curWk.y + deckH + localSim.ly;
+            } else {
+              const oldWid = localSim.onWalkerId;
+              const wvx = (-Math.sin(curWk.yaw)) * (curWk.vFwd || 0) + (Math.cos(curWk.yaw)) * (curWk.vStrafe || 0);
+              const wvz = (-Math.cos(curWk.yaw)) * (curWk.vFwd || 0) + (-Math.sin(curWk.yaw)) * (curWk.vStrafe || 0);
+              localSim.wvx = wvx + moveDlx * c + moveDlz * sn;
+              localSim.wvz = wvz - moveDlx * sn + moveDlz * c;
+              localSim.lvx = 0; localSim.lvz = 0;
+              localSim.onWalkerId = null; localSim.grounded = false;
+              overrideWorldYaw = wrapA(curWk.yaw + localYaw);
+              localSim.yaw = overrideWorldYaw;
+              if (callbacks.onLocalWalkerChange) callbacks.onLocalWalkerChange(oldWid, null, curWk.yaw, 0);
+            }
+          } else {
+            if (kIn.jump && localSim.grounded) { localSim.vy = jumpImp; localSim.grounded = false; }
+
+            if (localSim.grounded && !hasMove) {
+              localSim.wvx = 0; localSim.wvz = 0;
+            } else {
+              let ivx = 0, ivz = 0;
+              if (hasMove) {
+                const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+                ivx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+                ivz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+              }
+              const a = 1 - Math.exp(-(localSim.grounded ? 9.0 : 2.2) * dt);
+              localSim.wvx += (ivx - localSim.wvx) * a;
+              localSim.wvz += (ivz - localSim.wvz) * a;
+            }
+            localSim.spd = Math.hypot(localSim.wvx, localSim.wvz);
+            localSim.vy -= 26.0 * dt;
+            localSim.wx += localSim.wvx * dt;
+            localSim.wz += localSim.wvz * dt;
+            localSim.wy += localSim.vy * dt;
+            localSim.yaw = localYaw;
+
+            let landedOnWk = false;
+            if (!localSim.grounded && localSim.vy <= 0) {
+              for (const wk of expWalkers.values()) {
+                if (wk.destroyed) continue;
+                const rad = (wk.blueprint ? 18 : 14);
+                if (Math.hypot(localSim.wx - wk.x, localSim.wz - wk.z) > rad + 2.0) continue;
+                const relX = localSim.wx - wk.x, relZ = localSim.wz - wk.z;
+                const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+                const lx = relX * c - relZ * sn, lz = relX * sn + relZ * c;
+                const ly = localSim.wy - (wk.y + deckH);
+                if (ly < -1.2) continue;
+                const floorY = getWalkerFloorHeightAt(lx, ly + 0.5, lz, wk.blueprint, wk.lastWsObj?.moduleHps || null);
+                if (floorY !== null && ly <= floorY + 0.45 && ly >= floorY - 1.6) {
+                  localSim.onWalkerId = wk.id;
+                  localSim.lx = lx; localSim.ly = floorY; localSim.lz = lz;
+                  localSim.wy = wk.y + deckH + floorY;
+                  localSim.vy = 0; localSim.grounded = true;
+                  localSim.wvx = 0; localSim.wvz = 0; localSim.lvx = 0; localSim.lvz = 0;
+                  overrideWorldYaw = localYaw;
+                  localSim.yaw = wrapA(localYaw - wk.yaw);
+                  if (callbacks.onLocalWalkerChange) callbacks.onLocalWalkerChange(null, wk.id, 0, wk.yaw);
+                  landedOnWk = true;
+                  break;
+                }
+              }
+            }
+
+            if (!landedOnWk) {
+              for (let bi = 0; bi < worldBuildings.length; bi++) {
+                const b = worldBuildings[bi];
+                const dx = localSim.wx - b.x, dz = localSim.wz - b.z;
+                if (dx * dx + dz * dz < (b.radius + 1.5) ** 2) {
+                  const res = resolveOnFootBuildingCollision(localSim.wx, localSim.wz, localSim.wy, b, 0.45);
+                  localSim.wx = res.x; localSim.wz = res.z;
+                }
+              }
+              if (worldKingdom) {
+                const kr = resolveKingdomWallCollision(localSim.wx, localSim.wz, localSim.wy, worldKingdom, 0.55);
+                if (kr.hit) { localSim.wx = kr.x; localSim.wz = kr.z; }
+                const rr = resolveKingdomRampCollision(localSim.wx, localSim.wz, localSim.wy, worldKingdom, 0.50);
+                if (rr.hit) { localSim.wx = rr.x; localSim.wz = rr.z; }
+              }
+              for (let oi = 0; oi < worldObstacles.length; oi++) {
+                const o = worldObstacles[oi];
+                const dx = localSim.wx - o.x, dz = localSim.wz - o.z, md = o.radius + 0.7;
+                if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = o.x + (dx / d) * md; localSim.wz = o.z + (dz / d) * md; }
+              }
+              for (let ti = 0; ti < worldRadioTowers.length; ti++) {
+                const rt = worldRadioTowers[ti];
+                const dx = localSim.wx - rt.x, dz = localSim.wz - rt.z, md = rt.radius * 0.65;
+                if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = rt.x + (dx / d) * md; localSim.wz = rt.z + (dz / d) * md; }
+              }
+              for (let wi = 0; wi < worldWrecks.length; wi++) {
+                const wr = worldWrecks[wi];
+                const dx = localSim.wx - wr.x, dz = localSim.wz - wr.z, md = wr.radius * 0.78;
+                if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = wr.x + (dx / d) * md; localSim.wz = wr.z + (dz / d) * md; }
+              }
+              for (const bot of botEntries.values()) {
+                if (bot.alive) continue;
+                const dx = localSim.wx - bot.x, dz = localSim.wz - bot.z, md = 9.2;
+                if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = bot.x + (dx / d) * md; localSim.wz = bot.z + (dz / d) * md; }
+              }
+              for (const wk of expWalkers.values()) {
+                if (!wk.destroyed) continue;
+                const dx = localSim.wx - wk.x, dz = localSim.wz - wk.z, md = 9.5;
+                if (dx * dx + dz * dz < md * md) { const d = Math.hypot(dx, dz) || 0.01; localSim.wx = wk.x + (dx / d) * md; localSim.wz = wk.z + (dz / d) * md; }
+              }
+              const r = Math.hypot(localSim.wx, localSim.wz);
+              if (r > halfWorld) { localSim.wx = (localSim.wx / r) * halfWorld; localSim.wz = (localSim.wz / r) * halfWorld; }
+
+              const gy = getDesertHeight(localSim.wx, localSim.wz, activeWorldSeed);
+              if (localSim.wy <= gy || (localSim.grounded && localSim.wy - gy <= 1.25)) {
+                localSim.wy = gy; localSim.vy = 0; localSim.grounded = true;
+              }
+            }
           }
-          const gy = getDesertHeight(entry.wx, entry.wz, activeWorldSeed);
-          const targetY = Math.max(gy, entry.twy);
-          entry.wy += (targetY - entry.wy) * s;
-          if (entry.wy < gy) entry.wy = gy;
-          entry.lx = entry.tlx; entry.ly = entry.tly; entry.lz = entry.tlz;
-          entry.spd = hasMove ? Math.hypot(entry.pWvx, entry.pWvz) : 0;
         }
-        entry.yaw = localYaw;
-      }else {
-        if (id === localPlayerId) { entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0; }
-        entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
-        entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
-        entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
+
+        entry.onWalkerId = localSim.onWalkerId;
+        entry.lx = localSim.lx; entry.ly = localSim.ly; entry.lz = localSim.lz;
+        entry.wx = localSim.wx; entry.wy = localSim.wy; entry.wz = localSim.wz;
+        entry.spd = localSim.spd;
+        entry.rig.root.visible = false;
+        continue;
       }
+
+      entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
+      entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
+      entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
       if (entry.onWalkerId) entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
       else entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
       entry.rig.body.rotation.y = entry.yaw;
@@ -4617,8 +4770,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
       if (entry.rig.carryGroup) entry.rig.carryGroup.visible = Boolean(entry.carryingPartId && !entry.dead);
       if (entry.rig.carrySupplyGroup) entry.rig.carrySupplyGroup.visible = Boolean(entry.carryingSupplyCrate && !entry.dead);
-      entry.rig.root.visible = id !== localPlayerId && !entry.dead;
-      if (id === localPlayerId) myEntry = entry;
+      entry.rig.root.visible = !entry.dead;
     }
 
     // 4b. First-Person Viewmodels (Bertha-X / Supply Crate / Active 3D Tool + Arms)
@@ -4677,7 +4829,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       eyeWorld.set(myEntry.wx, myEntry.wy + 2.05, myEntry.wz);
       worldYaw = localYaw;
     }
-
+    if (overrideWorldYaw !== null) worldYaw = overrideWorldYaw;
     if ((nowMs - lastLodUpdateMs) >= 140) {
       lastLodUpdateMs = nowMs;
       updateWorldLOD(eyeWorld.x, eyeWorld.z);
@@ -4755,6 +4907,19 @@ export function createWorld3D(canvas, callbacks = {}) {
     renderHangar,
     renderExpedition,
     resize,
+    getLocalPlayerPose: () => (localSim.initialized ? {
+      seq: localSim.posSeq,
+      onWalkerId: localSim.onWalkerId,
+      lx: Math.round(localSim.lx * 100) / 100,
+      ly: Math.round(localSim.ly * 100) / 100,
+      lz: Math.round(localSim.lz * 100) / 100,
+      wx: Math.round(localSim.wx * 100) / 100,
+      wy: Math.round(localSim.wy * 100) / 100,
+      wz: Math.round(localSim.wz * 100) / 100,
+      yaw: Math.round(localSim.yaw * 1000) / 1000,
+      spd: Math.round(localSim.spd * 10) / 10,
+      grounded: localSim.grounded
+    } : null),
     isGizmoDragging: () => transformControls.dragging
   };
 }
