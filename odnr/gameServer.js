@@ -3824,14 +3824,16 @@ export function attachODNR(app, server, db = null) {
       }
     }
 
-    const walkersOut = [];
-    for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
-
-    const worldPropsOut = [];
-    for (const pr of w.worldProps.values()) worldPropsOut.push(serializeWorldPropPublic(pr));
-
-    const supplyCratesOut = [];
-    for (const sc of w.supplyCrates.values()) supplyCratesOut.push(serializeSupplyCratePublic(sc));
+    const sendPropsNow = !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 400;
+    let worldPropsOut = null;
+    let supplyCratesOut = null;
+    if (sendPropsNow) {
+      w._lastPropSyncAt = now;
+      worldPropsOut = [];
+      for (const pr of w.worldProps.values()) worldPropsOut.push(serializeWorldPropPublic(pr));
+      supplyCratesOut = [];
+      for (const sc of w.supplyCrates.values()) supplyCratesOut.push(serializeSupplyCratePublic(sc));
+    }
 
     const botsOut = [];
     for (const b of w.bots.values()) {
@@ -4004,8 +4006,8 @@ export function attachODNR(app, server, db = null) {
         transferFog,
         homeWalkerId: pState.homeWalkerId,
         walkers: walkersOut,
-        worldProps: worldPropsOut,
-        supplyCrates: supplyCratesOut,
+        ...(worldPropsOut ? { worldProps: worldPropsOut } : {}),
+        ...(supplyCratesOut ? { supplyCrates: supplyCratesOut } : {}),
         bots: botsOut,
         npcs: npcsOut,
         players: playersOut,
