@@ -63,7 +63,6 @@ const TICK_MS = 1000 / TICK_RATE;
 const WALK_SPEED = 11.5;
 const SPRINT_SPEED = 17.5;
 const PLAYER_ACCEL = 8.5;
-const PLAYER_DECEL = 13.0;
 const JUMP_VEL = 10.6;
 const CARRY_JUMP_VEL = 8.4;
 const GRAVITY = 26.0;
@@ -3896,11 +3895,15 @@ export function attachODNR(app, server, db = null) {
           targetLvx = (-Math.sin(lyaw) * nf + Math.cos(lyaw) * ns) * spd;
           targetLvz = (-Math.cos(lyaw) * nf - Math.sin(lyaw) * ns) * spd;
         }
-        const deckRate = pState.grounded ? (hasMove ? PLAYER_ACCEL : PLAYER_DECEL) : 2.6;
-        const deckAlpha = 1 - Math.exp(-deckRate * dt);
-        pState.lvx = (pState.lvx || 0) + (targetLvx - (pState.lvx || 0)) * deckAlpha;
-        pState.lvz = (pState.lvz || 0) + (targetLvz - (pState.lvz || 0)) * deckAlpha;
-        if (!hasMove && Math.hypot(pState.lvx, pState.lvz) < 0.12) { pState.lvx = 0; pState.lvz = 0; }
+        if (pState.grounded && !hasMove) {
+          pState.lvx = 0;
+          pState.lvz = 0;
+        } else {
+          const deckRate = pState.grounded ? PLAYER_ACCEL : 2.6;
+          const deckAlpha = 1 - Math.exp(-deckRate * dt);
+          pState.lvx = (pState.lvx || 0) + (targetLvx - (pState.lvx || 0)) * deckAlpha;
+          pState.lvz = (pState.lvz || 0) + (targetLvz - (pState.lvz || 0)) * deckAlpha;
+        }
 
         let moveDlx = 0, moveDlz = 0;
         const dlx = pState.lvx * dt;
@@ -3965,12 +3968,14 @@ export function attachODNR(app, server, db = null) {
           inputVz = (-Math.cos(wyaw) * nf - Math.sin(wyaw) * ns) * spd;
         }
 
-        const gRate = pState.grounded ? (hasMove ? PLAYER_ACCEL : PLAYER_DECEL) : 2.2;
-        const gAlpha = 1 - Math.exp(-gRate * dt);
-        pState.wvx += (inputVx - pState.wvx) * gAlpha;
-        pState.wvz += (inputVz - pState.wvz) * gAlpha;
-        if (pState.grounded && !hasMove && Math.hypot(pState.wvx, pState.wvz) < 0.12) {
-          pState.wvx = 0; pState.wvz = 0;
+        if (pState.grounded && !hasMove) {
+          pState.wvx = 0;
+          pState.wvz = 0;
+        } else {
+          const gRate = pState.grounded ? PLAYER_ACCEL : 2.2;
+          const gAlpha = 1 - Math.exp(-gRate * dt);
+          pState.wvx += (inputVx - pState.wvx) * gAlpha;
+          pState.wvz += (inputVz - pState.wvz) * gAlpha;
         }
         pState.spd = Math.hypot(pState.wvx, pState.wvz);
 
