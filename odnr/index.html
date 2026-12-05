@@ -157,23 +157,58 @@
   .claim-track { height: 6px; background: rgba(255,255,255,0.14); border-radius: 999px; overflow: hidden; margin-top: 4px; }
   #bedClaimFill { height: 100%; width: 0%; background: #38bdf8; }
 
-  /* HEAVY TWO-HANDED CARRY BANNER (BERTHA-X CHROMIUM CLASS) */
+  /* TWO-HANDED CARRY BANNER (SUPPLY CRATE & BERTHA-X) */
   #carryBanner {
     position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%);
-    background: linear-gradient(135deg, rgba(30, 36, 44, 0.95), rgba(55, 65, 81, 0.95));
+    background: linear-gradient(135deg, rgba(22, 26, 30, 0.94), rgba(36, 42, 48, 0.94));
     backdrop-filter: blur(9px);
     border: 1.5px solid #d4dce6;
     border-radius: 11px; padding: 7px 15px;
     text-align: center; pointer-events: none; z-index: 23;
-    box-shadow: 0 0 22px rgba(212, 220, 230, 0.32), 0 8px 20px rgba(0, 0, 0, 0.65);
-    min-width: 290px;
+    box-shadow: 0 0 20px rgba(0, 0, 0, 0.45), 0 8px 20px rgba(0, 0, 0, 0.65);
+    min-width: 310px; max-width: 92vw;
   }
   #carryTitle {
     font-size: 0.78rem; font-weight: 900; color: #f1f5f9;
     letter-spacing: 0.6px; text-transform: uppercase;
   }
-  #carrySub {
-    font-size: 0.66rem; font-weight: 700; color: #cbd5e1; margin-top: 2px;
+  #supplyFilterBar {
+    display: flex; gap: 5px; justify-content: center; flex-wrap: wrap;
+    margin-top: 5px;
+  }
+  #carryHintTxt {
+    font-size: 0.68rem; font-weight: 700; color: #cbd5e1; margin-top: 4px;
+  }
+
+  /* DYNAMIC PROGRESSIVE SUPPLY CRATE TRANSFER BAR (ABOVE CARRY BANNER) */
+  #supplyTransferBox {
+    position: fixed; bottom: 186px; left: 50%; transform: translateX(-50%);
+    min-width: 300px; max-width: 430px;
+    padding: 8px 14px; border-radius: 10px;
+    background: rgba(15, 12, 8, 0.92); backdrop-filter: blur(8px);
+    border: 2px solid #22c55e;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    text-align: center; pointer-events: none; z-index: 26;
+  }
+  #supplyTransferTxt {
+    font-size: 0.78rem; font-weight: 800; color: #bbf7d0;
+    margin-bottom: 5px; letter-spacing: 0.3px;
+  }
+  .supply-transfer-track {
+    width: 100%; height: 9px; background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px; overflow: hidden;
+  }
+  #supplyTransferFill {
+    width: 0%; height: 100%; background: #22c55e;
+    transition: width 0.09s linear;
+  }
+
+  /* HANGAR METAL SUPPLY RACK BAR (INSIDE SHARED CHEST/RACK COLUMN) */
+  #hangarRackBar {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 6px 8px; margin-bottom: 7px; border-radius: 8px;
+    background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(74, 222, 128, 0.45);
+    font-size: 0.71rem; flex-shrink: 0;
   }
 
   /* TOP-LEFT STACK: HUD CARD + PERSONAL MINIMAP */
@@ -610,7 +645,7 @@
     margin-left: 4px; vertical-align: middle;
   }
 
-  /* IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL */
+  /* IN-EXPEDITION INVENTORY / CHEST / LOOT / SUPPLY CRATE MODAL */
   .inv-cols {
     display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
     flex: 1; min-height: 0; overflow: hidden;
@@ -663,10 +698,17 @@
 <div id="lockPrompt" class="hidden">Click screen to lock mouse • ESC to unlock</div>
 <div id="interactPrompt" class="hidden">[F] Interact</div>
 
-<!-- TWO-HANDED HEAVY CARRY BANNER (BERTHA-X) -->
+<!-- PROGRESSIVE SUPPLY CRATE TRANSFER BAR -->
+<div id="supplyTransferBox" class="hidden">
+  <div id="supplyTransferTxt">LOADING [ALL] — 0 moved • 0 left (0%)</div>
+  <div class="supply-transfer-track"><div id="supplyTransferFill"></div></div>
+</div>
+
+<!-- TWO-HANDED CARRY BANNER (SUPPLY CRATE & BERTHA-X) -->
 <div id="carryBanner" class="hidden">
-  <div id="carryTitle">CARRYING: BERTHA-X (420MM) [CHROMIUM]</div>
-  <div id="carrySub">Slow movement • Weapons, Chests &amp; Stations locked • Press [X] to Drop (on ground or your Walker deck)</div>
+  <div id="carryTitle">CARRYING</div>
+  <div id="supplyFilterBar" class="hidden"></div>
+  <div id="carryHintTxt">[X] Set Down on Ground/Deck</div>
 </div>
 
 <!-- 10-SECOND BED CLAIM BAR -->
@@ -721,7 +763,7 @@
     <button id="hangarReturnBtn" class="btn btn-red">Hangar</button>
     <button id="muteBtn" class="btn">SFX</button>
   </div>
-  <div id="deckInspector">Look at Helm, Cannon, Chest, Bed, Door or Ladder &amp; press [F]</div>
+  <div id="deckInspector">Look at Helm, Cannon, Chest, Supply Crate, Bed, Door or Ladder &amp; press [F] ([G] Lift)</div>
   <div id="exitTimerBanner" class="hidden">
     <div id="exitTimerTitle">EXTRACTING — 02:00</div>
     <div id="exitTimerSub">Keep Walker &amp; all squad members inside the green circle!</div>
@@ -769,7 +811,7 @@
   <div class="w-slot" data-w="binoculars">[4] Binoculars</div>
 </div>
 
-<!-- IN-EXPEDITION INVENTORY / CHEST / LOOT CRATE MODAL -->
+<!-- IN-EXPEDITION INVENTORY / CHEST / LOOT / SUPPLY CRATE MODAL -->
 <div id="invOverlay" class="overlay hidden">
   <div class="modal modal-wide">
     <div class="modal-head">
@@ -842,7 +884,7 @@
     <h2 style="color:#fb923c;">RETURN TO YOUR WALKER?</h2>
     <p style="margin-top:10px;">
       You are far from your Walker. Teleporting back aboard will
-      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> (and any heavy carried item) right here on the ground!
+      <b style="color:#fca5a5;">DROP ALL ITEMS IN YOUR BACKPACK</b> (and any carried Supply Crate or Bertha-X) right here on the ground!
     </p>
     <p>You will appear at your Walker bed (if intact) or on a safe unobstructed deck tile.</p>
     <div style="display:flex; gap:10px; margin-top:14px;">
@@ -945,7 +987,7 @@
         <b id="fleetGlobalPlayersNum" style="color:#4ade80; font-size:0.84rem;">0</b>
       </div>
       <p style="font-size:0.69rem; color:#cbb696; margin:8px 0 0;">
-        Only the Squad Leader selects, edits, repairs, rebuilds, or deletes Walkers. Hold <b>[H]</b> on your Walker to sound the Train Horn (or Musical Horn)!
+        Only the Squad Leader selects, edits, repairs, rebuilds, or deletes Walkers. Install a <b>Metal Supply Rack</b> in 3D Forge to deploy with Supply Crates!
       </p>
     </div>
 
@@ -974,7 +1016,7 @@
     </div>
   </div>
 
-  <!-- AREA 1: ITEMS & LOADOUT (INDIVIDUAL STASH & BAG + SHARED SQUAD CHESTS) -->
+  <!-- AREA 1: ITEMS & LOADOUT (INDIVIDUAL STASH & BAG + SHARED SQUAD CHESTS & SUPPLY RACKS) -->
   <div id="hangarMainArea" class="hidden">
     <div class="hub-col">
       <h3 style="margin-top:0;">Expedition Squad (1–4)</h3>
@@ -988,9 +1030,9 @@
       <h3>Selected Walker</h3>
       <div id="mainQuickStats" style="font-size:0.74rem; line-height:1.45; margin-bottom:10px;"></div>
 
-      <h3>Squad Sharing &amp; Trade</h3>
+      <h3>Squad Sharing &amp; Supply Racks</h3>
       <p style="font-size:0.71rem; color:#cbb696;">
-        Your Stash &amp; Deploy Backpack are <b>private</b>. The <b>Walker Chest Loadout</b> belongs to the Squad Leader's selected Walker — any member can put items in or click <b>Store</b> to take them into their own private Stash!
+        Your Stash &amp; Deploy Backpack are <b>private</b>. The <b>Walker Chests &amp; Supply Racks</b> belong to the Squad Leader's selected Walker. Load extracted <b>Supply Crates</b> onto Metal Racks (4 slots each) to bring them on your next expedition!
       </p>
     </div>
 
@@ -1012,9 +1054,10 @@
 
     <div class="hub-col">
       <div class="modal-head" style="margin-bottom:5px;">
-        <h3 id="chestPanelTitle" style="margin:0;">Squad Walker Chests</h3>
+        <h3 id="chestPanelTitle" style="margin:0;">Squad Walker Chests &amp; Racks</h3>
         <span id="chestLoadoutCount" style="font-size:0.7rem;color:#38bdf8;font-weight:800;">0 / 30</span>
       </div>
+      <div id="hangarRackBar"></div>
       <div id="chestLoadoutList" class="scroll-list"></div>
     </div>
   </div>
