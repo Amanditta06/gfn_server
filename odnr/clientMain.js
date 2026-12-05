@@ -1183,6 +1183,18 @@ const net = createNetClient({
 net.connect();
 
 // ==================== HANGAR AREAS (FLEET • ITEMS • 3D FORGE • BLACK MARKET • OUTLAW PASS) ====================
+function syncHangarTopOffset() {
+  const bar = document.getElementById("hangarTopBar");
+  if (!bar || bar.offsetHeight <= 0) return;
+  const topPx = Math.ceil(bar.getBoundingClientRect().bottom + 10);
+  document.documentElement.style.setProperty("--hangar-top", `${topPx}px`);
+}
+try {
+  const topBarEl = document.getElementById("hangarTopBar");
+  if (topBarEl && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(syncHangarTopOffset).observe(topBarEl);
+  }
+} catch (e) {}
 function setHangarArea(area) {
   const prevArea = hangarArea;
   hangarArea = (area === "main" || area === "forge" || area === "market" || area === "pass") ? area : "fleet";
@@ -1229,6 +1241,7 @@ function setHangarArea(area) {
 
   renderHangarAll();
   updateSelectedTag();
+  requestAnimationFrame(syncHangarTopOffset);
 }
 
 document.getElementById("navFleetBtn").onclick  = () => setHangarArea("fleet");
@@ -3299,7 +3312,7 @@ document.querySelectorAll(".w-slot").forEach((el) => {
   el.onclick = () => selectWeapon(el.dataset.w);
 });
 
-window.addEventListener("resize", () => world.resize());
+window.addEventListener("resize", () => { world.resize(); syncHangarTopOffset(); });
 window.addEventListener("blur", () => {
   keys.up = keys.down = keys.left = keys.right = keys.strafeLeft = keys.strafeRight = keys.sprint = keys.jump = keys.allStop = keys.holdingF = keys.holdingR = keys.holdingT = keys.horn = rightDragging = leftMouseHeld = false;
 });
@@ -3710,7 +3723,7 @@ function animate(nowMs) {
       net.send({ type: "fire_cannon", localYaw, aimPitch });
     }
 
-    const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch, activeWeapon);
+    const camRes = world.renderExpedition(nowMs, dt, latestExpFrame, localYaw, aimPitch, activeWeapon, isAnyModalOpen() ? null : keys);
     if (camRes) {
       lastRenderedWorldYaw = camRes.worldYaw;
       if (camRes.camPos && camRes.camFwd) {
