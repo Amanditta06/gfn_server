@@ -105,6 +105,7 @@ let lastRadarMs = 0;
 let lastWeaponsSig = "";
 let lastRedeploySig = "";
 let lastSectorSig = "";
+let wasMissileLocked = false;
 
 const keys = {
   up: false, down: false, left: false, right: false,
@@ -921,7 +922,24 @@ function updateBattleHud(f) {
       $("hudDashTxt").style.color = "#4ade80";
       $("hudDashTxt").textContent = "DASH [SHIFT] READY";
     }
-
+    // Homing Missile 1.0s Lock-On Indicator
+    const lockHud = $("missileLockHud");
+    const lockProg = Number(f.myLockProgress || 0);
+    if (f.myHasHoming && lockProg > 0.02) {
+      const locked = lockProg >= 1.0;
+      const tName = f.myLockTargetName || "TARGET";
+      lockHud.classList.remove("hidden");
+      lockHud.classList.toggle("locked", locked);
+      $("missileLockTxt").textContent = locked
+        ? `LOCKED: ${tName} — FIRE!`
+        : `LOCKING: ${tName} (${Math.round(lockProg * 100)}%)`;
+      $("missileLockFill").style.width = `${Math.min(100, Math.round(lockProg * 100))}%`;
+      if (locked && !wasMissileLocked) SFX.play("hit_armor", 0.55);
+      wasMissileLocked = locked;
+    } else {
+      lockHud.classList.add("hidden");
+      wasMissileLocked = false;
+    }
     // Weapon hardpoints list
     const wList = f.myWeapons || [];
     const wSig = wList.map((w) => `${w.slotKey}:${w.ammo}:${Math.ceil(w.reloadMs / 150)}`).join("|");
@@ -940,6 +958,8 @@ function updateBattleHud(f) {
     }
     hideEl("spectateBar");
   } else if (!matchEnded) {
+    hideEl("missileLockHud");
+    wasMissileLocked = false;
     const showSpec = !redeployOpen;
     $("spectateBar").classList.toggle("hidden", !showSpec);
     if (showSpec) {
