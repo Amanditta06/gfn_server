@@ -1,9 +1,9 @@
 // =========================================================================
 // odnr/gameServer.js — Outlaw Desert: No Return Server (ES Module)
+// Full Anti-Cheat: Authoritative Gun Raycast (No Magic Bullet / Wallbang)
+// Anti-Speedhack, Anti-NoClip & Anti-Fly • Per-Player Anti-ESP Interest Mgmt
 // Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
-// Client-Driven Smooth Movement (posSeq) + TCP_NODELAY + Buffer Guard
 // Black Market (Any Item, 7-Day Auto-Return, Permanent Safe Transfer)
-// Metal Supply Rack (2+2) • 3-Plank Human/NPC Splash • Try/Catch Guarded
 // =========================================================================
 
 import path from "path";
@@ -87,6 +87,7 @@ const AUTO_SPLASH_RADIUS   = HEAVY_SPLASH_RADIUS * 0.40;
 const BERTHA_SPLASH_RADIUS = HEAVY_SPLASH_RADIUS * 3.0;
 const HUMAN_SPLASH_RADIUS  = ODNR_CONFIG.humanSplashRadius || (ODNR_CONFIG.deckTileSize * 3);
 const STRUCTURE_CATS = new Set(["panel", "wall", "door", "roof", "fence", "stairs"]);
+const GUN_BLOCK_CATS = new Set(["panel", "roof", "engine", "generator", "cargo"]);
 
 // Progressive transfer step intervals & grace against stale exp_input packets
 const SUPPLY_TRANSFER_STEP_MS = 145;
@@ -128,7 +129,7 @@ function wrapAngle(a) {
   return a;
 }
 
-function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
+function isPlayerBlockedOnDeck(lx, ly, lz, wk, radius = 0.35) {
   let stairsTop = null;
   for (const m of (wk.blueprint.modules || [])) {
     const spec = PARTS[m.partId];
@@ -148,7 +149,7 @@ function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
   }
 
   if (stairsTop === null) {
-    return isPlayerBlockedByModules(lx, ly, lz, wk.blueprint, wk.moduleHps, wk.doorStates);
+    return isPlayerBlockedByModules(lx, ly, lz, wk.blueprint, wk.moduleHps, wk.doorStates, radius);
   }
 
   const filteredMods = (wk.blueprint.modules || []).filter((m) => {
@@ -166,8 +167,113 @@ function isPlayerBlockedOnDeck(lx, ly, lz, wk) {
     lx, ly, lz,
     { ...wk.blueprint, modules: filteredMods },
     wk.moduleHps,
-    wk.doorStates
+    wk.doorStates,
+    radius
   );
+}
+
+// ==================== ANTI-CHEAT: AUTHORITATIVE GUN RAYCAST & COVER ====================
+function hasWalkerGunLineOfSight(ox, oy, oz, tx, ty, tz, w) {
+  const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1.4) return true;
+  const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+
+  for (const wk of w.walkers.values()) {
+    if (wk.destroyed) continue;
+    const rad = (wk.footprint?.collisionRadius || 16) + 4.5;
+    const rx = wk.x - ox;
+    const ry = (wk.y + ODNR_CONFIG.deckHeight + 3.0) - oy;
+    const rz = wk.z - oz;
+    const proj = rx * ux + ry * uy + rz * uz;
+    if (proj < -rad || proj > dist + rad) continue;
+
+    const px0 = ox + ux * proj - wk.x;
+    const pz0 = oz + uz * proj - wk.z;
+    if (px0 * px0 + pz0 * pz0 > rad * rad) continue;
+
+    const tStart = Math.max(0.85, proj - rad);
+    const tEnd = Math.min(dist - 0.65, proj + rad);
+    if (tEnd <= tStart) continue;
+
+    const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+    const mods = wk.blueprint?.modules || [];
+    for (let t = tStart; t <= tEnd; t += 0.72) {
+      const wx = ox + ux * t, wy = oy + uy * t, wz = oz + uz * t;
+      const relX = wx - wk.x, relZ = wz - wk.z;
+      const lx = relX * c - relZ * sn;
+      const lz = relX * sn + relZ * c;
+      const ly = wy - (wk.y + ODNR_CONFIG.deckHeight);
+      if (ly < -1.0 || ly > 15.0) continue;
+
+      for (let i = 0; i < mods.length; i++) {
+        const mod = mods[i];
+        const spec = PARTS[mod.partId];
+        if (!spec) continue;
+        const blocksBullet =
+          GUN_BLOCK_CATS.has(spec.category) ||
+          (spec.category === "wall" && spec.wallType === "solid") ||
+          (spec.category === "door" && !wk.doorStates[mod.uid]);
+        if (!blocksBullet) continue;
+        if ((wk.moduleHps[mod.uid] ?? spec.hp) <= 0) continue;
+        if (testModuleCollision(lx, ly, lz, mod, 0.08, 0.08, false, true, true)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function rayHitsVerticalTarget(ox, oy, oz, ux, uy, uz, tx, tz, tyBot, tyTop, radius, maxRange) {
+  const cy = (tyBot + tyTop) * 0.5;
+  const hLenSq = ux * ux + uz * uz;
+  const t3d = (tx - ox) * ux + (cy - oy) * uy + (tz - oz) * uz;
+  const tHoriz = hLenSq > 1e-5 ? (((tx - ox) * ux + (tz - oz) * uz) / hLenSq) : t3d;
+
+  for (const rawT of [tHoriz, t3d]) {
+    if (rawT < 0.4 || rawT > maxRange) continue;
+    const px = ox + ux * rawT;
+    const py = oy + uy * rawT;
+    const pz = oz + uz * rawT;
+    if (Math.hypot(px - tx, pz - tz) <= radius && py >= tyBot && py <= tyTop) {
+      return rawT;
+    }
+  }
+  return -1;
+}
+
+function findAuthoritativeGunHit(w, shooterState, ox, oy, oz, aimYaw, aimPitch, maxRange) {
+  const cp = Math.cos(aimPitch), sp = Math.sin(aimPitch);
+  const ux = -Math.sin(aimYaw) * cp;
+  const uy = sp;
+  const uz = -Math.cos(aimYaw) * cp;
+
+  let best = null;
+  const consider = (kind, id, t) => {
+    if (t > 0 && (!best || t < best.t)) {
+      best = { kind, id, t, hx: ox + ux * t, hy: oy + uy * t, hz: oz + uz * t };
+    }
+  };
+
+  for (const ps of w.players.values()) {
+    if (ps.dead || ps.id === shooterState.id || ps.homeWalkerId === shooterState.homeWalkerId) continue;
+    const t = rayHitsVerticalTarget(ox, oy, oz, ux, uy, uz, ps.wx, ps.wz, ps.wy - 0.15, ps.wy + 2.55, 0.88, maxRange);
+    consider("player", ps.id, t);
+  }
+  for (const npc of w.npcs.values()) {
+    if (!npc.alive) continue;
+    const t = rayHitsVerticalTarget(ox, oy, oz, ux, uy, uz, npc.x, npc.z, npc.y - 0.15, npc.y + 2.55, 0.88, maxRange);
+    consider("npc", npc.id, t);
+  }
+  for (const bot of w.bots.values()) {
+    if (!bot.alive) continue;
+    const t = rayHitsVerticalTarget(ox, oy, oz, ux, uy, uz, bot.x, bot.z, bot.y + 2.5, bot.y + ODNR_CONFIG.deckHeight + 8.5, bot.radius + 0.8, maxRange);
+    consider("bot", bot.id, t);
+  }
+
+  if (!best) return null;
+  if (!hasWorldLineOfSight(ox, oy, oz, best.hx, best.hy, best.hz, w)) return null;
+  if (!hasWalkerGunLineOfSight(ox, oy, oz, best.hx, best.hy, best.hz, w)) return null;
+  return best;
 }
 
 function getWalkerSplashCover(wk, sx, sy, sz, tx, ty, tz, ignoreModUid, hpSnap, isBertha = false) {
@@ -1038,21 +1144,22 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  // Anti-ESP: initial layout never leaks crates, Bertha-X props, or Supply Crates across the whole map
   function buildWorldLayoutPayload(w) {
     return {
       worldId: w.id, worldSeed: w.seed, biome: w.biome,
       kingdom: w.kingdom,
       castleVault: w.vault ? {
         id: w.vault.id, x: w.vault.x, y: w.vault.y, z: w.vault.z, rotY: w.vault.rotY,
-        checked: Boolean(w.vault.checked), cash: w.vault.checked ? w.vault.cash : -1
+        checked: false, cash: -1
       } : null,
       extractions: w.extractions,
       villages: w.villages, buildings: w.buildings,
       roads: w.roads, cranes: w.cranes, radioTowers: w.radioTowers,
       wrecks: w.wrecks, obstacles: w.obstacles,
-      crates: Array.from(w.crates.values()).map(serializeCratePublic),
-      worldProps: Array.from(w.worldProps.values()).map(serializeWorldPropPublic),
-      supplyCrates: Array.from(w.supplyCrates.values()).map(serializeSupplyCratePublic)
+      crates: [],
+      worldProps: [],
+      supplyCrates: []
     };
   }
 
@@ -1190,9 +1297,22 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  // Anti-ESP: scope explosions, cannon shots and 3D sounds to nearby players only
+  function broadcastToWorldNear(w, x, z, maxDist, obj) {
+    if (!w) return;
+    const raw = JSON.stringify(obj);
+    const maxSq = maxDist * maxDist;
+    for (const [sid, ps] of w.players.entries()) {
+      const dx = ps.wx - x, dz = ps.wz - z;
+      if (dx * dx + dz * dz > maxSq) continue;
+      const ms = sessions.get(sid);
+      if (ms && ms.ws && ms.ws.readyState === 1) ms.ws.send(raw);
+    }
+  }
+
   function emitSfx3D(w, k, x, y, z, vol = 1.0) {
     if (!w) return;
-    broadcastToWorld(w, {
+    broadcastToWorldNear(w, x, z, 650, {
       type: "sfx3d",
       k,
       x: Math.round(x * 10) / 10,
@@ -1740,6 +1860,7 @@ export function attachODNR(app, server, db = null) {
     }
   }
   // ==================== CRATES, SUPPLY CRATES, HEAVY PROPS, SPAWNS & BOTS ====================
+  // Anti-ESP: crates are only announced to players within vision radius
   function spawnDroppedLootCrate(w, x, z, items, tier = "player_wreck") {
     if (!w || !Array.isArray(items) || items.length === 0) return null;
     const clean = items.filter((it) => it && it.qty > 0 && ITEMS[it.itemId]).map((it) => ({ itemId: it.itemId, qty: it.qty }));
@@ -1754,20 +1875,39 @@ export function attachODNR(app, server, db = null) {
       topRarity: getHighestRarityOfItems(clean)
     };
     w.crates.set(cid, crate);
-    broadcastToWorld(w, { type: "crate_spawned", crate: serializeCratePublic(crate) });
+    const pub = serializeCratePublic(crate);
+    for (const [sid, ps] of w.players.entries()) {
+      if (Math.hypot(ps.wx - crate.x, ps.wz - crate.z) <= 290) {
+        if (!ps.knownCrateIds) ps.knownCrateIds = new Set();
+        ps.knownCrateIds.add(cid);
+        const ms = sessions.get(sid);
+        if (ms) sendJson(ms.ws, { type: "crate_spawned", crate: pub });
+      }
+    }
     return crate;
   }
 
-  // Only broadcasts crate_updated when visual topRarity actually changes (prevents WS spam during [R]/[T])
+  // Only updates players who already know about this crate (no map-wide ESP leak or WS spam)
   function syncCrateState(w, crate) {
     if (!crate.items || crate.items.length === 0) {
       w.crates.delete(crate.id);
-      broadcastToWorld(w, { type: "crate_looted", crateId: crate.id });
+      for (const [sid, ps] of w.players.entries()) {
+        if (ps.knownCrateIds && ps.knownCrateIds.delete(crate.id)) {
+          const ms = sessions.get(sid);
+          if (ms) sendJson(ms.ws, { type: "crate_looted", crateId: crate.id });
+        }
+      }
     } else {
       const nextRarity = getHighestRarityOfItems(crate.items);
       if (crate.topRarity !== nextRarity) {
         crate.topRarity = nextRarity;
-        broadcastToWorld(w, { type: "crate_updated", crate: serializeCratePublic(crate) });
+        const pub = serializeCratePublic(crate);
+        for (const [sid, ps] of w.players.entries()) {
+          if (ps.knownCrateIds && ps.knownCrateIds.has(crate.id)) {
+            const ms = sessions.get(sid);
+            if (ms) sendJson(ms.ws, { type: "crate_updated", crate: pub });
+          }
+        }
       }
     }
   }
@@ -2236,6 +2376,14 @@ export function attachODNR(app, server, db = null) {
       pState.grounded = true;
       pState.fallPeakY = pState.wy;
       pState.posSeq = (pState.posSeq || 1) + 1;
+      pState.knownCrateIds = new Set();
+      pState.nextCrateSyncAt = 0;
+      pState.lastVisPropSig = "";
+      pState.lastPropPushAt = 0;
+      pState.airStartAt = 0;
+      pState.airHoverMs = 0;
+      pState.acDistWin = 0;
+      pState.acTimeWin = 0;
 
       newW.players.set(cid, pState);
       movedSessions.push(ms);
@@ -2545,7 +2693,7 @@ export function attachODNR(app, server, db = null) {
         }
       }
       if (droppedAll.length > 0) spawnDroppedLootCrate(w, wk.x, wk.z, droppedAll, "player_wreck");
-      broadcastToWorld(w, {
+      broadcastToWorldNear(w, wk.x, wk.z, 840, {
         type: "explosion",
         x: wk.x, y: wk.y + ODNR_CONFIG.deckHeight, z: wk.z,
         scale: 13, sfx: "destroyed"
@@ -2754,12 +2902,12 @@ export function attachODNR(app, server, db = null) {
       }
       const items = rollCrateItems("bot_wreck");
       spawnDroppedLootCrate(w, bot.x, bot.z, items, "bot_wreck");
-      broadcastToWorld(w, {
+      broadcastToWorldNear(w, bot.x, bot.z, 840, {
         type: "explosion",
         x: bot.x, y: bot.y + ODNR_CONFIG.deckHeight, z: bot.z,
         scale: 12, sfx: "destroyed"
       });
-      broadcastToWorld(w, { type: "toast", text: `FORTRESS BOT "${bot.name}" DESTROYED! Loot its Wreckage Crate!`, color: "#c084fc" });
+      broadcastToWorldNear(w, bot.x, bot.z, 620, { type: "toast", text: `FORTRESS BOT "${bot.name}" DESTROYED! Loot its Wreckage Crate!`, color: "#c084fc" });
       return "destroyed";
     }
     return "blast";
@@ -3002,6 +3150,9 @@ export function attachODNR(app, server, db = null) {
         wx: sp.x, wy: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly, wz: sp.z,
         lvx: 0, lvz: 0, wvx: 0, wvz: 0, vy: 0, grounded: true,
         posSeq: 1, clientDriven: false, lastPosAt: 0,
+        acStrikes: 0, acLastStrikeAt: 0, acDistWin: 0, acTimeWin: 0,
+        airStartAt: 0, airHoverMs: 0, airLaunchY: 0,
+        knownCrateIds: new Set(), nextCrateSyncAt: 0, lastVisPropSig: "", lastPropPushAt: 0,
         fallPeakY: walkerObj.y + ODNR_CONFIG.deckHeight + safeDeck.ly,
         yaw: 0, spd: 0, hp: 100, dead: false,
         regenHpLeft: 0, regenRate: 0, weapon: "sniper",
@@ -3073,7 +3224,7 @@ export function attachODNR(app, server, db = null) {
           const cov = getCoverOrigin(prevX, prevY, prevZ, pr);
           const splashSfx = applyProjectileSplash(w, pr.x, exY, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker, isBertha, null, sRarity);
           if (splashSfx !== "destroyed") {
-            broadcastToWorld(w, {
+            broadcastToWorldNear(w, pr.x, pr.z, 840, {
               type: "explosion", x: pr.x, y: exY, z: pr.z,
               scale: isBertha ? 13.5 : scale,
               sfx: isBertha ? "bertha_blast" : splashSfx,
@@ -3166,7 +3317,7 @@ export function attachODNR(app, server, db = null) {
               : applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, wk.id, hitMod.uid, hpSnapBefore, attacker, isBertha, null, sRarity);
             const finalSfx = mergeSfx(directSfx, splashSfx, isBertha);
             if (finalSfx !== "destroyed") {
-              broadcastToWorld(w, {
+              broadcastToWorldNear(w, pr.x, pr.z, 840, {
                 type: "explosion", x: pr.x, y: pr.y, z: pr.z,
                 scale: isBertha ? 13.5 : (pr.isAuto ? 2.6 : 5.0),
                 sfx: finalSfx,
@@ -3193,7 +3344,7 @@ export function attachODNR(app, server, db = null) {
               const splashSfx = applyProjectileSplash(w, pr.x, pr.y, pr.z, cov.x, cov.y, cov.z, pr.damage, pr.isAuto, null, null, null, attacker, isBertha, bot.id, sRarity);
               const finalSfx = mergeSfx(directSfx, splashSfx, isBertha);
               if (finalSfx !== "destroyed") {
-                broadcastToWorld(w, {
+                broadcastToWorldNear(w, pr.x, pr.z, 840, {
                   type: "explosion", x: pr.x, y: pr.y, z: pr.z,
                   scale: isBertha ? 14.0 : (pr.isAuto ? 3.2 : 6.2),
                   sfx: finalSfx,
@@ -3227,34 +3378,66 @@ export function attachODNR(app, server, db = null) {
     }
   }
 
+  // ==================== ANTI-CHEAT: SPEEDHACK, NO-CLIP & FLY VALIDATOR ====================
+  function recordAcViolation(w, pState, reason, now) {
+    pState.posSeq = (pState.posSeq || 1) + 1;
+    pState.airStartAt = 0;
+    pState.airHoverMs = 0;
+    pState.acDistWin = 0;
+    pState.acTimeWin = 0;
+
+    if (now - (pState.acLastStrikeAt || 0) > 10000) {
+      pState.acStrikes = Math.max(0, (pState.acStrikes || 0) - 2);
+    }
+    pState.acStrikes = (pState.acStrikes || 0) + 1;
+    pState.acLastStrikeAt = now;
+
+    if (pState.acStrikes >= 8) {
+      const ms = sessions.get(pState.id);
+      console.warn(`[ODNR Anti-Cheat] Kicked ${pState.name} (${reason})`);
+      if (ms && ms.ws) {
+        sendJson(ms.ws, { type: "toast", text: `Anti-Cheat: ${reason} detected — disconnected.`, color: "#ef4444" });
+        try { ms.ws.close(4008, "Anti-Cheat violation"); } catch (e) {}
+      }
+    }
+  }
+
   function applyClientPlayerPose(w, pState, pose, now) {
     if (!w || !pState || !pose || pState.dead || pState.stationType) return;
     if (Number(pose.seq) !== (pState.posSeq || 1)) return;
 
     const halfWorld = ODNR_CONFIG.worldHalfSize - 42;
-    const prevWx = pState.wx, prevWz = pState.wz;
+    const prevWx = pState.wx, prevWy = pState.wy, prevWz = pState.wz;
+    const prevLx = pState.lx, prevLy = pState.ly, prevLz = pState.lz;
+    const prevOnWid = pState.onWalkerId;
     const wasGrounded = pState.grounded;
-    const dtPos = Math.min(0.8, Math.max(0.03, (now - (pState.lastPosAt || (now - 50))) / 1000));
-    const maxStep = Math.max(18.0, dtPos * 42.0);
+    const dtPos = Math.min(0.65, Math.max(0.025, (now - (pState.lastPosAt || (now - 50))) / 1000));
+
+    if (pState.acStrikes > 0 && (now - (pState.acLastStrikeAt || 0)) > 12000) {
+      pState.acStrikes = Math.max(0, pState.acStrikes - 1);
+      pState.acLastStrikeAt = now;
+    }
 
     const reqWid = pose.onWalkerId ? String(pose.onWalkerId) : null;
     const tgtWk = reqWid ? w.walkers.get(reqWid) : null;
     let nextOnWid = null;
-    let nx = pState.wx, ny = pState.wy, nz = pState.wz;
-    let nlx = pState.lx, nly = pState.ly, nlz = pState.lz;
+    let nx = prevWx, ny = prevWy, nz = prevWz;
+    let nlx = prevLx, nly = prevLy, nlz = prevLz;
 
     if (tgtWk && !tgtWk.destroyed) {
       const lx = Number(pose.lx), ly = Number(pose.ly), lz = Number(pose.lz);
       if (!Number.isFinite(lx) || !Number.isFinite(ly) || !Number.isFinite(lz)) return;
-      const maxDeckR = (tgtWk.footprint?.collisionRadius || 16) + 6.0;
-      if (Math.hypot(lx, lz) <= maxDeckR && ly >= -2.5 && ly <= 22.0) {
-        const c = Math.cos(tgtWk.yaw), sn = Math.sin(tgtWk.yaw);
-        nx = tgtWk.x + lx * c + lz * sn;
-        nz = tgtWk.z - lx * sn + lz * c;
-        ny = tgtWk.y + ODNR_CONFIG.deckHeight + ly;
-        nlx = lx; nly = ly; nlz = lz;
-        nextOnWid = tgtWk.id;
+      const maxDeckR = (tgtWk.footprint?.collisionRadius || 16) + 4.5;
+      if (Math.hypot(lx, lz) > maxDeckR || ly < -2.0 || ly > 16.5) {
+        recordAcViolation(w, pState, "Out-of-bounds deck move", now);
+        return;
       }
+      const c = Math.cos(tgtWk.yaw), sn = Math.sin(tgtWk.yaw);
+      nx = tgtWk.x + lx * c + lz * sn;
+      nz = tgtWk.z - lx * sn + lz * c;
+      ny = tgtWk.y + ODNR_CONFIG.deckHeight + ly;
+      nlx = lx; nly = ly; nlz = lz;
+      nextOnWid = tgtWk.id;
     } else {
       const wx = Number(pose.wx), wy = Number(pose.wy), wz = Number(pose.wz);
       if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return;
@@ -3262,12 +3445,124 @@ export function attachODNR(app, server, db = null) {
       const r = Math.hypot(nx, nz);
       if (r > halfWorld) { nx = (nx / r) * halfWorld; nz = (nz / r) * halfWorld; }
       const gy = getDesertHeight(nx, nz, w.seed);
-      ny = Math.max(gy, Math.min(gy + 42, wy));
+      if (wy < gy - 1.5 || wy > gy + 48.0) {
+        recordAcViolation(w, pState, "Invalid altitude", now);
+        return;
+      }
+      ny = Math.max(gy, wy);
     }
 
-    if (pState.onWalkerId === nextOnWid && Math.hypot(nx - prevWx, nz - prevWz) > maxStep) {
-      pState.posSeq = (pState.posSeq || 1) + 1;
+    // 1. ANTI-SPEEDHACK (instant burst + rolling 1-second speed budget)
+    const realMaxSpd = pState.carryingPartId
+      ? CARRY_SPRINT_SPEED
+      : pState.carryingSupplyCrate
+        ? WALK_SPEED
+        : SPRINT_SPEED;
+
+    const sameFrameRef = prevOnWid === nextOnWid;
+    const stepDist = (sameFrameRef && nextOnWid)
+      ? Math.hypot(nlx - prevLx, nlz - prevLz)
+      : Math.hypot(nx - prevWx, nz - prevWz);
+
+    const maxTickStep = sameFrameRef
+      ? Math.max(2.6, dtPos * (realMaxSpd * 1.38 + 3.2))
+      : Math.max(6.5, dtPos * (realMaxSpd * 1.45 + 26.0));
+
+    if (stepDist > maxTickStep) {
+      recordAcViolation(w, pState, "Speedhack", now);
       return;
+    }
+
+    if (!sameFrameRef) {
+      pState.acDistWin = 0;
+      pState.acTimeWin = 0;
+    } else {
+      pState.acDistWin = (pState.acDistWin || 0) + stepDist;
+      pState.acTimeWin = (pState.acTimeWin || 0) + dtPos;
+      if (pState.acTimeWin >= 1.0) {
+        const avgSpd = pState.acDistWin / pState.acTimeWin;
+        pState.acDistWin = 0;
+        pState.acTimeWin = 0;
+        if (avgSpd > (realMaxSpd * 1.28 + 2.8)) {
+          recordAcViolation(w, pState, "Sustained Speedhack", now);
+          return;
+        }
+      }
+    }
+
+    // 2. ANTI-NOCLIP (checks segment midpoints against solid walls, locked doors & Kingdom walls)
+    if (nextOnWid && tgtWk) {
+      const checks = (sameFrameRef && stepDist > 0.35) ? [0.33, 0.66, 1.0] : [1.0];
+      for (let i = 0; i < checks.length; i++) {
+        const t = checks[i];
+        const tx = sameFrameRef ? (prevLx + (nlx - prevLx) * t) : nlx;
+        const ty = sameFrameRef ? (prevLy + (nly - prevLy) * t) : nly;
+        const tz = sameFrameRef ? (prevLz + (nlz - prevLz) * t) : nlz;
+        if (isPlayerBlockedOnDeck(tx, ty, tz, tgtWk, 0.14)) {
+          recordAcViolation(w, pState, "Walker No-Clip", now);
+          return;
+        }
+      }
+    } else if (!prevOnWid && !nextOnWid) {
+      const checks = stepDist > 0.45 ? [0.5, 1.0] : [1.0];
+      for (let i = 0; i < checks.length; i++) {
+        const t = checks[i];
+        const tx = prevWx + (nx - prevWx) * t;
+        const ty = prevWy + (ny - prevWy) * t;
+        const tz = prevWz + (nz - prevWz) * t;
+        if (w.kingdom && resolveKingdomWallCollision(tx, tz, ty, w.kingdom, 0.22).hit) {
+          recordAcViolation(w, pState, "Wall No-Clip", now);
+          return;
+        }
+        for (let bi = 0; bi < w.buildings.length; bi++) {
+          const b = w.buildings[bi];
+          const bdx = tx - b.x, bdz = tz - b.z;
+          if (bdx * bdx + bdz * bdz > (b.radius + 1.2) ** 2) continue;
+          const res = resolveOnFootBuildingCollision(tx, tz, ty, b, 0.16);
+          if (Math.hypot(res.x - tx, res.z - tz) > 0.36) {
+            recordAcViolation(w, pState, "Building No-Clip", now);
+            return;
+          }
+        }
+      }
+    }
+
+    // 3. ANTI-FLY, ANTI-HOVER & AUTHORITATIVE GROUNDED (deck-relative Y avoids hill false positives)
+    let actualGrounded = false;
+    if (nextOnWid && tgtWk) {
+      const fY = getWalkerFloorHeightAt(nlx, nly + 0.55, nlz, tgtWk.blueprint, tgtWk.moduleHps);
+      actualGrounded = (fY !== null && (nly - fY) <= 1.35);
+    } else {
+      const gy = getDesertHeight(nx, nz, w.seed);
+      actualGrounded = ((ny - gy) <= 1.35);
+    }
+
+    const curAltY = (nextOnWid && tgtWk) ? nly : ny;
+    const prevAltY = (sameFrameRef && nextOnWid && tgtWk) ? prevLy : prevWy;
+
+    if (actualGrounded) {
+      pState.airStartAt = 0;
+      pState.airHoverMs = 0;
+      pState.airLaunchY = curAltY;
+    } else {
+      if (!pState.airStartAt || !sameFrameRef) {
+        pState.airStartAt = now;
+        pState.airHoverMs = 0;
+        pState.airLaunchY = Math.max(prevAltY, curAltY);
+      } else {
+        const climbRate = (curAltY - prevAltY) / dtPos;
+        if (climbRate > 16.5 || curAltY > (pState.airLaunchY + 3.6)) {
+          recordAcViolation(w, pState, "Fly Hack", now);
+          return;
+        }
+        if (curAltY >= prevAltY - 0.14) {
+          pState.airHoverMs = (pState.airHoverMs || 0) + dtPos * 1000;
+        }
+        if (pState.airHoverMs > 1250 || (now - pState.airStartAt) > 5800) {
+          recordAcViolation(w, pState, "Air Hover / Fly", now);
+          return;
+        }
+      }
     }
 
     pState.clientDriven = true;
@@ -3277,12 +3572,12 @@ export function attachODNR(app, server, db = null) {
     }
     pState.wx = nx; pState.wy = ny; pState.wz = nz;
     pState.yaw = Number.isFinite(Number(pose.yaw)) ? wrapAngle(Number(pose.yaw)) : pState.yaw;
-    pState.spd = Math.max(0, Math.min(25, Number(pose.spd) || 0));
-    pState.grounded = Boolean(pose.grounded);
+    pState.spd = Math.max(0, Math.min(realMaxSpd + 1.5, Number(pose.spd) || 0));
+    pState.grounded = actualGrounded;
     pState.vy = 0; pState.lvx = 0; pState.lvz = 0; pState.wvx = 0; pState.wvz = 0;
     pState.lastPosAt = now;
 
-    if (!pState.grounded) {
+    if (!actualGrounded) {
       pState.fallPeakY = Math.max(pState.fallPeakY ?? ny, ny);
     } else {
       if (!wasGrounded) applyFallDamage(w, pState, (pState.fallPeakY ?? ny) - ny);
@@ -3468,7 +3763,7 @@ export function attachODNR(app, server, db = null) {
           shellRarity: bot.rarity === "legendary" ? "epic" : "rare",
           shooterWalkerId: null, shooterModUid: null, shooterSessionId: null
         });
-        broadcastToWorld(w, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false, isBertha: false });
+        broadcastToWorldNear(w, startX, startZ, 840, { type: "cannon_fired", wx: startX, wy: startY, wz: startZ, aimYaw, aimPitch, speed, gravity: 26, isBot: true, isAuto: false, isBertha: false });
       }
     }
 
@@ -3792,6 +4087,7 @@ export function attachODNR(app, server, db = null) {
         pState.onWalkerId = null;
         pState.grounded = false;
         pState.posSeq = (pState.posSeq || 1) + 1;
+        pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
         curW = null;
       }
 
@@ -4127,18 +4423,12 @@ export function attachODNR(app, server, db = null) {
     const walkersOut = [];
     for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
 
-    // Dirty-flag throttled prop sync (only resends every 4s unless a prop/crate is actually picked up or dropped)
-    const sendPropsNow = Boolean(w._propsDirty) || !w._lastPropSyncAt || (now - w._lastPropSyncAt) >= 4000;
-    let worldPropsOut = null;
-    let supplyCratesOut = null;
-    if (sendPropsNow) {
-      w._propsDirty = false;
-      w._lastPropSyncAt = now;
-      worldPropsOut = [];
-      for (const pr of w.worldProps.values()) worldPropsOut.push(serializeWorldPropPublic(pr));
-      supplyCratesOut = [];
-      for (const sc of w.supplyCrates.values()) supplyCratesOut.push(serializeSupplyCratePublic(sc));
-    }
+    const worldPropsAll = [];
+    for (const pr of w.worldProps.values()) worldPropsAll.push(serializeWorldPropPublic(pr));
+    const supplyCratesAll = [];
+    for (const sc of w.supplyCrates.values()) supplyCratesAll.push(serializeSupplyCratePublic(sc));
+    const propsDirtyGlobal = Boolean(w._propsDirty);
+    w._propsDirty = false;
 
     const vaultState = w.vault
       ? { checked: Boolean(w.vault.checked), cash: w.vault.checked ? w.vault.cash : -1 }
@@ -4191,6 +4481,83 @@ export function attachODNR(app, server, db = null) {
       const myWk = (myWkRaw && !myWkRaw.destroyed) ? myWkRaw : null;
       const onWkRaw = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
       const onWk = (onWkRaw && !onWkRaw.destroyed) ? onWkRaw : null;
+
+      // Authoritative Anti-ESP Vision Radius & Forward Zoom Cone
+      const inpZoom = String(ms.input?.zoomMode || "none");
+      const freeHands = !pState.carryingPartId && !pState.carryingSupplyCrate && !pState.stationType;
+      const canBino = freeHands && inpZoom === "binoculars" && pState.weapon === "binoculars";
+      const canSniper = freeHands && inpZoom === "sniper" && pState.weapon === "sniper";
+      const lookYaw = onWk ? wrapAngle(onWk.yaw + (pState.yaw || 0)) : (pState.yaw || 0);
+      const lookFx = -Math.sin(lookYaw), lookFz = -Math.cos(lookYaw);
+
+      const isVisible = (tx, tz, baseR, zoomR) => {
+        const dx = tx - pState.wx, dz = tz - pState.wz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= baseR * baseR) return true;
+        if (zoomR > baseR && dSq <= zoomR * zoomR) {
+          const d = Math.sqrt(dSq) || 1;
+          return ((dx * lookFx + dz * lookFz) / d) >= 0.42;
+        }
+        return false;
+      };
+
+      const pZoomR    = canBino ? 780 : canSniper ? 540 : 340;
+      const wZoomR    = canBino ? 840 : canSniper ? 620 : 520;
+      const bZoomR    = canBino ? 820 : canSniper ? 600 : 500;
+      const nZoomR    = canBino ? 650 : canSniper ? 480 : 290;
+      const propZoomR = canBino ? 360 : 185;
+      const crZoomR   = canBino ? 460 : 260;
+
+      const visWalkers = walkersOut.filter((wk) =>
+        wk.id === pState.homeWalkerId || wk.id === pState.onWalkerId || isVisible(wk.x, wk.z, 520, wZoomR)
+      );
+      const visPlayers = playersOut.filter((pl) => {
+        if (pl.id === pState.id) return true;
+        const fullPl = w.players.get(pl.id);
+        if (fullPl && fullPl.homeWalkerId === pState.homeWalkerId) return true;
+        return isVisible(pl.wx, pl.wz, 340, pZoomR);
+      });
+      const visBots = botsOut.filter((b) => isVisible(b.x, b.z, 500, bZoomR));
+      const visNpcs = npcsOut.filter((n) => isVisible(n.x, n.z, 290, nZoomR));
+      const visVault = (vaultState && w.vault && Math.hypot(pState.wx - w.vault.x, pState.wz - w.vault.z) <= 115)
+        ? vaultState
+        : null;
+
+      // Per-player Loot Crate Interest Management (every 450ms — stops Crate ESP!)
+      if (!pState.knownCrateIds) pState.knownCrateIds = new Set();
+      if (now >= (pState.nextCrateSyncAt || 0)) {
+        pState.nextCrateSyncAt = now + 450;
+        for (const cr of w.crates.values()) {
+          if (!pState.knownCrateIds.has(cr.id) && isVisible(cr.x, cr.z, 260, crZoomR)) {
+            pState.knownCrateIds.add(cr.id);
+            sendJson(ms.ws, { type: "crate_spawned", crate: serializeCratePublic(cr) });
+          }
+        }
+        for (const cid of Array.from(pState.knownCrateIds)) {
+          const cr = w.crates.get(cid);
+          if (!cr || !isVisible(cr.x, cr.z, 295, crZoomR + 35)) {
+            pState.knownCrateIds.delete(cid);
+            sendJson(ms.ws, { type: "crate_looted", crateId: cid });
+          }
+        }
+      }
+
+      // Per-player Bertha-X & Supply Crate Interest Management (only resends when set changes or every 3.5s)
+      const visProps = worldPropsAll.filter((pr) =>
+        pr.onWalkerId === pState.homeWalkerId || pr.onWalkerId === pState.onWalkerId || isVisible(pr.x, pr.z, 185, propZoomR)
+      );
+      const visSupply = supplyCratesAll.filter((sc) =>
+        sc.onWalkerId === pState.homeWalkerId || sc.onWalkerId === pState.onWalkerId || isVisible(sc.x, sc.z, 185, propZoomR)
+      );
+      let visPropSig = "";
+      for (let i = 0; i < visProps.length; i++) visPropSig += visProps[i].id + ",";
+      visPropSig += "|";
+      for (let i = 0; i < visSupply.length; i++) visPropSig += visSupply[i].id + ":" + visSupply[i].slotCount + ",";
+      const pushPropsNow = propsDirtyGlobal || visPropSig !== pState.lastVisPropSig || (now - (pState.lastPropPushAt || 0)) >= 3500;
+      if (pushPropsNow) {
+        pState.lastVisPropSig = visPropSig;
+        pState.lastPropPushAt = now;
+      }
 
       const squadStormAt = myWk ? myWk.stormAt : (pState.squadStormAt || (now + ODNR_CONFIG.squadDurationMs));
       const squadTimerSec = Math.max(0, Math.ceil((squadStormAt - now) / 1000));
@@ -4327,13 +4694,12 @@ export function attachODNR(app, server, db = null) {
         transferFog,
         homeWalkerId: pState.homeWalkerId,
         myPosSeq: pState.posSeq || 1,
-        walkers: walkersOut,
-        ...(worldPropsOut ? { worldProps: worldPropsOut } : {}),
-        ...(supplyCratesOut ? { supplyCrates: supplyCratesOut } : {}),
-        vaultState,
-        bots: botsOut,
-        npcs: npcsOut,
-        players: playersOut,
+        walkers: visWalkers,
+        ...(pushPropsNow ? { worldProps: visProps, supplyCrates: visSupply } : {}),
+        vaultState: visVault,
+        bots: visBots,
+        npcs: visNpcs,
+        players: visPlayers,
         myInv: pState.inventory,
         maxInvSlots: ODNR_CONFIG.playerInvSlots,
         matchXp: Math.round(pState.matchXp || 0),
@@ -4429,7 +4795,7 @@ export function attachODNR(app, server, db = null) {
     const sid = String(nextSessionId++);
     const session = {
       id: sid, ws, acc, partyCode: null, worldId: null, walkerId: null,
-      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, jump: false, allStop: false, holdingF: false, holdingR: false, holdingT: false, horn: false, localYaw: 0, weapon: "sniper" }
+      input: { up: false, down: false, left: false, right: false, strafeLeft: false, strafeRight: false, sprint: false, jump: false, allStop: false, holdingF: false, holdingR: false, holdingT: false, horn: false, localYaw: 0, weapon: "sniper", zoomMode: "none" }
     };
     ws._odnrId = sid;
     sessions.set(sid, session);
@@ -5134,6 +5500,7 @@ export function attachODNR(app, server, db = null) {
           pState.vy = 0; pState.grounded = true;
           pState.fallPeakY = bedInfo.walker.y + ODNR_CONFIG.deckHeight + safePt.ly;
           pState.posSeq = (pState.posSeq || 1) + 1;
+          pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
           sendJson(ws, { type: "respawn_ok" });
           sendJson(ws, { type: "toast", text: "Respawned at your Walker bed!", color: "#4ade80" });
           return;
@@ -5156,7 +5523,8 @@ export function attachODNR(app, server, db = null) {
             holdingR: Boolean(msg.holdingR), holdingT: Boolean(msg.holdingT),
             horn: Boolean(msg.horn),
             localYaw: typeof msg.localYaw === "number" && Number.isFinite(msg.localYaw) ? msg.localYaw : 0,
-            weapon: String(msg.weapon || "sniper")
+            weapon: String(msg.weapon || "sniper"),
+            zoomMode: String(msg.zoomMode || "none")
           };
           if (msg.pos) applyClientPlayerPose(w, pState, msg.pos, Date.now());
           return;
@@ -5425,6 +5793,7 @@ export function attachODNR(app, server, db = null) {
           pState.vaultTransfer = null;
           pState.fallPeakY = destWk.y + ODNR_CONFIG.deckHeight + safePt.ly;
           pState.posSeq = (pState.posSeq || 1) + 1;
+          pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
           sendJson(ws, { type: "teleported_walker" });
           sendJson(ws, { type: "toast", text: "Returned aboard your Walker! Carried loot dropped on the ground.", color: "#f59e0b" });
           return;
@@ -5655,6 +6024,7 @@ export function attachODNR(app, server, db = null) {
             syncPlayerWorldPosOnWalker(pState, tw);
             pState.vy = 0; pState.grounded = true;
             pState.posSeq = (pState.posSeq || 1) + 1;
+            pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
             sendJson(ws, { type: "sfx", k: "ladder" });
             return;
           }
@@ -5671,6 +6041,7 @@ export function attachODNR(app, server, db = null) {
             pState.wy = getDesertHeight(pState.wx, pState.wz, w.seed);
             pState.vy = 0; pState.grounded = true; pState.fallPeakY = pState.wy;
             pState.posSeq = (pState.posSeq || 1) + 1;
+            pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
             sendJson(ws, { type: "sfx", k: "ladder" });
           } else if (!pState.onWalkerId) {
             if (Math.hypot(pState.wx - ladWx, pState.wz - ladWz) > 11.5) return;
@@ -5679,6 +6050,7 @@ export function attachODNR(app, server, db = null) {
             syncPlayerWorldPosOnWalker(pState, tw);
             pState.vy = 0; pState.grounded = true; pState.fallPeakY = tw.y + ODNR_CONFIG.deckHeight;
             pState.posSeq = (pState.posSeq || 1) + 1;
+            pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
             sendJson(ws, { type: "sfx", k: "ladder" });
           }
           return;
@@ -5690,6 +6062,8 @@ export function attachODNR(app, server, db = null) {
             const prev = pState.stationType;
             releasePlayerStation(curWk, pState);
             syncPlayerWorldPosOnWalker(pState, curWk);
+            pState.posSeq = (pState.posSeq || 1) + 1;
+            pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
             sendJson(ws, { type: "sfx", k: "helm" });
             if (prev === "helm") sendJson(ws, { type: "toast", text: "Stepped off Helm — throttle, turn & strafe remain locked!", color: "#facc15" });
             return;
@@ -5715,6 +6089,7 @@ export function attachODNR(app, server, db = null) {
           pState.lx = mp.lx + Math.sin(rot) * standBack; pState.ly = mp.ly; pState.lz = mp.lz + Math.cos(rot) * standBack;
           pState.yaw = rot;
           pState.posSeq = (pState.posSeq || 1) + 1;
+          pState.airStartAt = 0; pState.airHoverMs = 0; pState.acDistWin = 0; pState.acTimeWin = 0;
           syncPlayerWorldPosOnWalker(pState, curWk);
           sendJson(ws, { type: "sfx", k: "helm" });
           return;
@@ -5853,41 +6228,48 @@ export function attachODNR(app, server, db = null) {
             shooterWalkerId: curWk.id, shooterModUid: mod.uid, shooterSessionId: s.id
           });
 
-          broadcastToWorld(w, {
+          broadcastToWorldNear(w, wx, wz, 840, {
             type: "cannon_fired", wx, wy, wz, aimYaw: worldAimYaw, aimPitch, speed, gravity,
             isBot: false, isAuto: cs.isAuto, isBertha, shellRarity
           });
           return;
         }
 
+        // ANTI-CHEAT: Server-Authoritative 3D Gun Raycast (Zero Magic Bullet / Wallbang)
         if (msg.type === "fire_gun") {
-          if (carryingAny) return;
+          if (carryingAny || pState.stationType) return;
           if (pState.weapon !== "sniper" && pState.weapon !== "pistol") return;
           const now = Date.now();
           const isSniper = pState.weapon === "sniper";
           if (now - pState.lastFireAt < (isSniper ? 950 : 320)) return;
           pState.lastFireAt = now;
 
+          if (msg.pos) applyClientPlayerPose(w, pState, msg.pos, now);
+          const curAfterWk = pState.onWalkerId ? w.walkers.get(pState.onWalkerId) : null;
+          if (curAfterWk && !curAfterWk.destroyed) syncPlayerWorldPosOnWalker(pState, curAfterWk);
+
+          const aimYaw = Number(msg.aimYaw);
+          const aimPitch = Math.max(-1.45, Math.min(1.45, Number(msg.aimPitch) || 0));
+          if (!Number.isFinite(aimYaw)) return;
+
           emitSfx3D(w, isSniper ? "snaiper" : "pistol", pState.wx, pState.wy + 1.65, pState.wz);
 
           const range = isSniper ? 460 : 120;
           const dmg = isSniper ? 48 : 20;
+          const hit = findAuthoritativeGunHit(w, pState, pState.wx, pState.wy + 2.05, pState.wz, aimYaw, aimPitch, range);
+          if (!hit) return;
 
-          if (msg.botId && w.bots.has(msg.botId)) {
-            const bot = w.bots.get(msg.botId);
-            if (bot.alive && Math.hypot(bot.x - pState.wx, bot.z - pState.wz) <= range) damageBot(w, bot.id, dmg, s);
-          } else if (msg.npcId && w.npcs.has(msg.npcId)) {
-            const npc = w.npcs.get(msg.npcId);
-            if (npc.alive && Math.hypot(npc.x - pState.wx, npc.z - pState.wz) <= range) damageNpc(w, npc.id, dmg, s);
-          } else if (msg.playerId && w.players.has(msg.playerId)) {
-            const targetP = w.players.get(msg.playerId);
+          if (hit.kind === "bot") {
+            damageBot(w, hit.id, dmg, s);
+          } else if (hit.kind === "npc") {
+            damageNpc(w, hit.id, dmg, s);
+          } else if (hit.kind === "player") {
+            const targetP = w.players.get(hit.id);
             if (targetP && !targetP.dead && targetP.id !== pState.id && targetP.homeWalkerId !== pState.homeWalkerId) {
-              if (Math.hypot(targetP.wx - pState.wx, targetP.wz - pState.wz) <= range) {
-                targetP.hp = Math.max(0, targetP.hp - dmg);
-                const tms = sessions.get(targetP.id);
-                if (tms) sendJson(tms.ws, { type: "toast", text: `Hit by ${pState.name} (-${dmg} HP)!`, color: "#ef4444" });
-                if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`, s);
-              }
+              targetP.hp = Math.max(0, targetP.hp - dmg);
+              const tms = sessions.get(targetP.id);
+              if (tms) sendJson(tms.ws, { type: "toast", text: `Hit by ${pState.name} (-${dmg} HP)!`, color: "#ef4444" });
+              if (targetP.hp <= 0) killPlayer(w, targetP, `Eliminated by ${pState.name}!`, s);
             }
           }
           return;
