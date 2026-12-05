@@ -2959,6 +2959,8 @@ export function createWorld3D(canvas, callbacks = {}) {
   const bursts = [];
 
   let localPlayerId = null;
+  const PLAYER_ACCEL_RATE = 9.0;  // Fade-in ao começar a andar/correr
+  const PLAYER_DECEL_RATE = 18.0; // Fade-out curto ao soltar a tecla (maior = para mais rápido)
   const localSim = {
     initialized: false,
     posSeq: -1,
@@ -4572,18 +4574,18 @@ export function createWorld3D(canvas, callbacks = {}) {
               localSim.ly = nextLy;
             }
 
-            if (localSim.grounded && !hasMove) {
+            let tvx = 0, tvz = 0;
+            if (hasMove) {
+              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+              tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+              tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+            }
+            const deckRate = localSim.grounded ? (hasMove ? PLAYER_ACCEL_RATE : PLAYER_DECEL_RATE) : 2.6;
+            const a = 1 - Math.exp(-deckRate * dt);
+            localSim.lvx += (tvx - localSim.lvx) * a;
+            localSim.lvz += (tvz - localSim.lvz) * a;
+            if (localSim.grounded && !hasMove && Math.hypot(localSim.lvx, localSim.lvz) < 0.18) {
               localSim.lvx = 0; localSim.lvz = 0;
-            } else {
-              let tvx = 0, tvz = 0;
-              if (hasMove) {
-                const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-                tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-                tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-              }
-              const a = 1 - Math.exp(-(localSim.grounded ? 9.0 : 2.6) * dt);
-              localSim.lvx += (tvx - localSim.lvx) * a;
-              localSim.lvz += (tvz - localSim.lvz) * a;
             }
 
             let moveDlx = 0, moveDlz = 0;
@@ -4635,18 +4637,18 @@ export function createWorld3D(canvas, callbacks = {}) {
           } else {
             if (kIn.jump && localSim.grounded) { localSim.vy = jumpImp; localSim.grounded = false; }
 
-            if (localSim.grounded && !hasMove) {
+            let ivx = 0, ivz = 0;
+            if (hasMove) {
+              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+              ivx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+              ivz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+            }
+            const groundRate = localSim.grounded ? (hasMove ? PLAYER_ACCEL_RATE : PLAYER_DECEL_RATE) : 2.2;
+            const a = 1 - Math.exp(-groundRate * dt);
+            localSim.wvx += (ivx - localSim.wvx) * a;
+            localSim.wvz += (ivz - localSim.wvz) * a;
+            if (localSim.grounded && !hasMove && Math.hypot(localSim.wvx, localSim.wvz) < 0.18) {
               localSim.wvx = 0; localSim.wvz = 0;
-            } else {
-              let ivx = 0, ivz = 0;
-              if (hasMove) {
-                const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-                ivx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-                ivz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-              }
-              const a = 1 - Math.exp(-(localSim.grounded ? 9.0 : 2.2) * dt);
-              localSim.wvx += (ivx - localSim.wvx) * a;
-              localSim.wvz += (ivz - localSim.wvz) * a;
             }
             localSim.spd = Math.hypot(localSim.wvx, localSim.wvz);
             localSim.vy -= 26.0 * dt;
