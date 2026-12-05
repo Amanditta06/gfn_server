@@ -3626,8 +3626,8 @@ export function createWorld3D(canvas, callbacks = {}) {
     stormPoints.visible = showStormParticles;
     if (showStormParticles) stormPointsMat.opacity = 0.78 * curStormVis;
 
-    const s = 1 - Math.exp(-16 * dt);
-    const wkLerp = 1 - Math.exp(-18 * dt);
+    const s = 1 - Math.exp(-12 * dt);
+    const wkLerp = 1 - Math.exp(-13 * dt);
     const doorLerp = 1 - Math.exp(-12 * dt);
     const nowWall = Date.now();
     const localRigEntry = playerRigs.get(localPlayerId);
