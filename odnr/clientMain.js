@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
+// Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
+// Client-Driven Smooth Movement (posSeq) • Auto Hangar Top-Bar Offset
 // Black Market (Browse/Sort/My Listings/Sell Any Item) • Dirty Money HUD
-// Castle Vault Heist (Hold [F]) • Fixed Instant Supply Crate Transfers [R]/[T]
-// First-Person Tool Action Anim • Safe Reconnect Hangar Reset • Live Minimap
 // =========================================================================
 
 import {
@@ -255,9 +255,12 @@ let lastServerPosSeq = -1;
 let hoveredHit = null;
 const trackedHornWalkers = new Set();
 
-// Supply Crate Client Filter State
+// Supply Crate Client Filter State + Local Zero-Spam Transfer Audio State
 let activeSupplyFilter = "all";
 let lastSupplyFilterSig = "";
+let lastSupplyMoved = 0;
+let lastVaultMoved = 0;
+let lastTransferSfxMs = 0;
 
 // Gradual Server Transfer Fade Tracking
 let transferDarkening = false;
@@ -910,12 +913,15 @@ const net = createNetClient({
         latestExpFrame = null;
         myPlayerState = null;
         prevOnWalkerId = msg.walkerId;
+        lastServerPosSeq = -1;
         hoveredHit = null;
         lastCamX = null;
         lastCamZ = null;
         trackedHornWalkers.clear();
         activeSupplyFilter = "all";
         lastSupplyFilterSig = "";
+        lastSupplyMoved = 0;
+        lastVaultMoved = 0;
         invOpen = false;
         activeContainerSeq = 0;
         closedContainerSeq = 0;
@@ -973,10 +979,13 @@ const net = createNetClient({
         resetDomCache();
         inExpedition = true;
         prevOnWalkerId = msg.walkerId;
+        lastServerPosSeq = -1;
         hoveredHit = null;
         lastCamX = null;
         lastCamZ = null;
         lastSentShelter = -1;
+        lastSupplyMoved = 0;
+        lastVaultMoved = 0;
         for (const wid of Array.from(trackedHornWalkers)) {
           SFX.setWalkerHorn(wid, false, "train", 0, 0, 0);
         }
@@ -1067,6 +1076,7 @@ const net = createNetClient({
               self.wx = lp.wx; self.wy = lp.wy; self.wz = lp.wz;
             }
           }
+
           const carryingAnything = Boolean(self.carryingPartId || self.carryingSupplyCrate);
           if (self.stationType || carryingAnything) setZoom("none");
           if (carryingAnything && invOpen) closeExpeditionInventory(false, false);
@@ -1215,6 +1225,7 @@ try {
     new ResizeObserver(syncHangarTopOffset).observe(topBarEl);
   }
 } catch (e) {}
+
 function setHangarArea(area) {
   const prevArea = hangarArea;
   hangarArea = (area === "main" || area === "forge" || area === "market" || area === "pass") ? area : "fleet";
@@ -2866,7 +2877,7 @@ function updateExpHud(f) {
     renderSupplyFilterBar(false);
   }
 
-  // Dynamic Progressive Supply Transfer Bar
+  // Dynamic Progressive Supply Transfer Bar + Local Zero-Spam Tick Sound
   const stHud = f.supplyTransferHud;
   setToggleCls("st_hid", HUD.supplyTransferBox, "hidden", !stHud);
   if (stHud) {
@@ -2876,14 +2887,34 @@ function updateExpHud(f) {
     setStyleProp("st_w", HUD.supplyTransferFill, "width", `${stHud.pct}%`);
     setStyleProp("st_bg", HUD.supplyTransferFill, "background", stHud.dir === "pull" ? "#22c55e" : "#38bdf8");
     setStyleProp("st_bc", HUD.supplyTransferBox, "borderColor", stHud.dir === "pull" ? "#22c55e" : "#38bdf8");
+    if (stHud.movedUnits > lastSupplyMoved) {
+      const nowSfx = performance.now();
+      if ((nowSfx - lastTransferSfxMs) >= 250) {
+        lastTransferSfxMs = nowSfx;
+        SFX.play("step");
+      }
+    }
+    lastSupplyMoved = stHud.movedUnits;
+  } else {
+    lastSupplyMoved = 0;
   }
 
-  // Progressive Castle Vault Dirty Money Heist Bar
+  // Progressive Castle Vault Dirty Money Heist Bar + Local Zero-Spam Tick Sound
   const vtHud = f.vaultTransferHud;
   setToggleCls("vt_hid", HUD.vaultTransferBox, "hidden", !vtHud);
   if (vtHud) {
     setTxt("vt_t", HUD.vaultTransferTxt, `STEALING DIRTY MONEY [HOLD F] — +${vtHud.movedCash} stolen • ${vtHud.remainingCash} left (${vtHud.pct}%)`);
     setStyleProp("vt_w", HUD.vaultTransferFill, "width", `${vtHud.pct}%`);
+    if (vtHud.movedCash > lastVaultMoved) {
+      const nowSfx = performance.now();
+      if ((nowSfx - lastTransferSfxMs) >= 250) {
+        lastTransferSfxMs = nowSfx;
+        SFX.play("step");
+      }
+    }
+    lastVaultMoved = vtHud.movedCash;
+  } else {
+    lastVaultMoved = 0;
   }
 
   const biomeTag = (f.biomeName || "OUTLAW DESERT").toUpperCase();
@@ -3432,7 +3463,6 @@ function startSupplyTransferFromCrosshair(dir) {
     addFeed("Look directly at a Loot Crate, Walker Chest, or Supply Crate to transfer items!", "#f59e0b");
     return;
   }
-  // Sync holdingR / holdingT immediately before start_supply_transfer so 1st press NEVER drops!
   if (dir === "pull") keys.holdingR = true;
   else keys.holdingT = true;
   sendExpInputNow();
@@ -3495,6 +3525,7 @@ window.addEventListener("keydown", (e) => {
   if (k === "h") keys.horn = true;
   if (e.key === "Shift") { if (!keys.sprint) moveKeyChanged = true; keys.sprint = true; }
   if (moveKeyChanged && inExpedition) sendExpInputNow();
+
   if (e.code === "Space") {
     if (inExpedition && !isAnyModalOpen()) {
       e.preventDefault();
