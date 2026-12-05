@@ -99,7 +99,8 @@ const ALLOWED_CLIENT_FILES = new Set([
   "catalog.js",
   "clientNet.js",
   "clientWorld.js",
-  "clientMain.js"
+  "clientMain.js",
+  "clientCinematic.js"
 ]);
 
 const ALLOWED_AUDIO_EXT = /\.(ogg|mp3|wav)$/i;
