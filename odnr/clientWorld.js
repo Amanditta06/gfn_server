@@ -1,7 +1,8 @@
 // =========================================================================
 // odnr/clientWorld.js — Outlaw Desert: No Return 3D Engine (Clean & Smooth)
-// Zero Custom Shaders • Zero BumpMap Overhead • Clean Native Lighting
-// Responsive Walker Smoothing (Zero Rubberbanding / Zero Input Delay)
+// Supply Crate (Lidded Fruit-Crate + Green Outline, No Beam, 1P/3P Carry)
+// Wide Metal Supply Rack (4 Slots: 2 Upper + 2 Lower Shelves)
+// Zero Custom Shaders • Zero BumpMap Overhead • Responsive Walker Lerp
 // Zero-GC Numeric IK Sleep • Cached Sub-Mesh Baking • Spatial Chunk LOD
 // =========================================================================
 
@@ -11,6 +12,7 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   ODNR_CONFIG,
+  RACK_SLOT_OFFSETS,
   BIOMES,
   PARTS,
   ITEMS,
@@ -262,6 +264,7 @@ const MAT_SHELL_BODY   = new THREE.MeshPhongMaterial({ color: "#d4a028", emissiv
 const MAT_DARK         = new THREE.MeshLambertMaterial({ color: "#22201e" });
 const MAT_WOOD         = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#d6b08c" });
 const MAT_WOOD_D       = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#8c6244" });
+const MAT_CRATE_WOOD   = new THREE.MeshLambertMaterial({ map: TEX_WOOD, color: "#c99b66" });
 const MAT_TANK         = new THREE.MeshLambertMaterial({ map: TEX_TANK_ARMOR, color: "#92a47c" });
 const MAT_TANK_TRIM    = new THREE.MeshLambertMaterial({ color: "#2d3238" });
 const MAT_WW2_OLIVE    = new THREE.MeshLambertMaterial({ map: TEX_WW2, color: "#8e967d" });
@@ -277,18 +280,21 @@ const MAT_PINE_DARK    = new THREE.MeshLambertMaterial({ color: "#224a2b" });
 const MAT_CACTUS       = new THREE.MeshLambertMaterial({ color: "#3d6b35" });
 const MAT_ROPE         = new THREE.MeshLambertMaterial({ color: "#b5915b" });
 
-// Unlit / Emissive / Utility
-const MAT_BORE_DARK    = new THREE.MeshBasicMaterial({ color: "#090a0c" });
-const MAT_GLOW         = new THREE.MeshBasicMaterial({ color: "#ff8c24" });
-const MAT_TOWER_BEAC   = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-const MAT_EXTRACT_BM   = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
-const MAT_EXTRACT_RG   = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
-const MAT_GHOST        = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
-const MAT_DMG_WARN     = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.72 });
-const MAT_DMG_BROKEN   = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.80 });
-const MAT_HITBOX_INVIS = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
-const MAT_SHELL_TIP    = new THREE.MeshBasicMaterial({ color: "#fef08a" });
-const MAT_SHELL_BOT    = new THREE.MeshBasicMaterial({ color: "#e879f9" });
+// Unlit / Emissive / Outline / Utility
+const MAT_BORE_DARK     = new THREE.MeshBasicMaterial({ color: "#090a0c" });
+const MAT_GLOW          = new THREE.MeshBasicMaterial({ color: "#ff8c24" });
+const MAT_TOWER_BEAC    = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+const MAT_EXTRACT_BM    = new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false });
+const MAT_EXTRACT_RG    = new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, transparent: true, opacity: 0.65 });
+const MAT_GHOST         = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, depthWrite: false });
+const MAT_DMG_WARN      = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.72 });
+const MAT_DMG_BROKEN    = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.80 });
+const MAT_HITBOX_INVIS  = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+const MAT_SHELL_TIP     = new THREE.MeshBasicMaterial({ color: "#fef08a" });
+const MAT_SHELL_BOT     = new THREE.MeshBasicMaterial({ color: "#e879f9" });
+const MAT_CRATE_OUTLINE = new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.BackSide });
+const MAT_CRATE_EDGE    = new THREE.LineBasicMaterial({ color: 0x4ade80 });
+const CRATE_OUTLINE_EDGES = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.98, 0.58, 0.68));
 
 const WARN_WIRE_OVER   = new THREE.MeshBasicMaterial({ color: 0xef4444, wireframe: true, transparent: true, opacity: 0.92 });
 const WARN_WIRE_OOB    = new THREE.MeshBasicMaterial({ color: 0xc084fc, wireframe: true, transparent: true, opacity: 0.92 });
@@ -561,6 +567,80 @@ function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSi
     item.sp.position.copy(item.wp);
     targetGroup.add(item.sp);
   }
+}
+
+// ==================== PORTABLE SUPPLY CRATE (LIDDED FRUIT-CRATE + GREEN OUTLINE) ====================
+function buildSupplyCrateGeometry(st) {
+  // Rectangular fruit-crate body (closed with top lid): ~0.92 wide x 0.54 tall x 0.62 deep
+  // Inner dark shadow box (visible through slat gaps)
+  addPart(st, UNIT_BOX, MAT_WOOD_D, 0, 0.25, 0, 0.84, 0.44, 0.54);
+
+  // Corner vertical wooden posts
+  for (const sx of [-0.43, 0.43]) {
+    for (const sz of [-0.28, 0.28]) {
+      addPart(st, UNIT_BOX, MAT_WOOD_D, sx, 0.26, sz, 0.075, 0.50, 0.075);
+    }
+  }
+
+  // Horizontal fruit-crate side slats (front & back, 3 spaced planks)
+  for (const sy of [0.10, 0.26, 0.42]) {
+    addPart(st, UNIT_BOX, MAT_CRATE_WOOD, 0, sy,  0.30, 0.92, 0.11, 0.035);
+    addPart(st, UNIT_BOX, MAT_CRATE_WOOD, 0, sy, -0.30, 0.92, 0.11, 0.035);
+    addPart(st, UNIT_BOX, MAT_CRATE_WOOD, -0.45, sy, 0, 0.035, 0.11, 0.62);
+    addPart(st, UNIT_BOX, MAT_CRATE_WOOD,  0.45, sy, 0, 0.035, 0.11, 0.62);
+  }
+
+  // Side grip handle bars
+  addPart(st, UNIT_BOX, MAT_DARK, -0.465, 0.36, 0, 0.025, 0.06, 0.24);
+  addPart(st, UNIT_BOX, MAT_DARK,  0.465, 0.36, 0, 0.025, 0.06, 0.24);
+
+  // Closed wooden slatted lid on top + cross battens + metal latch
+  addPart(st, UNIT_BOX, MAT_WOOD,   0, 0.52,  0.19, 0.94, 0.045, 0.18);
+  addPart(st, UNIT_BOX, MAT_WOOD,   0, 0.52,  0.00, 0.94, 0.045, 0.18);
+  addPart(st, UNIT_BOX, MAT_WOOD,   0, 0.52, -0.19, 0.94, 0.045, 0.18);
+  addPart(st, UNIT_BOX, MAT_WOOD_D, -0.34, 0.545, 0, 0.08, 0.03, 0.60);
+  addPart(st, UNIT_BOX, MAT_WOOD_D,  0.34, 0.545, 0, 0.08, 0.03, 0.60);
+
+  // Corner metal reinforcements & front brass clasp
+  addPart(st, UNIT_BOX, MAT_IRON,  0, 0.025, 0, 0.93, 0.04, 0.63);
+  addPart(st, UNIT_BOX, MAT_BRASS, 0, 0.49, 0.315, 0.14, 0.11, 0.03);
+}
+
+function buildSupplyCrateMesh(withGreenOutline = true) {
+  const g = new THREE.Group();
+  g.rotation.order = "YXZ";
+  addBakedCached(g, "supply_crate_body", buildSupplyCrateGeometry);
+
+  if (withGreenOutline) {
+    // Crisp green Common-rarity silhouette outline (inverted hull + edge frame, zero light beam)
+    const hull = new THREE.Mesh(UNIT_BOX, MAT_CRATE_OUTLINE);
+    hull.position.set(0, 0.28, 0);
+    hull.scale.set(1.01, 0.62, 0.71);
+    hull.matrixAutoUpdate = false;
+    hull.updateMatrix();
+    g.add(hull);
+
+    const edges = new THREE.LineSegments(CRATE_OUTLINE_EDGES, MAT_CRATE_EDGE);
+    edges.position.set(0, 0.28, 0);
+    edges.matrixAutoUpdate = false;
+    edges.updateMatrix();
+    g.add(edges);
+  }
+  return g;
+}
+
+function buildSupplyCrateWorldMesh(sc) {
+  const g = buildSupplyCrateMesh(true);
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.userData.supplyCrateId = sc.id;
+      o.userData.slotCount = sc.slotCount || 0;
+      o.userData.maxSlots = sc.maxSlots || ODNR_CONFIG.supplyCrateSlots;
+      o.userData.onWalkerId = sc.onWalkerId || null;
+      o.userData.onRackUid = sc.onRackUid || null;
+    }
+  });
+  return g;
 }
 
 // ==================== BERTHA-X 420MM SIEGE MORTAR (CACHED BAKED SUB-GROUPS) ====================
@@ -917,6 +997,42 @@ function buildDetailedModuleMesh(mod, spec, walkerId = "hangar") {
       } else if (isMetal) {
         addPart(st, UNIT_BOX, MAT_BRASS, 0, 0.98, -1.15, 1.52, 0.08, 0.16);
       }
+    });
+  } else if (spec.category === "rack") {
+    // Wide Warehouse-Style Metal Supply Rack: 2 bottom slots + 2 upper slots (4 Supply Crates)
+    addBakedCached(mg, `mod_${pid}`, (st) => {
+      const rackW = 2.24, rackD = 0.96, rackH = 2.02;
+      const hx = rackW * 0.5, hz = rackD * 0.5;
+
+      // 4 Vertical Steel Angle Posts + Foot Pads
+      for (const sx of [-hx, hx]) {
+        for (const sz of [-hz, hz]) {
+          addPart(st, UNIT_BOX, MAT_IRON, sx, rackH * 0.5, sz, 0.09, rackH, 0.09);
+          addPart(st, UNIT_BOX, MAT_DARK, sx, 0.03, sz, 0.16, 0.06, 0.16);
+        }
+        // Side horizontal braces & diagonal cross-bars
+        addPart(st, UNIT_BOX, MAT_STEEL, sx, 0.12, 0, 0.05, 0.07, rackD);
+        addPart(st, UNIT_BOX, MAT_STEEL, sx, 1.12, 0, 0.05, 0.07, rackD);
+        addPart(st, UNIT_BOX, MAT_STEEL, sx, 1.98, 0, 0.05, 0.07, rackD);
+        addPart(st, UNIT_BOX, MAT_IRON,  sx, 0.62, 0, 0.035, 1.25, 0.04, 0.72, 0, 0);
+        addPart(st, UNIT_BOX, MAT_IRON,  sx, 1.55, 0, 0.035, 1.18, 0.04, -0.74, 0, 0);
+      }
+
+      // Lower Shelf (y=0.12 -> crate base at 0.16) & Upper Shelf (y=1.12 -> crate base at 1.16)
+      for (const sy of [0.12, 1.12]) {
+        addPart(st, UNIT_BOX, MAT_STEEL, 0, sy, 0, rackW - 0.06, 0.07, rackD - 0.04);
+        // Front & back lip beams + center divider bar between Left & Right crate slots
+        addPart(st, UNIT_BOX, MAT_IRON,  0, sy + 0.02,  hz, rackW + 0.04, 0.10, 0.05);
+        addPart(st, UNIT_BOX, MAT_IRON,  0, sy + 0.02, -hz, rackW + 0.04, 0.10, 0.05);
+        addPart(st, UNIT_BOX, MAT_BRASS, 0, sy + 0.06, 0, 0.05, 0.06, rackD - 0.06);
+      }
+
+      // Top Frame Crossbars & Back Retention Rails
+      addPart(st, UNIT_BOX, MAT_IRON, 0, 1.98,  hz, rackW + 0.04, 0.08, 0.06);
+      addPart(st, UNIT_BOX, MAT_IRON, 0, 1.98, -hz, rackW + 0.04, 0.08, 0.06);
+      addPart(st, UNIT_BOX, MAT_STEEL, 0, 0.52, -hz, rackW - 0.08, 0.05, 0.04);
+      addPart(st, UNIT_BOX, MAT_STEEL, 0, 1.52, -hz, rackW - 0.08, 0.05, 0.04);
+      addPart(st, UNIT_BOX, MAT_IRON,  0, rackH * 0.5, -hz, 0.06, rackH - 0.1, 0.05);
     });
   } else if (spec.category === "ladder") {
     let hitBox = null;
@@ -1579,6 +1695,7 @@ function buildOutlawRig(name, playerId) {
     st.add(head);
   });
 
+  // Two-handed Bertha-X carry pose
   const carryGroup = new THREE.Group();
   carryGroup.position.set(0, 1.16, -0.78);
   addBakedCached(carryGroup, "outlaw_carry_bertha", (st) => {
@@ -1593,12 +1710,26 @@ function buildOutlawRig(name, playerId) {
   carryGroup.visible = false;
   body.add(carryGroup);
 
+  // Two-handed Supply Crate carry pose (with green outline)
+  const carrySupplyGroup = new THREE.Group();
+  carrySupplyGroup.position.set(0, 1.18, -0.68);
+  addBakedCached(carrySupplyGroup, "outlaw_carry_supply_arms", (st) => {
+    addPart(st, UNIT_BOX, "#78350f", -0.44, 0.14, 0.32, 0.18, 0.18, 0.68);
+    addPart(st, UNIT_BOX, "#78350f",  0.44, 0.14, 0.32, 0.18, 0.18, 0.68);
+  });
+  const carryCrate = buildSupplyCrateMesh(true);
+  carryCrate.scale.setScalar(0.84);
+  carryCrate.position.set(0, -0.16, -0.02);
+  carrySupplyGroup.add(carryCrate);
+  carrySupplyGroup.visible = false;
+  body.add(carrySupplyGroup);
+
   const tag = makeNameTag(name || "Outlaw", "#facc15");
   tag.position.set(0, 2.85, 0);
   root.add(tag);
 
   root.traverse((o) => { if (o.isMesh) o.userData.playerId = playerId; });
-  return { root, body, legL, legR, carryGroup, tag };
+  return { root, body, legL, legR, carryGroup, carrySupplyGroup, tag };
 }
 
 // ==================== CACHED BIOME MATERIAL PALETTES (PURE LAMBERT, NO BUMP) ====================
@@ -2029,7 +2160,12 @@ export function createItemPreview3D(previewCanvas) {
     scene.background.set(rInfo.bg || "#14532d");
     const accentMat = getRarityGlowMat(def.rarity);
 
-    if (def.kind === "scrap") {
+    if (def.kind === "supply_crate") {
+      const miniCrate = buildSupplyCrateMesh(true);
+      miniCrate.scale.setScalar(1.38);
+      miniCrate.position.y = -0.10;
+      holder.add(miniCrate);
+    } else if (def.kind === "scrap") {
       const baseMat = def.scrapKey === "wood"
         ? MAT_WOOD
         : def.scrapKey === "brass"
@@ -2074,15 +2210,15 @@ export function createItemPreview3D(previewCanvas) {
         holder.add(leg.root);
       } else {
         const mini = buildDetailedModuleMesh({ uid: "prev", partId: pt.id }, pt, "preview");
-        const sc = (pt.category === "horn" || pt.category === "cosmetic") ? 0.96 : pt.cannonType === "bertha" ? 0.50 : 0.42;
+        const sc = (pt.category === "horn" || pt.category === "cosmetic") ? 0.96 : pt.cannonType === "bertha" ? 0.50 : pt.category === "rack" ? 0.52 : 0.42;
         mini.scale.setScalar(sc);
         if (pt.category === "cosmetic") {
           mini.position.y = -0.32;
           previewMiniBotAnim = mini.userData.miniBotAnim || null;
         } else if (pt.category === "horn") {
           mini.position.y = -0.26;
-        } else if (pt.cannonType === "bertha") {
-          mini.position.y = -0.20;
+        } else if (pt.cannonType === "bertha" || pt.category === "rack") {
+          mini.position.y = -0.24;
         }
         holder.add(mini);
       }
@@ -2138,6 +2274,21 @@ export function createWorld3D(canvas, callbacks = {}) {
   fpCarryGroup.visible = false;
   camera.add(fpCarryGroup);
 
+  // First-person two-handed Supply Crate carry viewmodel (green-outlined lidded fruit crate)
+  const fpCarrySupplyGroup = new THREE.Group();
+  fpCarrySupplyGroup.position.set(0, -0.56, -1.06);
+  addBakedCached(fpCarrySupplyGroup, "fp_carry_supply_arms", (st) => {
+    addPart(st, UNIT_BOX, "#78350f", -0.44, -0.02, 0.34, 0.14, 0.14, 0.64, 0.10, -0.14, 0);
+    addPart(st, UNIT_BOX, "#78350f",  0.44, -0.02, 0.34, 0.14, 0.14, 0.64, 0.10,  0.14, 0);
+  });
+  const fpSupplyCrateModel = buildSupplyCrateMesh(true);
+  fpSupplyCrateModel.scale.setScalar(0.76);
+  fpSupplyCrateModel.position.set(0, -0.22, -0.04);
+  fpSupplyCrateModel.rotation.set(0.08, 0.04, 0);
+  fpCarrySupplyGroup.add(fpSupplyCrateModel);
+  fpCarrySupplyGroup.visible = false;
+  camera.add(fpCarrySupplyGroup);
+
   const orbitControls = new OrbitControls(camera, canvas);
   orbitControls.enableDamping = true;
   orbitControls.dampingFactor = 0.08;
@@ -2192,11 +2343,12 @@ export function createWorld3D(canvas, callbacks = {}) {
   const hangarRoot = new THREE.Group();
   const hangarChassis = new THREE.Group();
   const hangarDeckGroup = new THREE.Group();
+  const hangarRackCratesGroup = new THREE.Group();
   const hangarWarnGroup = new THREE.Group();
   const hangarSmokeGroup = new THREE.Group();
   buildTallUnderChassis(hangarChassis);
   captureGroupOrigMats(hangarChassis);
-  hangarRoot.add(hangarChassis, hangarDeckGroup, hangarWarnGroup, hangarSmokeGroup);
+  hangarRoot.add(hangarChassis, hangarDeckGroup, hangarRackCratesGroup, hangarWarnGroup, hangarSmokeGroup);
   scene.add(hangarRoot);
 
   const hangarIK = createSpiderIKSet(scene);
@@ -2211,18 +2363,23 @@ export function createWorld3D(canvas, callbacks = {}) {
     hangarSmokePuffs.push({ mesh: m, offset: i / 8 });
   }
   const hangarModuleGroups = new Map();
+  let lastHangarRackCount = -1;
 
   // ==================== EXPEDITION WORLD GROUPS ====================
   const desertGroup = new THREE.Group();
   const interiorsGroup = new THREE.Group();
   const cratesGroup = new THREE.Group();
   const worldPropsGroup = new THREE.Group();
+  const supplyCratesGroup = new THREE.Group();
   const botsGroup = new THREE.Group();
   const npcsGroup = new THREE.Group();
   const expWalkersGroup = new THREE.Group();
   const groundPlayersGroup = new THREE.Group();
   const fxGroup = new THREE.Group();
-  scene.add(desertGroup, interiorsGroup, cratesGroup, worldPropsGroup, botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup);
+  scene.add(
+    desertGroup, interiorsGroup, cratesGroup, worldPropsGroup, supplyCratesGroup,
+    botsGroup, npcsGroup, expWalkersGroup, groundPlayersGroup, fxGroup
+  );
 
   const worldDisposableGeos = [];
   const worldDisposableSprites = [];
@@ -2265,6 +2422,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   const expWalkers = new Map();
   const crateMeshes = new Map();
   const worldPropMeshes = new Map();
+  const supplyCrateMeshes = new Map();
   const botEntries = new Map();
   const npcEntries = new Map();
   const playerRigs = new Map();
@@ -2286,6 +2444,37 @@ export function createWorld3D(canvas, callbacks = {}) {
     const v = Math.max(0, Math.min(1, Number(level) || 0));
     postTransferMist = v;
     if (v > curTransferMist) curTransferMist = v;
+  }
+
+  function refreshHangarRackCrates(crateCount) {
+    const target = Math.max(0, Math.floor(Number(crateCount) || 0));
+    if (target === lastHangarRackCount) return;
+    lastHangarRackCount = target;
+    while (hangarRackCratesGroup.children.length > 0) {
+      hangarRackCratesGroup.remove(hangarRackCratesGroup.children[0]);
+    }
+    if (target <= 0) return;
+
+    let remaining = target;
+    for (const entry of hangarModuleGroups.values()) {
+      if (remaining <= 0) break;
+      if (entry.spec.category !== "rack") continue;
+      const p = getModulePos(entry.mod);
+      const rot = getModuleRotRad(entry.mod);
+      const c = Math.cos(rot), s = Math.sin(rot);
+      for (let i = 0; i < RACK_SLOT_OFFSETS.length && remaining > 0; i++) {
+        const off = RACK_SLOT_OFFSETS[i];
+        const scMesh = buildSupplyCrateMesh(true);
+        scMesh.position.set(
+          p.lx + off.lx * c + off.lz * s,
+          deckH + p.ly + off.ly,
+          p.lz - off.lx * s + off.lz * c
+        );
+        scMesh.rotation.set(0, rot, 0);
+        hangarRackCratesGroup.add(scMesh);
+        remaining--;
+      }
+    }
   }
 
   transformControls.addEventListener("objectChange", () => {
@@ -2326,6 +2515,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     const rotRad = Math.round(mg.rotation.y * 1000) / 1000;
 
     entry.mod.lx = lx; entry.mod.ly = ly; entry.mod.lz = lz; entry.mod.rotRad = rotRad;
+    if (entry.spec.category === "rack") lastHangarRackCount = -1;
     if (callbacks.onBlueprintTransform) callbacks.onBlueprintTransform(selectedUid, lx, ly, lz, rotRad);
   });
 
@@ -2412,6 +2602,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     while (hangarDeckGroup.children.length > 0) hangarDeckGroup.remove(hangarDeckGroup.children[0]);
     hangarModuleGroups.clear();
     hangarEngineStacks.length = 0;
+    lastHangarRackCount = -1;
 
     if (!blueprint) {
       selectedUid = null;
@@ -2529,6 +2720,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     interiorsGroup.visible = !isH;
     cratesGroup.visible = !isH;
     worldPropsGroup.visible = !isH;
+    supplyCratesGroup.visible = !isH;
     botsGroup.visible = !isH;
     npcsGroup.visible = !isH;
     expWalkersGroup.visible = !isH;
@@ -2536,7 +2728,10 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const wk of expWalkers.values()) wk.ik.group.visible = !isH;
     for (const b of botEntries.values()) b.ik.group.visible = !isH;
     stormPoints.visible = false;
-    if (isH) fpCarryGroup.visible = false;
+    if (isH) {
+      fpCarryGroup.visible = false;
+      fpCarrySupplyGroup.visible = false;
+    }
 
     orbitControls.enabled = isH;
     transformControls.enabled = isH;
@@ -2549,6 +2744,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       for (const wk of expWalkers.values()) stopIKLoops(wk.ik);
       for (const b of botEntries.values()) stopIKLoops(b.ik);
       hangarIK.hangarSolved = false;
+      lastHangarRackCount = -1;
       curStormVis = 0;
       curTransferMist = 0;
       postTransferMist = 0;
@@ -2640,19 +2836,88 @@ export function createWorld3D(canvas, callbacks = {}) {
     const seen = new Set();
     for (const pr of (propsList || [])) {
       seen.add(pr.id);
-      let mesh = worldPropMeshes.get(pr.id);
-      if (!mesh) {
-        mesh = buildBerthaWorldPropMesh(pr);
+      let entry = worldPropMeshes.get(pr.id);
+      if (!entry) {
+        const mesh = buildBerthaWorldPropMesh(pr);
         worldPropsGroup.add(mesh);
-        worldPropMeshes.set(pr.id, mesh);
+        entry = { mesh, onWalkerId: null, lx: 0, ly: 0, lz: 0, rotY: 0, localRotY: 0 };
+        worldPropMeshes.set(pr.id, entry);
       }
-      mesh.position.set(pr.x, pr.y, pr.z);
-      mesh.rotation.y = pr.rotY || 0;
+      entry.onWalkerId = pr.onWalkerId || null;
+      entry.lx = pr.lx || 0;
+      entry.ly = pr.ly || 0;
+      entry.lz = pr.lz || 0;
+      entry.rotY = pr.rotY || 0;
+      if (entry.onWalkerId && expWalkers.has(entry.onWalkerId)) {
+        const wk = expWalkers.get(entry.onWalkerId);
+        entry.localRotY = wrapA(entry.rotY - (wk.lastWsObj ? wk.lastWsObj.yaw : wk.yaw));
+      } else {
+        entry.mesh.position.set(pr.x, pr.y, pr.z);
+        entry.mesh.rotation.y = entry.rotY;
+      }
     }
-    for (const [pid, mesh] of worldPropMeshes.entries()) {
+    for (const [pid, entry] of worldPropMeshes.entries()) {
       if (!seen.has(pid)) {
-        worldPropsGroup.remove(mesh);
+        worldPropsGroup.remove(entry.mesh);
         worldPropMeshes.delete(pid);
+      }
+    }
+  }
+
+  // ==================== PORTABLE SUPPLY CRATES (GREEN OUTLINE, NO BEAM) ====================
+  function syncSupplyCrates(scList) {
+    const seen = new Set();
+    for (const sc of (scList || [])) {
+      seen.add(sc.id);
+      let entry = supplyCrateMeshes.get(sc.id);
+      if (!entry) {
+        const mesh = buildSupplyCrateWorldMesh(sc);
+        supplyCratesGroup.add(mesh);
+        entry = {
+          mesh,
+          onWalkerId: null, onRackUid: null,
+          lx: 0, ly: 0, lz: 0, rotY: 0, localRotY: 0,
+          slotCount: -1
+        };
+        supplyCrateMeshes.set(sc.id, entry);
+      }
+
+      const metaChanged =
+        entry.slotCount !== (sc.slotCount || 0) ||
+        entry.onWalkerId !== (sc.onWalkerId || null) ||
+        entry.onRackUid !== (sc.onRackUid || null);
+
+      entry.onWalkerId = sc.onWalkerId || null;
+      entry.onRackUid = sc.onRackUid || null;
+      entry.lx = sc.lx || 0;
+      entry.ly = sc.ly || 0;
+      entry.lz = sc.lz || 0;
+      entry.rotY = sc.rotY || 0;
+      entry.slotCount = sc.slotCount || 0;
+
+      if (metaChanged) {
+        entry.mesh.traverse((o) => {
+          if (o.isMesh) {
+            o.userData.slotCount = entry.slotCount;
+            o.userData.maxSlots = sc.maxSlots || ODNR_CONFIG.supplyCrateSlots;
+            o.userData.onWalkerId = entry.onWalkerId;
+            o.userData.onRackUid = entry.onRackUid;
+          }
+        });
+      }
+
+      if (entry.onWalkerId && expWalkers.has(entry.onWalkerId)) {
+        const wk = expWalkers.get(entry.onWalkerId);
+        entry.localRotY = wrapA(entry.rotY - (wk.lastWsObj ? wk.lastWsObj.yaw : wk.yaw));
+      } else {
+        entry.mesh.position.set(sc.x, sc.y, sc.z);
+        entry.mesh.rotation.y = entry.rotY;
+      }
+    }
+    for (const [sid, entry] of supplyCrateMeshes.entries()) {
+      if (!seen.has(sid)) {
+        supplyCratesGroup.remove(entry.mesh);
+        supplyCrateMeshes.delete(sid);
       }
     }
   }
@@ -2677,8 +2942,10 @@ export function createWorld3D(canvas, callbacks = {}) {
     worldDisposableSprites.length = 0;
 
     for (const cid of Array.from(crateMeshes.keys())) removeLootCrateVisual(cid);
-    for (const [pid, mesh] of worldPropMeshes.entries()) worldPropsGroup.remove(mesh);
+    for (const [, entry] of worldPropMeshes.entries()) worldPropsGroup.remove(entry.mesh);
     worldPropMeshes.clear();
+    for (const [, entry] of supplyCrateMeshes.entries()) supplyCratesGroup.remove(entry.mesh);
+    supplyCrateMeshes.clear();
 
     for (const b of botEntries.values()) {
       stopIKLoops(b.ik);
@@ -2846,6 +3113,7 @@ export function createWorld3D(canvas, callbacks = {}) {
 
     for (const c of (worldData.crates || [])) addLootCrateVisual(c);
     syncWorldProps(worldData.worldProps || []);
+    syncSupplyCrates(worldData.supplyCrates || []);
     lastLodUpdateMs = 0;
   }
 
@@ -2864,6 +3132,12 @@ export function createWorld3D(canvas, callbacks = {}) {
       const dx = cg.position.x - camX, dz = cg.position.z - camZ;
       const limitSq = cg.userData.isIndoor ? cg.userData.cullDistSq : (cg.userData.cullDistSq * crateZoomSq);
       cg.visible = (dx * dx + dz * dz) <= limitSq;
+    }
+
+    const scCullSq = (260 * zoomScale) ** 2;
+    for (const entry of supplyCrateMeshes.values()) {
+      const dx = entry.mesh.position.x - camX, dz = entry.mesh.position.z - camZ;
+      entry.mesh.visible = (dx * dx + dz * dz) <= scCullSq;
     }
 
     const npcVisDistSq = (zoomMode === "none" ? 270 : 620) ** 2;
@@ -2994,6 +3268,7 @@ export function createWorld3D(canvas, callbacks = {}) {
           wx: p.wx, wy: p.wy, wz: p.wz, twx: p.wx, twy: p.wy, twz: p.wz,
           yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0,
           carryingPartId: p.carryingPartId || null,
+          carryingSupplyCrate: Boolean(p.carryingSupplyCrate),
           stationUid: p.stationUid, stationType: p.stationType
         };
         attachRigToParent(entry, p.onWalkerId);
@@ -3010,6 +3285,7 @@ export function createWorld3D(canvas, callbacks = {}) {
         entry.twx = p.wx; entry.twy = p.wy; entry.twz = p.wz;
         entry.tyaw = p.yaw; entry.spd = p.spd || 0;
         entry.carryingPartId = p.carryingPartId || null;
+        entry.carryingSupplyCrate = Boolean(p.carryingSupplyCrate);
         entry.stationUid = p.stationUid; entry.stationType = p.stationType;
       }
     }
@@ -3052,10 +3328,16 @@ export function createWorld3D(canvas, callbacks = {}) {
     const cx = lastCamPos.x, cz = lastCamPos.z;
     rayTargets.length = 0;
 
-    for (const pm of worldPropMeshes.values()) {
-      if (!pm.visible) continue;
-      const dx = pm.position.x - cx, dz = pm.position.z - cz;
-      if (dx * dx + dz * dz <= 10.5 * 10.5) rayTargets.push(pm);
+    for (const entry of worldPropMeshes.values()) {
+      if (!entry.mesh.visible) continue;
+      const dx = entry.mesh.position.x - cx, dz = entry.mesh.position.z - cz;
+      if (dx * dx + dz * dz <= 10.5 * 10.5) rayTargets.push(entry.mesh);
+    }
+
+    for (const entry of supplyCrateMeshes.values()) {
+      if (!entry.mesh.visible) continue;
+      const dx = entry.mesh.position.x - cx, dz = entry.mesh.position.z - cz;
+      if (dx * dx + dz * dz <= 10.5 * 10.5) rayTargets.push(entry.mesh);
     }
 
     for (const cg of crateMeshes.values()) {
@@ -3092,6 +3374,17 @@ export function createWorld3D(canvas, callbacks = {}) {
     for (const h of hits) {
       if (h.object.isSprite || !isObjVisible(h.object)) continue;
       const ud = h.object.userData || {};
+      if (ud.supplyCrateId && h.distance <= 7.8) {
+        return {
+          kind: "supply_crate",
+          crateId: ud.supplyCrateId,
+          slotCount: ud.slotCount || 0,
+          maxSlots: ud.maxSlots || ODNR_CONFIG.supplyCrateSlots,
+          onWalkerId: ud.onWalkerId || null,
+          onRackUid: ud.onRackUid || null,
+          distance: h.distance
+        };
+      }
       if (ud.worldPropId && h.distance <= 7.6) {
         return { kind: "world_prop", propId: ud.worldPropId, partId: ud.partId, name: ud.propName || "Bertha-X (420mm)", distance: h.distance };
       }
@@ -3233,6 +3526,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   function renderHangar(nowMs, dt, smokeColorHex, hangarState = null) {
     orbitControls.update();
     fpCarryGroup.visible = false;
+    fpCarrySupplyGroup.visible = false;
 
     const hasWalker = hangarState ? hangarState.hasWalker !== false : true;
     const isDestroyed = Boolean(hangarState?.destroyed);
@@ -3250,6 +3544,9 @@ export function createWorld3D(canvas, callbacks = {}) {
     hangarIK.group.visible = true;
     hangarWarnGroup.visible = !isDestroyed;
     hangarSmokeGroup.visible = !isDestroyed;
+    hangarRackCratesGroup.visible = !isDestroyed;
+
+    refreshHangarRackCrates(isDestroyed ? 0 : (hangarState?.rackCrates || 0));
 
     solveIKSet(hangarIK, hangarRoot, dt, 0, 0, activeWorldSeed, true);
     setGroupGhostVisual(hangarChassis, isDestroyed);
@@ -3481,6 +3778,33 @@ export function createWorld3D(canvas, callbacks = {}) {
       }
     }
 
+    // Keep deck-attached Bertha-X props & Supply Crates smoothly glued to their moving Walker
+    for (const entry of worldPropMeshes.values()) {
+      if (!entry.onWalkerId) continue;
+      const wk = expWalkers.get(entry.onWalkerId);
+      if (!wk || wk.destroyed) continue;
+      const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+      entry.mesh.position.set(
+        wk.x + entry.lx * c + entry.lz * sn,
+        wk.y + deckH + entry.ly,
+        wk.z - entry.lx * sn + entry.lz * c
+      );
+      entry.mesh.rotation.y = wrapA(wk.yaw + entry.localRotY);
+    }
+
+    for (const entry of supplyCrateMeshes.values()) {
+      if (!entry.onWalkerId) continue;
+      const wk = expWalkers.get(entry.onWalkerId);
+      if (!wk || wk.destroyed) continue;
+      const c = Math.cos(wk.yaw), sn = Math.sin(wk.yaw);
+      entry.mesh.position.set(
+        wk.x + entry.lx * c + entry.lz * sn,
+        wk.y + deckH + entry.ly,
+        wk.z - entry.lx * sn + entry.lz * c
+      );
+      entry.mesh.rotation.y = wrapA(wk.yaw + entry.localRotY);
+    }
+
     // 2. Update Fortress Bots (with Distant IK LOD)
     for (const bot of botEntries.values()) {
       const distSq = (bot.x - camX) * (bot.x - camX) + (bot.z - camZ) * (bot.z - camZ);
@@ -3538,7 +3862,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       npc.legL.rotation.x = sw; npc.legR.rotation.x = -sw;
     }
 
-    // 4. Update Players (with Two-Handed Carry Pose for Bertha-X)
+    // 4. Update Players (Two-Handed Carry Poses for Bertha-X & Supply Crate)
     let myEntry = null;
     for (const [id, entry] of playerRigs.entries()) {
       entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
@@ -3547,20 +3871,32 @@ export function createWorld3D(canvas, callbacks = {}) {
       if (entry.onWalkerId) entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
       else entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
       entry.rig.body.rotation.y = entry.yaw;
-      const sw = entry.spd > 1 ? Math.sin(nowMs * (entry.carryingPartId ? 0.009 : 0.015)) * (entry.carryingPartId ? 0.42 : 0.65) : 0;
+      const sw = entry.spd > 1
+        ? Math.sin(nowMs * (entry.carryingPartId ? 0.009 : 0.015)) * (entry.carryingPartId ? 0.42 : 0.65)
+        : 0;
       entry.rig.legL.rotation.x = sw; entry.rig.legR.rotation.x = -sw;
       if (entry.rig.carryGroup) entry.rig.carryGroup.visible = Boolean(entry.carryingPartId && !entry.dead);
+      if (entry.rig.carrySupplyGroup) entry.rig.carrySupplyGroup.visible = Boolean(entry.carryingSupplyCrate && !entry.dead);
       entry.rig.root.visible = id !== localPlayerId && !entry.dead;
       if (id === localPlayerId) myEntry = entry;
     }
 
-    const showFpCarry = Boolean(myEntry && myEntry.carryingPartId && !myEntry.dead);
-    fpCarryGroup.visible = showFpCarry;
-    if (showFpCarry) {
+    const showFpBertha = Boolean(myEntry && myEntry.carryingPartId && !myEntry.dead);
+    fpCarryGroup.visible = showFpBertha;
+    if (showFpBertha) {
       const moving = (myEntry.spd || 0) > 0.8;
       const bobY = moving ? Math.sin(nowMs * 0.009) * 0.032 : Math.sin(nowMs * 0.0025) * 0.008;
       const bobX = moving ? Math.cos(nowMs * 0.0045) * 0.022 : 0;
       fpCarryGroup.position.set(bobX, -0.58 + bobY, -1.22);
+    }
+
+    const showFpSupply = Boolean(myEntry && myEntry.carryingSupplyCrate && !myEntry.dead);
+    fpCarrySupplyGroup.visible = showFpSupply;
+    if (showFpSupply) {
+      const moving = (myEntry.spd || 0) > 0.8;
+      const bobY = moving ? Math.sin(nowMs * 0.013) * 0.028 : Math.sin(nowMs * 0.0028) * 0.007;
+      const bobX = moving ? Math.cos(nowMs * 0.0065) * 0.018 : 0;
+      fpCarrySupplyGroup.position.set(bobX, -0.56 + bobY, -1.06);
     }
 
     stepFX(nowMs, dt);
@@ -3639,6 +3975,7 @@ export function createWorld3D(canvas, callbacks = {}) {
     updateLootCrateVisual,
     removeLootCrateVisual,
     syncWorldProps,
+    syncSupplyCrates,
     setExpeditionWalkers,
     addExpeditionWalker,
     removeExpeditionWalker,
