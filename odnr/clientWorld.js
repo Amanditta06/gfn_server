@@ -4932,3 +4932,22 @@ export function createWorld3D(canvas, callbacks = {}) {
     isGizmoDragging: () => transformControls.dragging
   };
 }
+// ==================== SHARED REAL 3D BUILDERS FOR CINEMATIC ====================
+export const WORLD_BUILDERS = {
+  UNIT_BOX, UNIT_CYL, UNIT_CONE, UNIT_SPH, UNIT_TOR, UNIT_ROCK,
+  MAT_RUST_DARK, MAT_WW2_OLIVE, MAT_RUST, MAT_CACTUS, MAT_WOOD, MAT_WOOD_D, MAT_BRASS, MAT_IRON, MAT_DARK,
+  addPart,
+  getBiomeMaterials,
+  buildTallUnderChassis,
+  buildDetailedModuleMesh,
+  createSpiderIKSet,
+  solveIKSet,
+  buildFortressBotVisual,
+  buildOutlawRig,
+  buildSupplyCrateMesh,
+  buildNavalShellMesh,
+  buildFurnishedWorldBuilding,
+  buildRedWhiteIronTower,
+  buildDecorativeCrane,
+  animateMiniFortressBot
+};
