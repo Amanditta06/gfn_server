@@ -1,8 +1,8 @@
 // =========================================================================
 // odnr/catalog.js — Outlaw Desert: No Return (Shared Catalog, Biomes & Gen)
-// Supply Crates (20 Slots, 5 Filters) • Metal Supply Rack (4 Slots: 2+2)
-// 3-Plank Human/NPC Cannon Splash • Squad 20-Min Timer • 5-Min Transfer
-// Equal 3-Biome Odds • 40% Bertha-X Spawn • Chromium Class • Tank Armor
+// Dirty Money (Chromium, 50 Stack) • Castle Vault (50% Cash Spawn)
+// Black Market Helpers • Supply Crates (20 Slots) • Metal Supply Rack (2+2)
+// Bertha-X Rebalanced Reach • 3-Plank Human/NPC Cannon Splash
 // Outlaw Pass (20 Levels, 2000 XP/Level) • Permanent Items • Mini-Bots
 // =========================================================================
 
@@ -12,6 +12,8 @@ export const ODNR_CONFIG = {
   maxWorldGroups: 10,
   maxWorldBots: 3,     // Gradual Fortress Bot respawns up to 3 far from players
   berthaSpawnChance: 0.40, // 40% chance per world for Bertha-X prop beside a Castle crane
+  vaultCashChance: 0.50,   // 50% chance for Castle Vault to hold Dirty Money (50% empty)
+  marketListingMs: 7 * 24 * 60 * 60 * 1000, // 7 days before unsold Black Market items return
   deckTileSize: 3.4,
   wallHeight: 3.2,
   roofThickness: 0.32,
@@ -377,17 +379,17 @@ export const PARTS = {
     weight: 140, powerUse: 48, hp: 520, craft: null, lootOnly: true, repairMat: "brass"
   },
 
-  // --- UNIQUE CHROMIUM CLASS: BERTHA-X 420MM SIEGE MORTAR ---
+  // --- UNIQUE CHROMIUM CLASS: BERTHA-X 420MM SIEGE MORTAR (MATCHES GREEN CANNON REACH) ---
   cannon_bertha_chromium: {
     id: "cannon_bertha_chromium", slot: "deck", category: "cannon",
     cannonType: "bertha", caliber: "bertha", rarity: "chromium", uniqueClass: true,
     name: "Bertha-X (420mm)",
     damage: 230.4,
-    range: 310,
+    range: 265,
     reloadSec: 4.5,
-    projSpeed: 96,
-    gravity: 58,
-    spreadRad: 0.088,
+    projSpeed: 120,
+    gravity: 48,
+    spreadRad: 0.082,
     splashRadius: 16.5,
     playerSplashMult: 3,
     penetratesMetal: true,
@@ -672,7 +674,7 @@ ITEMS.ammo_bertha_chromium = {
   uniqueClass: true,
   name: "420mm Bertha-X Mortar Shell", dmgMult: 1.0, maxStack: 5,
   craft: null, lootOnly: true, previewShape: "ammo_bertha",
-  desc: "UNIQUE CHROMIUM SHELL (420mm). Steep mortar drop, massive 3x blast splash that penetrates houses & metal walls (stopped ONLY by Tank Armor). Found beside the Castle Throne or very rarely from Citadel Knights."
+  desc: "UNIQUE CHROMIUM SHELL (420mm). High-arc mortar with Basic Heavy Cannon reach, massive 3x blast splash that penetrates houses & metal walls (stopped ONLY by Tank Armor)."
 };
 
 // Portable Supply Crate (20 Slots, indestructible, stealable, requires Metal Supply Rack to bring from Hangar)
@@ -680,6 +682,13 @@ ITEMS.supply_crate = {
   id: "supply_crate", kind: "supply_crate", rarity: "common",
   name: "Supply Crate (20 Slots)", maxStack: 10, previewShape: "supply_crate",
   desc: "Portable 20-slot lidded wooden supply crate. Hold in both hands to quick-loot or unload chests & crates with [R]/[T] and filter with [C]. Load onto a Metal Supply Rack in Hangar to bring on expeditions!"
+};
+
+// Unique Chromium Currency: Dirty Money (Stolen from Castle Vault, stacks to 50, used on Black Market)
+ITEMS.dirty_money = {
+  id: "dirty_money", kind: "currency", rarity: "chromium", uniqueClass: true,
+  name: "Dirty Money", maxStack: 50, previewShape: "currency",
+  desc: "CHROMIUM CURRENCY (Stacks up to 50 per slot). Stolen from the Castle Kingdom Vault (50% chance to contain cash). Spent and earned in the Hangar Black Market to trade any item!"
 };
 
 function buildPartTooltip(pt) {
@@ -701,7 +710,7 @@ function buildPartTooltip(pt) {
   if (pt.category === "cosmetic") return `Animated miniature Fortress Bot figurine (${pt.hp} HP, 0kg, no smoke). Looks around & bobs gently on your deck!${tag}`;
   if (pt.category === "cannon") {
     if (pt.cannonType === "bertha") {
-      return `UNIQUE CHROMIUM 420mm Siege Mortar (${pt.damage} dmg, 3x blast splash, steep mortar drop, poor long-range accuracy, ${pt.weight}kg, -${pt.powerUse}W). Penetrates houses & metal; watch out for self-splash!${tag}`;
+      return `UNIQUE CHROMIUM 420mm Siege Mortar (${pt.damage} dmg, 3x blast splash, Basic Heavy Cannon reach, compact sightline, ${pt.weight}kg, -${pt.powerUse}W). Penetrates houses & metal!${tag}`;
     }
     return pt.cannonType === "auto"
       ? `${rName} Autocannon (${pt.damage} dmg, ${pt.projSpeed} u/s, ${pt.range}m range, 15-rd mag, -${pt.powerUse}W).${tag}`
@@ -743,12 +752,41 @@ export function getHighestRarityOfItems(items = []) {
   return best;
 }
 
+// ==================== BLACK MARKET ITEM TYPE METADATA (FOR SORTING) ====================
+const STRUCT_PART_CATS = new Set(["panel", "wall", "door", "fence", "roof", "stairs", "ladder", "bed"]);
+
+export const MARKET_TYPES = {
+  health:    { id: "health",    rank: 1, label: "Health" },
+  materials: { id: "materials", rank: 2, label: "Materials" },
+  ammo:      { id: "ammo",      rank: 3, label: "Ammo" },
+  crate:     { id: "crate",     rank: 4, label: "Supply Crate" },
+  structure: { id: "structure", rank: 5, label: "Structure" },
+  gear:      { id: "gear",      rank: 6, label: "Walker Gear" },
+  cosmetic:  { id: "cosmetic",  rank: 7, label: "Pass / Cosmetic" }
+};
+
+export function getMarketItemType(itemId) {
+  const def = ITEMS[itemId];
+  if (!def) return MARKET_TYPES.materials;
+  if (def.kind === "food" || def.kind === "medkit") return MARKET_TYPES.health;
+  if (def.kind === "scrap" || def.kind === "currency") return MARKET_TYPES.materials;
+  if (def.kind === "ammo") return MARKET_TYPES.ammo;
+  if (def.kind === "supply_crate") return MARKET_TYPES.crate;
+  if (def.kind === "part" && def.partId && PARTS[def.partId]) {
+    const pt = PARTS[def.partId];
+    if (pt.category === "horn" || pt.category === "cosmetic") return MARKET_TYPES.cosmetic;
+    if (STRUCT_PART_CATS.has(pt.category)) return MARKET_TYPES.structure;
+    return MARKET_TYPES.gear;
+  }
+  return MARKET_TYPES.gear;
+}
+
 // ==================== SUPPLY CRATE FILTER & PROGRESSIVE TRANSFER HELPERS ====================
 export function getSupplyFilterForItem(itemId) {
   const def = ITEMS[itemId];
   if (!def) return null;
   if (def.kind === "food" || def.kind === "medkit") return "health";
-  if (def.kind === "scrap") return "materials";
+  if (def.kind === "scrap" || def.kind === "currency") return "materials";
   if (def.kind === "ammo") return "ammo";
   if (def.kind === "part") {
     if (def.partId === "cannon_bertha_chromium") return null; // Bertha-X excluded from Supply Crates
@@ -833,7 +871,7 @@ export function transferOneSupplyStep(srcSlots, dstSlots, dstMaxSlots, filterId 
 
   const sl = srcSlots[pickSlotIdx];
   const def = ITEMS[sl.itemId];
-  const stepChunk = (def && (def.kind === "scrap" || def.kind === "ammo")) ? 3 : 1;
+  const stepChunk = (def && def.kind === "currency") ? 5 : (def && (def.kind === "scrap" || def.kind === "ammo")) ? 3 : 1;
   const req = Math.min(sl.qty, stepChunk);
   const rem = addItemToSlots(dstSlots, sl.itemId, req, dstMaxSlots);
   const moved = req - rem;
@@ -1054,7 +1092,7 @@ export function testModuleCollision(lx, ly, lz, mod, radius, height, isDoorOpen 
   if (spec.category === "engine")         { hx = 1.15; hz = 1.25; maxH = 3.9; }
   else if (spec.category === "generator") { hx = 1.00; hz = 1.00; maxH = 2.25; }
   else if (spec.category === "cannon") {
-    if (spec.cannonType === "bertha")     { hx = 1.18; hz = 1.22; maxH = 2.15; }
+    if (spec.cannonType === "bertha")     { hx = 1.04; hz = 1.08; maxH = 1.85; }
     else                                  { hx = 0.88; hz = 0.90; maxH = 1.85; }
   }
   else if (spec.category === "helm")      { hx = 0.52; hz = 0.45; maxH = 1.65; }
@@ -1277,7 +1315,7 @@ export function getPartLocalBox(mod) {
   else if (spec.category === "engine")    { w = 2.4; d = 2.6; minY = p.ly; maxY = p.ly + 3.9; }
   else if (spec.category === "generator") { w = 2.1; d = 2.1; minY = p.ly; maxY = p.ly + 2.25; }
   else if (spec.category === "cannon") {
-    if (spec.cannonType === "bertha")     { w = 2.45; d = 2.50; minY = p.ly; maxY = p.ly + 2.15; }
+    if (spec.cannonType === "bertha")     { w = 2.15; d = 2.20; minY = p.ly; maxY = p.ly + 1.85; }
     else                                  { w = 2.0; d = 2.1; minY = p.ly; maxY = p.ly + 1.85; }
   }
   else if (spec.category === "helm")      { w = 1.2; d = 1.0; minY = p.ly; maxY = p.ly + 1.65; }
@@ -1783,6 +1821,16 @@ export function generateProceduralDesertWorld(worldSeed) {
     { id: `cr_${crateSeq++}`, tier: "kingdom_keep", x: kLoot2.x, z: kLoot2.z, y: k.topY }
   );
 
+  // Armored Castle Vault inside the Keep (back-left corner beside royal dais)
+  const vaultPos = toKWorld(-34.6, 8.0);
+  const castleVault = {
+    id: "vault_castle",
+    x: vaultPos.x,
+    y: k.topY,
+    z: vaultPos.z,
+    rotY: keepRot
+  };
+
   // Empty portable Supply Crates spawned in the Castle Kingdom
   const kSc1 = toKWorld(34, -7.2);
   const kSc2 = toKWorld(12, 8.0);
@@ -1993,6 +2041,7 @@ export function generateProceduralDesertWorld(worldSeed) {
     worldSeed,
     biome,
     kingdom: { ...k, name: kingdomName },
+    castleVault,
     extractions,
     villages,
     buildings,
