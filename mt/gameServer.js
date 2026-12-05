@@ -1,8 +1,7 @@
 // =========================================================================
 // mt/gameServer.js — MECHSTRIKE Authoritative 5v5 Arena Server (ES Module)
-// Isolated Routes (/mt, /mt/ws) • PostgreSQL Persistence • Modular Hangar
-// 5v5 Matchmaking (2-min wait + AI Bot Backfill) • Capture Sectors & TDM
-// 3-Mech Fleet Deployment • TDM Repair Cooldown • Spectator & 20-min Limit
+// Weight & Inertia Physics • Independent Leg Yaw • 1.0s Homing Missile Lock
+// Isolated Routes (/mt, /mt/ws) • PostgreSQL • 5v5 Queue (2m + AI Bots)
 // =========================================================================
 
 import path from "path";
@@ -66,6 +65,12 @@ function wrapAngle(a) {
   return a;
 }
 
+function moveAngleToward(cur, target, maxStep) {
+  const diff = wrapAngle(target - cur);
+  if (Math.abs(diff) <= maxStep) return wrapAngle(target);
+  return wrapAngle(cur + Math.sign(diff) * maxStep);
+}
+
 function createFreshProfile() {
   return {
     credits: 600,
@@ -97,7 +102,7 @@ function buildBotFleet(team) {
         L1: "wpn_kinetic_rifle",
         R0: "wpn_plasma_scatter",
         R1: "wpn_micro_missiles",
-        TOP: "wpn_kinetic_rifle"
+        TOP: "wpn_seeker_missiles"
       }
     },
     {
@@ -119,7 +124,6 @@ function buildBotFleet(team) {
     }
   ];
 
-  // Pick 3 varied valid mechs for each bot's fleet
   const pool = [...presets, ...extraBuilds].map((b, idx) => ({
     ...JSON.parse(JSON.stringify(b)),
     id: `bm_${idx + 1}`,
@@ -127,7 +131,6 @@ function buildBotFleet(team) {
     accent: teamAccent
   }));
 
-  // Shuffle deterministically-random
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
@@ -164,6 +167,7 @@ export function attachMechStrike(app, server, db = null) {
 
   let nextSessionId = 1;
   let nextMatchSeq = 1;
+  let nextProjId = 1;
   let saveDirty = false;
   let saveInFlight = false;
   let loopTimer = null;
@@ -178,10 +182,7 @@ export function attachMechStrike(app, server, db = null) {
     if (!db || saveInFlight) return;
     saveDirty = false; saveInFlight = true;
     try {
-      const payload = {
-        version: 1,
-        accounts: Array.from(accounts.values())
-      };
+      const payload = { version: 1, accounts: Array.from(accounts.values()) };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
         [DB_KEY, JSON.stringify(payload)]
@@ -332,62 +333,18 @@ export function attachMechStrike(app, server, db = null) {
   }
 
   // ==================== MATCH CREATION (5v5 WITH AI BOT FILL) ====================
-  function createParticipantFromSession(session, team, slotIdx, validMechs) {
+  function createParticipantBase(id, sessionId, name, isBot, team, slotIdx, fleetBuilds) {
+    const startYaw = team === "blue" ? -Math.PI * 0.5 : Math.PI * 0.5;
     return {
-      id: `p_${session.id}`,
-      sessionId: session.id,
-      name: session.acc.name,
-      isBot: false,
-      team,
-      slotIdx,
-      fleet: validMechs.map((m) => ({
-        mechId: m.id,
-        build: JSON.parse(JSON.stringify(m)),
-        status: "ready",      // "ready" | "active" | "cooldown" | "destroyed"
-        readyAt: 0
-      })),
-      activeMechIndex: -1,
-      alive: false,
-      spectateTargetId: null,
-      kills: 0,
-      deaths: 0,
-      captures: 0,
-      damageDealt: 0,
-      // Live physical state
-      x: 0, y: 0, z: 0,
-      vx: 0, vy: 0, vz: 0,
-      yaw: team === "blue" ? -Math.PI * 0.5 : Math.PI * 0.5,
-      pitch: 0,
-      grounded: true,
-      hp: 0, maxHp: 1,
-      armor: 0, maxArmor: 1,
-      fuel: 100, maxFuel: 100,
-      dashUntil: 0, dashCdUntil: 0, dashVx: 0, dashVz: 0,
-      lastDamagedAt: 0,
-      weapons: [],
-      stats: null,
-      build: null,
-      input: {
-        up: false, down: false, left: false, right: false,
-        jump: false, dash: false, firePrimary: false, fireAll: false,
-        reload: false, yaw: 0, pitch: 0
-      }
-    };
-  }
-
-  function createBotParticipant(matchId, team, slotIdx, botNum) {
-    const fleetBuilds = buildBotFleet(team);
-    const botName = BOT_CALLSIGNS[(botNum + slotIdx * 3) % BOT_CALLSIGNS.length];
-    return {
-      id: `bot_${matchId}_${team}_${slotIdx}`,
-      sessionId: null,
-      name: `${botName} [BOT]`,
-      isBot: true,
+      id,
+      sessionId,
+      name,
+      isBot,
       team,
       slotIdx,
       fleet: fleetBuilds.map((m) => ({
         mechId: m.id,
-        build: m,
+        build: JSON.parse(JSON.stringify(m)),
         status: "ready",
         readyAt: 0
       })),
@@ -400,7 +357,8 @@ export function attachMechStrike(app, server, db = null) {
       damageDealt: 0,
       x: 0, y: 0, z: 0,
       vx: 0, vy: 0, vz: 0,
-      yaw: team === "blue" ? -Math.PI * 0.5 : Math.PI * 0.5,
+      yaw: startYaw,
+      legYaw: startYaw,
       pitch: 0,
       grounded: true,
       hp: 0, maxHp: 1,
@@ -408,21 +366,23 @@ export function attachMechStrike(app, server, db = null) {
       fuel: 100, maxFuel: 100,
       dashUntil: 0, dashCdUntil: 0, dashVx: 0, dashVz: 0,
       lastDamagedAt: 0,
+      // Homing missile lock-on state
+      lockTargetId: null,
+      lockProgress: 0,
       weapons: [],
       stats: null,
       build: null,
-      // Bot AI brain
-      ai: {
+      ai: isBot ? {
         goalX: 0, goalZ: 0,
         strafeDir: Math.random() < 0.5 ? 1 : -1,
         nextDecisionAt: 0,
         respawnAt: 0,
         targetId: null
-      },
+      } : null,
       input: {
         up: false, down: false, left: false, right: false,
         jump: false, dash: false, firePrimary: false, fireAll: false,
-        reload: false, yaw: 0, pitch: 0
+        reload: false, yaw: startYaw, pitch: 0
       }
     };
   }
@@ -443,11 +403,13 @@ export function attachMechStrike(app, server, db = null) {
     part.stats = st;
     part.weapons = createWeaponRuntimeFromStats(st);
 
+    const startYaw = part.team === "blue" ? -Math.PI * 0.5 : Math.PI * 0.5;
     part.x = sp.x + (Math.random() - 0.5) * 4;
     part.z = sp.z + (Math.random() - 0.5) * 4;
     part.y = getArenaFloorAt(part.x, part.z, 2.0, mapDef, 2.6);
     part.vx = 0; part.vy = 0; part.vz = 0;
-    part.yaw = part.team === "blue" ? -Math.PI * 0.5 : Math.PI * 0.5;
+    part.yaw = startYaw;
+    part.legYaw = startYaw;
     part.pitch = 0;
     part.grounded = true;
     part.maxHp = st.maxHp;
@@ -459,6 +421,8 @@ export function attachMechStrike(app, server, db = null) {
     part.dashUntil = 0;
     part.dashCdUntil = 0;
     part.lastDamagedAt = now;
+    part.lockTargetId = null;
+    part.lockProgress = 0;
     part.alive = true;
     part.spectateTargetId = null;
 
@@ -484,7 +448,6 @@ export function attachMechStrike(app, server, db = null) {
     if (q.entries.length === 0) q.openedAt = 0;
     else q.openedAt = now;
 
-    // Pick map (respects first player's map vote if valid, else random)
     const votedMap = batch[0]?.mapPref;
     const mapId = (votedMap && MAPS[votedMap]) ? votedMap : MAP_ORDER[Math.floor(Math.random() * MAP_ORDER.length)];
     const mapDef = MAPS[mapId];
@@ -494,7 +457,6 @@ export function attachMechStrike(app, server, db = null) {
     const blueList = [];
     const redList = [];
 
-    // Alternate human players across blue & red teams for balance
     for (let i = 0; i < batch.length; i++) {
       const s = sessions.get(batch[i].sessionId);
       if (!s || s.matchId) continue;
@@ -504,7 +466,7 @@ export function attachMechStrike(app, server, db = null) {
 
       const team = blueList.length <= redList.length ? "blue" : "red";
       const slotIdx = team === "blue" ? blueList.length : redList.length;
-      const part = createParticipantFromSession(s, team, slotIdx, validMechs);
+      const part = createParticipantBase(`p_${s.id}`, s.id, s.acc.name, false, team, slotIdx, validMechs);
       participants.set(part.id, part);
       if (team === "blue") blueList.push(part);
       else redList.push(part);
@@ -515,15 +477,18 @@ export function attachMechStrike(app, server, db = null) {
 
     if (participants.size === 0) return;
 
-    // Fill remaining slots up to 5v5 with AI Bots
     let botCounter = nextMatchSeq * 11;
     while (blueList.length < MT_CONFIG.teamSize) {
-      const b = createBotParticipant(matchId, "blue", blueList.length, botCounter++);
+      const botName = `${BOT_CALLSIGNS[(botCounter + blueList.length * 3) % BOT_CALLSIGNS.length]} [BOT]`;
+      const b = createParticipantBase(`bot_${matchId}_b_${blueList.length}`, null, botName, true, "blue", blueList.length, buildBotFleet("blue"));
+      botCounter++;
       participants.set(b.id, b);
       blueList.push(b);
     }
     while (redList.length < MT_CONFIG.teamSize) {
-      const b = createBotParticipant(matchId, "red", redList.length, botCounter++);
+      const botName = `${BOT_CALLSIGNS[(botCounter + redList.length * 3) % BOT_CALLSIGNS.length]} [BOT]`;
+      const b = createParticipantBase(`bot_${matchId}_r_${redList.length}`, null, botName, true, "red", redList.length, buildBotFleet("red"));
+      botCounter++;
       participants.set(b.id, b);
       redList.push(b);
     }
@@ -533,8 +498,8 @@ export function attachMechStrike(app, server, db = null) {
           id: sec.id,
           label: sec.label,
           x: sec.x, y: sec.y || 0, z: sec.z,
-          owner: "neutral",      // "neutral" | "blue" | "red"
-          progress: 0,           // -100 (red) .. 0 (neutral) .. +100 (blue)
+          owner: "neutral",
+          progress: 0,
           contested: false
         }))
       : [];
@@ -555,7 +520,6 @@ export function attachMechStrike(app, server, db = null) {
       endAt: 0
     };
 
-    // Deploy initial mech #0 for every participant (humans start with their selected valid mech)
     for (const part of participants.values()) {
       let startIdx = 0;
       if (!part.isBot && part.sessionId) {
@@ -570,10 +534,7 @@ export function attachMechStrike(app, server, db = null) {
     matches.set(matchId, match);
 
     const rosterMeta = Array.from(participants.values()).map((pt) => ({
-      id: pt.id,
-      name: pt.name,
-      team: pt.team,
-      isBot: pt.isBot
+      id: pt.id, name: pt.name, team: pt.team, isBot: pt.isBot
     }));
 
     for (const part of participants.values()) {
@@ -596,7 +557,7 @@ export function attachMechStrike(app, server, db = null) {
     console.log(`[MECHSTRIKE] Launched ${matchId} (${mode.toUpperCase()} on ${mapDef.name}) — Humans: ${batch.length}, Bots: ${10 - batch.length}`);
     ensureLoop();
   }
-  // ==================== MATCH COMBAT, SECTORS, BOT AI & PHYSICS ====================
+  // ==================== MATCH COMBAT, HOMING LOCK, WEIGHT/INERTIA & SECTORS ====================
   function broadcastToMatch(match, obj) {
     if (!match) return;
     const raw = JSON.stringify(obj);
@@ -634,7 +595,6 @@ export function attachMechStrike(app, server, db = null) {
     }
     if (preferredId && allies.some((a) => a.id === preferredId)) return preferredId;
     if (allies.length > 0) return allies[0].id;
-    // Fallback to any alive mech if whole team is waiting on cooldown
     for (const pt of match.participants.values()) {
       if (pt.id !== part.id && pt.alive) return pt.id;
     }
@@ -645,7 +605,7 @@ export function attachMechStrike(app, server, db = null) {
     if (!match || match.ended) return;
     match.ended = true;
     match.endAt = now;
-    match.winnerTeam = winnerTeam; // "blue" | "red" | "draw"
+    match.winnerTeam = winnerTeam;
     match.endReason = reason;
 
     const scoreboard = Array.from(match.participants.values())
@@ -702,7 +662,6 @@ export function attachMechStrike(app, server, db = null) {
       const part = match.participants.get(session.participantId);
       if (part) {
         if (!match.ended) {
-          // Convert departing human's slot into an AI bot so the 5v5 stays fair for remaining players!
           part.isBot = true;
           part.sessionId = null;
           part.name = `${part.name} [AI]`;
@@ -735,6 +694,8 @@ export function attachMechStrike(app, server, db = null) {
     victim.alive = false;
     victim.hp = 0;
     victim.armor = 0;
+    victim.lockTargetId = null;
+    victim.lockProgress = 0;
     victim.deaths++;
 
     const slot = victim.fleet[victim.activeMechIndex];
@@ -769,7 +730,7 @@ export function attachMechStrike(app, server, db = null) {
     });
 
     if (victim.isBot) {
-      if (victim.ai) victim.ai.respawnAt = now + 2600;
+      if (victim.ai) victim.ai.respawnAt = now + 2800;
     } else if (victim.sessionId) {
       victim.spectateTargetId = pickSpectateTarget(match, victim);
       const ms = sessions.get(victim.sessionId);
@@ -785,7 +746,6 @@ export function attachMechStrike(app, server, db = null) {
       }
     }
 
-    // Check immediate victory conditions
     if (match.mode === "tdm" && attacker && match.scores[attacker.team] >= TDM_SCORE_LIMIT) {
       finishMatch(match, attacker.team, `Score Limit Reached (${TDM_SCORE_LIMIT} Kills)`, now);
       return;
@@ -802,7 +762,7 @@ export function attachMechStrike(app, server, db = null) {
 
   function applyDamageToMech(match, victim, rawDmg, attacker, now) {
     if (!victim || !victim.alive || match.ended) return;
-    if (attacker && attacker.team === victim.team) return; // Friendly fire disabled
+    if (attacker && attacker.team === victim.team) return;
 
     const dmg = Math.max(1, Math.round(rawDmg));
     victim.lastDamagedAt = now;
@@ -835,6 +795,54 @@ export function attachMechStrike(app, server, db = null) {
     }
   }
 
+  // ==================== 1.0s CENTER-SCREEN HOMING MISSILE LOCK-ON ====================
+  function stepHomingLockOn(match, part, dt) {
+    if (!part.alive || !part.stats?.hasHoming) {
+      part.lockTargetId = null;
+      part.lockProgress = 0;
+      return;
+    }
+
+    const cp = Math.cos(part.pitch), sp = Math.sin(part.pitch);
+    const fx = -Math.sin(part.yaw) * cp;
+    const fy = sp;
+    const fz = -Math.cos(part.yaw) * cp;
+    const ox = part.x, oy = part.y + 5.8, oz = part.z;
+
+    const minCos = Math.cos(MT_CONFIG.missileLockConeRad || 0.24);
+    let bestId = null;
+    let bestDot = minCos;
+
+    for (const other of match.participants.values()) {
+      if (!other.alive || other.team === part.team) continue;
+      const dx = other.x - ox;
+      const dy = (other.y + 4.2) - oy;
+      const dz = other.z - oz;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 10 || dist > 255) continue;
+
+      const dot = (dx * fx + dy * fy + dz * fz) / dist;
+      if (dot > bestDot) {
+        if (hasArenaLineOfSight(ox, oy, oz, other.x, other.y + 4.2, other.z, match.mapDef)) {
+          bestDot = dot;
+          bestId = other.id;
+        }
+      }
+    }
+
+    if (bestId) {
+      if (part.lockTargetId === bestId) {
+        part.lockProgress = Math.min(1, part.lockProgress + dt / (MT_CONFIG.missileLockTimeSec || 1.0));
+      } else {
+        part.lockTargetId = bestId;
+        part.lockProgress = Math.min(1, dt / (MT_CONFIG.missileLockTimeSec || 1.0));
+      }
+    } else {
+      part.lockTargetId = null;
+      part.lockProgress = Math.max(0, part.lockProgress - dt * 2.5);
+    }
+  }
+
   function getWeaponMuzzleWorld(part, wState) {
     const yaw = part.yaw;
     const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
@@ -850,7 +858,7 @@ export function attachMechStrike(app, server, db = null) {
       localZ = -2.35;
     } else {
       localX = 0;
-      localY = 6.95;
+      localY = 7.05;
       localZ = -1.6;
     }
 
@@ -879,6 +887,11 @@ export function attachMechStrike(app, server, db = null) {
       const wDef = WEAPONS[ws.weaponId];
       if (!wDef) continue;
 
+      // Balanced Homing Missiles: require a completed 1.0s target lock before launch!
+      if (wDef.homing) {
+        if (!part.lockTargetId || part.lockProgress < 1.0) continue;
+      }
+
       ws.ammo--;
       ws.nextFireAt = now + Math.round(wDef.fireRate * 1000);
       if (ws.ammo <= 0) {
@@ -887,7 +900,7 @@ export function attachMechStrike(app, server, db = null) {
 
       const muzzle = getWeaponMuzzleWorld(part, ws);
       const pellets = wDef.pellets || 1;
-      const maxAge = Math.max(0.25, (wDef.range || 180) / Math.max(80, wDef.projSpeed || 250));
+      const maxAge = Math.max(0.35, (wDef.range || 180) / Math.max(70, wDef.projSpeed || 240));
 
       for (let p = 0; p < pellets; p++) {
         const sp = wDef.spread || 0.01;
@@ -895,20 +908,27 @@ export function attachMechStrike(app, server, db = null) {
         const aimPitch = Math.max(-0.95, Math.min(0.95, part.pitch + (Math.random() - 0.5) * 2 * sp));
         const cp = Math.cos(aimPitch), spA = Math.sin(aimPitch);
         const dirX = -Math.sin(aimYaw) * cp;
-        const dirY = spA;
+        const dirY = spA + (wDef.homing ? 0.14 : 0);
         const dirZ = -Math.cos(aimYaw) * cp;
+        const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+        const nx = dirX / dLen, ny = dirY / dLen, nz = dirZ / dLen;
 
         match.projectiles.push({
+          id: nextProjId++,
           shooterId: part.id,
           team: part.team,
           x: muzzle.x,
           y: muzzle.y,
           z: muzzle.z,
-          vx: dirX * wDef.projSpeed,
-          vy: dirY * wDef.projSpeed,
-          vz: dirZ * wDef.projSpeed,
+          vx: nx * wDef.projSpeed,
+          vy: ny * wDef.projSpeed,
+          vz: nz * wDef.projSpeed,
+          speed: wDef.projSpeed,
           damage: wDef.damage,
           splash: wDef.splash || 0,
+          homing: Boolean(wDef.homing),
+          targetId: wDef.homing ? part.lockTargetId : null,
+          turnRate: wDef.turnRate || 2.5,
           kind: wDef.kind,
           color: wDef.color,
           age: 0,
@@ -920,12 +940,13 @@ export function attachMechStrike(app, server, db = null) {
             x: Math.round(muzzle.x * 10) / 10,
             y: Math.round(muzzle.y * 10) / 10,
             z: Math.round(muzzle.z * 10) / 10,
-            dx: Math.round(dirX * 1000) / 1000,
-            dy: Math.round(dirY * 1000) / 1000,
-            dz: Math.round(dirZ * 1000) / 1000,
+            dx: Math.round(nx * 1000) / 1000,
+            dy: Math.round(ny * 1000) / 1000,
+            dz: Math.round(nz * 1000) / 1000,
             spd: wDef.projSpeed,
             maxAge: Math.round(maxAge * 100) / 100,
             kind: wDef.kind,
+            homing: Boolean(wDef.homing),
             color: wDef.color,
             pellets,
             spread: sp
@@ -964,6 +985,30 @@ export function attachMechStrike(app, server, db = null) {
       const pr = match.projectiles[i];
       let hit = false;
 
+      // Steer homing missiles smoothly toward their locked target
+      if (pr.homing && pr.targetId) {
+        const tgt = match.participants.get(pr.targetId);
+        if (tgt && tgt.alive) {
+          const tx = tgt.x - pr.x;
+          const ty = (tgt.y + 4.2) - pr.y;
+          const tz = tgt.z - pr.z;
+          const tLen = Math.hypot(tx, ty, tz) || 1;
+          const desX = tx / tLen, desY = ty / tLen, desZ = tz / tLen;
+
+          const curLen = Math.hypot(pr.vx, pr.vy, pr.vz) || pr.speed;
+          const curX = pr.vx / curLen, curY = pr.vy / curLen, curZ = pr.vz / curLen;
+
+          const steer = Math.min(1, (pr.turnRate || 2.6) * dt);
+          let nx = curX + (desX - curX) * steer;
+          let ny = curY + (desY - curY) * steer;
+          let nz = curZ + (desZ - curZ) * steer;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          pr.vx = (nx / nLen) * pr.speed;
+          pr.vy = (ny / nLen) * pr.speed;
+          pr.vz = (nz / nLen) * pr.speed;
+        }
+      }
+
       for (let s = 0; s < subSteps && !hit; s++) {
         pr.age += sdt;
         pr.x += pr.vx * sdt;
@@ -980,7 +1025,7 @@ export function attachMechStrike(app, server, db = null) {
                 y: Math.round(Math.max(0.2, pr.y) * 10) / 10,
                 z: Math.round(pr.z * 10) / 10,
                 color: pr.color,
-                scale: pr.splash * 0.7
+                scale: pr.splash * 0.72
               });
             }
           }
@@ -996,18 +1041,18 @@ export function attachMechStrike(app, server, db = null) {
             y: Math.round(pr.y * 10) / 10,
             z: Math.round(pr.z * 10) / 10,
             color: pr.color,
-            scale: pr.splash > 0 ? pr.splash * 0.7 : 1.4
+            scale: pr.splash > 0 ? pr.splash * 0.72 : 1.4
           });
           hit = true;
           break;
         }
 
-        // Hit check against enemy mechs (allies are immune)
         for (const pt of match.participants.values()) {
           if (!pt.alive || pt.team === pr.team) continue;
           if (pr.y < pt.y - 0.3 || pr.y > pt.y + 7.8) continue;
           const dx = pr.x - pt.x, dz = pr.z - pt.z;
-          if (dx * dx + dz * dz <= 3.35 * 3.35) {
+          const hitRad = pr.homing ? 3.8 : 3.35;
+          if (dx * dx + dz * dz <= hitRad * hitRad) {
             const shooter = match.participants.get(pr.shooterId) || null;
             applyDamageToMech(match, pt, pr.damage, shooter, now);
             triggerProjectileSplash(match, pr, pr.x, pr.y, pr.z, pt.id, now);
@@ -1017,7 +1062,7 @@ export function attachMechStrike(app, server, db = null) {
               y: Math.round(pr.y * 10) / 10,
               z: Math.round(pr.z * 10) / 10,
               color: pr.color,
-              scale: pr.splash > 0 ? pr.splash * 0.75 : 1.9
+              scale: pr.splash > 0 ? pr.splash * 0.8 : 1.9
             });
             hit = true;
             break;
@@ -1077,14 +1122,12 @@ export function attachMechStrike(app, server, db = null) {
       else if (sec.owner === "red") redOwned++;
     }
 
-    // Award points every 2 seconds per held sector
     if (now >= match.nextSectorScoreAt) {
       match.nextSectorScoreAt = now + 2000;
       match.scores.blue += blueOwned * MT_CONFIG.sectorTickPoints;
       match.scores.red += redOwned * MT_CONFIG.sectorTickPoints;
     }
 
-    // Instant victory if one team holds ALL sectors simultaneously!
     const totalSec = match.sectors.length;
     if (totalSec > 0 && blueOwned === totalSec) {
       finishMatch(match, "blue", "Total Domination — All Sectors Captured!", now);
@@ -1099,11 +1142,8 @@ export function attachMechStrike(app, server, db = null) {
     if (!bot.alive) {
       if (now >= (bot.ai.respawnAt || 0)) {
         const nextIdx = bot.fleet.findIndex((f) => f.status === "ready");
-        if (nextIdx >= 0) {
-          spawnParticipantMech(match, bot, nextIdx, now);
-        } else {
-          bot.ai.respawnAt = now + 1500;
-        }
+        if (nextIdx >= 0) spawnParticipantMech(match, bot, nextIdx, now);
+        else bot.ai.respawnAt = now + 1500;
       }
       return;
     }
@@ -1112,7 +1152,6 @@ export function attachMechStrike(app, server, db = null) {
     inp.up = false; inp.down = false; inp.left = false; inp.right = false;
     inp.jump = false; inp.dash = false; inp.firePrimary = false; inp.fireAll = false; inp.reload = false;
 
-    // 1. Find closest visible enemy mech
     let target = null, bestDist = 230;
     for (const other of match.participants.values()) {
       if (!other.alive || other.team === bot.team) continue;
@@ -1123,9 +1162,8 @@ export function attachMechStrike(app, server, db = null) {
       }
     }
 
-    // 2. Periodically choose objective (uncaptured sector in Domination, or enemy/center in TDM)
     if (now >= (bot.ai.nextDecisionAt || 0)) {
-      bot.ai.nextDecisionAt = now + 2200 + Math.random() * 1800;
+      bot.ai.nextDecisionAt = now + 2800 + Math.random() * 2000;
       bot.ai.strafeDir = Math.random() < 0.5 ? 1 : -1;
 
       if (match.mode === "domination" && match.sectors.length > 0) {
@@ -1139,7 +1177,6 @@ export function attachMechStrike(app, server, db = null) {
         bot.ai.goalX = bestSec.x + (Math.random() - 0.5) * 10;
         bot.ai.goalZ = bestSec.z + (Math.random() - 0.5) * 10;
       } else {
-        // TDM: hunt nearest enemy even without LOS, or patrol mid
         let hunt = null, hd = Infinity;
         for (const other of match.participants.values()) {
           if (!other.alive || other.team === bot.team) continue;
@@ -1147,8 +1184,8 @@ export function attachMechStrike(app, server, db = null) {
           if (d < hd) { hd = d; hunt = other; }
         }
         if (hunt) {
-          bot.ai.goalX = hunt.x + (Math.random() - 0.5) * 24;
-          bot.ai.goalZ = hunt.z + (Math.random() - 0.5) * 24;
+          bot.ai.goalX = hunt.x + (Math.random() - 0.5) * 28;
+          bot.ai.goalZ = hunt.z + (Math.random() - 0.5) * 28;
         } else {
           bot.ai.goalX = (Math.random() - 0.5) * 130;
           bot.ai.goalZ = (Math.random() - 0.5) * 130;
@@ -1156,30 +1193,29 @@ export function attachMechStrike(app, server, db = null) {
       }
     }
 
-    const desiredRange = bot.build?.role?.includes("Tank") ? 55 : bot.build?.role?.includes("Assassin") ? 72 : 110;
+    const desiredRange = bot.build?.role?.includes("Tank") ? 60 : bot.build?.role?.includes("Assassin") ? 78 : 118;
 
     if (target) {
       const dx = target.x - bot.x;
-      const dy = (target.y + 3.8) - (bot.y + 5.2);
+      const dy = (target.y + 4.0) - (bot.y + 5.2);
       const dz = target.z - bot.z;
       const hDist = Math.max(1, Math.hypot(dx, dz));
       const aimYaw = Math.atan2(-dx, -dz);
       const aimPitch = Math.max(-0.65, Math.min(0.65, Math.atan2(dy, hDist)));
 
-      // Smooth bot turn + slight human-like inaccuracy
       const yawDiff = wrapAngle(aimYaw - bot.yaw);
-      inp.yaw = wrapAngle(bot.yaw + Math.max(-3.6 * dt, Math.min(3.6 * dt, yawDiff)));
-      inp.pitch = aimPitch + (Math.random() - 0.5) * 0.025;
+      inp.yaw = wrapAngle(bot.yaw + Math.max(-2.6 * dt, Math.min(2.6 * dt, yawDiff)));
+      inp.pitch = aimPitch + (Math.random() - 0.5) * 0.020;
 
-      if (hDist > desiredRange + 14) inp.up = true;
+      if (hDist > desiredRange + 16) inp.up = true;
       else if (hDist < desiredRange - 18) inp.down = true;
       if (bot.ai.strafeDir > 0) inp.right = true;
       else inp.left = true;
 
-      if (Math.abs(yawDiff) < 0.34 && hDist < 205) {
+      if (Math.abs(yawDiff) < 0.30 && hDist < 215) {
         inp.fireAll = true;
       }
-      if (bot.fuel > 55 && Math.random() < 0.022) inp.dash = true;
+      if (bot.fuel > 65 && Math.random() < 0.012) inp.dash = true;
       if (bot.grounded && target.y > bot.y + 3.0 && bot.fuel > 40) inp.jump = true;
     } else {
       const gx = bot.ai.goalX - bot.x;
@@ -1188,11 +1224,10 @@ export function attachMechStrike(app, server, db = null) {
       if (gd > 6.5) {
         const moveYaw = Math.atan2(-gx, -gz);
         const diff = wrapAngle(moveYaw - bot.yaw);
-        inp.yaw = wrapAngle(bot.yaw + Math.max(-3.4 * dt, Math.min(3.4 * dt, diff)));
+        inp.yaw = wrapAngle(bot.yaw + Math.max(-2.6 * dt, Math.min(2.6 * dt, diff)));
         inp.pitch = 0;
         inp.up = true;
 
-        // Jump over low platforms if blocked directly ahead
         const probeX = bot.x - Math.sin(inp.yaw) * 6.5;
         const probeZ = bot.z - Math.cos(inp.yaw) * 6.5;
         if (pointHitsArenaObstacle(probeX, bot.y + 2.2, probeZ, match.mapDef, 0.4)) {
@@ -1204,7 +1239,6 @@ export function attachMechStrike(app, server, db = null) {
   }
 
   function stepParticipantPhysics(match, part, dt, now) {
-    // Update TDM repair cooldowns even while dead or piloting another mech
     if (match.mode === "tdm") {
       for (const slot of part.fleet) {
         if (slot.status === "cooldown" && now >= slot.readyAt) {
@@ -1229,7 +1263,6 @@ export function attachMechStrike(app, server, db = null) {
     const st = part.stats;
     const inp = part.input;
 
-    // Reload completion & manual reload
     for (const ws of part.weapons) {
       if (ws.reloadEndAt > 0 && now >= ws.reloadEndAt) {
         ws.reloadEndAt = 0;
@@ -1246,7 +1279,6 @@ export function attachMechStrike(app, server, db = null) {
       }
     }
 
-    // Shield / Armor out-of-combat regeneration
     if (part.armor < part.maxArmor && (now - part.lastDamagedAt) >= MT_CONFIG.shieldRegenDelaySec * 1000) {
       part.armor = Math.min(part.maxArmor, part.armor + part.maxArmor * MT_CONFIG.shieldRegenPerSecPct * dt);
     }
@@ -1254,7 +1286,7 @@ export function attachMechStrike(app, server, db = null) {
     part.yaw = Number.isFinite(inp.yaw) ? wrapAngle(inp.yaw) : part.yaw;
     part.pitch = Number.isFinite(inp.pitch) ? Math.max(-0.95, Math.min(0.95, inp.pitch)) : part.pitch;
 
-    // Movement vector relative to yaw
+    // Movement vector relative to torso aim yaw
     const fwd = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
     const str = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
     let moveX = 0, moveZ = 0;
@@ -1265,50 +1297,74 @@ export function attachMechStrike(app, server, db = null) {
       moveZ = -Math.cos(part.yaw) * nf - Math.sin(part.yaw) * ns;
     }
 
-    // Cyber Thruster Dash (Super Mecha Champions agility!)
-    if (inp.dash && now >= part.dashCdUntil && part.fuel >= 28) {
+    // Tactical Thruster Dash
+    if (inp.dash && now >= part.dashCdUntil && part.fuel >= 32) {
       inp.dash = false;
-      part.fuel -= 28;
+      part.fuel -= 32;
       const dDirX = (moveX !== 0 || moveZ !== 0) ? moveX : -Math.sin(part.yaw);
       const dDirZ = (moveX !== 0 || moveZ !== 0) ? moveZ : -Math.cos(part.yaw);
       part.dashVx = dDirX * st.dashSpeed;
       part.dashVz = dDirZ * st.dashSpeed;
       part.dashUntil = now + 260;
-      part.dashCdUntil = now + 1450;
+      part.dashCdUntil = now + 2200;
       if (!part.isBot && part.sessionId) {
         const ms = sessions.get(part.sessionId);
         if (ms) sendJson(ms.ws, { type: "sfx", k: "dash" });
       }
     }
 
+    // WEIGHT & INERTIA PHYSICS: heavier chassis accelerates & brakes smoothly with momentum!
     if (now < part.dashUntil) {
       part.vx = part.dashVx;
       part.vz = part.dashVz;
     } else {
       const tvx = moveX * st.speed;
       const tvz = moveZ * st.speed;
-      const rate = part.grounded ? 11.0 : 4.2;
+      const baseAccel = st.accel || 3.8;
+      const isBraking = (moveX === 0 && moveZ === 0);
+      const rate = part.grounded
+        ? (isBraking ? baseAccel * 0.92 : baseAccel)
+        : (baseAccel * 0.40);
       const alpha = 1 - Math.exp(-rate * dt);
       part.vx += (tvx - part.vx) * alpha;
       part.vz += (tvz - part.vz) * alpha;
     }
 
-    // Jump & Jetpack hover thrust
+    // REALISTIC LEG ORIENTATION: legs rotate toward the direction of motion!
+    const hSpeed = Math.hypot(part.vx, part.vz);
+    const legTurnSpeed = (st.legs?.tier === "heavy" ? 2.6 : st.legs?.tier === "light" ? 5.2 : 3.8);
+    if (hSpeed > 1.2) {
+      const moveHeading = Math.atan2(-part.vx, -part.vz);
+      // If walking backwards relative to torso, keep legs oriented naturally without spinning 180° awkwardly
+      const relDiff = wrapAngle(moveHeading - part.yaw);
+      const desiredLegYaw = Math.abs(relDiff) > Math.PI * 0.68
+        ? wrapAngle(moveHeading + Math.PI)
+        : moveHeading;
+      part.legYaw = moveAngleToward(part.legYaw, desiredLegYaw, legTurnSpeed * dt);
+    } else {
+      // Gently realign legs toward torso when standing still and twisted far
+      const twist = wrapAngle(part.yaw - part.legYaw);
+      if (Math.abs(twist) > 0.65) {
+        part.legYaw = moveAngleToward(part.legYaw, part.yaw, legTurnSpeed * 0.55 * dt);
+      }
+    }
+
+    // Jump & Jetpack
     if (inp.jump) {
       if (part.grounded) {
         part.vy = st.jumpVel;
         part.grounded = false;
-        part.fuel = Math.max(0, part.fuel - 10);
-      } else if (part.fuel > 4 && part.vy < 12) {
-        part.vy += 46.0 * dt;
+        part.fuel = Math.max(0, part.fuel - 12);
+      } else if (part.fuel > 4 && part.vy < 10) {
+        part.vy += 38.0 * dt;
         part.fuel = Math.max(0, part.fuel - 36 * dt);
       }
     }
 
     if (part.grounded && now >= part.dashUntil) {
-      part.fuel = Math.min(part.maxFuel, part.fuel + 28 * dt);
+      part.fuel = Math.min(part.maxFuel, part.fuel + 24 * dt);
     } else if (!inp.jump) {
-      part.fuel = Math.min(part.maxFuel, part.fuel + 10 * dt);
+      part.fuel = Math.min(part.maxFuel, part.fuel + 8 * dt);
     }
 
     part.vy -= MT_CONFIG.gravity * dt;
@@ -1316,7 +1372,6 @@ export function attachMechStrike(app, server, db = null) {
     part.z += part.vz * dt;
     part.y += part.vy * dt;
 
-    // Arena obstacles & floor collision
     const resolved = resolveArenaHorizontalCollision(part.x, part.y, part.z, match.mapDef, 2.6, 7.4);
     part.x = resolved.x;
     part.z = resolved.z;
@@ -1330,7 +1385,6 @@ export function attachMechStrike(app, server, db = null) {
       part.grounded = false;
     }
 
-    // Mech-to-Mech separation so robots don't clip through each other
     for (const other of match.participants.values()) {
       if (!other.alive || other.id === part.id) continue;
       if (Math.abs(other.y - part.y) > 6.5) continue;
@@ -1345,9 +1399,10 @@ export function attachMechStrike(app, server, db = null) {
       }
     }
 
-    // Fire weapons
+    stepHomingLockOn(match, part, dt);
     fireParticipantWeapons(match, part, now, Boolean(inp.firePrimary), Boolean(inp.fireAll));
   }
+
   function tickMatch(match, dt, now) {
     if (!match) return;
 
@@ -1358,7 +1413,6 @@ export function attachMechStrike(app, server, db = null) {
     }
 
     if (match.ended) {
-      // Auto-return lingering players after 45s on the scoreboard
       if ((now - match.endAt) >= 45000) {
         for (const pt of match.participants.values()) {
           if (!pt.isBot && pt.sessionId) {
@@ -1371,7 +1425,6 @@ export function attachMechStrike(app, server, db = null) {
       return;
     }
 
-    // Check 20-minute match time limit
     if (now >= match.endsAt) {
       const winTeam = match.scores.blue > match.scores.red
         ? "blue"
@@ -1382,22 +1435,17 @@ export function attachMechStrike(app, server, db = null) {
       return;
     }
 
-    // 1. Step AI Bots
     for (const pt of match.participants.values()) {
       if (pt.isBot) stepBotAI(match, pt, dt, now);
     }
-
-    // 2. Step Physics & Weapons for All Participants
     for (const pt of match.participants.values()) {
       stepParticipantPhysics(match, pt, dt, now);
     }
 
-    // 3. Step Projectiles & Sector Captures
     stepMatchProjectiles(match, dt, now);
     if (!match.ended) stepMatchSectors(match, dt, now);
     if (match.ended) return;
 
-    // 4. Build Compact Frame Snapshot
     const remainingSec = Math.max(0, Math.ceil((match.endsAt - now) / 1000));
     const blueRem = countTeamRemainingMechs(match, "blue");
     const redRem = countTeamRemainingMechs(match, "red");
@@ -1405,6 +1453,11 @@ export function attachMechStrike(app, server, db = null) {
     const aliveMechsOut = [];
     for (const pt of match.participants.values()) {
       if (!pt.alive || !pt.build) continue;
+      // Signed speed along leg heading so legs walk forward or backward realistically!
+      const legFwdX = -Math.sin(pt.legYaw);
+      const legFwdZ = -Math.cos(pt.legYaw);
+      const signedSpd = pt.vx * legFwdX + pt.vz * legFwdZ;
+
       aliveMechsOut.push({
         id: pt.id,
         name: pt.name,
@@ -1415,8 +1468,9 @@ export function attachMechStrike(app, server, db = null) {
         y: Math.round(pt.y * 100) / 100,
         z: Math.round(pt.z * 100) / 100,
         yaw: Math.round(pt.yaw * 1000) / 1000,
+        legYaw: Math.round(pt.legYaw * 1000) / 1000,
         pitch: Math.round(pt.pitch * 1000) / 1000,
-        spd: Math.round(Math.hypot(pt.vx, pt.vz) * 10) / 10,
+        spd: Math.round(signedSpd * 10) / 10,
         grounded: pt.grounded,
         dashing: now < pt.dashUntil,
         hp: Math.round(pt.hp),
@@ -1436,18 +1490,31 @@ export function attachMechStrike(app, server, db = null) {
       });
     }
 
+    // Active homing missiles synced every tick so clients render smooth curving flight!
+    const homingMissilesOut = [];
+    for (const pr of match.projectiles) {
+      if (!pr.homing) continue;
+      homingMissilesOut.push({
+        id: pr.id,
+        x: Math.round(pr.x * 10) / 10,
+        y: Math.round(pr.y * 10) / 10,
+        z: Math.round(pr.z * 10) / 10,
+        vx: Math.round(pr.vx * 10) / 10,
+        vy: Math.round(pr.vy * 10) / 10,
+        vz: Math.round(pr.vz * 10) / 10,
+        color: pr.color
+      });
+    }
+
     const sectorsOut = match.sectors.map((sec) => ({
       id: sec.id,
       label: sec.label,
-      x: sec.x,
-      y: sec.y,
-      z: sec.z,
+      x: sec.x, y: sec.y, z: sec.z,
       owner: sec.owner,
       progress: Math.round(sec.progress),
       contested: sec.contested
     }));
 
-    // 5. Send Personalized State Frame to Each Human Player
     for (const pt of match.participants.values()) {
       if (pt.isBot || !pt.sessionId) continue;
       const ms = sessions.get(pt.sessionId);
@@ -1461,6 +1528,7 @@ export function attachMechStrike(app, server, db = null) {
               side: ws.side,
               weaponId: ws.weaponId,
               name: wDef ? wDef.name : ws.weaponId,
+              homing: Boolean(wDef?.homing),
               ammo: ws.ammo,
               maxMag: ws.maxMag,
               reloadMs: ws.reloadEndAt > now ? (ws.reloadEndAt - now) : 0,
@@ -1486,6 +1554,12 @@ export function attachMechStrike(app, server, db = null) {
         if (spTgt && spTgt.alive) spectateName = spTgt.name;
       }
 
+      let lockTargetName = null;
+      if (pt.alive && pt.lockTargetId) {
+        const lt = match.participants.get(pt.lockTargetId);
+        if (lt && lt.alive) lockTargetName = lt.name;
+      }
+
       sendJson(ms.ws, {
         type: "match_frame",
         mode: match.mode,
@@ -1495,10 +1569,15 @@ export function attachMechStrike(app, server, db = null) {
         redMechsLeft: redRem.total,
         sectors: sectorsOut,
         mechs: aliveMechsOut,
+        homingMissiles: homingMissilesOut,
         myAlive: pt.alive,
         myFuel: Math.round(pt.fuel),
         myMaxFuel: pt.maxFuel,
         myDashCdMs: pt.dashCdUntil > now ? (pt.dashCdUntil - now) : 0,
+        myHasHoming: Boolean(pt.stats?.hasHoming),
+        myLockTargetId: pt.lockTargetId,
+        myLockTargetName: lockTargetName,
+        myLockProgress: Math.round((pt.lockProgress || 0) * 100) / 100,
         myWeapons,
         myFleet,
         myKills: pt.kills,
@@ -1519,12 +1598,10 @@ export function attachMechStrike(app, server, db = null) {
       const dt = Math.min(0.12, Math.max(0.015, (now - lastTickAt) / 1000));
       lastTickAt = now;
 
-      // Check Matchmaking Queues (Full 10 players OR 2-minute timeout -> Auto-fill with AI Bots)
       let anyQueued = false;
       for (const mode of ["domination", "tdm"]) {
         const q = queues[mode];
         if (!q || q.entries.length === 0) continue;
-        // Prune disconnected sessions
         q.entries = q.entries.filter((e) => {
           const ms = sessions.get(e.sessionId);
           return Boolean(ms && !ms.matchId);
@@ -1544,7 +1621,6 @@ export function attachMechStrike(app, server, db = null) {
       }
       if ((now - lastQueueBroadcastAt) >= 1000) lastQueueBroadcastAt = now;
 
-      // Step Active Matches
       for (const match of Array.from(matches.values())) {
         tickMatch(match, dt, now);
       }
@@ -1577,14 +1653,7 @@ export function attachMechStrike(app, server, db = null) {
     }
 
     const sid = String(nextSessionId++);
-    const session = {
-      id: sid,
-      ws,
-      acc,
-      queueMode: null,
-      matchId: null,
-      participantId: null
-    };
+    const session = { id: sid, ws, acc, queueMode: null, matchId: null, participantId: null };
     ws._mtId = sid;
     sessions.set(sid, session);
     sendJson(ws, { type: "auth_ok", name: acc.name });
@@ -1617,12 +1686,7 @@ export function attachMechStrike(app, server, db = null) {
             sendJson(ws, { type: "auth_error", message: "Callsign already exists. Switch to Sign In." });
             return;
           }
-          const acc = {
-            name,
-            nameLower: key,
-            passHash: hashPassword(key, password),
-            profile: createFreshProfile()
-          };
+          const acc = { name, nameLower: key, passHash: hashPassword(key, password), profile: createFreshProfile() };
           accounts.set(key, acc);
           markDirty();
           saveAllToDb();
@@ -1651,7 +1715,6 @@ export function attachMechStrike(app, server, db = null) {
         if (!s) return;
         const prof = s.acc.profile;
 
-        // ==================== HANGAR HANDLERS ====================
         if (msg.type === "select_mech") {
           if (s.matchId) return;
           const mid = String(msg.mechId || "");
@@ -1679,9 +1742,7 @@ export function attachMechStrike(app, server, db = null) {
           sendJson(ws, { type: "sfx", k: "equip" });
           sendJson(ws, {
             type: "toast",
-            text: st.valid
-              ? `Saved preset "${clean.name}" — Combat Ready!`
-              : `Saved "${clean.name}" (Warning: ${st.issues[0]})`,
+            text: st.valid ? `Saved preset "${clean.name}" — Combat Ready!` : `Saved "${clean.name}" (Warning: ${st.issues[0]})`,
             color: st.valid ? "#4ade80" : "#f59e0b"
           });
           sendProfileSync(s);
@@ -1720,7 +1781,7 @@ export function attachMechStrike(app, server, db = null) {
             return;
           }
           if ((prof.credits || 0) < (def.cost || 0)) {
-            sendJson(ws, { type: "toast", text: `Need ${def.cost} Credits (you have ${prof.credits || 0}). Win battles to earn Credits!`, color: "#f87171" });
+            sendJson(ws, { type: "toast", text: `Need ${def.cost} Credits (you have ${prof.credits || 0}).`, color: "#f87171" });
             return;
           }
           prof.credits -= def.cost;
@@ -1732,29 +1793,21 @@ export function attachMechStrike(app, server, db = null) {
           return;
         }
 
-        // ==================== MATCHMAKING QUEUE HANDLERS ====================
         if (msg.type === "queue_join") {
           if (s.matchId) return;
           const mode = msg.mode === "tdm" ? "tdm" : "domination";
           const mapPref = MAPS[msg.mapPref] ? String(msg.mapPref) : "random";
-
           const validMechs = getValidMechsForSession(s);
           if (validMechs.length === 0) {
-            sendJson(ws, {
-              type: "toast",
-              text: "Cannot deploy: none of your 3 Mechs pass Weight/Energy/Weapon checks! Fix a preset in Forge first.",
-              color: "#ef4444"
-            });
+            sendJson(ws, { type: "toast", text: "Cannot deploy: fix Weight/Energy/Weapon checks in Forge first.", color: "#ef4444" });
             return;
           }
-
           removeFromAllQueues(s);
           const q = queues[mode];
           const now = Date.now();
           if (q.entries.length === 0) q.openedAt = now;
           q.entries.push({ sessionId: s.id, mapPref, joinedAt: now });
           s.queueMode = mode;
-
           sendJson(ws, {
             type: "toast",
             text: `Searching 5v5 ${mode === "tdm" ? "Team Deathmatch" : "Capture Sectors"} (${validMechs.length} ready Mech${validMechs.length > 1 ? "s" : ""})...`,
@@ -1777,7 +1830,6 @@ export function attachMechStrike(app, server, db = null) {
           return;
         }
 
-        // ==================== IN-BATTLE HANDLERS ====================
         const match = s.matchId ? matches.get(s.matchId) : null;
         if (!match) return;
         const part = s.participantId ? match.participants.get(s.participantId) : null;
@@ -1813,10 +1865,11 @@ export function attachMechStrike(app, server, db = null) {
           if (!Number.isInteger(idx) || idx < 0 || idx >= part.fleet.length) return;
           const slot = part.fleet[idx];
           if (slot.status !== "ready") {
-            const msgTxt = slot.status === "cooldown"
-              ? `${slot.build.name} is still repairing!`
-              : `${slot.build.name} was destroyed this match.`;
-            sendJson(ws, { type: "toast", text: msgTxt, color: "#f59e0b" });
+            sendJson(ws, {
+              type: "toast",
+              text: slot.status === "cooldown" ? `${slot.build.name} is still repairing!` : `${slot.build.name} was destroyed this match.`,
+              color: "#f59e0b"
+            });
             return;
           }
           spawnParticipantMech(match, part, idx, Date.now());
@@ -1835,14 +1888,9 @@ export function attachMechStrike(app, server, db = null) {
               if (pt.id !== part.id && pt.alive) candidates.push(pt);
             }
           }
-          if (candidates.length === 0) {
-            part.spectateTargetId = null;
-            return;
-          }
+          if (candidates.length === 0) { part.spectateTargetId = null; return; }
           const curIdx = candidates.findIndex((c) => c.id === part.spectateTargetId);
-          const nextIdx = curIdx < 0
-            ? 0
-            : (curIdx + dir + candidates.length) % candidates.length;
+          const nextIdx = curIdx < 0 ? 0 : (curIdx + dir + candidates.length) % candidates.length;
           part.spectateTargetId = candidates[nextIdx].id;
           return;
         }
