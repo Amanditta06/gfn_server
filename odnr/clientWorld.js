@@ -3837,6 +3837,7 @@ export function createWorld3D(canvas, callbacks = {}) {
           lx: p.lx, ly: p.ly, lz: p.lz, tlx: p.lx, tly: p.ly, tlz: p.lz,
           wx: p.wx, wy: p.wy, wz: p.wz, twx: p.wx, twy: p.wy, twz: p.wz,
           pLvx: 0, pLvz: 0, pWvx: 0, pWvz: 0, sincePacket: 0,
+          wasMoving: false, moveStartMs: 0, stopGraceUntil: 0, lastSrvMoveMs: 0,
           yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0,
           weapon: p.weapon || "sniper",
           carryingPartId: p.carryingPartId || null,
@@ -3853,6 +3854,10 @@ export function createWorld3D(canvas, callbacks = {}) {
           entry.wx = p.wx; entry.wy = p.wy; entry.wz = p.wz;
           entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0;
         }
+        const srvMoved =
+          Math.hypot(p.lx - entry.tlx, p.lz - entry.tlz) > 0.02 ||
+          Math.hypot(p.wx - entry.twx, p.wz - entry.twz) > 0.02;
+        if (srvMoved) entry.lastSrvMoveMs = performance.now();
         entry.sincePacket = 0;
         entry.dead = p.dead;
         entry.tlx = p.lx; entry.tly = p.ly; entry.tlz = p.lz;
@@ -4469,93 +4474,119 @@ export function createWorld3D(canvas, callbacks = {}) {
         const fwd = (localKeys.up ? 1 : 0) - (localKeys.down ? 1 : 0);
         const str = (localKeys.right ? 1 : 0) - (localKeys.left ? 1 : 0);
         const hasMove = fwd !== 0 || str !== 0;
+
+        if (hasMove && !entry.wasMoving) {
+          entry.moveStartMs = nowMs;
+        } else if (!hasMove && entry.wasMoving) {
+          entry.stopGraceUntil = nowMs + 250;
+        }
+        entry.wasMoving = hasMove;
+
         const cBertha = Boolean(entry.carryingPartId);
         const cSupply = Boolean(entry.carryingSupplyCrate);
         const baseW = cBertha ? 5.4 : 11.5;
         const baseS = cBertha ? 7.6 : cSupply ? 11.5 : 17.5;
         const tgtSpd = localKeys.sprint ? baseS : baseW;
-        const rate = hasMove ? 8.5 : 13.0;
-        const alpha = 1 - Math.exp(-rate * dt);
+        const accelAlpha = 1 - Math.exp(-8.5 * dt);
+        const inStartGrace = hasMove && (nowMs - (entry.moveStartMs || 0)) < 240;
+        const inStopGrace = !hasMove && nowMs < (entry.stopGraceUntil || 0);
+        const srvActive = (nowMs - (entry.lastSrvMoveMs || 0)) < 260;
 
         if (entry.onWalkerId && expWalkers.has(entry.onWalkerId)) {
           const wk = expWalkers.get(entry.onWalkerId);
-          let tvx = 0, tvz = 0;
-          if (hasMove && entry.sincePacket < 0.45) {
-            const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-            tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-            tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-          }
-          entry.pLvx += (tvx - entry.pLvx) * alpha;
-          entry.pLvz += (tvz - entry.pLvz) * alpha;
-          if (!hasMove && Math.hypot(entry.pLvx, entry.pLvz) < 0.12) { entry.pLvx = 0; entry.pLvz = 0; }
-
-          const hps = wk.lastWsObj?.moduleHps || null;
-          const doors = wk.lastWsObj?.doorStates || null;
-          const nx = entry.lx + entry.pLvx * dt;
-          const nz = entry.lz + entry.pLvz * dt;
-          const nextFloor = getWalkerFloorHeightAt(nx, entry.ly, nz, wk.blueprint, hps);
-          const onStair = nextFloor !== null && Math.abs(nextFloor - entry.ly) > 0.08;
-          if (onStair || !isPlayerBlockedByModules(nx, entry.ly, nz, wk.blueprint, hps, doors)) {
-            if (nextFloor !== null) { entry.lx = nx; entry.lz = nz; }
+          if (!hasMove) {
+            entry.pLvx = 0; entry.pLvz = 0;
           } else {
-            entry.pLvx *= 0.25; entry.pLvz *= 0.25;
+            let tvx = 0, tvz = 0;
+            if (entry.sincePacket < 0.45) {
+              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+              tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+              tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+            }
+            entry.pLvx += (tvx - entry.pLvx) * accelAlpha;
+            entry.pLvz += (tvz - entry.pLvz) * accelAlpha;
+
+            const hps = wk.lastWsObj?.moduleHps || null;
+            const doors = wk.lastWsObj?.doorStates || null;
+            const nx = entry.lx + entry.pLvx * dt;
+            const nz = entry.lz + entry.pLvz * dt;
+            const nextFloor = getWalkerFloorHeightAt(nx, entry.ly, nz, wk.blueprint, hps);
+            const onStair = nextFloor !== null && Math.abs(nextFloor - entry.ly) > 0.08;
+            if (onStair || !isPlayerBlockedByModules(nx, entry.ly, nz, wk.blueprint, hps, doors)) {
+              if (nextFloor !== null) { entry.lx = nx; entry.lz = nz; }
+            } else {
+              entry.pLvx *= 0.25; entry.pLvz *= 0.25;
+            }
           }
 
-          const err = Math.hypot(entry.tlx - entry.lx, entry.tlz - entry.lz);
-          if (err > 6.0) { entry.lx = entry.tlx; entry.lz = entry.tlz; }
-          else if (err > 0.03) {
-            const pull = 1 - Math.exp(-(err > 1.8 ? 10.0 : 4.2) * dt);
-            entry.lx += (entry.tlx - entry.lx) * pull;
-            entry.lz += (entry.tlz - entry.lz) * pull;
+          const leadSec = (hasMove && srvActive) ? 0.15 : 0;
+          const estTx = entry.tlx + entry.pLvx * leadSec;
+          const estTz = entry.tlz + entry.pLvz * leadSec;
+          const err = Math.hypot(estTx - entry.lx, estTz - entry.lz);
+          if (err > 6.0) {
+            entry.lx = entry.tlx; entry.lz = entry.tlz;
+          } else if (!inStartGrace && !inStopGrace && err > (hasMove ? 0.55 : 0.04)) {
+            const pullRate = err > 2.6 ? 9.0 : (hasMove ? 2.4 : 6.0);
+            const pull = 1 - Math.exp(-pullRate * dt);
+            entry.lx += (estTx - entry.lx) * pull;
+            entry.lz += (estTz - entry.lz) * pull;
           }
           entry.ly += (entry.tly - entry.ly) * s;
           entry.wx = entry.twx; entry.wy = entry.twy; entry.wz = entry.twz;
-          entry.spd = Math.max(entry.spd || 0, Math.hypot(entry.pLvx, entry.pLvz));
+          entry.spd = hasMove ? Math.hypot(entry.pLvx, entry.pLvz) : 0;
         } else {
-          let tvx = 0, tvz = 0;
-          if (hasMove && entry.sincePacket < 0.45) {
-            const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
-            tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
-            tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
-          }
-          entry.pWvx += (tvx - entry.pWvx) * alpha;
-          entry.pWvz += (tvz - entry.pWvz) * alpha;
-          if (!hasMove && Math.hypot(entry.pWvx, entry.pWvz) < 0.12) { entry.pWvx = 0; entry.pWvz = 0; }
-
-          let nx = entry.wx + entry.pWvx * dt;
-          let nz = entry.wz + entry.pWvz * dt;
-          for (let bi = 0; bi < worldBuildings.length; bi++) {
-            const b = worldBuildings[bi];
-            const dx = nx - b.x, dz = nz - b.z;
-            if (dx * dx + dz * dz < (b.radius + 1.5) ** 2) {
-              const res = resolveOnFootBuildingCollision(nx, nz, entry.wy, b, 0.45);
-              nx = res.x; nz = res.z;
+          if (!hasMove) {
+            entry.pWvx = 0; entry.pWvz = 0;
+          } else {
+            let tvx = 0, tvz = 0;
+            if (entry.sincePacket < 0.45) {
+              const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+              tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+              tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
             }
-          }
-          if (worldKingdom) {
-            const kr = resolveKingdomWallCollision(nx, nz, entry.wy, worldKingdom, 0.55);
-            if (kr.hit) { nx = kr.x; nz = kr.z; }
-            const rr = resolveKingdomRampCollision(nx, nz, entry.wy, worldKingdom, 0.50);
-            if (rr.hit) { nx = rr.x; nz = rr.z; }
-          }
-          entry.wx = nx; entry.wz = nz;
+            entry.pWvx += (tvx - entry.pWvx) * accelAlpha;
+            entry.pWvz += (tvz - entry.pWvz) * accelAlpha;
 
-          const err = Math.hypot(entry.twx - entry.wx, entry.twz - entry.wz);
-          if (err > 6.5) { entry.wx = entry.twx; entry.wz = entry.twz; }
-          else if (err > 0.03) {
-            const pull = 1 - Math.exp(-(err > 2.0 ? 10.0 : 4.2) * dt);
-            entry.wx += (entry.twx - entry.wx) * pull;
-            entry.wz += (entry.twz - entry.wz) * pull;
+            let nx = entry.wx + entry.pWvx * dt;
+            let nz = entry.wz + entry.pWvz * dt;
+            for (let bi = 0; bi < worldBuildings.length; bi++) {
+              const b = worldBuildings[bi];
+              const dx = nx - b.x, dz = nz - b.z;
+              if (dx * dx + dz * dz < (b.radius + 1.5) ** 2) {
+                const res = resolveOnFootBuildingCollision(nx, nz, entry.wy, b, 0.45);
+                nx = res.x; nz = res.z;
+              }
+            }
+            if (worldKingdom) {
+              const kr = resolveKingdomWallCollision(nx, nz, entry.wy, worldKingdom, 0.55);
+              if (kr.hit) { nx = kr.x; nz = kr.z; }
+              const rr = resolveKingdomRampCollision(nx, nz, entry.wy, worldKingdom, 0.50);
+              if (rr.hit) { nx = rr.x; nz = rr.z; }
+            }
+            entry.wx = nx; entry.wz = nz;
+          }
+
+          const leadSec = (hasMove && srvActive) ? 0.15 : 0;
+          const estTx = entry.twx + entry.pWvx * leadSec;
+          const estTz = entry.twz + entry.pWvz * leadSec;
+          const err = Math.hypot(estTx - entry.wx, estTz - entry.wz);
+          if (err > 6.5) {
+            entry.wx = entry.twx; entry.wz = entry.twz;
+          } else if (!inStartGrace && !inStopGrace && err > (hasMove ? 0.55 : 0.04)) {
+            const pullRate = err > 2.6 ? 9.0 : (hasMove ? 2.4 : 6.0);
+            const pull = 1 - Math.exp(-pullRate * dt);
+            entry.wx += (estTx - entry.wx) * pull;
+            entry.wz += (estTz - entry.wz) * pull;
           }
           const gy = getDesertHeight(entry.wx, entry.wz, activeWorldSeed);
           const targetY = Math.max(gy, entry.twy);
           entry.wy += (targetY - entry.wy) * s;
           if (entry.wy < gy) entry.wy = gy;
           entry.lx = entry.tlx; entry.ly = entry.tly; entry.lz = entry.tlz;
-          entry.spd = Math.max(entry.spd || 0, Math.hypot(entry.pWvx, entry.pWvz));
+          entry.spd = hasMove ? Math.hypot(entry.pWvx, entry.pWvz) : 0;
         }
         entry.yaw = localYaw;
-      } else {
+      }else {
         if (id === localPlayerId) { entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0; }
         entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
         entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
