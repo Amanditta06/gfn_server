@@ -19,6 +19,11 @@ import {
   getModulePos,
   getModuleRotRad,
   getPartLocalBox,
+  isPlayerBlockedByModules,
+  getWalkerFloorHeightAt,
+  resolveOnFootBuildingCollision,
+  resolveKingdomWallCollision,
+  resolveKingdomRampCollision,
   clampCannonRelativeYaw,
   getDesertHeight
 } from "./catalog.js";
@@ -600,20 +605,24 @@ function bakeStaticChunksInto(stagingGroup, targetGroup, disposableGeos, chunkSi
 function buildHeldTool3D(toolKey) {
   const g = new THREE.Group();
   if (toolKey === "sniper") {
-    addBakedCached(g, "tool_sniper", (st) => {
-      // Wood stock & forestock
-      addPart(st, UNIT_BOX, MAT_WOOD_D, 0, -0.02,  0.28, 0.068, 0.11, 0.34, 0.08, 0, 0);
-      addPart(st, UNIT_BOX, MAT_WOOD,   0,  0.00, -0.10, 0.064, 0.075, 0.44);
-      // Steel receiver & long barrel pointing -Z
-      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.045,  0.02, 0.068, 0.075, 0.28);
-      addPart(st, UNIT_CYL, MAT_DARK,   0,  0.055, -0.52, 0.022, 0.84, 0.022, Math.PI * 0.5, 0, 0);
-      addPart(st, UNIT_CYL, MAT_BRASS,  0,  0.055, -0.94, 0.032, 0.08, 0.032, Math.PI * 0.5, 0, 0);
-      // Brass bolt handle & scope
-      addPart(st, UNIT_CYL, MAT_BRASS,  0.05, 0.045, 0.06, 0.012, 0.08, 0.012, 0, 0, Math.PI * 0.5);
-      addPart(st, UNIT_CYL, MAT_DARK,   0,  0.125, -0.04, 0.028, 0.34, 0.028, Math.PI * 0.5, 0, 0);
-      addPart(st, UNIT_CYL, MAT_BRASS,  0,  0.125, -0.21, 0.035, 0.04, 0.035, Math.PI * 0.5, 0, 0);
-      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.095,  0.04, 0.024, 0.04, 0.024);
-      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.095, -0.10, 0.024, 0.04, 0.024);
+    addBakedCached(g, "tool_sniper_v2", (st) => {
+      // Rear wooden buttstock (strictly behind receiver, distinct width)
+      addPart(st, UNIT_BOX, MAT_WOOD_D, 0, -0.025,  0.33, 0.056, 0.102, 0.30, 0.06, 0, 0);
+      // Lower wooden grip cleanly separated below receiver
+      addPart(st, UNIT_BOX, MAT_WOOD_D, 0, -0.072,  0.14, 0.046, 0.115, 0.068, -0.28, 0, 0);
+      // Steel receiver strictly between stock and forestock
+      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.032,  0.04, 0.072, 0.078, 0.28);
+      // Wooden forestock strictly forward of receiver
+      addPart(st, UNIT_BOX, MAT_WOOD,   0,  0.002, -0.27, 0.058, 0.064, 0.34);
+      // Barrel & brass muzzle brake
+      addPart(st, UNIT_CYL, MAT_DARK,   0,  0.048, -0.52, 0.021, 0.84, 0.021, Math.PI * 0.5, 0, 0);
+      addPart(st, UNIT_CYL, MAT_BRASS,  0,  0.048, -0.94, 0.031, 0.08, 0.031, Math.PI * 0.5, 0, 0);
+      // Brass bolt & scope mounts strictly proud of receiver
+      addPart(st, UNIT_CYL, MAT_BRASS,  0.056, 0.038,  0.07, 0.012, 0.075, 0.012, 0, 0, Math.PI * 0.5);
+      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.092,  0.06, 0.024, 0.042, 0.024);
+      addPart(st, UNIT_BOX, MAT_IRON,   0,  0.092, -0.06, 0.024, 0.042, 0.024);
+      addPart(st, UNIT_CYL, MAT_DARK,   0,  0.128, -0.01, 0.028, 0.34, 0.028, Math.PI * 0.5, 0, 0);
+      addPart(st, UNIT_CYL, MAT_BRASS,  0,  0.128, -0.185, 0.035, 0.038, 0.035, Math.PI * 0.5, 0, 0);
     });
   } else if (toolKey === "pistol") {
     addBakedCached(g, "tool_pistol", (st) => {
@@ -2496,7 +2505,7 @@ function buildConcreteHangarInterior() {
     const stepH = floorY / steps;
     const stepD = run / steps;
     for (let i = 0; i < steps; i++) {
-      addPart(staging, UNIT_BOX, MAT_IRON, x0, (i + 0.5) * stepH, z0 + dirZ * (i + 0.5) * stepD, 3.4, 0.24, stepD + 0.18);
+      addPart(staging, UNIT_BOX, MAT_IRON, x0, (steps - 0.5 - i) * stepH, z0 + dirZ * (i + 0.5) * stepD, 3.4, 0.24, stepD + 0.18);
     }
     const diag = Math.hypot(run, floorY);
     const ang = Math.atan2(floorY, run) * dirZ;
@@ -2711,14 +2720,14 @@ function buildFirstPersonToolsViewmodel() {
   const root = new THREE.Group();
   const rigs = {};
 
-  // 1. SNIPER (Two-handed rifle grip)
+  // 1. SNIPER (Two-handed rifle grip — hands cleanly cradling grip & forestock, zero clipping)
   const gSniper = new THREE.Group();
-  addPart(gSniper, UNIT_BOX, MAT_SLEEVE,  0.34, -0.34, -0.32, 0.13, 0.13, 0.58, 0.14, 0.16, 0);
-  addPart(gSniper, UNIT_BOX, MAT_SKIN,    0.27, -0.29, -0.56, 0.11, 0.11, 0.13);
-  addPart(gSniper, UNIT_BOX, MAT_SLEEVE, -0.20, -0.36, -0.52, 0.13, 0.13, 0.62, 0.20, -0.44, 0);
-  addPart(gSniper, UNIT_BOX, MAT_SKIN,    0.04, -0.26, -0.78, 0.11, 0.10, 0.12);
+  addPart(gSniper, UNIT_BOX, MAT_SLEEVE,  0.34, -0.42, -0.34, 0.12, 0.12, 0.52, 0.18, 0.16, 0);
+  addPart(gSniper, UNIT_BOX, MAT_SKIN,    0.256, -0.345, -0.59, 0.095, 0.095, 0.105);
+  addPart(gSniper, UNIT_BOX, MAT_SLEEVE, -0.14, -0.44, -0.64, 0.12, 0.12, 0.64, 0.24, -0.50, 0);
+  addPart(gSniper, UNIT_BOX, MAT_SKIN,    0.175, -0.312, -0.96, 0.10, 0.088, 0.11);
   const sniperMesh = buildHeldTool3D("sniper");
-  sniperMesh.position.set(0.24, -0.24, -0.74);
+  sniperMesh.position.set(0.24, -0.23, -0.74);
   sniperMesh.rotation.set(0.02, 0.10, 0);
   gSniper.add(sniperMesh);
   root.add(gSniper);
@@ -3201,7 +3210,7 @@ export function createWorld3D(canvas, callbacks = {}) {
       root, deckGroup, playersGroup, ik, moduleGroups, engineStacks, smokeMat, smokePuffs,
       x: 0, y: 0, z: 0, yaw: 0,
       tx: 0, ty: 0, tz: 0, tyaw: 0,
-      vFwd: 0, vStrafe: 0,
+      vFwd: 0, vStrafe: 0, angVel: 0, sincePacket: 0,
       lastWsObj: null, poseInitialized: false,
       ikAccum: 0,
       destroyed: false, collapseT: 0, fallTiltX: 0, fallTiltZ: 0
@@ -3827,6 +3836,7 @@ export function createWorld3D(canvas, callbacks = {}) {
           rig, onWalkerId: p.onWalkerId, dead: p.dead,
           lx: p.lx, ly: p.ly, lz: p.lz, tlx: p.lx, tly: p.ly, tlz: p.lz,
           wx: p.wx, wy: p.wy, wz: p.wz, twx: p.wx, twy: p.wy, twz: p.wz,
+          pLvx: 0, pLvz: 0, pWvx: 0, pWvz: 0, sincePacket: 0,
           yaw: p.yaw, tyaw: p.yaw, spd: p.spd || 0,
           weapon: p.weapon || "sniper",
           carryingPartId: p.carryingPartId || null,
@@ -3841,7 +3851,9 @@ export function createWorld3D(canvas, callbacks = {}) {
           attachRigToParent(entry, p.onWalkerId);
           entry.lx = p.lx; entry.ly = p.ly; entry.lz = p.lz;
           entry.wx = p.wx; entry.wy = p.wy; entry.wz = p.wz;
+          entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0;
         }
+        entry.sincePacket = 0;
         entry.dead = p.dead;
         entry.tlx = p.lx; entry.tly = p.ly; entry.tlz = p.lz;
         entry.twx = p.wx; entry.twy = p.wy; entry.twz = p.wz;
@@ -4168,7 +4180,7 @@ export function createWorld3D(canvas, callbacks = {}) {
   }
 
   // ==================== EXPEDITION RENDER (SMOOTH LERP + 1P/3P ARMS & TOOLS) ====================
-  function renderExpedition(nowMs, dt, frame, localYaw, aimPitch, localWeapon = "sniper") {
+  function renderExpedition(nowMs, dt, frame, localYaw, aimPitch, localWeapon = "sniper", localKeys = null) {
     if (Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, 16 * dt);
       camera.updateProjectionMatrix();
@@ -4220,10 +4232,19 @@ export function createWorld3D(canvas, callbacks = {}) {
         wk.tx = ws.x; wk.ty = ws.y; wk.tz = ws.z; wk.tyaw = ws.yaw;
         wk.vFwd = ws.vFwd || 0;
         wk.vStrafe = ws.vStrafe || 0;
+        wk.angVel = ws.angVel || 0;
+        wk.sincePacket = 0;
         if (!wk.poseInitialized || ws.destroyed) {
           wk.x = ws.x; wk.y = ws.y; wk.z = ws.z; wk.yaw = ws.yaw;
           wk.poseInitialized = true;
         }
+      } else if (!ws.destroyed && wk.sincePacket < 0.35) {
+        wk.sincePacket += dt;
+        const pVx = (-Math.sin(wk.tyaw)) * wk.vFwd + (Math.cos(wk.tyaw)) * wk.vStrafe;
+        const pVz = (-Math.cos(wk.tyaw)) * wk.vFwd + (-Math.sin(wk.tyaw)) * wk.vStrafe;
+        wk.tx += pVx * dt;
+        wk.tz += pVz * dt;
+        wk.tyaw = wrapA(wk.tyaw + wk.angVel * dt);
       }
 
       const isMySquadWalker = ws.id === frame.homeWalkerId;
@@ -4443,9 +4464,103 @@ export function createWorld3D(canvas, callbacks = {}) {
     // 4. Update Players (3rd-Person Arms + Held Tools + Two-Handed Carry Poses)
     let myEntry = null;
     for (const [id, entry] of playerRigs.entries()) {
-      entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
-      entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
-      entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
+      if (id === localPlayerId && localKeys && !entry.dead && !entry.stationType) {
+        entry.sincePacket = (entry.sincePacket || 0) + dt;
+        const fwd = (localKeys.up ? 1 : 0) - (localKeys.down ? 1 : 0);
+        const str = (localKeys.right ? 1 : 0) - (localKeys.left ? 1 : 0);
+        const hasMove = fwd !== 0 || str !== 0;
+        const cBertha = Boolean(entry.carryingPartId);
+        const cSupply = Boolean(entry.carryingSupplyCrate);
+        const baseW = cBertha ? 5.4 : 11.5;
+        const baseS = cBertha ? 7.6 : cSupply ? 11.5 : 17.5;
+        const tgtSpd = localKeys.sprint ? baseS : baseW;
+        const rate = hasMove ? 8.5 : 13.0;
+        const alpha = 1 - Math.exp(-rate * dt);
+
+        if (entry.onWalkerId && expWalkers.has(entry.onWalkerId)) {
+          const wk = expWalkers.get(entry.onWalkerId);
+          let tvx = 0, tvz = 0;
+          if (hasMove && entry.sincePacket < 0.45) {
+            const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+            tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+            tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+          }
+          entry.pLvx += (tvx - entry.pLvx) * alpha;
+          entry.pLvz += (tvz - entry.pLvz) * alpha;
+          if (!hasMove && Math.hypot(entry.pLvx, entry.pLvz) < 0.12) { entry.pLvx = 0; entry.pLvz = 0; }
+
+          const hps = wk.lastWsObj?.moduleHps || null;
+          const doors = wk.lastWsObj?.doorStates || null;
+          const nx = entry.lx + entry.pLvx * dt;
+          const nz = entry.lz + entry.pLvz * dt;
+          const nextFloor = getWalkerFloorHeightAt(nx, entry.ly, nz, wk.blueprint, hps);
+          const onStair = nextFloor !== null && Math.abs(nextFloor - entry.ly) > 0.08;
+          if (onStair || !isPlayerBlockedByModules(nx, entry.ly, nz, wk.blueprint, hps, doors)) {
+            if (nextFloor !== null) { entry.lx = nx; entry.lz = nz; }
+          } else {
+            entry.pLvx *= 0.25; entry.pLvz *= 0.25;
+          }
+
+          const err = Math.hypot(entry.tlx - entry.lx, entry.tlz - entry.lz);
+          if (err > 6.0) { entry.lx = entry.tlx; entry.lz = entry.tlz; }
+          else if (err > 0.03) {
+            const pull = 1 - Math.exp(-(err > 1.8 ? 10.0 : 4.2) * dt);
+            entry.lx += (entry.tlx - entry.lx) * pull;
+            entry.lz += (entry.tlz - entry.lz) * pull;
+          }
+          entry.ly += (entry.tly - entry.ly) * s;
+          entry.wx = entry.twx; entry.wy = entry.twy; entry.wz = entry.twz;
+          entry.spd = Math.max(entry.spd || 0, Math.hypot(entry.pLvx, entry.pLvz));
+        } else {
+          let tvx = 0, tvz = 0;
+          if (hasMove && entry.sincePacket < 0.45) {
+            const len = Math.hypot(fwd, str), nf = fwd / len, ns = str / len;
+            tvx = (-Math.sin(localYaw) * nf + Math.cos(localYaw) * ns) * tgtSpd;
+            tvz = (-Math.cos(localYaw) * nf - Math.sin(localYaw) * ns) * tgtSpd;
+          }
+          entry.pWvx += (tvx - entry.pWvx) * alpha;
+          entry.pWvz += (tvz - entry.pWvz) * alpha;
+          if (!hasMove && Math.hypot(entry.pWvx, entry.pWvz) < 0.12) { entry.pWvx = 0; entry.pWvz = 0; }
+
+          let nx = entry.wx + entry.pWvx * dt;
+          let nz = entry.wz + entry.pWvz * dt;
+          for (let bi = 0; bi < worldBuildings.length; bi++) {
+            const b = worldBuildings[bi];
+            const dx = nx - b.x, dz = nz - b.z;
+            if (dx * dx + dz * dz < (b.radius + 1.5) ** 2) {
+              const res = resolveOnFootBuildingCollision(nx, nz, entry.wy, b, 0.45);
+              nx = res.x; nz = res.z;
+            }
+          }
+          if (worldKingdom) {
+            const kr = resolveKingdomWallCollision(nx, nz, entry.wy, worldKingdom, 0.55);
+            if (kr.hit) { nx = kr.x; nz = kr.z; }
+            const rr = resolveKingdomRampCollision(nx, nz, entry.wy, worldKingdom, 0.50);
+            if (rr.hit) { nx = rr.x; nz = rr.z; }
+          }
+          entry.wx = nx; entry.wz = nz;
+
+          const err = Math.hypot(entry.twx - entry.wx, entry.twz - entry.wz);
+          if (err > 6.5) { entry.wx = entry.twx; entry.wz = entry.twz; }
+          else if (err > 0.03) {
+            const pull = 1 - Math.exp(-(err > 2.0 ? 10.0 : 4.2) * dt);
+            entry.wx += (entry.twx - entry.wx) * pull;
+            entry.wz += (entry.twz - entry.wz) * pull;
+          }
+          const gy = getDesertHeight(entry.wx, entry.wz, activeWorldSeed);
+          const targetY = Math.max(gy, entry.twy);
+          entry.wy += (targetY - entry.wy) * s;
+          if (entry.wy < gy) entry.wy = gy;
+          entry.lx = entry.tlx; entry.ly = entry.tly; entry.lz = entry.tlz;
+          entry.spd = Math.max(entry.spd || 0, Math.hypot(entry.pWvx, entry.pWvz));
+        }
+        entry.yaw = localYaw;
+      } else {
+        if (id === localPlayerId) { entry.pLvx = 0; entry.pLvz = 0; entry.pWvx = 0; entry.pWvz = 0; }
+        entry.lx += (entry.tlx - entry.lx) * s; entry.ly += (entry.tly - entry.ly) * s; entry.lz += (entry.tlz - entry.lz) * s;
+        entry.wx += (entry.twx - entry.wx) * s; entry.wy += (entry.twy - entry.wy) * s; entry.wz += (entry.twz - entry.wz) * s;
+        entry.yaw = lerpA(entry.yaw, entry.tyaw, s);
+      }
       if (entry.onWalkerId) entry.rig.root.position.set(entry.lx, deckH + entry.ly, entry.lz);
       else entry.rig.root.position.set(entry.wx, entry.wy, entry.wz);
       entry.rig.body.rotation.y = entry.yaw;
