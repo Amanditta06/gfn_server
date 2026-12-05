@@ -1,5 +1,6 @@
 // =========================================================================
 // odnr/clientMain.js — Outlaw Desert: No Return Client Controller (Low-CPU)
+// Full Anti-Cheat Sync: Authoritative Gun Aim & Anti-ESP Zoom Cone Sync
 // Zero-Lag Supply Crate Transfers ([R]/[T]) & Castle Vault Heist ([Hold F])
 // Client-Driven Smooth Movement (posSeq) • Auto Hangar Top-Bar Offset
 // Black Market (Browse/Sort/My Listings/Sell Any Item) • Dirty Money HUD
@@ -429,6 +430,7 @@ function sendExpInputNow() {
     horn: keys.horn && !blocked,
     localYaw,
     weapon: activeWeapon,
+    zoomMode,
     pos: world.getLocalPlayerPose()
   });
 }
@@ -507,6 +509,7 @@ function setZoom(mode) {
   document.getElementById("binoOverlay").classList.toggle("hidden", zoomMode !== "binoculars");
   document.getElementById("sniperOverlay").classList.toggle("hidden", zoomMode !== "sniper");
   updateLockUI();
+  if (inExpedition) sendExpInputNow();
 }
 
 function selectWeapon(wKey) {
@@ -3414,9 +3417,9 @@ canvas.addEventListener("mousedown", (e) => {
         world.triggerToolAction();
         net.send({
           type: "fire_gun",
-          botId: hitNow?.kind === "bot" ? hitNow.botId : "",
-          npcId: hitNow?.kind === "npc" ? hitNow.npcId : "",
-          playerId: hitNow?.kind === "player" ? hitNow.playerId : ""
+          aimYaw: lastRenderedWorldYaw,
+          aimPitch,
+          pos: world.getLocalPlayerPose()
         });
       }
     }
