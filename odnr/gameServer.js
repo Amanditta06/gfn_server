@@ -3872,7 +3872,9 @@ export function attachODNR(app, server, db = null) {
         stationUid: ps.stationUid, stationType: ps.stationType
       });
     }
-
+    const walkersOut = [];
+for (const wk of w.walkers.values()) walkersOut.push(buildWalkerSummary(wk));
+    
     const mapPlayers = w.players.size;
 
     for (const [sid, pState] of w.players.entries()) {
