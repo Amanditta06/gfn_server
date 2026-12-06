@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
-// Minecraft-Style WWI/WWII Prop Aircraft • Spinning Propellers • Twin Runways
-// Instanced Blocky Clouds • Smooth 10Hz->60FPS Quaternion Slerp • Tracers
-// Damage Smoke/Fire • Explosions • War Thunder Chase/Cockpit Camera
+// 17 WWI/WWII Prop Aircraft (Single & Twin-Engine XP-50) • Taildragger Gear
+// Visual Part Damage (Snapped Wings, Broken Rudder, Dead/Smoking Engine)
+// Ejection Parachute • Twin Runways • Instanced Clouds • Smooth 60FPS Slerp
 // =========================================================================
 
 import * as THREE from "three";
@@ -36,41 +36,33 @@ function addBox(parent, mat, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 
   return m;
 }
 
-// ==================== PROCEDURAL RUNWAY & BLOCKY TEXTURES ====================
+// ==================== PROCEDURAL RUNWAY & BLOCKY MATERIALS ====================
 function makeRunwayTex(teamColorHex) {
   const c = document.createElement("canvas");
   c.width = 128; c.height = 512;
   const g = c.getContext("2d");
 
-  // Asphalt base
   g.fillStyle = "#333942";
   g.fillRect(0, 0, 128, 512);
 
-  // Subtle asphalt grain
   for (let i = 0; i < 650; i++) {
     const shade = 44 + (i * 19) % 24;
     g.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
     g.fillRect((i * 37) % 128, (i * 73) % 512, 3, 5);
   }
 
-  // Side border lines
   g.fillStyle = "#cbd5e1";
   g.fillRect(6, 0, 4, 512);
   g.fillRect(118, 0, 4, 512);
 
-  // Dashed white centerline
   g.fillStyle = "#f8fafc";
-  for (let y = 38; y < 474; y += 36) {
-    g.fillRect(61, y, 6, 20);
-  }
+  for (let y = 38; y < 474; y += 36) g.fillRect(61, y, 6, 20);
 
-  // Runway threshold piano keys on both ends
   for (let x = 16; x <= 104; x += 14) {
     g.fillRect(x, 12, 8, 22);
     g.fillRect(x, 478, 8, 22);
   }
 
-  // Team identification bands near thresholds
   g.fillStyle = teamColorHex;
   g.fillRect(12, 40, 104, 8);
   g.fillRect(12, 464, 104, 8);
@@ -91,6 +83,9 @@ const MAT_PROP_BLADE  = getSolidMat("#292524");
 const MAT_PROP_TIP    = getSolidMat("#facc15");
 const MAT_GUN_BARREL  = getSolidMat("#0f172a", 50);
 const MAT_CLOUD       = new THREE.MeshLambertMaterial({ color: "#f8fafc", transparent: true, opacity: 0.90 });
+const MAT_CHUTE       = getSolidMat("#f8fafc");
+const MAT_CHUTE_TRIM  = getSolidMat("#f97316");
+const MAT_CHUTE_CORD  = getSolidMat("#cbd5e1");
 
 // ==================== SIMPLE TERRAIN + TWIN OPPOSING RUNWAYS & HANGARS ====================
 function buildAirspaceTerrain() {
@@ -136,42 +131,35 @@ function buildAirspaceTerrain() {
   geo.computeVertexNormals();
   group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
 
-  // Build both opposing Airfields (Blue South at Z=+2150, Red North at Z=-2150)
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
     const isBlue = key === "blue";
-    const teamHex = isBlue ? "#3b82f6" : "#ef4444";
-    const teamMat = getSolidMat(teamHex);
+    const teamMat = getSolidMat(isBlue ? "#3b82f6" : "#ef4444");
 
-    // Flat runway slab sitting just above plateau (y = rw.y + 0.12)
     addBox(group, isBlue ? MAT_RUNWAY_BLUE : MAT_RUNWAY_RED, rw.width, 0.5, rw.length, rw.x, rw.y - 0.1, rw.z);
 
-    // Side airfield hangars & control tower (placed 78m off-center so runway is completely clear)
-    const sideX = isBlue ? 78 : -78;
-    for (const zOff of [-120, 40]) {
+    const sideX = isBlue ? 80 : -80;
+    for (const zOff of [-125, 45]) {
       const hz = rw.z + zOff;
-      // Blocky hangar
       addBox(group, MAT_HANGAR_WALL, 34, 15, 44, sideX, rw.y + 7.5, hz);
       addBox(group, MAT_HANGAR_ROOF, 38, 3.5, 48, sideX, rw.y + 16.5, hz);
       addBox(group, teamMat, 38.4, 2.2, 6, sideX, rw.y + 15.2, hz);
       addBox(group, MAT_DARK_STEEL, 2, 11, 28, sideX + (isBlue ? -17.2 : 17.2), rw.y + 5.5, hz);
     }
 
-    // Airfield Control Tower
     const tz = rw.z - 40;
     addBox(group, MAT_HANGAR_WALL, 12, 24, 12, sideX, rw.y + 12, tz);
     addBox(group, MAT_GLASS,       15,  6, 15, sideX, rw.y + 26, tz);
     addBox(group, MAT_HANGAR_ROOF, 17,  2, 17, sideX, rw.y + 30, tz);
     addBox(group, teamMat,          3,  6,  3, sideX, rw.y + 34, tz);
 
-    // Runway edge marker blocks
     for (let dz = -rw.length * 0.45; dz <= rw.length * 0.45; dz += 55) {
       addBox(group, teamMat, 2.0, 1.4, 2.0, rw.x - rw.width * 0.5 - 3, rw.y + 0.7, rw.z + dz);
       addBox(group, teamMat, 2.0, 1.4, 2.0, rw.x + rw.width * 0.5 + 3, rw.y + 0.7, rw.z + dz);
     }
   }
 
-  // Lightweight Instanced Blocky Clouds (zero draw-call overhead, great sense of speed!)
+  // Lightweight Instanced Blocky Clouds
   const cloudMats = [];
   const dummy = new THREE.Object3D();
   for (let i = 0; i < 65; i++) {
@@ -189,7 +177,6 @@ function buildAirspaceTerrain() {
     const cd = 70 + r2 * 110;
     const ch = 22 + r3 * 24;
 
-    // Main cloud block + top puff
     dummy.position.set(cx, cy, cz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(cw, ch, cd);
@@ -210,8 +197,24 @@ function buildAirspaceTerrain() {
   return group;
 }
 
+// ==================== BLOCKY PROPELLER HELPER ====================
+function buildPropellerPivot(accentMat, x, y, z, fourBlade = false, scale = 1.0) {
+  const piv = new THREE.Group();
+  piv.position.set(x, y, z);
+  addBox(piv, accentMat,      0.40 * scale, 0.40 * scale, 0.44 * scale, 0, 0, 0.08);
+  addBox(piv, MAT_PROP_BLADE, 0.20 * scale, 2.20 * scale, 0.08 * scale, 0, 0, 0.12);
+  addBox(piv, MAT_PROP_TIP,   0.21 * scale, 0.22 * scale, 0.09 * scale, 0,  1.02 * scale, 0.12);
+  addBox(piv, MAT_PROP_TIP,   0.21 * scale, 0.22 * scale, 0.09 * scale, 0, -1.02 * scale, 0.12);
+  if (fourBlade) {
+    addBox(piv, MAT_PROP_BLADE, 2.20 * scale, 0.20 * scale, 0.08 * scale, 0, 0, 0.12);
+    addBox(piv, MAT_PROP_TIP,   0.22 * scale, 0.21 * scale, 0.09 * scale,  1.02 * scale, 0, 0.12);
+    addBox(piv, MAT_PROP_TIP,   0.22 * scale, 0.21 * scale, 0.09 * scale, -1.02 * scale, 0, 0.12);
+  }
+  return piv;
+}
+
 // ==================== MINECRAFT-STYLE BLOCKY WWI & WWII AIRCRAFT MODELS ====================
-// Coordinate convention matches catalog.js: +Z = Nose, -Z = Tail, +Y = Cockpit Up, +X = Left Wing
+// Frame convention matches catalog.js: +Z = Nose, -Z = Tail, +Y = Cockpit Up, +X = Left Wing, -X = Right Wing
 function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
   const root = new THREE.Group();
@@ -223,115 +226,172 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
 
   const isBiplane  = def.shape === "biplane";
   const isTriplane = def.shape === "triplane";
+  const isTwin     = def.shape === "twin_engine";
   const isHeavy    = def.shape === "heavy_monoplane" || def.shape === "armored_monoplane";
   const isArmored  = def.shape === "armored_monoplane";
+  const isTricycle = (def.groundPitch || 0) < 0.08;
 
-  const fuseW = isHeavy ? 1.48 : (isBiplane || isTriplane) ? 0.96 : 1.12;
-  const fuseH = isHeavy ? 1.46 : (isBiplane || isTriplane) ? 1.02 : 1.16;
-  const fuseL = isHeavy ? 5.6  : (isBiplane || isTriplane) ? 4.3  : 5.0;
+  const fuseW = isHeavy ? 1.48 : (isBiplane || isTriplane) ? 0.96 : isTwin ? 1.16 : 1.12;
+  const fuseH = isHeavy ? 1.46 : (isBiplane || isTriplane) ? 1.02 : isTwin ? 1.18 : 1.16;
+  const fuseL = isHeavy ? 5.6  : (isBiplane || isTriplane) ? 4.3  : isTwin ? 5.5  : 5.0;
   const noseZ = fuseL * 0.5 + 0.35;
 
-  // 1. Main Fuselage + Nose Cowling + Tapered Rear Tail Boom
+  // Separate groups for visual part-breakage (snapped outer wings & broken rudder!)
+  const wingLTip = new THREE.Group();
+  const wingRTip = new THREE.Group();
+  const tailFin  = new THREE.Group();
+  root.add(wingLTip, wingRTip, tailFin);
+
+  // 1. Main Fuselage + Nose Cowling + Tapered Tail Boom
   addBox(root, baseMat,   fuseW,        fuseH,        fuseL * 0.62, 0, 0.05,  0.45);
-  addBox(root, accentMat, fuseW * 0.94, fuseH * 0.94, 0.95,         0, 0.05,  noseZ - 0.55);
+  addBox(root, accentMat, fuseW * 0.92, fuseH * 0.90, 0.95,         0, 0.05,  noseZ - 0.55);
   addBox(root, baseMat,   fuseW * 0.72, fuseH * 0.74, fuseL * 0.48, 0, 0.08, -fuseL * 0.34);
   addBox(root, baseMat,   fuseW * 0.48, fuseH * 0.54, fuseL * 0.28, 0, 0.14, -fuseL * 0.62);
-
-  // Team identification band around rear fuselage
-  addBox(root, teamMat, fuseW * 0.76, fuseH * 0.78, 0.45, 0, 0.08, -fuseL * 0.36);
+  addBox(root, teamMat,   fuseW * 0.76, fuseH * 0.78, 0.45,         0, 0.08, -fuseL * 0.36);
 
   // 2. Cockpit / Canopy
   if (isBiplane || isTriplane) {
-    // Open WWI cockpit + leather headrest + tiny windshield
     addBox(root, MAT_DARK_STEEL, fuseW * 0.68, 0.25, 0.95, 0, fuseH * 0.52, -0.35);
     addBox(root, MAT_GLASS,      fuseW * 0.62, 0.36, 0.12, 0, fuseH * 0.68,  0.18, -0.45, 0, 0);
-    addBox(root, woodMat,        0.42,         0.38, 0.42, 0, fuseH * 0.70, -0.42); // Pilot helmet
+    addBox(root, woodMat,        0.42,         0.38, 0.42, 0, fuseH * 0.70, -0.42);
   } else {
-    // Enclosed WWII blocky greenhouse canopy
     addBox(root, MAT_GLASS, fuseW * 0.66, 0.62, 1.65, 0, fuseH * 0.5 + 0.24, -0.15);
     addBox(root, baseMat,   fuseW * 0.68, 0.14, 0.16, 0, fuseH * 0.5 + 0.54,  0.22);
     addBox(root, baseMat,   fuseW * 0.68, 0.14, 0.16, 0, fuseH * 0.5 + 0.54, -0.45);
     if (isArmored) {
-      // Rear gunner dorsal canopy hump on IL-2
       addBox(root, baseMat, fuseW * 0.64, 0.42, 1.1, 0, fuseH * 0.5 + 0.14, -1.35);
     }
   }
 
-  // 3. Wings (Biplane / Triplane / WWII Monoplane)
-  const wingSpan = isHeavy ? 10.6 : (isBiplane || isTriplane) ? 8.2 : 9.4;
-  const wingChord = isHeavy ? 1.85 : (isBiplane || isTriplane) ? 1.25 : 1.55;
+  // 3. Wings (Inner Core always intact + Detachable Outer Left (+X) & Outer Right (-X) Tips!)
+  const wingSpan = isTwin ? 11.4 : isHeavy ? 10.6 : (isBiplane || isTriplane) ? 8.2 : 9.5;
+  const wingChord = isHeavy || isTwin ? 1.80 : (isBiplane || isTriplane) ? 1.25 : 1.55;
+  const innerSpan = wingSpan * 0.46;
+  const outerLen  = (wingSpan - innerSpan) * 0.5;
+  const outerMidX = innerSpan * 0.5 + outerLen * 0.5;
 
   if (isBiplane || isTriplane) {
-    // Bottom wing
-    addBox(root, baseMat, wingSpan * 0.92, 0.18, wingChord, 0, -0.36, 0.65);
-    // Top wing
-    addBox(root, baseMat, wingSpan, 0.18, wingChord, 0, 1.12, 0.85);
-    // Team colored wingtips on top wing
-    addBox(root, teamMat, 0.95, 0.20, wingChord + 0.04,  wingSpan * 0.46, 1.12, 0.85);
-    addBox(root, teamMat, 0.95, 0.20, wingChord + 0.04, -wingSpan * 0.46, 1.12, 0.85);
+    // Inner Wing Cores
+    addBox(root, baseMat, innerSpan, 0.18, wingChord, 0, -0.36, 0.65);
+    addBox(root, baseMat, innerSpan, 0.18, wingChord, 0,  1.12, 0.85);
+    if (isTriplane) addBox(root, baseMat, innerSpan, 0.18, wingChord * 0.92, 0, 0.38, 0.75);
+    for (const sx of [-1.2, 1.2]) addBox(root, woodMat, 0.11, 1.50, 0.11, sx, 0.38, 0.75);
 
-    if (isTriplane) {
-      // Middle wing on Fokker Dr.I!
-      addBox(root, baseMat, wingSpan * 0.86, 0.18, wingChord * 0.92, 0, 0.38, 0.75);
-    }
-    // Wooden interplane struts
-    for (const sx of [-2.8, -1.2, 1.2, 2.8]) {
-      addBox(root, woodMat, 0.11, 1.50, 0.11, sx, 0.38, 0.75);
-    }
+    // Outer Left Wing (+X -> wingL)
+    addBox(wingLTip, baseMat, outerLen * 0.92, 0.18, wingChord,  outerMidX, -0.36, 0.65);
+    addBox(wingLTip, baseMat, outerLen,        0.18, wingChord,  outerMidX,  1.12, 0.85);
+    addBox(wingLTip, teamMat, 0.90,            0.20, wingChord + 0.04, wingSpan * 0.45, 1.12, 0.85);
+    addBox(wingLTip, woodMat, 0.11,            1.50, 0.11,       2.85, 0.38, 0.75);
+    if (isTriplane) addBox(wingLTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, outerMidX, 0.38, 0.75);
+
+    // Outer Right Wing (-X -> wingR)
+    addBox(wingRTip, baseMat, outerLen * 0.92, 0.18, wingChord, -outerMidX, -0.36, 0.65);
+    addBox(wingRTip, baseMat, outerLen,        0.18, wingChord, -outerMidX,  1.12, 0.85);
+    addBox(wingRTip, teamMat, 0.90,            0.20, wingChord + 0.04, -wingSpan * 0.45, 1.12, 0.85);
+    addBox(wingRTip, woodMat, 0.11,            1.50, 0.11,      -2.85, 0.38, 0.75);
+    if (isTriplane) addBox(wingRTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, -outerMidX, 0.38, 0.75);
   } else {
-    // WWII Monoplane Wings (slightly dihedral or angular depending on aircraft)
     const wingY = isHeavy ? -0.22 : -0.14;
-    addBox(root, baseMat, wingSpan,        0.24, wingChord,        0, wingY, 0.65);
-    addBox(root, baseMat, wingSpan * 0.62, 0.28, wingChord * 1.18, 0, wingY, 0.72);
-    // Colored wingtips & team roundel squares
-    addBox(root, teamMat,   1.1, 0.26, wingChord * 0.92,  wingSpan * 0.44, wingY, 0.65);
-    addBox(root, teamMat,   1.1, 0.26, wingChord * 0.92, -wingSpan * 0.44, wingY, 0.65);
-    addBox(root, accentMat, 0.7, 0.28, 0.7,               wingSpan * 0.28, wingY, 0.65);
-    addBox(root, accentMat, 0.7, 0.28, 0.7,              -wingSpan * 0.28, wingY, 0.65);
+    // Inner Wing Root
+    addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.14, 0, wingY, 0.70);
+
+    // Outer Left Wing (+X -> wingL)
+    addBox(wingLTip, baseMat,   outerLen, 0.24, wingChord,        outerMidX, wingY, 0.65);
+    addBox(wingLTip, teamMat,   1.05,     0.26, wingChord * 0.90, wingSpan * 0.44, wingY, 0.65);
+    addBox(wingLTip, accentMat, 0.70,     0.28, 0.70,             wingSpan * 0.30, wingY, 0.65);
+
+    // Outer Right Wing (-X -> wingR)
+    addBox(wingRTip, baseMat,   outerLen, 0.24, wingChord,       -outerMidX, wingY, 0.65);
+    addBox(wingRTip, teamMat,   1.05,     0.26, wingChord * 0.90, -wingSpan * 0.44, wingY, 0.65);
+    addBox(wingRTip, accentMat, 0.70,     0.28, 0.70,            -wingSpan * 0.30, wingY, 0.65);
   }
 
-  // 4. Tailplane (Horizontal Stabilizer + Vertical Fin / Rudder)
+  // 4. Tailplane (Horizontal Stabilizer + Detachable Vertical Fin / Rudder)
   const tailZ = -fuseL * 0.68;
-  addBox(root, baseMat,   wingSpan * 0.36, 0.16, 0.95, 0, 0.22, tailZ);
-  addBox(root, accentMat, 0.18,            1.42, 1.15, 0, 0.85, tailZ - 0.12);
-  addBox(root, teamMat,   0.20,            0.55, 0.55, 0, 1.20, tailZ - 0.42);
+  addBox(root,    baseMat,   wingSpan * 0.34, 0.16, 0.95, 0, 0.22, tailZ);
+  addBox(tailFin, accentMat, 0.18,            1.44, 1.15, 0, 0.86, tailZ - 0.12);
+  addBox(tailFin, teamMat,   0.20,            0.55, 0.55, 0, 1.20, tailZ - 0.42);
 
   // 5. Gun Barrels at exact catalog gunOffsets
   for (const off of (def.gunOffsets || [])) {
     addBox(root, MAT_GUN_BARREL, 0.12, 0.12, 0.85, off[0], off[1], off[2] + 0.15);
   }
 
-  // 6. Spinning Blocky Propeller at Nose (+Z)
-  const propPivot = new THREE.Group();
-  propPivot.position.set(0, 0.05, noseZ + 0.05);
-  addBox(propPivot, accentMat,     0.42, 0.42, 0.46, 0, 0, 0.10); // Nose spinner
-  addBox(propPivot, MAT_PROP_BLADE, 0.22, 2.25, 0.08, 0, 0, 0.14);
-  addBox(propPivot, MAT_PROP_TIP,   0.23, 0.22, 0.09, 0,  1.05, 0.14);
-  addBox(propPivot, MAT_PROP_TIP,   0.23, 0.22, 0.09, 0, -1.05, 0.14);
-  if (isHeavy) {
-    // 4-blade prop on P-47 / IL-2!
-    addBox(propPivot, MAT_PROP_BLADE, 2.25, 0.22, 0.08, 0, 0, 0.14);
-    addBox(propPivot, MAT_PROP_TIP,   0.22, 0.23, 0.09,  1.05, 0, 0.14);
-    addBox(propPivot, MAT_PROP_TIP,   0.22, 0.23, 0.09, -1.05, 0, 0.14);
-  }
-  root.add(propPivot);
+  // 6. Spinning Propellers (Twin Wing Nacelles for XP-50, or Nose Prop for Single-Engine!)
+  const propPivots = [];
+  const engineSmokeOffsets = [];
 
-  // 7. Blocky Landing Gear (retractable on WWII planes, fixed on WWI planes, hidden if gearBroken!)
+  if (isTwin) {
+    // Twin Wing Engine Nacelles (XP-50 Skyrocket!)
+    for (const sx of [-2.25, 2.25]) {
+      addBox(root, baseMat,   1.05, 1.05, 2.85, sx, -0.10, 1.25);
+      addBox(root, accentMat, 0.98, 0.98, 0.62, sx, -0.10, 2.65);
+      const pv = buildPropellerPivot(accentMat, sx, -0.10, 2.98, false, 0.96);
+      root.add(pv);
+      propPivots.push(pv);
+      engineSmokeOffsets.push(new THREE.Vector3(sx, -0.05, 1.8));
+    }
+  } else {
+    const pv = buildPropellerPivot(accentMat, 0, 0.05, noseZ + 0.05, isHeavy, 1.0);
+    root.add(pv);
+    propPivots.push(pv);
+    engineSmokeOffsets.push(new THREE.Vector3(0, 0.1, noseZ - 0.6));
+  }
+
+  // 7. Blocky Landing Gear (Taller Front Struts on Taildraggers vs Level Tricycle on XP-50)
   const gearGroup = new THREE.Group();
-  const gearX = isHeavy ? 1.35 : 0.95;
-  addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.15, 0.16,  gearX, -1.02, 0.95);
-  addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.15, 0.16, -gearX, -1.02, 0.95);
-  addBox(gearGroup, MAT_TIRE,       0.26, 0.62, 0.62,  gearX, -1.55, 0.95);
-  addBox(gearGroup, MAT_TIRE,       0.26, 0.62, 0.62, -gearX, -1.55, 0.95);
-  addBox(gearGroup, MAT_TIRE,       0.18, 0.34, 0.34,  0,     -0.55, tailZ);
+  if (isTricycle) {
+    // Tricycle Nose Wheel + Rear Main Wheels (sits level on runway)
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.10, 0.16,  0,    -0.98,  2.25);
+    addBox(gearGroup, MAT_TIRE,       0.24, 0.54, 0.54,  0,    -1.48,  2.25);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.10, 0.18,  2.25, -0.98,  0.45);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.10, 0.18, -2.25, -0.98,  0.45);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62,  2.25, -1.48,  0.45);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62, -2.25, -1.48,  0.45);
+  } else {
+    // Classic Taildragger: taller forward main struts & tiny tailwheel -> nose points skyward on ground!
+    const gearX = isHeavy ? 1.45 : 1.02;
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16,  gearX, -1.16, 1.15);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16, -gearX, -1.16, 1.15);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68,  gearX, -1.78, 1.15);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68, -gearX, -1.78, 1.15);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.12, 0.38, 0.12,  0,     -0.38, tailZ);
+    addBox(gearGroup, MAT_TIRE,       0.18, 0.34, 0.34,  0,     -0.56, tailZ);
+  }
   root.add(gearGroup);
 
   return {
     root,
-    propPivot,
+    propPivots,
+    engineSmokeOffsets,
     gearGroup,
+    wingLTip,
+    wingRTip,
+    tailFin,
     retractableGear: !(isBiplane || isTriplane)
   };
+}
+
+// ==================== BLOCKY EJECTION PARACHUTE BUILDER ====================
+function buildParachuteMesh() {
+  const g = new THREE.Group();
+  // Blocky domed canopy
+  addBox(g, MAT_CHUTE,      3.6, 0.35, 3.6,  0,    3.6, 0);
+  addBox(g, MAT_CHUTE_TRIM, 2.4, 0.25, 2.4,  0,    3.9, 0);
+  addBox(g, MAT_CHUTE,      0.35, 0.85, 3.6,  1.85, 3.15, 0);
+  addBox(g, MAT_CHUTE,      0.35, 0.85, 3.6, -1.85, 3.15, 0);
+  addBox(g, MAT_CHUTE,      3.6, 0.85, 0.35,  0,    3.15,  1.85);
+  addBox(g, MAT_CHUTE,      3.6, 0.85, 0.35,  0,    3.15, -1.85);
+  // Suspension cords
+  for (const [cx, cz] of [[1.1, 1.1], [-1.1, 1.1], [1.1, -1.1], [-1.1, -1.1]]) {
+    addBox(g, MAT_CHUTE_CORD, 0.07, 2.6, 0.07, cx * 0.55, 1.9, cz * 0.55, cz * 0.28, 0, -cx * 0.28);
+  }
+  // Tiny blocky pilot figure hanging underneath
+  addBox(g, getSolidMat("#78350f"), 0.55, 0.78, 0.36, 0, 0.35, 0);
+  addBox(g, getSolidMat("#e5b58d"), 0.42, 0.42, 0.42, 0, 0.94, 0);
+  addBox(g, getSolidMat("#1e293b"), 0.22, 0.55, 0.24, -0.15, -0.28, 0);
+  addBox(g, getSolidMat("#1e293b"), 0.22, 0.55, 0.24,  0.15, -0.28, 0);
+  return g;
 }
 
 // ==================== MAIN EXPORTED 3D FLIGHT WORLD CONTROLLER ====================
@@ -351,7 +411,6 @@ export function createHeavyAirWorld(canvas) {
   sun.position.set(800, 1400, 600);
   scene.add(hemi, sun);
 
-  // Simple Terrain, Opposing Runways, Hangars & Blocky Clouds
   scene.add(buildAirspaceTerrain());
 
   // Offscreen Hangar Preview Renderer
@@ -360,22 +419,24 @@ export function createHeavyAirWorld(canvas) {
   let previewCamera = null;
   let previewHolder = null;
   let previewPlaneId = null;
-  let previewProp = null;
+  let previewProps = [];
 
   function renderHangarPreview(destCanvas, aircraftId, yaw = 0.6) {
     if (!destCanvas) return;
+    const pw = destCanvas.width || 280;
+    const ph = destCanvas.height || 185;
     if (!previewRenderer) {
       previewRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       previewRenderer.setPixelRatio(1);
-      previewRenderer.setSize(280, 230);
+      previewRenderer.setSize(pw, ph);
       previewScene = new THREE.Scene();
       previewScene.add(new THREE.HemisphereLight(0xffffff, 0x1e293b, 1.45));
       const dl = new THREE.DirectionalLight(0xfffbeb, 1.35);
       dl.position.set(8, 12, 10);
       previewScene.add(dl);
-      previewCamera = new THREE.PerspectiveCamera(40, 280 / 230, 0.1, 80);
-      previewCamera.position.set(0, 3.4, 11.2);
-      previewCamera.lookAt(0, 0.2, 0);
+      previewCamera = new THREE.PerspectiveCamera(40, pw / ph, 0.1, 80);
+      previewCamera.position.set(0, 3.6, 12.2);
+      previewCamera.lookAt(0, 0.1, 0);
       previewHolder = new THREE.Group();
       previewScene.add(previewHolder);
     }
@@ -384,41 +445,41 @@ export function createHeavyAirWorld(canvas) {
       previewPlaneId = aircraftId;
       previewHolder.clear();
       const built = buildBlockyPlaneMesh(aircraftId, "blue");
-      previewProp = built.propPivot;
+      previewProps = built.propPivots || [];
       previewHolder.add(built.root);
     }
 
     previewHolder.rotation.y = yaw;
-    if (previewProp) previewProp.rotation.z += 0.28;
+    for (const pv of previewProps) pv.rotation.z += 0.28;
     previewRenderer.render(previewScene, previewCamera);
 
     const ctx = destCanvas.getContext("2d");
     if (ctx) {
-      ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
-      ctx.drawImage(previewRenderer.domElement, 0, 0, destCanvas.width, destCanvas.height);
+      ctx.clearRect(0, 0, pw, ph);
+      ctx.drawImage(previewRenderer.domElement, 0, 0, pw, ph);
     }
   }
 
   // Live Match Entities
-  const planeEnts = new Map(); // id -> { meshObj, data, curPos, tgtPos, curQuat, tgtQuat, vel, smokeCd }
-  const tracers   = [];        // Client-side smooth 60FPS tracer bolts
-  const particles = [];        // Smoke, fire & explosion chunks
+  const planeEnts  = new Map();
+  const tracers    = [];
+  const particles  = [];
+  const parachutes = [];
 
   const camPosSmooth = new THREE.Vector3(0, 30, 2190);
-  const tmpVec = new THREE.Vector3();
-  const tmpFwd = new THREE.Vector3();
-  const tmpUp  = new THREE.Vector3();
-  const tmpAim = new THREE.Vector3();
+  const tmpVec  = new THREE.Vector3();
+  const tmpFwd  = new THREE.Vector3();
+  const tmpUp   = new THREE.Vector3();
+  const tmpAim  = new THREE.Vector3();
   const tmpLook = new THREE.Vector3();
+  const tmpSmokePos = new THREE.Vector3();
 
   const MAT_TRACER_BLUE   = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   const MAT_TRACER_RED    = new THREE.MeshBasicMaterial({ color: 0xfb923c });
   const MAT_TRACER_CANNON = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
   function resetMatch() {
-    for (const ent of planeEnts.values()) {
-      scene.remove(ent.meshObj.root);
-    }
+    for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
     planeEnts.clear();
 
     for (const tr of tracers) scene.remove(tr.mesh);
@@ -429,6 +490,9 @@ export function createHeavyAirWorld(canvas) {
       pt.mat.dispose();
     }
     particles.length = 0;
+
+    for (const ch of parachutes) scene.remove(ch.mesh);
+    parachutes.length = 0;
   }
 
   function spawnTracer(ev) {
@@ -444,12 +508,7 @@ export function createHeavyAirWorld(canvas) {
     mesh.lookAt(ev.x + ev.vx, ev.y + ev.vy, ev.z + ev.vz);
     scene.add(mesh);
 
-    tracers.push({
-      mesh,
-      vx: ev.vx, vy: ev.vy, vz: ev.vz,
-      age: 0,
-      life: 1.85
-    });
+    tracers.push({ mesh, vx: ev.vx, vy: ev.vy, vz: ev.vz, age: 0, life: 1.85 });
   }
 
   function spawnParticle(x, y, z, vx, vy, vz, size, hex, life, grow = 1.6) {
@@ -464,6 +523,24 @@ export function createHeavyAirWorld(canvas) {
     mesh.scale.setScalar(size);
     scene.add(mesh);
     particles.push({ mesh, mat, vx, vy, vz, size, grow, age: 0, life });
+  }
+
+  function spawnParachute(x, y, z) {
+    if (parachutes.length > 10) {
+      const old = parachutes.shift();
+      scene.remove(old.mesh);
+    }
+    const mesh = buildParachuteMesh();
+    mesh.position.set(x, y, z);
+    scene.add(mesh);
+    parachutes.push({
+      mesh,
+      vx: (Math.random() - 0.5) * 4,
+      vz: (Math.random() - 0.5) * 4,
+      phase: Math.random() * Math.PI * 2,
+      age: 0,
+      life: 16.0
+    });
   }
 
   function spawnExplosion(x, y, z) {
@@ -531,10 +608,11 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // Spawn bullet tracers & impact sparks from compact server events
     for (const ev of (frame.events || [])) {
       if (ev.k === "shot") {
         spawnTracer(ev);
+      } else if (ev.k === "eject") {
+        spawnParachute(ev.x, ev.y, ev.z);
       } else if (ev.k === "hit") {
         for (let i = 0; i < 4; i++) {
           spawnParticle(
@@ -551,12 +629,11 @@ export function createHeavyAirWorld(canvas) {
     const posLerp = 1 - Math.exp(-13.5 * dt);
     const rotLerp = 1 - Math.exp(-15.0 * dt);
 
-    // 1. Interpolate all planes + spin propellers + emit damage smoke
+    // 1. Interpolate all planes + spin propellers + visual part damage & engine smoke
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
 
-      // Dead-reckoning prediction blended smoothly into server target (zero 10Hz jitter!)
       ent.tgtPos.addScaledVector(ent.vel, dt);
       ent.curPos.lerp(ent.tgtPos, posLerp);
       ent.curQuat.slerp(ent.tgtQuat, rotLerp);
@@ -564,11 +641,24 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.root.position.copy(ent.curPos);
       ent.meshObj.root.quaternion.copy(ent.curQuat);
 
-      // Spin propeller based on engine throttle
-      const rpm = 8 + (p.thr || 0) * 44;
-      ent.meshObj.propPivot.rotation.z += rpm * dt;
+      // Localized visual breakage: pt = [wingL, wingR, tail, engine]
+      const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
+      const wingLHp  = pt[0];
+      const wingRHp  = pt[1];
+      const tailHp   = pt[2];
+      const engineHp = pt[3];
 
-      // Landing gear visibility: hidden if broken, or retracted smoothly when high in the air on WWII planes
+      ent.meshObj.wingLTip.visible = wingLHp > 0;
+      ent.meshObj.wingRTip.visible = wingRHp > 0;
+      ent.meshObj.tailFin.visible  = tailHp > 0;
+
+      // Spin propellers (dead engine windmills very slowly instead of roaring!)
+      const rpm = engineHp <= 0 ? 2.2 : (8 + (p.thr || 0) * 44 * (0.4 + 0.6 * (engineHp / 100)));
+      for (const pv of ent.meshObj.propPivots) {
+        pv.rotation.z += rpm * dt;
+      }
+
+      // Landing gear visibility
       if (p.gb) {
         ent.meshObj.gearGroup.visible = false;
       } else if (ent.meshObj.retractableGear) {
@@ -577,28 +667,36 @@ export function createHeavyAirWorld(canvas) {
         ent.meshObj.gearGroup.visible = true;
       }
 
-      // Damage smoke & fire trail
+      // Engine & Airframe damage smoke/fire trails
       const hpRatio = p.hp / Math.max(1, p.mhp);
-      if (hpRatio < 0.60) {
+      const engineBad = engineHp < 65;
+      if (hpRatio < 0.58 || engineBad) {
         ent.smokeCd -= dt;
         if (ent.smokeCd <= 0) {
-          ent.smokeCd = hpRatio < 0.30 ? 0.055 : 0.11;
-          const isFire = hpRatio < 0.30 && Math.random() < 0.45;
+          const critical = hpRatio < 0.30 || engineHp <= 25;
+          ent.smokeCd = critical ? 0.055 : 0.11;
+          const isFire = critical && Math.random() < 0.42;
+
+          // Emit smoke directly from engine nose / twin nacelles!
+          const smokeOffs = ent.meshObj.engineSmokeOffsets;
+          const chosenOff = smokeOffs[Math.floor(Math.random() * smokeOffs.length)];
+          tmpSmokePos.copy(chosenOff).applyQuaternion(ent.curQuat).add(ent.curPos);
+
           spawnParticle(
-            ent.curPos.x + (Math.random() - 0.5) * 0.8,
-            ent.curPos.y + (Math.random() - 0.5) * 0.6,
-            ent.curPos.z + (Math.random() - 0.5) * 0.8,
-            (Math.random() - 0.5) * 3, 2.5 + Math.random() * 2, (Math.random() - 0.5) * 3,
+            tmpSmokePos.x + (Math.random() - 0.5) * 0.5,
+            tmpSmokePos.y + (Math.random() - 0.5) * 0.4,
+            tmpSmokePos.z + (Math.random() - 0.5) * 0.5,
+            (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2, (Math.random() - 0.5) * 3,
             isFire ? 0.85 : 1.05,
-            isFire ? 0xf97316 : (hpRatio < 0.32 ? 0x27272a : 0x94a3b8),
-            isFire ? 0.38 : 1.15,
-            isFire ? 1.5 : 2.3
+            isFire ? 0xf97316 : (critical ? 0x1f2937 : 0x94a3b8),
+            isFire ? 0.38 : 1.25,
+            isFire ? 1.5 : 2.4
           );
         }
       }
     }
 
-    // 2. Step Bullet Tracers at full 60 FPS
+    // 2. Step Bullet Tracers at 60 FPS
     for (let i = tracers.length - 1; i >= 0; i--) {
       const tr = tracers[i];
       tr.age += dt;
@@ -635,7 +733,26 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 4. War Thunder Chase / Cockpit Camera
+    // 4. Step Descending Ejection Parachutes
+    for (let i = parachutes.length - 1; i >= 0; i--) {
+      const ch = parachutes[i];
+      ch.age += dt;
+      const gY = sampleTerrainHeight(ch.mesh.position.x, ch.mesh.position.z) + 1.0;
+      if (ch.mesh.position.y > gY) {
+        ch.mesh.position.y = Math.max(gY, ch.mesh.position.y - 8.5 * dt);
+        ch.mesh.position.x += ch.vx * dt;
+        ch.mesh.position.z += ch.vz * dt;
+        ch.mesh.rotation.z = Math.sin(ch.age * 2.2 + ch.phase) * 0.14;
+      } else {
+        ch.mesh.rotation.z *= 0.85;
+      }
+      if (ch.age >= ch.life) {
+        scene.remove(ch.mesh);
+        parachutes.splice(i, 1);
+      }
+    }
+
+    // 5. War Thunder Chase / Cockpit Camera
     const myEnt = planeEnts.get(myId);
     if (myEnt) {
       const pPos = myEnt.curPos;
@@ -647,13 +764,11 @@ export function createHeavyAirWorld(canvas) {
       tmpUp.set(0, 1, 0).applyQuaternion(pQuat).normalize();
 
       if (isCockpit) {
-        // First-person cockpit camera looking right down the aircraft gunsight!
-        camera.position.copy(pPos).addScaledVector(tmpUp, 1.05).addScaledVector(tmpFwd, 0.45);
+        camera.position.copy(pPos).addScaledVector(tmpUp, 1.08).addScaledVector(tmpFwd, 0.45);
         camera.up.copy(tmpUp);
         tmpLook.copy(camera.position).addScaledVector(tmpFwd, 250);
         camera.lookAt(tmpLook);
       } else {
-        // War Thunder 3rd-person chase camera aligned along the mouse-aim / free-look vector
         const lookVec = camControl.freeLookDir || aimDir || { x: tmpFwd.x, y: tmpFwd.y, z: tmpFwd.z };
         tmpAim.set(lookVec.x, lookVec.y, lookVec.z).normalize();
 
@@ -665,7 +780,6 @@ export function createHeavyAirWorld(canvas) {
         const gY = sampleTerrainHeight(targetCamX, targetCamZ) + 2.2;
         tmpVec.set(targetCamX, Math.max(gY, targetCamY), targetCamZ);
 
-        // Stall buffet camera shake for tactile feedback!
         const stl = myEnt.data.alive ? (myEnt.data.stl || 0) : 0;
         if (stl > 0.25) {
           const amp = (stl - 0.25) * 0.48;
@@ -690,7 +804,6 @@ export function createHeavyAirWorld(canvas) {
     renderer.render(scene, camera);
   }
 
-  // Project any 3D world point to 2D screen coordinates (for War Thunder dual crosshair & tags!)
   function projectToScreen(wx, wy, wz) {
     tmpVec.set(wx, wy, wz);
     const dist = camera.position.distanceTo(tmpVec);
@@ -729,6 +842,7 @@ export function createHeavyAirWorld(canvas) {
     resetMatch,
     syncFrame,
     spawnExplosion,
+    spawnParachute,
     render,
     renderHangarPreview,
     projectToScreen,
