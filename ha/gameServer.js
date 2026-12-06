@@ -1,9 +1,9 @@
 // =========================================================================
 // ha/gameServer.js — HEAVY AIR Authoritative Flight Combat Server (ESM)
 // Isolated Routes (/ha, /ha/ws) • PostgreSQL • Tier (±1) Matchmaking
-// Instant Solo vs Bots (30% Silver) • Realistic Lift & Dive Stall Recovery
-// Gentle Immediate Roll Return + Stronger Turn Assist • War Thunder Part Damage
-// Taildragger Ground Pitch • 10s Stopped Runway Repair • Emergency Eject (J)
+// Instant Solo vs Bots (30% Silver) • Progressive Stall & Dive Recovery
+// Responsive Turns • Gentle Immediate Roll Return • War Thunder Part Damage
+// Manual Landing Gear (G) • Taildragger Pitch • 10s Repair • Emergency Eject (J)
 // =========================================================================
 
 import path from "path";
@@ -252,7 +252,6 @@ export function attachHeavyAir(app, server, db = null) {
     plane.vx = 0;
     plane.vy = 0;
     plane.vz = 0;
-    // Taildragger aircraft rest with nose angled upward on the runway!
     plane.q = quatNormalize(
       quatMultiply(quatFromHeading(rw.heading), quatFromAxisAngle(1, 0, 0, -restPitch))
     );
@@ -267,6 +266,8 @@ export function attachHeavyAir(app, server, db = null) {
     plane.onGround = true;
     plane.landStatus = "runway"; // "air" | "runway" | "forced"
     plane.gearBroken = false;
+    plane.gearRetractable = !(def.shape === "biplane" || def.shape === "triplane");
+    plane.gearDown = true;
     plane.stalling = 0;
     plane.stallDropSign = Math.random() < 0.5 ? -1 : 1;
     plane.repairTimer = 0;
@@ -328,7 +329,6 @@ export function attachHeavyAir(app, server, db = null) {
       return `Pilot_${Math.floor(Math.random() * 900 + 100)}`;
     };
 
-    // Strict ±1 Tier pool for fair bot matchups!
     const tierPool = getAircraftForTierBand(anchorTier);
     const botPoolIds = tierPool.length > 0 ? tierPool.map((a) => a.id) : ["sopwith_camel"];
 
@@ -419,7 +419,6 @@ export function attachHeavyAir(app, server, db = null) {
   function tryLaunchTierMatchedQueue(now) {
     if (queue.length === 0) return;
 
-    // Anchor on the longest-waiting pilot and group pilots within ±1 Tier
     const anchor = queue[0];
     const compatible = queue
       .filter((e) => Math.abs(e.tier - anchor.tier) <= 1)
@@ -458,7 +457,6 @@ export function attachHeavyAir(app, server, db = null) {
     const invQ = quatConj(plane.q);
     const loc = quatRotateVec(invQ, hitWorldX - plane.x, hitWorldY - plane.y, hitWorldZ - plane.z);
 
-    // Scale part damage relative to aircraft durability
     const partDmg = Math.max(6, Math.round((dmg / Math.max(85, def.maxHp)) * 165));
     const prev = { ...plane.parts };
     let hitZone = "fuselage";
@@ -476,13 +474,11 @@ export function attachHeavyAir(app, server, db = null) {
       plane.parts.engine = Math.max(0, plane.parts.engine - partDmg);
       hitZone = "Engine";
     } else {
-      // Central fuselage splash damages engine or nearest wing lightly
       const splash = Math.round(partDmg * 0.45);
       if (loc.z >= 0) plane.parts.engine = Math.max(0, plane.parts.engine - splash);
       else plane.parts.tail = Math.max(0, plane.parts.tail - splash);
     }
 
-    // Critical component breakage alerts for the pilot
     if (!plane.isBot) {
       if (prev.wingL > 0 && plane.parts.wingL <= 0) notifyPilot(plane, "CRITICAL: Left Wing BROKEN! Heavy roll pull left!", "#ef4444");
       else if (prev.wingR > 0 && plane.parts.wingR <= 0) notifyPilot(plane, "CRITICAL: Right Wing BROKEN! Heavy roll pull right!", "#ef4444");
@@ -571,12 +567,12 @@ export function attachHeavyAir(app, server, db = null) {
     });
   }
 
-  // ==================== REALISTIC AERODYNAMICS, PART DAMAGE, LIFT, STALL & 10s REPAIR ====================
+  // ==================== REALISTIC AERODYNAMICS, PROGRESSIVE STALL, RESPONSIVE TURNS & MANUAL GEAR ====================
   function stepPlanePhysics(match, plane, dt, now) {
     if (!plane.alive) {
       if (plane.respawnAt > 0 && now >= plane.respawnAt && match.tickets[plane.team] > 0) {
         spawnPlaneOnRunway(plane, plane.slot);
-        notifyPilot(plane, "Cleared for takeoff! Hold W for full throttle.", "#38bdf8");
+        notifyPilot(plane, "Cleared for takeoff! Hold W for full throttle. Press G after liftoff to raise gear.", "#38bdf8");
       }
       return;
     }
@@ -586,11 +582,10 @@ export function attachHeavyAir(app, server, db = null) {
     const basis = getPlaneBasis(plane.q);
     const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
 
-    // Smooth engine throttle lag + Engine damage power loss!
     const engineRatio = clamp(parts.engine / 100, 0, 1);
     const engineDead = parts.engine <= 0;
     const targetThrottle = engineDead ? 0 : clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
-    const spoolRate = targetThrottle > plane.throttle ? 0.65 : 0.90;
+    const spoolRate = targetThrottle > plane.throttle ? 0.68 : 0.92;
     plane.throttle += clamp(targetThrottle - plane.throttle, -spoolRate * dt, spoolRate * dt);
 
     const speed = Math.hypot(plane.vx, plane.vy, plane.vz);
@@ -598,42 +593,37 @@ export function attachHeavyAir(app, server, db = null) {
     const vertLocalVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.up);
     const aoa = Math.atan2(-vertLocalVel, Math.max(3, fwdSpeed));
 
-    // Engine power directly linked to engine part health
     const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
 
-    // Wing structural integrity affects stall speed & lift
     const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
     const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
 
-    // 1. REALISTIC STALL & DIVE-TECHNIQUE RECOVERY
+    // 1. PROGRESSIVE REALISTIC STALL & DIVE-TECHNIQUE RECOVERY (NO SUDDEN NOSE JERK!)
     if (plane.onGround) {
       plane.stalling = 0;
     } else {
-      const noseDown = basis.fwd.y < -0.14;
-      const belowStall = fwdSpeed < effStallSpeed;
-      const highAoAStall = Math.abs(aoa) > 0.42 && fwdSpeed < effStallSpeed * 1.48;
-      const steepSlowClimb = basis.fwd.y > 0.58 && fwdSpeed < effStallSpeed * 1.24;
+      const noseDown = basis.fwd.y < -0.10;
+      const speedStallTarget = clamp((effStallSpeed * 1.12 - fwdSpeed) / (effStallSpeed * 0.62), 0, 1);
+      const aoaStallTarget = (Math.abs(aoa) > 0.64 && fwdSpeed < effStallSpeed * 1.32)
+        ? clamp((Math.abs(aoa) - 0.64) / 0.36, 0, 0.75)
+        : 0;
+      let targetStall = Math.max(speedStallTarget, aoaStallTarget);
 
-      if (noseDown && fwdSpeed >= effStallSpeed * 0.84 && Math.abs(aoa) < 0.44) {
-        // Real-world dive recovery technique: nose pointing down builds airflow & rapidly restores lift/control!
-        const recSpeed = 1.9 + clamp((fwdSpeed - effStallSpeed * 0.80) / effStallSpeed, 0, 1.5) * 2.4;
-        plane.stalling = clamp(plane.stalling - recSpeed * dt, 0, 1);
-      } else if (belowStall || highAoAStall || steepSlowClimb) {
-        const deficit = Math.max(
-          belowStall ? (effStallSpeed - fwdSpeed) / effStallSpeed : 0,
-          highAoAStall ? 0.42 : 0,
-          steepSlowClimb ? 0.36 : 0
-        );
-        // Slightly slower stall onset if nose is already dropping to recover
-        const onsetMult = noseDown ? 0.45 : 1.0;
-        plane.stalling = clamp(plane.stalling + (0.85 + deficit * 1.35) * onsetMult * dt, 0, 1);
+      if (noseDown && fwdSpeed >= effStallSpeed * 0.82 && Math.abs(aoa) < 0.56) {
+        targetStall *= 0.22;
+      }
+
+      if (targetStall > plane.stalling) {
+        const onsetRate = (noseDown ? 0.35 : 0.72) * dt;
+        plane.stalling = clamp(plane.stalling + Math.min(targetStall - plane.stalling, onsetRate), 0, 1);
       } else {
-        const excess = (fwdSpeed - effStallSpeed) / Math.max(10, effStallSpeed);
-        plane.stalling = clamp(plane.stalling - (1.40 + excess * 2.1) * dt, 0, 1);
+        const excess = Math.max(0, (fwdSpeed - effStallSpeed * 0.85) / Math.max(10, effStallSpeed));
+        const recRate = (1.30 + excess * 2.1 + (noseDown ? 0.65 : 0)) * dt;
+        plane.stalling = clamp(plane.stalling - Math.min(plane.stalling - targetStall, recRate), 0, 1);
       }
     }
 
-    // 2. WAR THUNDER MOUSE-AIM + STRONGER TURN-ASSIST ROLL + IMMEDIATE GENTLE LEVELING
+    // 2. WAR THUNDER MOUSE-AIM + RESPONSIVE TURN ELEVATOR + GENTLE IMMEDIATE ROLL RETURN
     const aimDir = normalize3(
       Number.isFinite(inp.aimX) ? inp.aimX : basis.fwd.x,
       Number.isFinite(inp.aimY) ? inp.aimY : basis.fwd.y,
@@ -651,11 +641,11 @@ export function attachHeavyAir(app, server, db = null) {
     let rollCmd  = 0; // + = Roll RIGHT
 
     if (!inp.freeLook) {
-      pitchCmd = clamp(localAimY * 2.5, -1, 1);
-      yawCmd   = clamp(-localAimX * 1.55, -1, 1);
+      pitchCmd = clamp(localAimY * 3.8, -1, 1);
+      yawCmd   = clamp(-localAimX * 1.8, -1, 1);
 
       if (localAimZ < 0) {
-        pitchCmd = localAimY >= -0.15 ? 1.0 : -0.8;
+        pitchCmd = localAimY >= -0.22 ? 1.0 : -0.85;
       }
 
       if (Math.abs(manualRoll) > 0.05) {
@@ -667,13 +657,11 @@ export function attachHeavyAir(app, server, db = null) {
         const tMag = Math.hypot(tx, ty, tz);
 
         if (tMag > 0.085) {
-          // Stronger mouse turn-assist bank into curves!
-          const bankWeight = clamp((tMag - 0.05) * 3.8, 0, 3.1);
+          const bankWeight = clamp((tMag - 0.05) * 4.0, 0, 3.2);
           const desUp = normalize3(tx * bankWeight, 1.0 + ty * bankWeight * 0.45, tz * bankWeight);
           const rollErr = Math.atan2(-dot3(desUp, basis.left), dot3(desUp, basis.up));
-          rollCmd = clamp(rollErr * 1.48, -0.94, 0.94);
+          rollCmd = clamp(rollErr * 1.52, -0.95, 0.95);
         } else {
-          // Immediate but WEAK & GENTLE leveling return so pilot doesn't fight A/D bank!
           const levelErr = Math.atan2(-basis.left.y, basis.up.y);
           rollCmd = clamp(levelErr * 0.16, -0.15, 0.15);
         }
@@ -682,29 +670,26 @@ export function attachHeavyAir(app, server, db = null) {
       rollCmd = manualRoll;
     }
 
-    // 3. PART DAMAGE CONTROL AUTHORITY & ASYMMETRIC ROLL PULL
+    // 3. PART DAMAGE AUTHORITY, RESPONSIVE TURN CONTROL & GRADUAL STALL NOSE-HEAVINESS
     const tailRatio = clamp(parts.tail / 100, 0, 1);
-    const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);   // Broken tail = NO rudder yaw!
-    const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);  // Broken tail = severely degraded elevator
+    const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
+    const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);
     const rollPartMult  = 0.35 + 0.65 * wingIntegrity;
 
     const speedRatio = fwdSpeed / effStallSpeed;
-    // Dynamic airflow over control surfaces: recovers smoothly in a dive as speed builds!
     const ctrlAuth = plane.onGround
-      ? clamp(fwdSpeed / def.takeoffSpeed, 0.15, 0.88)
-      : clamp(Math.pow(Math.max(0.12, speedRatio), 1.30), 0.14, 1.12) * (1 - plane.stalling * 0.65);
+      ? clamp(fwdSpeed / def.takeoffSpeed, 0.18, 0.90)
+      : clamp(Math.pow(Math.max(0.18, speedRatio), 1.12), 0.18, 1.18) * (1 - plane.stalling * 0.52);
     const highSpeedStiff = speed > def.maxSpeed
-      ? clamp(1 - (speed - def.maxSpeed) / (def.diveMaxSpeed * 1.45), 0.55, 1)
+      ? clamp(1 - (speed - def.maxSpeed) / (def.diveMaxSpeed * 2.0), 0.74, 1)
       : 1;
 
-    let targetP = pitchCmd * def.pitchRate * ctrlAuth * highSpeedStiff * pitchPartMult;
-    let targetR = rollCmd  * def.rollRate  * ctrlAuth * highSpeedStiff * rollPartMult;
-    let targetY = yawCmd   * def.yawRate   * ctrlAuth * yawPartMult;
+    let targetP = pitchCmd * (def.pitchRate * 1.18) * ctrlAuth * highSpeedStiff * pitchPartMult;
+    let targetR = rollCmd  * (def.rollRate  * 1.06) * ctrlAuth * highSpeedStiff * rollPartMult;
+    let targetY = yawCmd   * (def.yawRate   * 1.08) * ctrlAuth * yawPartMult;
 
-    // Broken / Damaged Wing asymmetric roll pull!
-    // wingL < wingR -> pulls roll LEFT (negative r); wingR < wingL -> pulls roll RIGHT (positive r)
     if (!plane.onGround) {
-      const wingImbalance = (parts.wingL - parts.wingR) / 100; // -1..+1
+      const wingImbalance = (parts.wingL - parts.wingR) / 100;
       if (Math.abs(wingImbalance) > 0.05) {
         const flowScale = clamp(fwdSpeed / def.stallSpeed, 0.35, 1.6);
         targetR += wingImbalance * 1.55 * flowScale;
@@ -716,17 +701,19 @@ export function attachHeavyAir(app, server, db = null) {
       targetR = clamp(-basis.left.y * 3.5, -1, 1);
       if (fwdSpeed < def.takeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
       targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0) * Math.max(0.25, yawPartMult);
-    } else if (plane.stalling > 0.22) {
-      // Realistic stall wing-drop & nose-drop (diminishes smoothly once nose points down to recover!)
-      const sPow = (plane.stalling - 0.22) / 0.78;
-      const diveAlign = clamp(1 + basis.fwd.y * 1.35, 0.18, 1.35);
-      targetP -= (1.05 + sPow * 0.90) * diveAlign;
-      const biasSign = parts.wingL < parts.wingR - 15 ? -1 : parts.wingR < parts.wingL - 15 ? 1 : plane.stallDropSign;
-      targetR += biasSign * (0.85 + sPow * 1.35) * diveAlign;
-      targetY += biasSign * 0.40 * sPow * diveAlign;
+    } else if (plane.stalling > 0.05) {
+      const sCurve = Math.pow(plane.stalling, 1.85);
+      const diveAlign = clamp(1 + basis.fwd.y * 1.25, 0.15, 1.25);
+      targetP -= sCurve * 0.95 * diveAlign;
+      if (plane.stalling > 0.38) {
+        const deepStall = (plane.stalling - 0.38) / 0.62;
+        const biasSign = parts.wingL < parts.wingR - 15 ? -1 : parts.wingR < parts.wingL - 15 ? 1 : plane.stallDropSign;
+        targetR += biasSign * (deepStall * deepStall) * 1.35 * diveAlign;
+        targetY += biasSign * (deepStall * deepStall) * 0.35 * diveAlign;
+      }
     }
 
-    const rotResp = clamp(5.8 - (def.mass / 2400), 2.5, 5.4);
+    const rotResp = clamp(7.4 - (def.mass / 2800), 4.4, 6.8);
     const rotBlend = 1 - Math.exp(-rotResp * dt);
     plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
     plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
@@ -739,28 +726,26 @@ export function attachHeavyAir(app, server, db = null) {
 
     const nb = getPlaneBasis(plane.q);
 
-    // 4. REALISTIC AERODYNAMIC LIFT, THRUST, GRAVITY, DRAG & INERTIA
+    // 4. REALISTIC PROGRESSIVE LIFT, TURN CENTRIPETAL FORCE, THRUST, DRAG & INERTIA
     const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
     const airDensity = Math.max(0.28, 1 - altRatio * 0.62);
 
-    // Real propellers produce stronger static thrust at low airspeed (clean runway takeoff for heavy WWII planes!)
     const staticPropBoost = 1.0 + 0.42 * clamp(1 - fwdSpeed / (def.takeoffSpeed * 1.25), 0, 1);
     const thrustAcc = (def.maxThrust / def.mass) * plane.throttle * engineMult * staticPropBoost * (0.45 + 0.55 * airDensity);
     let ax = nb.fwd.x * thrustAcc;
     let ay = nb.fwd.y * thrustAcc - 9.81;
     let az = nb.fwd.z * thrustAcc;
 
-    // Realistic Airfoil Lift: smooth 1G cruise support above stall + AoA maneuvering lift (no ballooning!)
-    const stallLiftMult = 1 - plane.stalling * 0.74;
-    const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.01), 2), 0, 1.08);
+    const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
+    const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
     const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
-    const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.18), 2);
-    const aoaCl = Math.abs(aoa) <= 0.42
-      ? (aoa * 2.95)
-      : Math.sign(aoa) * Math.max(0.20, 1.24 - (Math.abs(aoa) - 0.42) * 2.4);
+    const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.15), 2);
+    const aoaCl = Math.abs(aoa) <= 0.48
+      ? (aoa * 3.35)
+      : Math.sign(aoa) * Math.max(0.24, 1.60 - (Math.abs(aoa) - 0.48) * 2.2);
     const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl;
-    const liftAcc = clamp(baseLift + maneuverLift, -22, 38);
+    const liftAcc = clamp(baseLift + maneuverLift, -24, 46);
 
     if (!plane.onGround || fwdSpeed > def.takeoffSpeed * 0.85) {
       ax += nb.up.x * liftAcc;
@@ -768,10 +753,10 @@ export function attachHeavyAir(app, server, db = null) {
       az += nb.up.z * liftAcc;
     }
 
-    // Parasitic drag + Induced drag from G-turns & broken surfaces
+    const gearDrag = (!plane.onGround && plane.gearRetractable && plane.gearDown && !plane.gearBroken) ? 0.00028 : 0;
     const damageDrag = 1 + (1 - wingIntegrity) * 0.45 + (1 - tailRatio) * 0.15;
     const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.45;
-    const dragAcc = (def.dragCoeff * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.060);
+    const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.056);
     if (speed > 0.2) {
       ax -= (plane.vx / speed) * dragAcc;
       ay -= (plane.vy / speed) * dragAcc;
@@ -782,10 +767,9 @@ export function attachHeavyAir(app, server, db = null) {
     plane.vy += ay * dt;
     plane.vz += az * dt;
 
-    // Velocity-to-Nose tracking governed by weight inertia & airflow
     if (!plane.onGround && speed > 4) {
-      const alignRate = def.inertiaLerp * airDensity * (1 - plane.stalling * 0.72) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.25);
-      const alignBlend = clamp(alignRate * dt, 0, 0.44);
+      const alignRate = (def.inertiaLerp * 1.25) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.30);
+      const alignBlend = clamp(alignRate * dt, 0, 0.50);
       const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
       plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
       plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
@@ -810,7 +794,7 @@ export function attachHeavyAir(app, server, db = null) {
       if (plane.vy > 0) plane.vy *= 0.3;
     }
 
-    // 5. GROUND CONTACT: TAILDRAGGER PITCH, CLEAN TAKEOFF, LANDING, FORCED LANDING & 10s REPAIR
+    // 5. GROUND CONTACT: TAILDRAGGER PITCH, MANUAL GEAR CHECK, LANDING, FORCED LANDING & 10s REPAIR
     const groundY = sampleTerrainHeight(plane.x, plane.z);
     const bellyY = groundY + 1.85;
 
@@ -834,7 +818,8 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        if (rw && sinkRate <= 7.8 && upright >= 0.80) {
+        const gearReady = plane.gearDown && !plane.gearBroken;
+        if (rw && gearReady && sinkRate <= 7.8 && upright >= 0.80) {
           plane.onGround = true;
           plane.landStatus = "runway";
           plane.repairTimer = 0;
@@ -850,6 +835,7 @@ export function attachHeavyAir(app, server, db = null) {
             }
           }
         } else {
+          const forgotGear = rw && !gearReady;
           plane.onGround = true;
           plane.landStatus = "forced";
           plane.gearBroken = true;
@@ -858,7 +844,7 @@ export function attachHeavyAir(app, server, db = null) {
           plane.y = bellyY;
           plane.vy = 0;
           const impactDmg = Math.round(
-            Math.max(12, sinkRate * 3.8 + (rw ? 0 : 18) + (1 - upright) * 35)
+            Math.max(12, sinkRate * 3.8 + (rw ? (forgotGear ? 16 : 0) : 18) + (1 - upright) * 35)
           );
           plane.hp = Math.max(0, plane.hp - impactDmg);
           if (!plane.isBot) {
@@ -866,12 +852,14 @@ export function attachHeavyAir(app, server, db = null) {
             if (s) sendJson(s.ws, { type: "sfx", k: "land_forced" });
           }
           if (plane.hp <= 0) {
-            destroyPlane(match, plane, "Destroyed during forced landing!", null, now);
+            destroyPlane(match, plane, forgotGear ? "Destroyed in gear-up belly landing!" : "Destroyed during forced landing!", null, now);
             return;
           }
           notifyPilot(
             plane,
-            `FORCED LANDING! (-${impactDmg} HP) ${rw ? "Stop completely for 10s to repair!" : "Hold S to stop for base recovery!"}`,
+            forgotGear
+              ? `BELLY LANDING — GEAR WAS UP [G]! (-${impactDmg} HP) Stop 10s on runway to repair!`
+              : `FORCED LANDING! (-${impactDmg} HP) ${rw ? "Stop completely for 10s to repair!" : "Hold S to stop for base recovery!"}`,
             "#f97316"
           );
         }
@@ -879,9 +867,8 @@ export function attachHeavyAir(app, server, db = null) {
         plane.y = bellyY;
         if (plane.vy < 0) plane.vy = 0;
 
-        // TAILDRAGGER GROUND PITCH: Nose tilts upward at low speed, tail levels smoothly on takeoff roll!
         const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
-        const restPitch = plane.gearBroken ? 0.0 : (def.groundPitch || 0);
+        const restPitch = (plane.gearBroken || !plane.gearDown) ? 0.0 : (def.groundPitch || 0);
         const tailLiftFrac = clamp((fwdSpeed - def.takeoffSpeed * 0.32) / Math.max(8, def.takeoffSpeed * 0.45), 0, 1);
         const minGroundPitch = restPitch * (1 - tailLiftFrac);
         const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
@@ -896,10 +883,9 @@ export function attachHeavyAir(app, server, db = null) {
           quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -smoothPitch))
         );
 
-        // Realistic linear wheel rolling resistance & firm brakes (never prevents takeoff!)
         const horizSpd = Math.hypot(plane.vx, plane.vz);
         const braking = plane.throttle < 0.14;
-        const decel = plane.gearBroken
+        const decel = (plane.gearBroken || !plane.gearDown)
           ? 11.5
           : rw
             ? (braking ? 8.2 : 0.22)
@@ -915,9 +901,8 @@ export function attachHeavyAir(app, server, db = null) {
           plane.vz = 0;
         }
 
-        // Keep ground roll aligned cleanly with nose wheels so steering on runway feels crisp
         const postHoriz = Math.hypot(plane.vx, plane.vz);
-        if (postHoriz > 0.5 && !plane.gearBroken) {
+        if (postHoriz > 0.5 && !plane.gearBroken && plane.gearDown) {
           const hx = Math.sin(flatHeading);
           const hz = Math.cos(flatHeading);
           const steerBlend = Math.min(1, 5.5 * dt);
@@ -925,7 +910,6 @@ export function attachHeavyAir(app, server, db = null) {
           plane.vz += (hz * postHoriz - plane.vz) * steerBlend;
         }
 
-        // 10-SECOND STOPPED RUNWAY REPAIR & REARM
         const needsFix =
           plane.hp < plane.maxHp ||
           plane.ammo < plane.maxAmmo ||
@@ -943,6 +927,7 @@ export function attachHeavyAir(app, server, db = null) {
             plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
             plane.ammo = plane.maxAmmo;
             plane.gearBroken = false;
+            plane.gearDown = true;
             plane.landStatus = "runway";
             plane.repairTimer = 0;
             plane.repairNotified = false;
@@ -953,7 +938,6 @@ export function attachHeavyAir(app, server, db = null) {
           plane.repairNotified = false;
         }
 
-        // Off-runway Forced Landing Recovery once plane stops
         if (!rw && plane.landStatus === "forced" && postHoriz < 4.0) {
           plane.stoppedForcedTimer = (plane.stoppedForcedTimer || 0) + dt;
           if (plane.stoppedForcedTimer >= 4.0) {
@@ -965,8 +949,7 @@ export function attachHeavyAir(app, server, db = null) {
           plane.stoppedForcedTimer = 0;
         }
 
-        // Clean Runway Liftoff!
-        if (!plane.gearBroken && !engineDead && postHoriz >= def.takeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= def.takeoffSpeed * 1.10)) {
+        if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= def.takeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= def.takeoffSpeed * 1.10)) {
           plane.onGround = false;
           plane.landStatus = "air";
           plane.repairTimer = 0;
@@ -980,7 +963,7 @@ export function attachHeavyAir(app, server, db = null) {
       plane.repairTimer = 0;
     }
   }
-  // ==================== SMARTER ANTI-STALL BOT AI (PROPER THROTTLE & ENERGY MANAGEMENT) ====================
+  // ==================== SMARTER ANTI-STALL BOT AI (PROPER THROTTLE & GEAR RETRACTION) ====================
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot) return;
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
@@ -996,6 +979,11 @@ export function attachHeavyAir(app, server, db = null) {
     const groundFar  = sampleTerrainHeight(plane.x + basis.fwd.x * 260, plane.z + basis.fwd.z * 260);
     const agl = plane.y - groundNow;
     const aheadClearance = (plane.y + plane.vy * 2.2) - Math.max(groundNear, groundFar);
+
+    // Bots retract landing gear cleanly once safely airborne
+    if (plane.gearRetractable && !plane.gearBroken) {
+      if (!plane.onGround && agl > 45 && plane.gearDown) plane.gearDown = false;
+    }
 
     let desiredAim = { x: basis.fwd.x, y: basis.fwd.y, z: basis.fwd.z };
     let desiredThrottle = 0.94;
@@ -1022,13 +1010,12 @@ export function attachHeavyAir(app, server, db = null) {
       }
     }
 
-    // 1. CLEAN RUNWAY TAKEOFF (100% throttle, gentle rotation only once at takeoffSpeed!)
+    // 1. CLEAN RUNWAY TAKEOFF
     if (plane.onGround || (ai.phase === "takeoff" && agl < 120)) {
       ai.phase = "takeoff";
       desiredThrottle = 1.0;
       const rwDirZ = plane.team === "blue" ? -1 : 1;
       const readyToRotate = speed >= def.takeoffSpeed * 0.96;
-      // Don't pitch too steeply during initial climb so heavy WWII planes build speed cleanly!
       const climbPitch = !readyToRotate ? 0.04 : speed < minSafeSpeed ? 0.14 : 0.26;
       desiredAim = normalize3(0, climbPitch, rwDirZ);
       if (!plane.onGround && agl >= 115 && speed >= minSafeSpeed * 0.95) ai.phase = "combat";
@@ -1038,7 +1025,7 @@ export function attachHeavyAir(app, server, db = null) {
       desiredThrottle = 1.0;
       desiredAim = evadeVec;
     }
-    // 3. REALISTIC DIVE STALL RECOVERY (Drop nose + 100% throttle to rebuild airspeed!)
+    // 3. REALISTIC DIVE STALL RECOVERY
     else if (plane.stalling > 0.14 || speed < def.stallSpeed * 1.24) {
       desiredThrottle = 1.0;
       const divePitch = agl > 140 ? -0.32 : agl > 85 ? -0.10 : 0.06;
@@ -1054,7 +1041,7 @@ export function attachHeavyAir(app, server, db = null) {
       desiredThrottle = 0.96;
       desiredAim = normalize3(-plane.x, clamp((380 - plane.y) * 0.35, -0.25, 0.22), -plane.z);
     }
-    // 5. BREAK-OFF / EXTEND MANEUVER (keeps 100% throttle to hold energy!)
+    // 5. BREAK-OFF / EXTEND MANEUVER
     else if (now < (ai.extendUntil || 0)) {
       desiredThrottle = 1.0;
       const climbBias = (plane.y < 400 && speed > minSafeSpeed * 1.08) ? 0.18 : 0.02;
@@ -1093,7 +1080,6 @@ export function attachHeavyAir(app, server, db = null) {
           ai.evadeSign = Math.random() < 0.5 ? -1 : 1;
         }
 
-        // Human-like imperfect lead & gentle wobble (fair opponent, never laser aimbot)
         const leadT = clamp((dist / def.muzzleSpeed) * 0.76, 0, 1.02);
         const tSec = now * 0.001 + ai.wobbleSeed;
         const wobbleAmp = 8.5 + Math.min(16, dist * 0.022);
@@ -1106,7 +1092,7 @@ export function attachHeavyAir(app, server, db = null) {
 
         desiredAim = normalize3(aimTx - plane.x, aimTy - plane.y, aimTz - plane.z);
 
-        // STRICT ENERGY PROTECTION: Bots never stall themselves chasing high enemies!
+        // Energy protection: bots never stall chasing high targets
         if (speed < minSafeSpeed) {
           desiredThrottle = 1.0;
           desiredAim = normalize3(desiredAim.x, Math.min(desiredAim.y, 0.05), desiredAim.z);
@@ -1114,7 +1100,6 @@ export function attachHeavyAir(app, server, db = null) {
           desiredThrottle = 1.0;
           desiredAim = normalize3(desiredAim.x, Math.min(desiredAim.y, 0.24), desiredAim.z);
         } else {
-          // Only ease throttle when close AND flying fast
           desiredThrottle = (dist < 175 && speed > def.maxSpeed * 0.88) ? 0.80 : 0.96;
         }
 
@@ -1126,7 +1111,6 @@ export function attachHeavyAir(app, server, db = null) {
           );
         }
 
-        // Bots only fire when nose points at target AND no ally is in the line of fire
         const toTarget = normalize3(aimTx - plane.x, aimTy - plane.y, aimTz - plane.z);
         const noseAlign = dot3(basis.fwd, toTarget);
 
@@ -1494,6 +1478,8 @@ export function attachHeavyAir(app, server, db = null) {
         ls: p.landStatus,
         stl: Math.round(p.stalling * 100) / 100,
         gb: p.gearBroken ? 1 : 0,
+        gd: p.gearDown ? 1 : 0,
+        gr: p.gearRetractable ? 1 : 0,
         resp: p.alive ? 0 : Math.max(0, Math.ceil((p.respawnAt - now) / 1000)),
         k: p.kills,
         d: p.deaths
@@ -1752,6 +1738,34 @@ export function attachHeavyAir(app, server, db = null) {
           if (!plane || !plane.alive) return;
           destroyPlane(match, plane, "Pilot bailed out (Ejected)!", null, now, true);
           notifyPilot(plane, "Ejected safely! Respawning fresh aircraft on runway...", "#38bdf8");
+          return;
+        }
+
+        // --- MANUAL LANDING GEAR TOGGLE (G) ---
+        if (msg.type === "toggle_gear") {
+          if (!s.matchId) return;
+          const match = matches.get(s.matchId);
+          const plane = match?.planes?.get(s.id);
+          if (!plane || !plane.alive) return;
+          if (!plane.gearRetractable) {
+            notifyPilot(plane, "This aircraft has fixed landing gear.", "#94a3b8");
+            return;
+          }
+          if (plane.gearBroken) {
+            notifyPilot(plane, "Landing gear damaged! Stop 10s on your runway to repair.", "#f87171");
+            return;
+          }
+          if (plane.onGround) {
+            notifyPilot(plane, "Cannot retract landing gear while on the ground!", "#facc15");
+            return;
+          }
+          plane.gearDown = !plane.gearDown;
+          sendJson(ws, { type: "sfx", k: "land_clean" });
+          notifyPilot(
+            plane,
+            plane.gearDown ? "Landing Gear LOWERED [G] (Extra drag in flight)" : "Landing Gear RETRACTED [G]",
+            plane.gearDown ? "#4ade80" : "#38bdf8"
+          );
           return;
         }
 
