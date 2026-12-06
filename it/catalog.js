@@ -1,24 +1,24 @@
 // =========================================================================
 // it/catalog.js — IRON TIDES Modular Modern Naval Warfare Catalog
+// Grounded Hardpoint Coordinates • Balanced AA Burst/Cooldown Limits
 // Hulls (PT Boat -> Carrier & Submarine) • Engines • Armor • Weapons • Air
-// Weight & Energy Limits • Dynamic Tier (1-10) for ±1 Tier Matchmaking
 // =========================================================================
 
 export const IT_CONFIG = {
   teamSize: 5,
   maxShips: 3,
-  queueMaxWaitSec: 120,      // Waits up to 2 minutes before backfilling with Tier-matched AI bots
-  tierSpread: 1,             // Matchmaking allows ±1 Tier difference
-  matchDurationSec: 900,     // 15-minute strategic naval battle
-  sectorCaptureSec: 18.0,    // Calm tactical capture speed for sectors
-  baseCaptureSec: 26.0,      // Capturing Enemy Main Base = Instant Victory!
+  queueMaxWaitSec: 120,
+  tierSpread: 1,
+  matchDurationSec: 900,
+  sectorCaptureSec: 18.0,
+  baseCaptureSec: 26.0,
   sectorRadius: 52.0,
   baseRadius: 58.0,
-  sectorTickPoints: 2,       // +2 pts per held sector every 3 seconds
+  sectorTickPoints: 2,
   killPointsTdm: 100,
   killPointsDom: 65,
-  arenaHalfSize: 650,        // 1300m x 1300m naval theater
-  subMaxDepth: -18.0,        // Submarine max dive depth
+  arenaHalfSize: 650,
+  subMaxDepth: -18.0,
   subPeriscopeDepth: -7.5,
   subBatteryMax: 100
 };
@@ -41,7 +41,7 @@ export const SLOT_COLORS = {
   air: "#c084fc"
 };
 
-// ==================== HULLS (PT BOAT, CORVETTE, FRIGATE, SUB, DDG, CRUISER, LHD, CVN) ====================
+// ==================== HULLS (GROUNDED HARDPOINT COORDINATES) ====================
 export const HULLS = {
   hull_pt: {
     id: "hull_pt",
@@ -59,9 +59,9 @@ export const HULLS = {
     cost: 0,
     style: "pt",
     slots: [
-      { key: "G0", type: "gun",  label: "Bow Mount",      lx: 0, lz: -4.2, ly: 2.0 },
-      { key: "T0", type: "torp", label: "Deck Torp/ASW",  lx: 0, lz:  2.8, ly: 1.8 },
-      { key: "A0", type: "aa",   label: "Stern AA/MG",    lx: 0, lz:  5.2, ly: 2.2 }
+      { key: "G0", type: "gun",  label: "Bow Mount",      lx: 0, lz: -3.6, ly: 1.98 },
+      { key: "T0", type: "torp", label: "Deck Torp/ASW",  lx: 0, lz:  3.6, ly: 1.94 },
+      { key: "A0", type: "aa",   label: "Bridge AA/MG",   lx: 0, lz:  0.8, ly: 3.75 }
     ],
     desc: "Fast patrol torpedo boat. Tiny silhouette and blistering agility, ideal for ambushes and rapid cap contests."
   },
@@ -81,11 +81,11 @@ export const HULLS = {
     cost: 0,
     style: "corvette",
     slots: [
-      { key: "G0", type: "gun",     label: "Bow Gun",        lx: 0, lz: -7.5, ly: 2.9 },
-      { key: "M0", type: "missile", label: "Mid VLS Cell",   lx: 0, lz: -2.2, ly: 3.1 },
-      { key: "T0", type: "torp",    label: "ASW / Torp Bay", lx: 0, lz:  3.0, ly: 2.8 },
-      { key: "A0", type: "aa",      label: "Bridge AA",      lx: 0, lz:  1.2, ly: 5.4 },
-      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0, lz:  8.4, ly: 2.9 }
+      { key: "G0", type: "gun",     label: "Bow Gun",        lx: 0, lz: -7.2, ly: 2.90 },
+      { key: "M0", type: "missile", label: "Mid VLS Cell",   lx: 0, lz: -4.4, ly: 2.86 },
+      { key: "T0", type: "torp",    label: "ASW / Torp Bay", lx: 0, lz:  3.2, ly: 2.86 },
+      { key: "A0", type: "aa",      label: "Bridge Roof AA", lx: 0, lz: -1.4, ly: 5.75 },
+      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0, lz:  8.0, ly: 2.86 }
     ],
     desc: "Stealth coastal combatant combining nimble handling with a compact helipad and anti-submarine capability."
   },
@@ -105,13 +105,13 @@ export const HULLS = {
     cost: 0,
     style: "frigate",
     slots: [
-      { key: "G0", type: "gun",     label: "Bow Turret",     lx: 0,    lz: -11.5, ly: 3.5 },
-      { key: "M0", type: "missile", label: "Fwd VLS Bank",   lx: 0,    lz:  -6.8, ly: 3.6 },
-      { key: "M1", type: "missile", label: "Mid Missile Pod",lx: 0,    lz:   2.6, ly: 3.8 },
-      { key: "T0", type: "torp",    label: "Torp / ASW Deck",lx: 0,    lz:   6.4, ly: 3.4 },
-      { key: "A0", type: "aa",      label: "Fwd AA Mount",   lx: 0,    lz:  -4.2, ly: 5.8 },
-      { key: "A1", type: "aa",      label: "Hangar Roof AA", lx: 0,    lz:   5.5, ly: 6.2 },
-      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0,    lz:  12.2, ly: 3.5 }
+      { key: "G0", type: "gun",     label: "Bow Turret",     lx: 0, lz: -10.8, ly: 3.50 },
+      { key: "M0", type: "missile", label: "Fwd VLS Bank",   lx: 0, lz:  -7.4, ly: 3.46 },
+      { key: "M1", type: "missile", label: "Mid Missile Pod",lx: 0, lz:   2.8, ly: 3.46 },
+      { key: "T0", type: "torp",    label: "Torp / ASW Deck",lx: 0, lz:   5.4, ly: 3.46 },
+      { key: "A0", type: "aa",      label: "Bridge AA",      lx: 0, lz:  -3.2, ly: 7.25 },
+      { key: "A1", type: "aa",      label: "Hangar Roof AA", lx: 0, lz:   7.4, ly: 5.95 },
+      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0, lz:  12.0, ly: 3.46 }
     ],
     desc: "Multi-role modern guided-missile frigate. Balanced firepower, dual AA stations, ASW gear, and helipad."
   },
@@ -131,9 +131,9 @@ export const HULLS = {
     cost: 0,
     style: "sub",
     slots: [
-      { key: "T0", type: "torp",    label: "Bow Tubes Port", lx: -1.3, lz: -11.0, ly: 1.0 },
-      { key: "T1", type: "torp",    label: "Bow Tubes Stbd", lx:  1.3, lz: -11.0, ly: 1.0 },
-      { key: "M0", type: "missile", label: "VLS Silo Tube",  lx:  0,   lz:   3.2, ly: 2.2 }
+      { key: "T0", type: "torp",    label: "Bow Tubes Port", lx: -1.1, lz: -8.2, ly: 1.85 },
+      { key: "T1", type: "torp",    label: "Bow Tubes Stbd", lx:  1.1, lz: -8.2, ly: 1.85 },
+      { key: "M0", type: "missile", label: "VLS Silo Tube",  lx:  0,   lz:  3.0, ly: 2.25 }
     ],
     desc: "Stealth attack submarine. Submerge to evade guns & missiles, ambush with torpedoes, beware ASW & depth charges!"
   },
@@ -153,14 +153,14 @@ export const HULLS = {
     cost: 1200,
     style: "ddg",
     slots: [
-      { key: "G0", type: "gun",     label: "Bow Gun A",      lx: 0, lz: -14.8, ly: 4.0 },
-      { key: "G1", type: "gun",     label: "Superfiring B",  lx: 0, lz: -10.2, ly: 5.6 },
-      { key: "M0", type: "missile", label: "Fwd VLS Array",  lx: 0, lz:  -6.5, ly: 4.1 },
-      { key: "M1", type: "missile", label: "Aft VLS Array",  lx: 0, lz:   5.2, ly: 4.2 },
-      { key: "T0", type: "torp",    label: "Mid Torp/ASW",   lx: 0, lz:   1.5, ly: 3.9 },
-      { key: "A0", type: "aa",      label: "Fwd CIWS/Flak",  lx: 0, lz:  -4.2, ly: 7.4 },
-      { key: "A1", type: "aa",      label: "Aft CIWS/Flak",  lx: 0, lz:   9.2, ly: 6.8 },
-      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0, lz:  15.6, ly: 4.0 }
+      { key: "G0", type: "gun",     label: "Bow Gun A",      lx: 0, lz: -13.4, ly: 4.00 },
+      { key: "G1", type: "gun",     label: "Superfiring B",  lx: 0, lz:  -9.6, ly: 3.98 },
+      { key: "M0", type: "missile", label: "Fwd VLS Array",  lx: 0, lz:  -6.4, ly: 3.96 },
+      { key: "M1", type: "missile", label: "Aft VLS Array",  lx: 0, lz:   5.6, ly: 3.96 },
+      { key: "T0", type: "torp",    label: "Mid Torp/ASW",   lx: 0, lz:   2.6, ly: 3.96 },
+      { key: "A0", type: "aa",      label: "Fwd CIWS/Flak",  lx: 0, lz:  -3.6, ly: 7.75 },
+      { key: "A1", type: "aa",      label: "Hangar Roof AA", lx: 0, lz:   9.0, ly: 6.45 },
+      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0, lz:  15.0, ly: 3.96 }
     ],
     desc: "Heavy guided-missile destroyer with twin main guns, dual VLS arrays, strong fleet air defense, and helipad."
   },
@@ -180,16 +180,16 @@ export const HULLS = {
     cost: 2400,
     style: "cruiser",
     slots: [
-      { key: "G0", type: "gun",     label: "Bow Heavy A",    lx: 0,    lz: -17.5, ly: 4.5 },
-      { key: "G1", type: "gun",     label: "Stern Heavy X",  lx: 0,    lz:  11.5, ly: 4.5 },
-      { key: "M0", type: "missile", label: "Fwd Silo Bank",  lx: 0,    lz: -11.5, ly: 4.6 },
-      { key: "M1", type: "missile", label: "Mid Silo Bank",  lx: 0,    lz:   2.5, ly: 4.8 },
-      { key: "M2", type: "missile", label: "Aft Silo Bank",  lx: 0,    lz:   6.8, ly: 4.8 },
-      { key: "T0", type: "torp",    label: "Torp / ASW Deck",lx: 0,    lz:  -1.5, ly: 4.4 },
-      { key: "A0", type: "aa",      label: "Bridge AA",      lx: 0,    lz:  -6.5, ly: 8.6 },
-      { key: "A1", type: "aa",      label: "Port AA",        lx: -4.2, lz:   1.0, ly: 5.4 },
-      { key: "A2", type: "aa",      label: "Stbd AA",        lx:  4.2, lz:   1.0, ly: 5.4 },
-      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0,    lz:  18.8, ly: 4.5 }
+      { key: "G0", type: "gun",     label: "Bow Heavy A",    lx: 0,    lz: -16.2, ly: 4.50 },
+      { key: "G1", type: "gun",     label: "Stern Heavy X",  lx: 0,    lz:  13.2, ly: 4.46 },
+      { key: "M0", type: "missile", label: "Fwd Silo Bank",  lx: 0,    lz: -11.4, ly: 4.46 },
+      { key: "M1", type: "missile", label: "Mid Silo Bank",  lx: 0,    lz:   5.2, ly: 4.46 },
+      { key: "M2", type: "missile", label: "Aft Silo Bank",  lx: 0,    lz:   8.4, ly: 4.46 },
+      { key: "T0", type: "torp",    label: "Torp / ASW Deck",lx: 0,    lz:   2.2, ly: 4.46 },
+      { key: "A0", type: "aa",      label: "Bridge AA",      lx: 0,    lz:  -4.2, ly: 9.05 },
+      { key: "A1", type: "aa",      label: "Port Deck AA",   lx: -4.0, lz:   0.5, ly: 4.46 },
+      { key: "A2", type: "aa",      label: "Stbd Deck AA",   lx:  4.0, lz:   0.5, ly: 4.46 },
+      { key: "H0", type: "heli",    label: "Stern Helipad",  lx: 0,    lz:  18.2, ly: 4.46 }
     ],
     desc: "Flagship missile cruiser built to anchor battle lines with massive armor, 3 missile silos, and triple AA."
   },
@@ -209,12 +209,12 @@ export const HULLS = {
     cost: 2800,
     style: "lhd",
     slots: [
-      { key: "G0", type: "gun",     label: "Bow Defense Gun",lx: -3.6, lz: -18.5, ly: 5.3 },
-      { key: "M0", type: "missile", label: "Island VLS",     lx:  4.8, lz:  -6.0, ly: 5.5 },
-      { key: "A0", type: "aa",      label: "Fwd Island AA",  lx:  4.8, lz:  -9.5, ly: 8.8 },
-      { key: "A1", type: "aa",      label: "Aft Deck AA",    lx:  4.8, lz:  14.0, ly: 6.2 },
-      { key: "W0", type: "air",     label: "Air Wing 1",     lx: -2.0, lz:  -4.0, ly: 5.4 },
-      { key: "W1", type: "air",     label: "Air Wing 2",     lx: -2.0, lz:   8.0, ly: 5.4 }
+      { key: "G0", type: "gun",     label: "Bow Defense Gun",lx: -2.8, lz: -18.2, ly: 5.82 },
+      { key: "M0", type: "missile", label: "Island VLS",     lx:  4.6, lz: -11.5, ly: 5.82 },
+      { key: "A0", type: "aa",      label: "Island Roof AA", lx:  4.6, lz:  -3.2, ly: 11.05 },
+      { key: "A1", type: "aa",      label: "Aft Deck AA",    lx:  4.6, lz:  14.0, ly: 5.82 },
+      { key: "W0", type: "air",     label: "Air Wing 1",     lx: -2.0, lz:  -4.5, ly: 5.84 },
+      { key: "W1", type: "air",     label: "Air Wing 2",     lx: -2.0, lz:   8.5, ly: 5.84 }
     ],
     desc: "Amphibious hybrid assault carrier. Launches 2 mixed helicopter or jet squadrons while retaining direct guns & VLS."
   },
@@ -234,20 +234,20 @@ export const HULLS = {
     cost: 4200,
     style: "cvn",
     slots: [
-      { key: "M0", type: "missile", label: "Self-Def VLS",   lx:  6.2, lz:  -4.0, ly: 6.0 },
-      { key: "A0", type: "aa",      label: "Bow Port AA",    lx: -6.8, lz: -19.0, ly: 6.0 },
-      { key: "A1", type: "aa",      label: "Bow Stbd AA",    lx:  6.8, lz: -19.0, ly: 6.0 },
-      { key: "A2", type: "aa",      label: "Island AA",      lx:  6.2, lz:   2.0, ly: 10.2 },
-      { key: "A3", type: "aa",      label: "Stern AA",       lx:  6.2, lz:  21.0, ly: 6.0 },
-      { key: "W0", type: "air",     label: "Squadron Alpha", lx: -2.4, lz: -11.0, ly: 6.0 },
-      { key: "W1", type: "air",     label: "Squadron Bravo", lx: -2.4, lz:   2.0, ly: 6.0 },
-      { key: "W2", type: "air",     label: "Squadron Charlie",lx: -2.4, lz:  15.0, ly: 6.0 }
+      { key: "M0", type: "missile", label: "Self-Def VLS",   lx:  5.8, lz:  -8.0, ly: 6.42 },
+      { key: "A0", type: "aa",      label: "Bow Port AA",    lx: -5.4, lz: -18.5, ly: 6.42 },
+      { key: "A1", type: "aa",      label: "Bow Stbd AA",    lx:  5.4, lz: -18.5, ly: 6.42 },
+      { key: "A2", type: "aa",      label: "Island Roof AA", lx:  5.8, lz:   2.5, ly: 11.65 },
+      { key: "A3", type: "aa",      label: "Stern AA",       lx:  5.8, lz:  20.5, ly: 6.42 },
+      { key: "W0", type: "air",     label: "Squadron Alpha", lx: -2.4, lz: -11.0, ly: 6.44 },
+      { key: "W1", type: "air",     label: "Squadron Bravo", lx: -2.4, lz:   2.0, ly: 6.44 },
+      { key: "W2", type: "air",     label: "Squadron Charlie",lx: -2.4, lz:  15.0, ly: 6.44 }
     ],
     desc: "Command fleet supercarrier deploying 3 full aviation squadrons across the entire ocean theater."
   }
 };
 
-// ==================== ENGINES / PROPULSION (SPEED vs WEIGHT vs POWER OUTPUT) ====================
+// ==================== ENGINES / PROPULSION ====================
 export const ENGINES = {
   eng_diesel: {
     id: "eng_diesel",
@@ -258,6 +258,7 @@ export const ENGINES = {
     accel: 0.42,
     tierPts: 3,
     cost: 0,
+    color: "#94a3b8",
     desc: "Lightweight economical diesel drive. Saves tonnage for extra weapons at modest power output."
   },
   eng_diesel_elec: {
@@ -269,6 +270,7 @@ export const ENGINES = {
     accel: 0.46,
     tierPts: 6,
     cost: 0,
+    color: "#22d3ee",
     desc: "Quiet electric-hybrid drive ideal for submarines, corvettes, and stealth hulls."
   },
   eng_turbine: {
@@ -280,6 +282,7 @@ export const ENGINES = {
     accel: 0.54,
     tierPts: 9,
     cost: 0,
+    color: "#38bdf8",
     desc: "Standard NATO naval gas turbine delivering dependable cruising speed and strong weapon power."
   },
   eng_codag: {
@@ -291,6 +294,7 @@ export const ENGINES = {
     accel: 0.62,
     tierPts: 14,
     cost: 950,
+    color: "#f97316",
     desc: "Heavy combined diesel-and-turbine plant for fast destroyers and aggressive flanking cruisers."
   },
   eng_nuclear: {
@@ -302,11 +306,12 @@ export const ENGINES = {
     accel: 0.50,
     tierPts: 20,
     cost: 2100,
+    color: "#c084fc",
     desc: "Massive reactor delivering huge electrical power for railguns, ballistic silos, and carrier operations."
   }
 };
 
-// ==================== ARMOR / HULL PLATING (SURVIVABILITY vs WEIGHT) ====================
+// ==================== ARMOR / HULL PLATING ====================
 export const ARMORS = {
   arm_light: {
     id: "arm_light",
@@ -316,6 +321,7 @@ export const ARMORS = {
     dmgRed: 0.04,
     tierPts: 2,
     cost: 0,
+    color: "#94a3b8",
     desc: "Minimal composite shell keeping displacement low for maximum speed."
   },
   arm_steel: {
@@ -326,6 +332,7 @@ export const ARMORS = {
     dmgRed: 0.12,
     tierPts: 6,
     cost: 0,
+    color: "#38bdf8",
     desc: "Standard modern warship steel belt absorbing 12% of incoming fire."
   },
   arm_kevlar: {
@@ -336,6 +343,7 @@ export const ARMORS = {
     dmgRed: 0.20,
     tierPts: 11,
     cost: 850,
+    color: "#4ade80",
     desc: "Layered modern armor significantly mitigating missile and autocannon damage."
   },
   arm_reactive: {
@@ -346,13 +354,14 @@ export const ARMORS = {
     dmgRed: 0.28,
     tierPts: 17,
     cost: 1850,
+    color: "#facc15",
     desc: "Massive fortress belt reducing incoming damage by 28% at a heavy weight penalty."
   }
 };
 
-// ==================== MODULAR WEAPONS (GUNS, MISSILES, TORPS/ASW, AA) ====================
+// ==================== MODULAR WEAPONS (WITH BALANCED AA BURST & COOLDOWN) ====================
 export const WEAPONS = {
-  // --- MAIN GUNS (type: "gun") ---
+  // --- MAIN GUNS ---
   gun_30_auto: {
     id: "gun_30_auto",
     slotType: "gun",
@@ -404,15 +413,15 @@ export const WEAPONS = {
     desc: "Hyper-velocity electromagnetic cannon. Flat trajectory across the map, extreme power consumption."
   },
 
-  // --- MISSILES (type: "missile") ---
+  // --- MISSILES ---
   msl_harpoon: {
     id: "msl_harpoon",
     slotType: "missile",
     name: "Harpoon-X Sea-Skimmer",
     weight: 42, powerUse: 26, tierPts: 7, cost: 0,
     damage: 210, fireRate: 7.5, salvo: 2, reloadSec: 0,
-    range: 680, projSpeed: 98, arc: 0.08, splash: 6.5, spread: 0.02,
-    homing: true, turnRate: 2.2, hp: 35,
+    range: 680, projSpeed: 104, arc: 0.08, splash: 6.5, spread: 0.02,
+    homing: true, turnRate: 2.2, hp: 48,
     kind: "asm", color: "#38bdf8",
     desc: "Low-altitude guided anti-ship missiles. Fires a twin salvo that hugs the waves."
   },
@@ -422,10 +431,10 @@ export const WEAPONS = {
     name: "Tomahawk Cruise Missile",
     weight: 58, powerUse: 38, tierPts: 10, cost: 0,
     damage: 360, fireRate: 11.5, salvo: 1, reloadSec: 0,
-    range: 880, projSpeed: 74, arc: 0.34, splash: 10.0, spread: 0.01,
-    homing: true, turnRate: 1.8, hp: 55,
+    range: 880, projSpeed: 78, arc: 0.34, splash: 10.0, spread: 0.01,
+    homing: true, turnRate: 1.8, hp: 72,
     kind: "cruise", color: "#a855f7",
-    desc: "Long-range high-arc cruise missile capable of arcing over islands. Slower flight can be intercepted by AA."
+    desc: "Long-range high-arc cruise missile capable of arcing over islands."
   },
   msl_brahmos: {
     id: "msl_brahmos",
@@ -433,8 +442,8 @@ export const WEAPONS = {
     name: "Typhoon Supersonic ASM",
     weight: 78, powerUse: 52, tierPts: 15, cost: 1650,
     damage: 310, fireRate: 9.8, salvo: 1, reloadSec: 0,
-    range: 640, projSpeed: 158, arc: 0.09, splash: 7.5, spread: 0.01,
-    homing: true, turnRate: 2.4, hp: 50,
+    range: 640, projSpeed: 165, arc: 0.09, splash: 7.5, spread: 0.01,
+    homing: true, turnRate: 2.4, hp: 65,
     kind: "asm", color: "#f43f5e",
     desc: "Mach-3 sea-skimming anti-ship missile. Extremely difficult for enemy CIWS to shoot down."
   },
@@ -444,13 +453,13 @@ export const WEAPONS = {
     name: "Trident-M Ballistic Silo",
     weight: 138, powerUse: 88, tierPts: 22, cost: 3100,
     damage: 680, fireRate: 22.0, salvo: 1, reloadSec: 0,
-    range: 1050, projSpeed: 84, arc: 0.82, splash: 22.0, spread: 0.01,
-    homing: true, turnRate: 1.5, hp: 95,
+    range: 1050, projSpeed: 88, arc: 0.82, splash: 22.0, spread: 0.01,
+    homing: true, turnRate: 1.5, hp: 120,
     kind: "ballistic", color: "#facc15",
     desc: "Sub-orbital tactical ballistic missile. Climbs high into the sky before plunging down with massive blast radius."
   },
 
-  // --- TORPEDOES & ANTI-SUBMARINE WARFARE (type: "torp") ---
+  // --- TORPEDOES & ASW ---
   torp_heavy: {
     id: "torp_heavy",
     slotType: "torp",
@@ -496,48 +505,51 @@ export const WEAPONS = {
     desc: "Rocket-propelled underwater torpedo moving at blinding speed with shorter range."
   },
 
-  // --- SECONDARIES & ANTI-AIR (type: "aa" — AUTO-ENGAGES PLANES, MISSILES & CLOSE BOATS!) ---
+  // --- SECONDARIES & ANTI-AIR (BURST-LIMITED + COOLDOWN SO MISSILES CAN SATURATE!) ---
   aa_mg_50: {
     id: "aa_mg_50",
     slotType: "aa",
     name: "Twin .50 Cal MGs",
     weight: 10, powerUse: 6, tierPts: 2, cost: 0,
-    aaDps: 18, surfaceDps: 24, range: 210, fireRate: 0.22,
+    aaDps: 16, surfaceDps: 22, range: 210, fireRate: 0.25,
+    burstShots: 10, cooldownSec: 3.2,
     aaSplash: 0, kind: "aa_mg", color: "#fde047",
-    desc: "Light rapid machineguns. Auto-fires at nearby PT boats, helicopters, and low-flying drones."
+    desc: "Light rapid machineguns (10-shot burst / 3.2s cool). Auto-fires at nearby PT boats and low helicopters."
   },
   aa_flak_40: {
     id: "aa_flak_40",
     slotType: "aa",
     name: "40mm Bofors Airburst Flak",
     weight: 26, powerUse: 16, tierPts: 6, cost: 0,
-    aaDps: 42, surfaceDps: 22, range: 310, fireRate: 0.65,
+    aaDps: 36, surfaceDps: 20, range: 295, fireRate: 0.70,
+    burstShots: 4, cooldownSec: 4.2,
     aaSplash: 16, kind: "aa_flak", color: "#fb923c",
-    desc: "Proximity-fused flak clouds dealing area damage to entire enemy aircraft squadrons."
+    desc: "Proximity-fused flak clouds (4-shot burst / 4.2s reload) dealing area damage to aircraft squadrons."
   },
   aa_ciws: {
     id: "aa_ciws",
     slotType: "aa",
     name: "Phalanx 20mm CIWS",
     weight: 30, powerUse: 24, tierPts: 8, cost: 0,
-    aaDps: 58, surfaceDps: 18, range: 260, fireRate: 0.16,
-    aaSplash: 0, missileBonus: 1.7, kind: "aa_ciws", color: "#38bdf8",
-    desc: "Radar-guided rotary cannon specialized in shooting down incoming anti-ship & cruise missiles."
+    aaDps: 44, surfaceDps: 16, range: 240, fireRate: 0.18,
+    burstShots: 8, cooldownSec: 4.8,
+    aaSplash: 0, missileBonus: 1.45, kind: "aa_ciws", color: "#38bdf8",
+    desc: "Radar-guided rotary cannon (8-shot burst / 4.8s cool) for point-defense against incoming missiles."
   },
   aa_sam: {
     id: "aa_sam",
     slotType: "aa",
     name: "SeaRAM AA Missile Pod",
     weight: 42, powerUse: 32, tierPts: 12, cost: 1100,
-    aaDps: 72, surfaceDps: 0, range: 430, fireRate: 1.5,
-    aaSplash: 6, missileBonus: 1.4, kind: "aa_sam", color: "#c084fc",
-    desc: "Long-range surface-to-air interceptor missiles shutting down jets and high-altitude cruise strikes."
+    aaDps: 56, surfaceDps: 0, range: 400, fireRate: 1.4,
+    burstShots: 2, cooldownSec: 6.5,
+    aaSplash: 6, missileBonus: 1.30, kind: "aa_sam", color: "#c084fc",
+    desc: "Long-range surface-to-air interceptors (2-missile salvo / 6.5s reload) targeting jets and cruise strikes."
   }
 };
 
-// ==================== HELICOPTERS (HELIPAD) & AIRCRAFT SQUADRONS (CARRIERS) ====================
+// ==================== HELICOPTERS & AIRCRAFT SQUADRONS ====================
 export const AIRCRAFT = {
-  // HELICOPTERS (fit "heli" OR "air" slots!)
   heli_asw: {
     id: "heli_asw",
     isHeli: true,
@@ -571,8 +583,6 @@ export const AIRCRAFT = {
     color: "#38bdf8",
     desc: "Ultra-fast recon helicopter that spots hidden enemies and intercepts hostile helicopters & drones."
   },
-
-  // CARRIER AIRCRAFT SQUADRONS (fit "air" slots on LHD / CVN)
   jet_rocket: {
     id: "jet_rocket",
     isHeli: false,
@@ -626,13 +636,13 @@ export function canEquipInSlot(slotType, itemId) {
     return Boolean(a && a.isHeli);
   }
   if (slotType === "air") {
-    return Boolean(AIRCRAFT[itemId]); // Carriers/Hybrids can carry BOTH helicopters & jets!
+    return Boolean(AIRCRAFT[itemId]);
   }
   const w = WEAPONS[itemId];
   return Boolean(w && w.slotType === slotType);
 }
 
-// ==================== 3 STARTER WARSHIPS (PT BOAT • MODERN FRIGATE • SUBMARINE) ====================
+// ==================== 3 STARTER WARSHIPS ====================
 export function createStarterShips() {
   return [
     {
@@ -745,13 +755,10 @@ export function computeShipStats(ship) {
   const maxHp = hull.baseHp + armor.hpBonus;
   const dmgRed = armor.dmgRed || 0;
 
-  // Weight affects final cruise speed & turning responsiveness
   const loadRatio = Math.min(1.25, weight / Math.max(1, maxWeight));
   const maxSpeed = Math.round((engine.baseSpeed * hull.speedMult * (1.12 - loadRatio * 0.24)) * 10) / 10;
   const turnRate = Math.round((hull.turnRate * (1.08 - loadRatio * 0.18)) * 100) / 100;
   const accel = Math.max(0.18, Math.round((engine.accel * (1.12 - loadRatio * 0.28)) * 100) / 100);
-
-  // Dynamic Ship Tier (1 to 10) based on combined combat impact of hull + modules!
   const tier = Math.max(1, Math.min(10, Math.round(tierPts / 13.5)));
 
   if (weight > maxWeight) issues.push(`Overweight (${weight} / ${maxWeight} t)`);
@@ -808,7 +815,7 @@ export function sanitizeShipBuild(incoming, fallback, unlocked = null) {
   };
 }
 
-// ==================== 2 RICH NAVAL ARCHIPELAGO MAPS (ZERO-LAG CIRCLE ISLANDS) ====================
+// ==================== 2 RICH NAVAL ARCHIPELAGO MAPS ====================
 export const NAVAL_MAPS = {
   pacific_atoll: {
     id: "pacific_atoll",
@@ -928,7 +935,6 @@ export function pointHitsNavalIsland(x, y, z, mapDef, pad = 1.0) {
     const r = isl.r + pad;
     const dSq = dx * dx + dz * dz;
     if (dSq <= r * r) {
-      // Conical island height profile: cruise & ballistic missiles can fly OVER islands!
       const dist = Math.sqrt(dSq);
       const frac = Math.max(0, 1 - dist / r);
       const terrainH = Math.max(2.0, isl.h * (0.25 + frac * 0.75));
