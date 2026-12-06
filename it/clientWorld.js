@@ -1,8 +1,7 @@
 // =========================================================================
 // it/clientWorld.js — IRON TIDES Sculpted 3D Naval Engine (Three.js)
-// Organic Rounded Mesh Terrain Islands (Vertex Colors + Smooth Normals)
-// Lofted Curved Warship Hulls • Hydrodynamic Submarines • Sculpted Weapons
-// Beveled Superstructures & Aerodynamic Aircraft • Cached Zero-Lag Engine
+// Solid Closed Lofted Hulls • Single-H Helipad • Grounded Weapon Plinths
+// Organic Mesh Terrain Islands • Real 3D Part Thumbnail Renderer (Zero-Lag)
 // =========================================================================
 
 import * as THREE from "three";
@@ -10,6 +9,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   IT_CONFIG,
   HULLS,
+  ENGINES,
+  ARMORS,
   WEAPONS,
   AIRCRAFT,
   NAVAL_MAPS
@@ -52,14 +53,19 @@ function fbm2D(x, z, seed) {
 }
 
 // ==================== RICH PROCEDURAL NAVAL TEXTURES ====================
-function makeTex(size, drawFn, rx = 1, ry = 1) {
+function makeTex(size, drawFn, rx = 1, ry = 1, clamp = false) {
   const c = document.createElement("canvas");
   c.width = size; c.height = size;
   drawFn(c.getContext("2d"), size);
   const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(rx, ry);
+  if (clamp) {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  } else {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+  }
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -72,7 +78,6 @@ const TEX_OCEAN = makeTex(256, (g, s) => {
   g.fillStyle = bg;
   g.fillRect(0, 0, s, s);
 
-  // Soft curved ocean wave swells & specular ripples
   for (let i = 0; i < 64; i++) {
     const cx = (i * 59) % s;
     const cy = (i * 43) % s;
@@ -103,7 +108,6 @@ const TEX_HULL_STEEL = makeTex(128, (g, s) => {
   grad.addColorStop(1, "#94a3b8");
   g.fillStyle = grad;
   g.fillRect(0, 0, s, s);
-  // Subtle naval weld seams & salt streaks
   g.strokeStyle = "rgba(15, 23, 42, 0.24)";
   g.lineWidth = 1.5;
   for (let y = 32; y < s; y += 32) {
@@ -123,36 +127,37 @@ const TEX_FLIGHT_DECK = makeTex(256, (g, s) => {
   g.fillRect(0, 0, s, s);
   g.fillStyle = "rgba(255,255,255,0.035)";
   for (let i = 0; i < 140; i++) g.fillRect((i * 41) % s, (i * 23) % s, 4, 4);
-  // Warning foul lines
   g.fillStyle = "#eab308";
   g.fillRect(10, 0, 6, s);
   g.fillRect(s - 16, 0, 6, s);
   g.fillStyle = "#dc2626";
   g.fillRect(20, 0, 3, s);
   g.fillRect(s - 23, 0, 3, s);
-  // Dashed runway centerline
   g.fillStyle = "#f8fafc";
   for (let y = 10; y < s; y += 34) g.fillRect(s * 0.5 - 4, y, 8, 20);
-  // Twin catapult tracks
   g.fillStyle = "#64748b";
   g.fillRect(s * 0.32, 0, 4, s);
   g.fillRect(s * 0.68, 0, 4, s);
 }, 1, 2);
 
-const TEX_HELIPAD = makeTex(128, (g, s) => {
+// Single crisp H helipad texture (ClampToEdgeWrapping so it NEVER tiles!)
+const TEX_HELIPAD = makeTex(256, (g, s) => {
   g.fillStyle = "#1c2635";
   g.fillRect(0, 0, s, s);
+  g.strokeStyle = "rgba(148, 163, 184, 0.35)";
+  g.lineWidth = 6;
+  g.strokeRect(8, 8, s - 16, s - 16);
   g.strokeStyle = "#facc15";
-  g.lineWidth = 5;
-  g.beginPath(); g.arc(s * 0.5, s * 0.5, s * 0.40, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = "rgba(248, 250, 252, 0.35)";
-  g.lineWidth = 2;
-  g.beginPath(); g.arc(s * 0.5, s * 0.5, s * 0.32, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 10;
+  g.beginPath(); g.arc(s * 0.5, s * 0.5, s * 0.39, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = "rgba(248, 250, 252, 0.38)";
+  g.lineWidth = 4;
+  g.beginPath(); g.arc(s * 0.5, s * 0.5, s * 0.31, 0, Math.PI * 2); g.stroke();
   g.fillStyle = "#f8fafc";
-  g.fillRect(s * 0.33, s * 0.28, 10, s * 0.44);
-  g.fillRect(s * 0.67 - 10, s * 0.28, 10, s * 0.44);
-  g.fillRect(s * 0.33, s * 0.5 - 5, s * 0.34, 10);
-}, 1, 1);
+  g.fillRect(s * 0.33, s * 0.27, 20, s * 0.46);
+  g.fillRect(s * 0.67 - 20, s * 0.27, 20, s * 0.46);
+  g.fillRect(s * 0.33, s * 0.5 - 10, s * 0.34, 20);
+}, 1, 1, true);
 
 const TEX_DRYDOCK_CONCRETE = makeTex(256, (g, s) => {
   g.fillStyle = "#2b3545";
@@ -166,9 +171,7 @@ const TEX_DRYDOCK_CONCRETE = makeTex(256, (g, s) => {
   for (let x = 0; x < s; x += 32) g.fillRect(x, s - 14, 14, 10);
 }, 4, 4);
 
-// ==================== SCULPTED PROCEDURAL GEOMETRY GENERATORS (NO RAW PRIMITIVES!) ====================
-
-// 1. Rounded/Beveled Extruded Block (for stealth superstructures, bridges, turrets, hangars)
+// ==================== SCULPTED PROCEDURAL GEOMETRY GENERATORS ====================
 const BEVEL_GEO_CACHE = new Map();
 function getBeveledGeo(w, h, d, r = 0.22, bevel = 0.14) {
   const key = `${w.toFixed(2)}_${h.toFixed(2)}_${d.toFixed(2)}_${r.toFixed(2)}_${bevel.toFixed(2)}`;
@@ -199,7 +202,6 @@ function getBeveledGeo(w, h, d, r = 0.22, bevel = 0.14) {
     bevelSegments: 2,
     curveSegments: 5
   });
-  // Rotate so extrusion runs vertically along Y and center at origin
   geo.rotateX(-Math.PI * 0.5);
   geo.center();
   geo.computeVertexNormals();
@@ -207,7 +209,6 @@ function getBeveledGeo(w, h, d, r = 0.22, bevel = 0.14) {
   return geo;
 }
 
-// 2. Sculpted Stealth Turret Cupola (chamfered aerodynamic naval gun housing)
 const GEO_TURRET_CUPOLA = (() => {
   const sh = new THREE.Shape();
   sh.moveTo(-0.75, 1.15);
@@ -230,7 +231,6 @@ const GEO_TURRET_CUPOLA = (() => {
   return g;
 })();
 
-// 3. Tapered Naval Gun Barrel (LatheGeometry with breech, fume extractor & muzzle)
 const GEO_NAVAL_BARREL = (() => {
   const pts = [
     new THREE.Vector2(0.001, 0.0),
@@ -245,12 +245,11 @@ const GEO_NAVAL_BARREL = (() => {
     new THREE.Vector2(0.001, 3.92)
   ];
   const g = new THREE.LatheGeometry(pts, 12);
-  g.rotateX(-Math.PI * 0.5); // Points along -Z
+  g.rotateX(-Math.PI * 0.5);
   g.computeVertexNormals();
   return g;
 })();
 
-// 4. Sculpted Ogive-Nose Missile Body (LatheGeometry)
 const GEO_MISSILE_BODY = (() => {
   const pts = [
     new THREE.Vector2(0.001, -1.35),
@@ -266,7 +265,6 @@ const GEO_MISSILE_BODY = (() => {
   return g;
 })();
 
-// 5. Sculpted Torpedo Body (rounded nose, tapered prop tail)
 const GEO_TORPEDO_BODY = (() => {
   const pts = [
     new THREE.Vector2(0.001, -1.65),
@@ -282,7 +280,6 @@ const GEO_TORPEDO_BODY = (() => {
   return g;
 })();
 
-// 6. Sculpted Smooth CIWS Radome & Naval Radar Dome
 const GEO_CIWS_DOME = (() => {
   const pts = [
     new THREE.Vector2(0.66, 0.0),
@@ -297,7 +294,6 @@ const GEO_CIWS_DOME = (() => {
   return g;
 })();
 
-// 7. Sculpted Helicopter Fuselage (streamlined curved tear-drop cabin)
 const GEO_HELI_FUSELAGE = (() => {
   const pts = [
     new THREE.Vector2(0.001, -1.75),
@@ -310,13 +306,12 @@ const GEO_HELI_FUSELAGE = (() => {
     new THREE.Vector2(0.001, 3.35)
   ];
   const g = new THREE.LatheGeometry(pts, 12);
-  g.rotateX(Math.PI * 0.5); // Nose toward -Z, tail toward +Z
+  g.rotateX(Math.PI * 0.5);
   g.scale(0.95, 0.86, 1.0);
   g.computeVertexNormals();
   return g;
 })();
 
-// 8. Sculpted Carrier Jet Fuselage & Swept Delta Wing
 const GEO_JET_FUSELAGE = (() => {
   const pts = [
     new THREE.Vector2(0.001, -2.75),
@@ -328,7 +323,7 @@ const GEO_JET_FUSELAGE = (() => {
     new THREE.Vector2(0.001, 2.25)
   ];
   const g = new THREE.LatheGeometry(pts, 12);
-  g.rotateX(Math.PI * 0.5); // Nose toward -Z
+  g.rotateX(Math.PI * 0.5);
   g.scale(1.05, 0.66, 1.0);
   g.computeVertexNormals();
   return g;
@@ -336,14 +331,14 @@ const GEO_JET_FUSELAGE = (() => {
 
 const GEO_JET_WINGS = (() => {
   const sh = new THREE.Shape();
-  sh.moveTo(0, -0.95);
-  sh.lineTo(3.25, 0.95);
-  sh.lineTo(3.10, 1.55);
-  sh.lineTo(0.85, 1.30);
-  sh.lineTo(0, 1.45);
-  sh.lineTo(-0.85, 1.30);
-  sh.lineTo(-3.10, 1.55);
-  sh.lineTo(-3.25, 0.95);
+  sh.moveTo(0, 0.95);
+  sh.lineTo(3.25, -0.95);
+  sh.lineTo(3.10, -1.55);
+  sh.lineTo(0.85, -1.30);
+  sh.lineTo(0, -1.45);
+  sh.lineTo(-0.85, -1.30);
+  sh.lineTo(-3.10, -1.55);
+  sh.lineTo(-3.25, -0.95);
   sh.closePath();
   const g = new THREE.ExtrudeGeometry(sh, {
     depth: 0.10,
@@ -358,7 +353,6 @@ const GEO_JET_WINGS = (() => {
   return g;
 })();
 
-// 9. Sculpted Organic Foliage Cluster (distorted smooth icosahedron for tropical islands)
 const GEO_TREE_CANOPY = (() => {
   const g = new THREE.IcosahedronGeometry(1, 1);
   const pos = g.attributes.position;
@@ -371,7 +365,12 @@ const GEO_TREE_CANOPY = (() => {
   return g;
 })();
 
-// Shared lightweight smooth utility shapes for FX / beacons / rings
+const GEO_HELIPAD_PLANE = (() => {
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI * 0.5);
+  return g;
+})();
+
 const GEO_SPHERE_SMOOTH = new THREE.SphereGeometry(1, 14, 10);
 const GEO_PLUME_SMOOTH  = new THREE.ConeGeometry(1, 1, 14);
 const GEO_CYL_SMOOTH    = new THREE.CylinderGeometry(1, 1, 1, 16);
@@ -379,12 +378,12 @@ const GEO_TORUS_SMOOTH  = new THREE.TorusGeometry(1, 0.12, 8, 28);
 const GEO_RING_FLAT     = new THREE.RingGeometry(0.84, 1.0, 40);
 GEO_RING_FLAT.rotateX(-Math.PI * 0.5);
 
-// ==================== LOFTED CURVED WARSHIP HULL GENERATOR ====================
+// ==================== LOFTED CLOSED CURVED WARSHIP HULL GENERATOR ====================
 const HULL_GEO_CACHE = new Map();
 
 function buildLoftedSurfaceHull(L, B, H, style) {
   const stations = 18;
-  const profilePts = 9; // Starboard sheer -> chine -> bilge -> keel -> bilge -> chine -> Port sheer
+  const profilePts = 9;
   const positions = [];
   const uvs = [];
   const indices = [];
@@ -392,30 +391,27 @@ function buildLoftedSurfaceHull(L, B, H, style) {
   const isCarrier = style === "lhd" || style === "cvn";
   const isPt = style === "pt";
 
-  // Helper: smooth hull half-beam & sheer curve along t in [0 (bow) .. 1 (stern)]
   function stationParams(t) {
     let halfB;
-    if (t < 0.38) {
-      // Smooth curved wave-piercing bow curve
+    if (t <= 0.0001) {
+      halfB = 0.0;
+    } else if (t < 0.38) {
       const u = t / 0.38;
       halfB = (B * 0.5) * Math.pow(Math.sin(u * Math.PI * 0.5), isCarrier ? 0.72 : 0.85);
     } else if (t < 0.76) {
-      // Slight gentle midship swell
       const u = (t - 0.38) / 0.38;
-      halfB = (B * 0.5) * (1.0 - Math.sin(u * Math.PI) * -0.02);
+      halfB = (B * 0.5) * (1.0 + Math.sin(u * Math.PI) * 0.02);
     } else {
-      // Rounded cruiser/transom stern taper
       const u = (t - 0.76) / 0.24;
       const sternRatio = isCarrier ? 0.82 : isPt ? 0.80 : 0.68;
       halfB = (B * 0.5) * (1.0 - (1 - sternRatio) * (u * u));
     }
 
-    // Gentle bow sheer rise for authentic nautical profile
-    const sheer = t < 0.28 ? Math.pow(1 - t / 0.28, 1.8) * (isCarrier ? 0.35 : 0.65) : 0;
+    const sheer = t < 0.28 ? Math.pow(1 - t / 0.28, 1.8) * (isCarrier ? 0.32 : 0.65) : 0;
     const deckY = H + sheer;
     const draft = isCarrier ? -2.2 : isPt ? -0.9 : -1.55;
-    const flare = isCarrier ? 1.08 : style === "ddg" || style === "frigate" ? 0.94 : 1.04; // Stealth tumblehome vs classic flare
-    return { halfB: Math.max(0.08, halfB), deckY, draft, flare };
+    const flare = isCarrier ? 1.08 : style === "ddg" || style === "frigate" ? 0.94 : 1.04;
+    return { halfB, deckY, draft, flare };
   }
 
   for (let i = 0; i <= stations; i++) {
@@ -424,20 +420,18 @@ function buildLoftedSurfaceHull(L, B, H, style) {
     const { halfB, deckY, draft, flare } = stationParams(t);
     const wlB = halfB * (1.0 / flare);
     const bilgeB = wlB * 0.72;
-    const keelB = Math.max(0.04, wlB * 0.16);
     const midY = deckY * 0.42;
 
-    // 9 smooth cross-section points from Starboard deck edge -> Keel -> Port deck edge
     const ring = [
-      [ halfB,  deckY],
-      [ wlB,    midY],
+      [ halfB,      deckY],
+      [ wlB,        midY],
       [ wlB * 0.96, 0.0],
-      [ bilgeB, draft * 0.72],
-      [ 0.0,    draft],
-      [-bilgeB, draft * 0.72],
+      [ bilgeB,     draft * 0.72],
+      [ 0.0,        draft],
+      [-bilgeB,     draft * 0.72],
       [-wlB * 0.96, 0.0],
-      [-wlB,    midY],
-      [-halfB,  deckY]
+      [-wlB,        midY],
+      [-halfB,      deckY]
     ];
 
     for (let j = 0; j < profilePts; j++) {
@@ -447,7 +441,6 @@ function buildLoftedSurfaceHull(L, B, H, style) {
     }
   }
 
-  // Side & keel loft triangles (verified outward winding)
   for (let i = 0; i < stations; i++) {
     for (let j = 0; j < profilePts - 1; j++) {
       const a = i * profilePts + j;
@@ -459,15 +452,37 @@ function buildLoftedSurfaceHull(L, B, H, style) {
     }
   }
 
-  // Smooth rounded transom stern cap (at station = stations)
-  const sternBase = stations * profilePts;
-  const sternCenterIdx = positions.length / 3;
+  // Completely closed transom stern cap (including top closing triangle!)
   const lastP = stationParams(1.0);
-  positions.push(0, (lastP.deckY + lastP.draft) * 0.45, L * 0.5);
-  uvs.push(0.5, 0.5);
-  for (let j = 0; j < profilePts - 1; j++) {
-    indices.push(sternCenterIdx, sternBase + j + 1, sternBase + j);
+  const lastWlB = lastP.halfB * (1.0 / lastP.flare);
+  const lastBilgeB = lastWlB * 0.72;
+  const lastMidY = lastP.deckY * 0.42;
+  const sternRing = [
+    [ lastP.halfB,    lastP.deckY],
+    [ lastWlB,        lastMidY],
+    [ lastWlB * 0.96, 0.0],
+    [ lastBilgeB,     lastP.draft * 0.72],
+    [ 0.0,            lastP.draft],
+    [-lastBilgeB,     lastP.draft * 0.72],
+    [-lastWlB * 0.96, 0.0],
+    [-lastWlB,        lastMidY],
+    [-lastP.halfB,    lastP.deckY]
+  ];
+
+  const sternRingStart = positions.length / 3;
+  for (let j = 0; j < profilePts; j++) {
+    const [px, py] = sternRing[j];
+    positions.push(px, py, L * 0.5);
+    uvs.push(0.5 + px / Math.max(1, B), (py - lastP.draft) / Math.max(1, lastP.deckY - lastP.draft));
   }
+  const sternCenterIdx = positions.length / 3;
+  positions.push(0, (lastP.deckY + lastP.draft) * 0.48, L * 0.5);
+  uvs.push(0.5, 0.5);
+
+  for (let j = 0; j < profilePts - 1; j++) {
+    indices.push(sternCenterIdx, sternRingStart + j + 1, sternRingStart + j);
+  }
+  indices.push(sternCenterIdx, sternRingStart + 0, sternRingStart + (profilePts - 1));
 
   const hullGeo = new THREE.BufferGeometry();
   hullGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -475,28 +490,36 @@ function buildLoftedSurfaceHull(L, B, H, style) {
   hullGeo.setIndex(indices);
   hullGeo.computeVertexNormals();
 
-  // Matching fitted curved weather deck cap!
+  // Flush armored weather deck cap + solid vertical gunwale rim (zero invisible edges)
   const dPos = [];
   const dUvs = [];
   const dIdx = [];
+
   for (let i = 0; i <= stations; i++) {
     const t = i / stations;
     const z = -L * 0.5 + t * L;
     const { halfB, deckY } = stationParams(t);
-    const w = halfB * 0.97;
-    dPos.push( w, deckY + 0.04, z);
-    dUvs.push(1, t * 2);
-    dPos.push(-w, deckY + 0.04, z);
-    dUvs.push(0, t * 2);
+    const w = halfB * 1.015;
+    dPos.push( w, deckY + 0.08, z); dUvs.push(1, t * 2);
+    dPos.push(-w, deckY + 0.08, z); dUvs.push(0, t * 2);
+    dPos.push( w, deckY - 0.18, z); dUvs.push(1, t * 2);
+    dPos.push(-w, deckY - 0.18, z); dUvs.push(0, t * 2);
   }
+
   for (let i = 0; i < stations; i++) {
-    const a = i * 2;
-    const b = a + 1;
-    const c = (i + 1) * 2;
-    const d = c + 1;
-    dIdx.push(a, b, c);
-    dIdx.push(b, d, c);
+    const a = i * 4;
+    const c = (i + 1) * 4;
+    dIdx.push(a + 0, a + 1, c + 0);
+    dIdx.push(a + 1, c + 1, c + 0);
+    dIdx.push(a + 0, c + 0, a + 2);
+    dIdx.push(c + 0, c + 2, a + 2);
+    dIdx.push(a + 1, a + 3, c + 1);
+    dIdx.push(c + 1, a + 3, c + 3);
   }
+  const lastRow = stations * 4;
+  dIdx.push(lastRow + 0, lastRow + 2, lastRow + 1);
+  dIdx.push(lastRow + 2, lastRow + 3, lastRow + 1);
+
   const deckGeo = new THREE.BufferGeometry();
   deckGeo.setAttribute("position", new THREE.Float32BufferAttribute(dPos, 3));
   deckGeo.setAttribute("uv", new THREE.Float32BufferAttribute(dUvs, 2));
@@ -507,33 +530,29 @@ function buildLoftedSurfaceHull(L, B, H, style) {
 }
 
 function buildHydrodynamicSubHull(L, B) {
-  // Smooth teardrop submarine hull using LatheGeometry
   const pts = [];
   const steps = 22;
   const rMax = B * 0.50;
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps; // 0 = bow tip, 1 = stern prop tip
+    const t = i / steps;
     const y = -L * 0.5 + t * L;
     let rad;
     if (t < 0.22) {
-      // Rounded hydrodynamic sonar dome bow
       const u = t / 0.22;
       rad = rMax * Math.pow(Math.sin(u * Math.PI * 0.5), 0.62);
     } else if (t < 0.66) {
       rad = rMax;
     } else {
-      // Smooth tapered tailcone
       const u = (t - 0.66) / 0.34;
       rad = rMax * Math.cos(u * Math.PI * 0.5);
     }
     pts.push(new THREE.Vector2(Math.max(0.01, rad), y));
   }
   const hullGeo = new THREE.LatheGeometry(pts, 20);
-  hullGeo.rotateX(Math.PI * 0.5); // Bow at -Z, stern at +Z
+  hullGeo.rotateX(Math.PI * 0.5);
   hullGeo.scale(1.0, 0.84, 1.0);
   hullGeo.computeVertexNormals();
 
-  // Airfoil-shaped curved Conning Tower (Sail)
   const sailSh = new THREE.Shape();
   sailSh.moveTo(0, -2.9);
   sailSh.quadraticCurveTo(0.88, -2.5, 0.82, -0.5);
@@ -560,19 +579,18 @@ function buildCarrierFlightDeckGeo(L, B, isCvn) {
   const sh = new THREE.Shape();
   const hl = L * 0.5;
   const hb = B * 0.5;
-  // Angled modern carrier flight deck with rounded bow & port sponson!
-  sh.moveTo(-hb * 0.62, -hl);
-  sh.quadraticCurveTo(0, -hl - 1.2, hb * 0.68, -hl);
-  sh.lineTo(hb * 0.96, -hl * 0.45);
-  sh.lineTo(hb * 0.98, hl * 0.72);
-  sh.quadraticCurveTo(hb * 0.90, hl, hb * 0.68, hl);
-  sh.lineTo(-hb * 0.76, hl);
-  sh.quadraticCurveTo(-hb * 0.96, hl * 0.85, -hb * (isCvn ? 1.12 : 0.98), hl * 0.18);
-  sh.lineTo(-hb * 0.88, -hl * 0.55);
+  sh.moveTo(-hb * 0.62, hl);
+  sh.quadraticCurveTo(0, hl + 1.2, hb * 0.68, hl);
+  sh.lineTo(hb * 0.96, hl * 0.45);
+  sh.lineTo(hb * 0.98, -hl * 0.72);
+  sh.quadraticCurveTo(hb * 0.90, -hl, hb * 0.68, -hl);
+  sh.lineTo(-hb * 0.76, -hl);
+  sh.quadraticCurveTo(-hb * 0.96, -hl * 0.85, -hb * (isCvn ? 1.12 : 0.98), -hl * 0.18);
+  sh.lineTo(-hb * 0.88, hl * 0.55);
   sh.closePath();
 
   const g = new THREE.ExtrudeGeometry(sh, {
-    depth: 0.36,
+    depth: 0.42,
     bevelEnabled: true,
     bevelThickness: 0.16,
     bevelSize: 0.18,
@@ -601,7 +619,7 @@ function getCachedHullGeos(hullDef) {
 }
 
 // ==================== SHARED MATERIAL CACHE ====================
-const MAT_DECK_DARK    = new THREE.MeshPhongMaterial({ color: "#1c2738", specular: 0x334155, shininess: 22 });
+const MAT_DECK_DARK    = new THREE.MeshPhongMaterial({ color: "#1c2738", specular: 0x334155, shininess: 22, side: THREE.DoubleSide });
 const MAT_BRIDGE_GLASS = new THREE.MeshPhongMaterial({ color: "#0c4a6e", specular: 0xbae6fd, shininess: 110 });
 const MAT_STEEL_LIGHT  = new THREE.MeshPhongMaterial({ color: "#94a3b8", specular: 0xe2e8f0, shininess: 52 });
 const MAT_STEEL_DARK   = new THREE.MeshPhongMaterial({ color: "#334155", specular: 0x64748b, shininess: 36 });
@@ -627,7 +645,8 @@ function getHullMat(hex) {
       map: TEX_HULL_STEEL,
       color: k,
       specular: 0x64748b,
-      shininess: 34
+      shininess: 34,
+      side: THREE.DoubleSide
     });
     HULL_MAT_CACHE.set(k, m);
   }
@@ -712,7 +731,7 @@ function createShipOverheadPlate(name, hullClass, tier, team) {
   return { sprite: sp, update, dispose() { tex.dispose(); mat.dispose(); } };
 }
 
-// ==================== SCULPTED WEAPONS & AIRCRAFT BUILDERS ====================
+// ==================== SCULPTED WEAPONS, ENGINES, ARMOR & AIRCRAFT BUILDERS ====================
 function buildNavalWeaponMesh(weaponId, hullMat) {
   const w = WEAPONS[weaponId];
   const g = new THREE.Group();
@@ -720,8 +739,8 @@ function buildNavalWeaponMesh(weaponId, hullMat) {
   const glow = getGlowMat(w.color || "#38bdf8");
 
   if (w.slotType === "gun") {
-    // Circular armored barbette ring
-    addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, 0.16, 0, 1.15, 0.34, 1.15);
+    // Anchored barbette pedestal extending slightly downward so turrets NEVER float on curved decks!
+    addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, -0.10, 0, 1.18, 0.72, 1.18);
     if (w.kind === "railgun") {
       addMesh(g, GEO_TURRET_CUPOLA, hullMat, 0, 0.85, 0.1, 1.25, 1.35, 1.35);
       addMesh(g, getBeveledGeo(0.28, 0.42, 4.4, 0.08, 0.05), MAT_STEEL_DARK, -0.44, 0.92, -2.55);
@@ -741,15 +760,15 @@ function buildNavalWeaponMesh(weaponId, hullMat) {
     }
   } else if (w.slotType === "missile") {
     if (w.kind === "ballistic") {
-      addMesh(g, getBeveledGeo(3.6, 1.05, 4.2, 0.45, 0.16), MAT_STEEL_DARK, 0, 0.52, 0);
+      addMesh(g, getBeveledGeo(3.6, 1.35, 4.2, 0.45, 0.16), MAT_STEEL_DARK, 0, 0.36, 0);
       for (const ox of [-0.92, 0.92]) {
         for (const oz of [-1.05, 1.05]) {
-          addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, ox, 1.15, oz, 0.68, 0.34, 0.68);
-          addMesh(g, GEO_SPHERE_SMOOTH, glow, ox, 1.28, oz, 0.44, 0.16, 0.44);
+          addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, ox, 1.12, oz, 0.68, 0.34, 0.68);
+          addMesh(g, GEO_SPHERE_SMOOTH, glow, ox, 1.26, oz, 0.44, 0.16, 0.44);
         }
       }
     } else if (w.kind === "cruise") {
-      addMesh(g, getBeveledGeo(3.1, 0.48, 3.7, 0.30, 0.10), MAT_STEEL_DARK, 0, 0.24, 0);
+      addMesh(g, getBeveledGeo(3.1, 0.78, 3.7, 0.30, 0.10), MAT_STEEL_DARK, 0, 0.12, 0);
       for (const ox of [-0.72, 0.72]) {
         for (const oz of [-1.02, 0, 1.02]) {
           addMesh(g, getBeveledGeo(0.96, 0.16, 0.80, 0.14, 0.04), MAT_STEEL_LIGHT, ox, 0.52, oz);
@@ -757,7 +776,7 @@ function buildNavalWeaponMesh(weaponId, hullMat) {
       }
       addMesh(g, GEO_CYL_SMOOTH, glow, 0, 0.54, 0, 0.14, 3.2, 0.14, Math.PI * 0.5, 0, 0);
     } else {
-      addMesh(g, getBeveledGeo(2.7, 0.62, 2.5, 0.32, 0.12), MAT_STEEL_DARK, 0, 0.32, 0);
+      addMesh(g, getBeveledGeo(2.7, 0.92, 2.5, 0.32, 0.12), MAT_STEEL_DARK, 0, 0.16, 0);
       for (const ox of [-0.72, 0, 0.72]) {
         addMesh(g, GEO_CYL_SMOOTH, hullMat, ox, 1.02, -0.1, 0.27, 2.7, 0.27, Math.PI * 0.32, 0, 0);
         addMesh(g, GEO_SPHERE_SMOOTH, glow, ox, 1.72, -1.18, 0.25, 0.25, 0.25);
@@ -765,20 +784,22 @@ function buildNavalWeaponMesh(weaponId, hullMat) {
     }
   } else if (w.slotType === "torp") {
     if (w.kind === "depth_charge") {
-      addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, 0.50, 0, 0.96, 0.96, 0.96);
+      addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, 0.30, 0, 0.98, 1.25, 0.98);
       addMesh(g, GEO_TORUS_SMOOTH, glow, 0, 1.18, -0.25, 0.74, 0.74, 0.74, -0.45, 0, 0);
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, Math.cos(a) * 0.50, 1.18 + Math.sin(a) * 0.40, -0.45, 0.12, 1.65, 0.12, Math.PI * 0.35, 0, 0);
       }
     } else {
-      addMesh(g, getBeveledGeo(2.2, 0.55, 2.5, 0.30, 0.10), MAT_STEEL_DARK, 0, 0.30, 0);
+      addMesh(g, getBeveledGeo(2.2, 0.85, 2.5, 0.30, 0.10), MAT_STEEL_DARK, 0, 0.16, 0);
       for (const ox of [-0.52, 0, 0.52]) {
         addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, ox, 0.86, 0, 0.21, 3.0, 0.21, Math.PI * 0.5, 0, 0);
         addMesh(g, GEO_SPHERE_SMOOTH, glow, ox, 0.86, -1.48, 0.18, 0.18, 0.18);
       }
     }
   } else if (w.slotType === "aa") {
+    // Grounded mounting collar for all AA/CIWS stations
+    addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, -0.10, 0, 0.82, 0.65, 0.82);
     if (w.kind === "aa_ciws") {
       addMesh(g, GEO_CIWS_DOME, MAT_RADOME_WHITE, 0, 0.05, 0);
       addMesh(g, GEO_NAVAL_BARREL, MAT_STEEL_DARK, 0, 0.95, -0.25, 0.52, 0.52, 0.45, 0.18, 0, 0);
@@ -799,6 +820,47 @@ function buildNavalWeaponMesh(weaponId, hullMat) {
   return g;
 }
 
+// 3D Miniature Models for Engines & Armor (for Visual Inventory & Shop Thumbnails)
+function buildEnginePreviewMesh(engineId) {
+  const def = ENGINES[engineId] || ENGINES.eng_diesel;
+  const g = new THREE.Group();
+  const accent = getGlowMat(def.color || "#38bdf8");
+  if (engineId === "eng_nuclear") {
+    addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, 0, 0.4, 0, 1.45, 2.2, 1.45);
+    addMesh(g, GEO_TORUS_SMOOTH, accent, 0, 0.85, 0, 1.55, 1.55, 1.55, Math.PI * 0.5, 0, 0);
+    addMesh(g, GEO_TORUS_SMOOTH, accent, 0, -0.05, 0, 1.55, 1.55, 1.55, Math.PI * 0.5, 0, 0);
+    addMesh(g, GEO_SPHERE_SMOOTH, MAT_STEEL_LIGHT, 0, 1.5, 0, 1.35, 0.75, 1.35);
+  } else if (engineId === "eng_codag" || engineId === "eng_turbine") {
+    const dual = engineId === "eng_codag";
+    const xs = dual ? [-0.95, 0.95] : [0];
+    for (const x of xs) {
+      addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, x, 0.4, 0, 0.72, 3.0, 0.72, Math.PI * 0.5, 0, 0);
+      addMesh(g, GEO_TORUS_SMOOTH, accent, x, 0.4, -1.2, 0.74, 0.74, 0.74);
+      addMesh(g, GEO_PLUME_SMOOTH, MAT_STEEL_DARK, x, 0.4, 1.85, 0.65, 0.85, 0.65, Math.PI * 0.5, 0, 0);
+    }
+  } else {
+    addMesh(g, getBeveledGeo(2.2, 1.45, 3.0, 0.35, 0.16), MAT_STEEL_DARK, 0, 0.4, 0);
+    for (const oz of [-0.9, 0, 0.9]) {
+      addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, -0.55, 1.25, oz, 0.28, 0.65, 0.28, 0, 0, 0.35);
+      addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT,  0.55, 1.25, oz, 0.28, 0.65, 0.28, 0, 0, -0.35);
+    }
+    addMesh(g, getBeveledGeo(2.35, 0.24, 2.2, 0.1, 0.05), accent, 0, 0.4, 0);
+  }
+  return g;
+}
+
+function buildArmorPreviewMesh(armorId) {
+  const def = ARMORS[armorId] || ARMORS.arm_steel;
+  const g = new THREE.Group();
+  const accent = getGlowMat(def.color || "#38bdf8");
+  const layers = armorId === "arm_reactive" ? 3 : armorId === "arm_kevlar" ? 2 : 1;
+  for (let i = 0; i < layers; i++) {
+    addMesh(g, getBeveledGeo(2.8 - i * 0.28, 2.4 - i * 0.22, 0.42, 0.35, 0.10), i % 2 === 0 ? MAT_STEEL_DARK : MAT_STEEL_LIGHT, 0, 0.3, i * 0.48 - 0.35);
+  }
+  addMesh(g, getBeveledGeo(2.1, 0.28, 0.22, 0.1, 0.04), accent, 0, 0.3, layers * 0.48 - 0.25);
+  return g;
+}
+
 function buildAircraftModel(airId, scale = 1.0) {
   const def = AIRCRAFT[airId] || AIRCRAFT.heli_asw;
   const g = new THREE.Group();
@@ -806,14 +868,11 @@ function buildAircraftModel(airId, scale = 1.0) {
   const glow = getGlowMat(def.color || "#38bdf8");
 
   if (def.isHeli) {
-    // Sculpted teardrop naval helicopter fuselage + glass bubble canopy + tail fin
     addMesh(g, GEO_HELI_FUSELAGE, bodyMat, 0, 0.78, 0);
     addMesh(g, GEO_SPHERE_SMOOTH, MAT_BRIDGE_GLASS, 0, 0.92, -1.05, 0.50, 0.36, 0.65);
     addMesh(g, getBeveledGeo(0.16, 0.92, 0.65, 0.06, 0.03), glow, 0, 1.24, 3.05, 1, 1, 1, -0.25, 0, 0);
-    // Curved tubular skids
     addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK, -0.62, 0.14, -0.1, 0.07, 2.4, 0.07, Math.PI * 0.5, 0, 0);
     addMesh(g, GEO_CYL_SMOOTH, MAT_STEEL_DARK,  0.62, 0.14, -0.1, 0.07, 2.4, 0.07, Math.PI * 0.5, 0, 0);
-    // Spinning 4-blade main rotor
     const rotor = new THREE.Group();
     rotor.position.set(0, 1.48, -0.18);
     addMesh(rotor, GEO_SPHERE_SMOOTH, MAT_STEEL_DARK, 0, 0, 0, 0.24, 0.18, 0.24);
@@ -822,14 +881,11 @@ function buildAircraftModel(airId, scale = 1.0) {
     g.add(rotor);
     g.userData.rotor = rotor;
   } else {
-    // Sculpted stealth strike jet (lathed fuselage + swept delta wing + bubble canopy)
     addMesh(g, GEO_JET_FUSELAGE, bodyMat, 0, 0.58, 0);
     addMesh(g, GEO_JET_WINGS, bodyMat, 0, 0.52, 0.18);
     addMesh(g, GEO_SPHERE_SMOOTH, MAT_BRIDGE_GLASS, 0, 0.88, -0.82, 0.28, 0.24, 0.78);
-    // Twin canted stealth stabilizers
     addMesh(g, getBeveledGeo(0.12, 1.05, 0.95, 0.05, 0.02), glow, -0.58, 1.05, 1.55, 1, 1, 1, -0.22, 0,  0.30);
     addMesh(g, getBeveledGeo(0.12, 1.05, 0.95, 0.05, 0.02), glow,  0.58, 1.05, 1.55, 1, 1, 1, -0.22, 0, -0.30);
-    // Glowing afterburner nozzle
     addMesh(g, GEO_SPHERE_SMOOTH, glow, 0, 0.56, 2.28, 0.30, 0.26, 0.50);
   }
 
@@ -857,80 +913,70 @@ function buildModularShipVisual(build, teamTag = null, captainName = null, tier 
   root.add(hullGroup);
 
   if (style === "sub") {
-    // HYDRODYNAMIC SCULPTED SUBMARINE
     addMesh(hullGroup, geos.hullGeo, hullMat, 0, 0.2, 0);
     addMesh(hullGroup, geos.sailGeo, hullMat, 0, 2.95, -3.2);
-    // Curved hydroplanes & rear cruciform stabilizers
     addMesh(hullGroup, getBeveledGeo(4.8, 0.22, 1.15, 0.35, 0.06), hullMat, 0, 3.15, -3.6);
     addMesh(hullGroup, getBeveledGeo(4.5, 0.24, 1.65, 0.40, 0.06), MAT_DECK_DARK, 0, 0.20, L * 0.40);
     addMesh(hullGroup, getBeveledGeo(0.28, 3.6, 1.95, 0.45, 0.06), MAT_DECK_DARK, 0, 1.35, L * 0.40);
-    // Navigation strip & periscope / mast
     addMesh(hullGroup, getBeveledGeo(1.05, 0.26, 0.22, 0.08, 0.04), teamGlow, 0, 4.45, -5.65);
     addMesh(hullGroup, GEO_CYL_SMOOTH, MAT_STEEL_LIGHT, 0, 5.65, -3.0, 0.13, 2.3, 0.13);
     addMesh(hullGroup, GEO_SPHERE_SMOOTH, MAT_RADOME_WHITE, 0, 6.82, -3.0, 0.24, 0.24, 0.24);
   } else if (style === "lhd" || style === "cvn") {
-    // SCULPTED HYBRID CARRIER / FLEET SUPERCARRIER
     const isCvn = style === "cvn";
     addMesh(hullGroup, geos.hullGeo, hullMat, 0, 0, 0);
-    addMesh(hullGroup, geos.flightDeckGeo, MAT_FLIGHT_DECK, 0, H + 0.16, 0);
-    addMesh(hullGroup, getBeveledGeo(B * 0.56, 0.16, 0.45, 0.12, 0.04), teamGlow, 0, H + 0.46, -L * 0.48);
+    addMesh(hullGroup, geos.deckGeo, MAT_DECK_DARK, 0, 0, 0);
+    addMesh(hullGroup, geos.flightDeckGeo, MAT_FLIGHT_DECK, 0, H + 0.42, 0);
+    addMesh(hullGroup, getBeveledGeo(B * 0.56, 0.16, 0.45, 0.12, 0.04), teamGlow, 0, H + 0.72, -L * 0.48);
 
-    // Beveled Stealth Island Superstructure & Curved Bridge Windows
     const islX = B * 0.35;
     const islZ = isCvn ? 3.5 : -2.5;
     const islW = B * 0.21;
     const islL = L * 0.26;
     addMesh(hullGroup, getBeveledGeo(islW, 5.8, islL, 0.75, 0.32), hullMat, islX, H + 3.1, islZ);
     addMesh(hullGroup, getBeveledGeo(islW * 0.92, 1.15, 1.35, 0.35, 0.10), MAT_BRIDGE_GLASS, islX, H + 4.7, islZ - islL * 0.46);
-    // Integrated radar tower + rotating-style bar & radomes
     addMesh(hullGroup, getBeveledGeo(1.5, 3.8, 2.0, 0.40, 0.18), MAT_STEEL_DARK, islX, H + 7.5, islZ + 0.6);
     addMesh(hullGroup, getBeveledGeo(3.2, 0.62, 0.52, 0.18, 0.08), MAT_RADOME_WHITE, islX, H + 9.6, islZ + 0.6);
     addMesh(hullGroup, GEO_SPHERE_SMOOTH, MAT_RADOME_WHITE, islX, H + 6.4, islZ - 2.6, 0.82, 0.82, 0.82);
   } else {
-    // LOFTED CURVED SURFACE WARSHIP (PT BOAT, CORVETTE, FRIGATE, DDG, CRUISER)
     addMesh(hullGroup, geos.hullGeo, hullMat, 0, 0, 0);
     addMesh(hullGroup, geos.deckGeo, MAT_DECK_DARK, 0, 0, 0);
 
-    // Sleek team accent bow stripe contoured to hull
     addMesh(hullGroup, getBeveledGeo(B * 0.86, 0.26, L * 0.22, 0.25, 0.06), teamGlow, 0, H * 0.78, -L * 0.12);
 
-    // Layered Beveled Superstructure, Wrap-Around Bridge, Integrated Mast & Radomes
     const supW = B * 0.64;
     const supH = style === "pt" ? 1.95 : style === "corvette" ? 3.1 : style === "cruiser" ? 4.9 : 4.0;
     const supL = L * (style === "pt" ? 0.30 : 0.35);
     const supZ = style === "pt" ? 0.5 : -L * 0.05;
 
-    // Lower deckhouse (rounded beveled silhouette)
     addMesh(hullGroup, getBeveledGeo(supW, supH, supL, 0.95, 0.34), hullMat, 0, H + supH * 0.46, supZ);
-    // Upper bridge tier
     addMesh(hullGroup, getBeveledGeo(supW * 0.78, supH * 0.45, supL * 0.56, 0.72, 0.22), hullMat, 0, H + supH * 0.98, supZ - supL * 0.10);
-    // Curved panoramic bridge windows
     addMesh(hullGroup, getBeveledGeo(supW * 0.76, supH * 0.24, supL * 0.24, 0.42, 0.08), MAT_BRIDGE_GLASS, 0, H + supH * 1.02, supZ - supL * 0.34);
 
-    // Tapered stealth main mast + radar domes
     const mastH = style === "pt" ? 2.4 : style === "cruiser" ? 7.0 : 5.2;
     addMesh(hullGroup, GEO_PLUME_SMOOTH, hullMat, 0, H + supH * 1.15 + mastH * 0.45, supZ - 0.6, supW * 0.24, mastH, supW * 0.28);
     addMesh(hullGroup, GEO_SPHERE_SMOOTH, MAT_RADOME_WHITE, 0, H + supH * 1.15 + mastH * 0.88, supZ - 0.6, 0.62, 0.62, 0.62);
     addMesh(hullGroup, getBeveledGeo(supW * 0.56, 0.34, 0.34, 0.10, 0.05), MAT_RADOME_WHITE, 0, H + supH * 1.15 + mastH * 0.62, supZ - 0.6);
 
-    // Exhaust funnel, aft hangar & sculpted rescue RHIB boats on larger vessels
     if (style !== "pt") {
       addMesh(hullGroup, getBeveledGeo(supW * 0.48, supH * 0.78, L * 0.09, 0.55, 0.20), MAT_STEEL_DARK, 0, H + supH * 0.88, supZ + supL * 0.42);
       addMesh(hullGroup, getBeveledGeo(supW * 0.84, 2.65, L * 0.16, 0.75, 0.26), hullMat, 0, H + 1.32, L * 0.23);
-      // Side orange RHIB lifeboats
       addMesh(hullGroup, GEO_HELI_FUSELAGE, MAT_RHIB_ORANGE, -supW * 0.55, H + 0.65, supZ + 1.2, 0.55, 0.55, 0.65);
       addMesh(hullGroup, GEO_HELI_FUSELAGE, MAT_RHIB_ORANGE,  supW * 0.55, H + 0.65, supZ + 1.2, 0.55, 0.55, 0.65);
     }
   }
 
-  // MOUNT ALL MODULAR WEAPONS, AA, HELIPADS & PARKED AIRCRAFT AT EXACT HULL SLOTS
+  // MOUNT ALL MODULAR WEAPONS, AA, SINGLE-H HELIPADS & PARKED AIRCRAFT
   const turretPivots = [];
   const deckRotors = [];
   const sMap = build?.slots || {};
 
   for (const sl of (hullDef.slots || [])) {
     if (sl.type === "heli") {
-      addMesh(hullGroup, getBeveledGeo(Math.min(B * 0.84, 7.6), 0.16, 7.4, 0.65, 0.05), MAT_HELIPAD, sl.lx, sl.ly + 0.08, sl.lz);
+      // Raised beveled pad rim + single crisp 1:1 UV PlaneGeometry with ONE 'H'
+      const padW = Math.min(B * 0.74, 7.0);
+      const padL = Math.min(L * 0.24, 7.0);
+      addMesh(hullGroup, getBeveledGeo(padW + 0.4, 0.16, padL + 0.4, 0.45, 0.05), MAT_STEEL_DARK, sl.lx, sl.ly + 0.05, sl.lz);
+      addMesh(hullGroup, GEO_HELIPAD_PLANE, MAT_HELIPAD, sl.lx, sl.ly + 0.15, sl.lz, padW, 1, padL);
     }
 
     const itemId = sMap[sl.key];
@@ -938,7 +984,7 @@ function buildModularShipVisual(build, teamTag = null, captainName = null, tier 
 
     if (sl.type === "heli" || sl.type === "air") {
       const airMesh = buildAircraftModel(itemId, sl.type === "heli" ? 1.05 : 1.15);
-      airMesh.position.set(sl.lx, sl.ly + 0.20, sl.lz);
+      airMesh.position.set(sl.lx, sl.ly + 0.18, sl.lz);
       hullGroup.add(airMesh);
       if (airMesh.userData.rotor) deckRotors.push(airMesh.userData.rotor);
     } else {
@@ -978,7 +1024,6 @@ function buildNavalDrydockBay() {
   water.position.y = -0.15;
   dock.add(water);
 
-  // Beveled concrete drydock quays & curved mooring bollards
   addMesh(dock, getBeveledGeo(12, 8.5, 94, 1.4, 0.45), MAT_DRYDOCK, -24, 3.2, 0);
   addMesh(dock, getBeveledGeo(12, 8.5, 94, 1.4, 0.45), MAT_DRYDOCK,  24, 3.2, 0);
   addMesh(dock, getBeveledGeo(60, 8.5, 14, 1.6, 0.45), MAT_DRYDOCK,   0, 3.2, -52);
@@ -987,12 +1032,10 @@ function buildNavalDrydockBay() {
   for (let z = -36; z <= 36; z += 18) {
     addMesh(dock, getBeveledGeo(0.35, 0.40, 5.2, 0.12, 0.05), cyanGlow, -17.9, 7.1, z);
     addMesh(dock, getBeveledGeo(0.35, 0.40, 5.2, 0.12, 0.05), cyanGlow,  17.9, 7.1, z);
-    // Mooring bollards
     addMesh(dock, GEO_CYL_SMOOTH, MAT_STEEL_DARK, -19.2, 7.8, z + 6, 0.45, 0.9, 0.45);
     addMesh(dock, GEO_CYL_SMOOTH, MAT_STEEL_DARK,  19.2, 7.8, z + 6, 0.45, 0.9, 0.45);
   }
 
-  // Sculpted Shipyard Gantry Cranes
   for (const sx of [-24, 24]) {
     for (const sz of [-22, 22]) {
       addMesh(dock, getBeveledGeo(2.6, 18.0, 2.6, 0.4, 0.16), MAT_CRANE_AMBER, sx, 16.0, sz);
@@ -1008,7 +1051,7 @@ function buildNavalDrydockBay() {
 
   return { dock, water };
 }
-// ==================== ORGANIC ROUNDED MESH ISLAND GENERATOR (VERTEX COLORS + SMOOTH NORMALS) ====================
+// ==================== ORGANIC ROUNDED MESH ISLAND GENERATOR ====================
 function buildOrganicIslandGeo(isl, mapDef) {
   const rings = 14;
   const segs = 28;
@@ -1016,7 +1059,6 @@ function buildOrganicIslandGeo(isl, mapDef) {
   const isHarbor = isl.style === "harbor";
   const isFlatTop = isl.style === "radar_base" || isl.style === "lighthouse";
 
-  // Continuous organic height & coastline evaluator so landmarks & trees sit snugly on the mesh
   function sampleIslandPoint(t, angle) {
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
@@ -1026,27 +1068,23 @@ function buildOrganicIslandGeo(isl, mapDef) {
     const lx = ca * rad;
     const lz = sa * rad;
 
-    // Smooth dome bell curve with organic multi-octave hills
     const dome = Math.pow(Math.max(0, Math.cos(Math.min(1, t) * Math.PI * 0.5)), 1.25);
     const hillNoise = fbm2D(lx * 0.032 + seed * 2.1, lz * 0.032 - seed * 1.7, seed + 9);
     const detailNoise = fbm2D(lx * 0.085 - seed, lz * 0.085 + seed, seed + 33);
 
     let y = dome * isl.h * (0.68 + hillNoise * 0.58) + (detailNoise - 0.5) * (dome * 4.5);
 
-    // Flatten summit slightly for radar bases & lighthouses
     if (isFlatTop && t < 0.24) {
       const flatBlend = 1 - (t / 0.24);
       const targetPeak = isl.h * 0.78;
       y = y * (1 - flatBlend * 0.65) + targetPeak * (flatBlend * 0.65);
     }
 
-    // Carve gentle harbor cove on +X side for harbor islands
     if (isHarbor && ca > 0.35 && t > 0.45) {
       const cove = Math.min(1, (ca - 0.35) / 0.55) * Math.min(1, (t - 0.45) / 0.35);
       y *= (1 - cove * 0.78);
     }
 
-    // Smooth coastal beach & underwater seabed skirt
     if (t > 0.86) {
       const u = (t - 0.86) / 0.14;
       y = y * (1 - u) - 4.8 * u;
@@ -1061,11 +1099,9 @@ function buildOrganicIslandGeo(isl, mapDef) {
   const positions = [];
   const indices = [];
 
-  // Vertex 0: smooth center peak
   const centerPt = sampleIslandPoint(0, 0);
   positions.push(centerPt.x, centerPt.y, centerPt.z);
 
-  // Concentric seamless rings (rings * segs vertices)
   for (let ri = 1; ri <= rings; ri++) {
     const t = ri / rings;
     for (let si = 0; si < segs; si++) {
@@ -1075,13 +1111,11 @@ function buildOrganicIslandGeo(isl, mapDef) {
     }
   }
 
-  // Center fan triangles
   for (let si = 0; si < segs; si++) {
     const next = (si + 1) % segs;
     indices.push(0, 1 + next, 1 + si);
   }
 
-  // Ring-to-ring quad strips (seamless across angle 0 / 2PI)
   for (let ri = 1; ri < rings; ri++) {
     const rowA = 1 + (ri - 1) * segs;
     const rowB = 1 + ri * segs;
@@ -1101,7 +1135,6 @@ function buildOrganicIslandGeo(isl, mapDef) {
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  // Slope- & altitude-driven vertex colors (wet sand -> coastal rock -> lush grass or snow!)
   const posAttr = geo.attributes.position;
   const normAttr = geo.attributes.normal;
   const colors = new Float32Array(posAttr.count * 3);
@@ -1126,7 +1159,6 @@ function buildOrganicIslandGeo(isl, mapDef) {
       const u = Math.max(0, Math.min(1, (vy + 0.4) / 3.0));
       tmpC.copy(cSand).lerp(cRock, Math.max(0, (1 - ny) * 1.4) * u);
     } else {
-      // Steep cliffs stay rocky; gentler rounded slopes & hills blend into lush green or arctic snow
       const altFactor = Math.min(1, (vy - 2.6) / Math.max(6, isl.h * 0.35));
       const slopeGrass = Math.max(0, Math.min(1, (ny - 0.56) / 0.28));
       tmpC.copy(cRock).lerp(cTop, altFactor * slopeGrass);
@@ -1140,7 +1172,6 @@ function buildOrganicIslandGeo(isl, mapDef) {
 
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
-  // Build matching organic coastal surf foam contour ring
   const foamPos = [];
   const foamIdx = [];
   for (let si = 0; si < segs; si++) {
@@ -1249,7 +1280,6 @@ function buildNavalTheater(scene, mapDef) {
   const full = half * 2;
   const isTropical = mapDef.id === "pacific_atoll";
 
-  // 1. Animated Semi-Translucent Ocean Surface
   const oceanGeo = new THREE.PlaneGeometry(full + 700, full + 700);
   oceanGeo.rotateX(-Math.PI * 0.5);
   const oceanMat = new THREE.MeshPhongMaterial({
@@ -1266,7 +1296,6 @@ function buildNavalTheater(scene, mapDef) {
   oceanMesh.position.y = 0;
   group.add(oceanMesh);
 
-  // Deep seabed floor below ocean for submarine depth contrast
   const seabedGeo = new THREE.PlaneGeometry(full + 700, full + 700);
   seabedGeo.rotateX(-Math.PI * 0.5);
   const seabedMat = new THREE.MeshBasicMaterial({ color: 0x041524 });
@@ -1276,7 +1305,6 @@ function buildNavalTheater(scene, mapDef) {
   seabed.position.y = -24;
   group.add(seabed);
 
-  // 2. Theater Boundary Glowing Lines
   const borderMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.30 });
   ownedMats.push(borderMat);
   addMesh(group, GEO_CYL_SMOOTH, borderMat,  0, 0.4, -half, 0.7, full, 0.7, 0, 0, Math.PI * 0.5);
@@ -1284,7 +1312,6 @@ function buildNavalTheater(scene, mapDef) {
   addMesh(group, GEO_CYL_SMOOTH, borderMat, -half, 0.4,  0, 0.7, full, 0.7, Math.PI * 0.5, 0, 0);
   addMesh(group, GEO_CYL_SMOOTH, borderMat,  half, 0.4,  0, 0.7, full, 0.7, Math.PI * 0.5, 0, 0);
 
-  // 3. Organic Sculpted Mesh Islands + Contoured Surf Foam + Foliage / Landmarks
   const foamMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.34, side: THREE.DoubleSide });
   const canopyMat = getSolidMat(isTropical ? "#2d6a3e" : "#475569", 6);
   const trunkMat  = getSolidMat("#5c4033", 4);
@@ -1298,13 +1325,9 @@ function buildNavalTheater(scene, mapDef) {
     const built = buildOrganicIslandGeo(isl, mapDef);
     ownedGeos.push(built.geo, built.foamGeo);
 
-    const terrainMesh = new THREE.Mesh(built.geo, MAT_TERRAIN_VC);
-    ig.add(terrainMesh);
+    ig.add(new THREE.Mesh(built.geo, MAT_TERRAIN_VC));
+    ig.add(new THREE.Mesh(built.foamGeo, foamMat));
 
-    const foamMesh = new THREE.Mesh(built.foamGeo, foamMat);
-    ig.add(foamMesh);
-
-    // Scatter organic rounded foliage groves (tropical) or coastal boulders (arctic)
     const groveCount = isl.r > 52 ? 12 : 7;
     for (let k = 0; k < groveCount; k++) {
       const ang = (k / groveCount) * Math.PI * 2 + (built.seed * 0.7);
@@ -1323,7 +1346,6 @@ function buildNavalTheater(scene, mapDef) {
       }
     }
 
-    // Sculpted Island Landmarks seated snugly into the terrain summit/coast
     const topY = Math.max(4, built.peakY - 1.2);
     if (isl.style === "radar_base") {
       addMesh(ig, getBeveledGeo(12.5, 4.4, 12.5, 1.4, 0.36), MAT_STEEL_DARK, 0, topY + 1.6, 0);
@@ -1352,7 +1374,6 @@ function buildNavalTheater(scene, mapDef) {
     }
   }
 
-  // 4. Sector & Main Naval Base Capture Rings + Beacons
   const allZones = [
     ...(mapDef.sectors || []).map((s) => ({ ...s, isBase: false })),
     ...(mapDef.bases ? [
@@ -1420,6 +1441,84 @@ export function createNavalWorld3D(canvas) {
   controls.maxPolarAngle = Math.PI * 0.48;
   controls.target.set(0, 3.5, 0);
 
+  // Offscreen mini-renderer for real 3D part thumbnails (Inventory & Shop)
+  let thumbRenderer = null;
+  let thumbScene = null;
+  let thumbCamera = null;
+  const thumbCache = new Map();
+
+  function renderPartThumbnail(cat, partId) {
+    const key = `${cat}:${partId}`;
+    if (thumbCache.has(key)) return thumbCache.get(key);
+
+    if (!thumbRenderer) {
+      thumbRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      thumbRenderer.setPixelRatio(1);
+      thumbRenderer.setSize(128, 84);
+      thumbScene = new THREE.Scene();
+      thumbScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 1.4));
+      const dl = new THREE.DirectionalLight(0xffffff, 1.5);
+      dl.position.set(8, 12, 10);
+      thumbScene.add(dl);
+      thumbCamera = new THREE.PerspectiveCamera(44, 128 / 84, 0.1, 220);
+    }
+
+    const holder = new THREE.Group();
+    thumbScene.add(holder);
+
+    let dist = 8.5;
+    let lookY = 0.4;
+
+    if (cat === "hulls") {
+      const hDef = HULLS[partId] || HULLS.hull_frigate;
+      const mini = buildModularShipVisual({
+        hullId: hDef.id,
+        paint: "#52657a",
+        accent: "#38bdf8",
+        slots: {}
+      }, null, null, 1);
+      mini.root.rotation.y = Math.PI * 0.28;
+      holder.add(mini.root);
+      dist = Math.max(22, hDef.length * 1.32);
+      lookY = hDef.freeboard * 0.55;
+    } else if (cat === "engines") {
+      const m = buildEnginePreviewMesh(partId);
+      m.rotation.y = Math.PI * 0.25;
+      holder.add(m);
+      dist = 6.2;
+      lookY = 0.45;
+    } else if (cat === "armors") {
+      const m = buildArmorPreviewMesh(partId);
+      m.rotation.y = Math.PI * 0.22;
+      holder.add(m);
+      dist = 5.4;
+      lookY = 0.35;
+    } else if (cat === "air") {
+      const aDef = AIRCRAFT[partId] || AIRCRAFT.heli_asw;
+      const m = buildAircraftModel(partId, 1.15);
+      m.rotation.y = -Math.PI * 0.32;
+      holder.add(m);
+      dist = aDef.isHeli ? 8.2 : 9.2;
+      lookY = 0.85;
+    } else {
+      const wDef = WEAPONS[partId] || WEAPONS.gun_127_naval;
+      const m = buildNavalWeaponMesh(partId, getHullMat("#52657a"));
+      m.rotation.y = -Math.PI * 0.28;
+      holder.add(m);
+      dist = wDef.slotType === "gun" ? 7.8 : 6.4;
+      lookY = 0.75;
+    }
+
+    thumbCamera.position.set(dist * 0.65, lookY + dist * 0.42, dist * 0.78);
+    thumbCamera.lookAt(0, lookY, 0);
+    thumbRenderer.render(thumbScene, thumbCamera);
+
+    const url = thumbRenderer.domElement.toDataURL("image/png");
+    thumbScene.remove(holder);
+    thumbCache.set(key, url);
+    return url;
+  }
+
   // SCENE 1: 3D NAVAL DRYDOCK
   const dockScene = new THREE.Scene();
   dockScene.background = new THREE.Color(0x0b1c2e);
@@ -1448,7 +1547,6 @@ export function createNavalWorld3D(canvas) {
   battleSun.position.set(260, 380, 180);
   battleScene.add(battleHemi, battleSun);
 
-  // Ocean Aim Reticle Ring
   const aimRingMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.78, side: THREE.DoubleSide });
   const aimInnerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.60, side: THREE.DoubleSide });
   const aimMarker = new THREE.Group();
@@ -1457,7 +1555,6 @@ export function createNavalWorld3D(canvas) {
   aimMarker.visible = false;
   battleScene.add(aimMarker);
 
-  // World of Warships Orbital Battle Camera State
   const battleCam = {
     yaw: 0,
     pitch: 0.36,
@@ -1611,7 +1708,6 @@ export function createNavalWorld3D(canvas) {
   function syncBattleFrame(frame, myId) {
     if (!frame) return;
 
-    // 1. Update Capture Sectors & Main Bases
     if (theaterEnv && Array.isArray(frame.sectors)) {
       const showZones = frame.mode === "domination";
       for (const [sid, sv] of theaterEnv.sectorVisuals.entries()) {
@@ -1627,7 +1723,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 2. Sync Visible Ships
     const seenShips = new Set();
     for (const sh of (frame.ships || [])) {
       seenShips.add(sh.id);
@@ -1678,7 +1773,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 3. Sync Projectiles
     const seenP = new Set();
     for (const pr of (frame.projectiles || [])) {
       seenP.add(pr.id);
@@ -1709,7 +1803,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 4. Sync Active Helicopters & Carrier Squadrons
     const seenSq = new Set();
     for (const sq of (frame.squadrons || [])) {
       seenSq.add(sq.id);
@@ -1741,7 +1834,6 @@ export function createNavalWorld3D(canvas) {
     }
   }
 
-  // ==================== VISUAL COMBAT EFFECTS (ZERO-LAG CAPPED) ====================
   function pushFx(mesh, mat, life, maxScale, vy = 0, isRing = false) {
     if (fxBursts.length > 90) {
       const old = fxBursts.shift();
@@ -1831,7 +1923,6 @@ export function createNavalWorld3D(canvas) {
     pushFx(mesh, mat, 1.85, 290, 0, true);
   }
 
-  // ==================== CAMERA & OCEAN AIM RAYCASTING ====================
   function adjustBattleCamera(dYaw, dPitch, dDist) {
     battleCam.yaw = wrapAngle(battleCam.yaw + dYaw);
     battleCam.pitch = Math.max(0.14, Math.min(1.18, battleCam.pitch + dPitch));
@@ -1858,7 +1949,6 @@ export function createNavalWorld3D(canvas) {
     aimRingMat.color.set(colorHex);
   }
 
-  // ==================== RENDER LOOPS (DRYDOCK & NAVAL BATTLE) ====================
   function renderDrydock(nowMs, dt) {
     const nowSec = nowMs * 0.001;
     TEX_OCEAN.offset.x = (nowSec * 0.015) % 1;
@@ -1884,7 +1974,6 @@ export function createNavalWorld3D(canvas) {
       for (const sp of theaterEnv.radarSpinners) sp.rotation.y += dt * 1.4;
     }
 
-    // 1. Interpolate Ships, Turrets, Buoyancy Roll & Wake Trails
     for (const ent of battleShips.values()) {
       const jump = Math.hypot(ent.tgtX - ent.curX, ent.tgtZ - ent.curZ);
       if (jump > 65) {
@@ -1923,7 +2012,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 2. Interpolate Projectiles & Trails
     for (const pm of projMeshes.values()) {
       pm.curX += (pm.tgtX - pm.curX) * Math.min(1, dt * 16);
       pm.curY += (pm.tgtY - pm.curY) * Math.min(1, dt * 16);
@@ -1951,7 +2039,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 3. Interpolate Squadrons & Spin Helicopter Rotors
     for (const sq of squadMeshes.values()) {
       sq.curX += (sq.tgtX - sq.curX) * lerpA;
       sq.curY += (sq.tgtY - sq.curY) * lerpA;
@@ -1962,7 +2049,6 @@ export function createNavalWorld3D(canvas) {
       for (const r of sq.rotors) r.rotation.y += dt * 18;
     }
 
-    // 4. Step FX Bursts, Wake Rings & AA Beams
     for (let i = fxBursts.length - 1; i >= 0; i--) {
       const fx = fxBursts[i];
       fx.age += dt;
@@ -1995,7 +2081,6 @@ export function createNavalWorld3D(canvas) {
       }
     }
 
-    // 5. World of Warships Orbital Chase Camera
     const selfEnt = frame?.myAlive ? battleShips.get(myId) : null;
     const specEnt = (!selfEnt && frame?.spectateTargetId) ? battleShips.get(frame.spectateTargetId) : null;
     const focus = selfEnt || specEnt;
@@ -2044,6 +2129,7 @@ export function createNavalWorld3D(canvas) {
     adjustBattleCamera,
     getOceanPointFromScreen,
     setAimMarker,
+    renderPartThumbnail,
     renderDrydock,
     renderBattle,
     resize
