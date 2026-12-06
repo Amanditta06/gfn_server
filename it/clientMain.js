@@ -1,7 +1,7 @@
 // =========================================================================
 // it/clientMain.js — IRON TIDES Client Controller (ES Module)
-// Login • 3D Naval Drydock (Fleet, Modular Refit, Armory) • Tier ±1 Queue
-// Tactical Naval HUD, Engine Telegraph, Rudder, Sub Depth, Radar & Controls
+// Visual 3D Inventory + Drag-and-Drop Hardpoints + Visual Armory Shop
+// Tier ±1 Matchmaking • WoWS Naval Helm • Submarines • Air Wings & Radar
 // =========================================================================
 
 import {
@@ -73,10 +73,11 @@ let savedNick = "", savedPass = "";
 
 let profile = null;
 let dockArea = "fleet";         // "fleet" | "refit" | "shop"
-let refitTab = "hull";          // "hull" | "engine" | "armor" | "slots"
+let refitTab = "weapons";       // "hulls" | "engines" | "armors" | "weapons" | "air"
 let shopCategory = "all";       // "all" | "hulls" | "engines" | "armors" | "weapons" | "air"
 let draftShip = null;
 let refitDirty = false;
+let draggedPart = null;         // { kind: "hull"|"engine"|"armor"|"weapon"|"air", id: string, slotType?: string }
 
 let inBattle = false;
 let matchEnded = false;
@@ -90,12 +91,12 @@ let battleMapId = "pacific_atoll";
 let latestFrame = null;
 
 // Tactical Helm & Weapons State
-let desiredThrottle = 0;        // -1 (Rev), 0 (Stop), 1..4 (Ahead)
-let desiredDepth = 0;           // 0, -7.5, -18
+let desiredThrottle = 0;
+let desiredDepth = 0;
 let rudderLeft = false;
 let rudderRight = false;
-let activeWeaponGroup = "gun";  // "gun" | "missile" | "torp" | "air"
-let activeWingIndex = -1;       // Specific carrier squadron slot or -1 for next available
+let activeWeaponGroup = "gun";
+let activeWingIndex = -1;
 let lockTargetId = null;
 let aimX = 0, aimZ = 0;
 let lastMouseX = window.innerWidth * 0.5;
@@ -241,7 +242,6 @@ const net = createNetClient({
     else if (msg.type === "match_frame") {
       if (!inBattle) return;
       latestFrame = msg;
-      // Ensure default active weapon group actually exists on this ship
       if (msg.myAlive && msg.myGroups) {
         if (activeWeaponGroup === "gun" && msg.myGroups.gun.count === 0) {
           if (msg.myGroups.air.length > 0) activeWeaponGroup = "air";
@@ -399,22 +399,26 @@ function renderFleetArea() {
   for (const sh of ships) {
     const st = computeShipStats(sh);
     const isSel = sel && sh.id === sel.id;
+    const thumbUrl = world.renderPartThumbnail("hulls", sh.hullId);
 
     const card = document.createElement("div");
     card.className = "ship-card" + (isSel ? " selected" : "") + (!st.valid ? " invalid" : "");
     card.innerHTML = `
-      <div class="ship-card-head">
-        <span class="ship-card-name">${escapeHtml(sh.name)}</span>
-        <span class="badge ${st.valid ? "badge-tier" : "badge-err"}">${st.valid ? `TIER ${st.tier}` : "REFIT REQ"}</span>
-      </div>
-      <div class="muted" style="font-size:0.68rem; margin-bottom:6px;">
-        ${escapeHtml(st.hull.shipClass)} • ${escapeHtml(st.engine.name)}
-      </div>
-      <div style="display:flex; justify-content:space-between; font-size:0.69rem; font-weight:800;">
-        <span style="color:#4ade80;">HP ${st.maxHp}</span>
-        <span style="color:#38bdf8;">${st.maxSpeed} kt</span>
-        <span style="color:#facc15;">AA ${st.aaScore}</span>
-        <span>${st.weight}/${st.maxWeight}t</span>
+      <img class="ship-thumb-mini" src="${thumbUrl}" alt="${escapeHtml(st.hull.shipClass)}" />
+      <div style="flex:1; min-width:0;">
+        <div class="ship-card-head">
+          <span class="ship-card-name">${escapeHtml(sh.name)}</span>
+          <span class="badge ${st.valid ? "badge-tier" : "badge-err"}">${st.valid ? `TIER ${st.tier}` : "REFIT"}</span>
+        </div>
+        <div class="muted" style="font-size:0.67rem; margin-bottom:4px;">
+          ${escapeHtml(st.hull.shipClass)} • ${escapeHtml(st.engine.name)}
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:800;">
+          <span style="color:#4ade80;">HP ${st.maxHp}</span>
+          <span style="color:#38bdf8;">${st.maxSpeed}kt</span>
+          <span style="color:#facc15;">AA ${st.aaScore}</span>
+          <span>${st.weight}/${st.maxWeight}t</span>
+        </div>
       </div>
     `;
     card.onclick = () => {
@@ -472,8 +476,7 @@ $("fleetResetBtn").onclick = () => {
   refitDirty = false;
   net.send({ type: "reset_preset", shipId: sel.id });
 };
-
-// ==================== MODULAR SHIPYARD REFIT ====================
+// ==================== VISUAL INVENTORY + DRAG-AND-DROP SHIPYARD REFIT ====================
 function isPartUnlocked(cat, id) {
   return Boolean(profile?.unlocked?.[cat]?.includes(id));
 }
@@ -492,17 +495,19 @@ function pruneSlotsForDraftHull() {
 
 function setRefitTab(tab) {
   refitTab = tab;
-  $("rtHullBtn").className   = tab === "hull"   ? "btn btn-cyan btn-sm" : "btn btn-sm";
-  $("rtEngineBtn").className = tab === "engine" ? "btn btn-cyan btn-sm" : "btn btn-sm";
-  $("rtArmorBtn").className  = tab === "armor"  ? "btn btn-cyan btn-sm" : "btn btn-sm";
-  $("rtSlotsBtn").className  = tab === "slots"  ? "btn btn-cyan btn-sm" : "btn btn-sm";
+  $("rtHullBtn").className    = tab === "hulls"   ? "btn btn-cyan btn-sm" : "btn btn-sm";
+  $("rtEngineBtn").className  = tab === "engines" ? "btn btn-cyan btn-sm" : "btn btn-sm";
+  $("rtArmorBtn").className   = tab === "armors"  ? "btn btn-cyan btn-sm" : "btn btn-sm";
+  $("rtWeaponsBtn").className = tab === "weapons" ? "btn btn-cyan btn-sm" : "btn btn-sm";
+  $("rtAirBtn").className     = tab === "air"     ? "btn btn-cyan btn-sm" : "btn btn-sm";
   renderRefitCatalog();
 }
 
-$("rtHullBtn").onclick   = () => setRefitTab("hull");
-$("rtEngineBtn").onclick = () => setRefitTab("engine");
-$("rtArmorBtn").onclick  = () => setRefitTab("armor");
-$("rtSlotsBtn").onclick  = () => setRefitTab("slots");
+$("rtHullBtn").onclick    = () => setRefitTab("hulls");
+$("rtEngineBtn").onclick  = () => setRefitTab("engines");
+$("rtArmorBtn").onclick   = () => setRefitTab("armors");
+$("rtWeaponsBtn").onclick = () => setRefitTab("weapons");
+$("rtAirBtn").onclick     = () => setRefitTab("air");
 
 function renderRefitArea() {
   if (!draftShip || !profile) return;
@@ -546,166 +551,293 @@ function renderRefitArea() {
   renderRefitCatalog();
 }
 
+function buildVisualGaugesHtml(kind, def) {
+  let b1Lbl = "PWR", b1Pct = 40, b1Col = "#f97316";
+  let b2Lbl = "RNG", b2Pct = 40, b2Col = "#38bdf8";
+
+  if (kind === "hull") {
+    b1Lbl = "HP";  b1Pct = Math.min(100, Math.round((def.baseHp / 4400) * 100)); b1Col = "#4ade80";
+    b2Lbl = "TON"; b2Pct = Math.min(100, Math.round((def.maxWeight / 1480) * 100)); b2Col = "#38bdf8";
+  } else if (kind === "engine") {
+    b1Lbl = "SPD"; b1Pct = Math.min(100, Math.round((def.baseSpeed / 26) * 100)); b1Col = "#38bdf8";
+    b2Lbl = "MW";  b2Pct = Math.min(100, Math.round((def.powerOut / 380) * 100)); b2Col = "#c084fc";
+  } else if (kind === "armor") {
+    b1Lbl = "HP";  b1Pct = Math.min(100, Math.round((def.hpBonus / 1680) * 100)); b1Col = "#4ade80";
+    b2Lbl = "DEF"; b2Pct = Math.min(100, Math.round(((def.dmgRed || 0) / 0.28) * 100)); b2Col = "#facc15";
+  } else if (kind === "air") {
+    b1Lbl = "ATK"; b1Pct = Math.min(100, Math.round(((def.damage * (def.salvo || 1)) / 480) * 100)); b1Col = "#f97316";
+    b2Lbl = "SPD"; b2Pct = Math.min(100, Math.round(((def.speed || 80) / 136) * 100)); b2Col = "#c084fc";
+  } else {
+    const rawPwr = def.slotType === "aa"
+      ? ((def.aaDps || 0) + (def.surfaceDps || 0)) * 1.15
+      : (def.damage || 0) * (def.salvo || 1);
+    b1Lbl = def.slotType === "aa" ? "AA" : "DMG";
+    b1Pct = Math.min(100, Math.max(12, Math.round((rawPwr / 680) * 100)));
+    b1Col = def.color || "#f97316";
+    b2Lbl = def.slotType === "aa" ? "BUR" : "RNG";
+    b2Pct = def.slotType === "aa"
+      ? Math.min(100, Math.round(((def.burstShots || 6) / 10) * 100))
+      : Math.min(100, Math.round(((def.range || 300) / 1050) * 100));
+    b2Col = "#38bdf8";
+  }
+
+  return `
+    <div class="part-mini-bars">
+      <div class="mini-bar-row"><span>${b1Lbl}</span><div class="mini-bar-track"><div class="mini-bar-fill" style="width:${b1Pct}%;background:${b1Col};"></div></div></div>
+      <div class="mini-bar-row"><span>${b2Lbl}</span><div class="mini-bar-track"><div class="mini-bar-fill" style="width:${b2Pct}%;background:${b2Col};"></div></div></div>
+    </div>
+  `;
+}
+
+function findBestOpenSlotForItem(kind, itemId) {
+  if (!draftShip) return null;
+  const hull = HULLS[draftShip.hullId] || HULLS.hull_frigate;
+  const sMap = draftShip.slots || {};
+  const matches = (hull.slots || []).filter((sl) => {
+    if (kind === "air") return sl.type === "heli" || sl.type === "air";
+    return sl.type === kind;
+  }).filter((sl) => canEquipInSlot(sl.type, itemId));
+
+  if (matches.length === 0) return null;
+  const empty = matches.find((sl) => !sMap[sl.key]);
+  return (empty || matches[0]).key;
+}
+
+function equipItemIntoSlot(kind, itemId, targetSlotKey = null) {
+  if (!draftShip) return false;
+  if (kind === "hull") {
+    if (!HULLS[itemId] || !isPartUnlocked("hulls", itemId)) return false;
+    draftShip.hullId = itemId;
+    pruneSlotsForDraftHull();
+    refitDirty = true;
+    world.setDrydockShip(draftShip);
+    renderRefitArea();
+    SFX.play("equip");
+    addToast(`Fitted Hull: ${HULLS[itemId].name}`, "#38bdf8");
+    return true;
+  }
+  if (kind === "engine") {
+    if (!ENGINES[itemId] || !isPartUnlocked("engines", itemId)) return false;
+    draftShip.engineId = itemId;
+    refitDirty = true;
+    renderRefitArea();
+    SFX.play("equip");
+    addToast(`Installed Engine: ${ENGINES[itemId].name}`, "#38bdf8");
+    return true;
+  }
+  if (kind === "armor") {
+    if (!ARMORS[itemId] || !isPartUnlocked("armors", itemId)) return false;
+    draftShip.armorId = itemId;
+    refitDirty = true;
+    renderRefitArea();
+    SFX.play("equip");
+    addToast(`Installed Armor: ${ARMORS[itemId].name}`, "#4ade80");
+    return true;
+  }
+
+  const hull = HULLS[draftShip.hullId] || HULLS.hull_frigate;
+  const slot = targetSlotKey
+    ? (hull.slots || []).find((s) => s.key === targetSlotKey)
+    : (hull.slots || []).find((s) => s.key === findBestOpenSlotForItem(kind, itemId));
+
+  if (!slot) {
+    addToast("No compatible hardpoint on current hull!", "#fb7185");
+    return false;
+  }
+  if (!canEquipInSlot(slot.type, itemId)) {
+    addToast(`${slot.label} does not accept that module type!`, "#fb7185");
+    return false;
+  }
+
+  if (!draftShip.slots) draftShip.slots = {};
+  draftShip.slots[slot.key] = itemId;
+  refitDirty = true;
+  world.setDrydockShip(draftShip);
+  renderRefitArea();
+  SFX.play("equip");
+
+  const def = kind === "air" ? AIRCRAFT[itemId] : WEAPONS[itemId];
+  addToast(`Mounted ${def?.name || itemId} → [${slot.key}] ${slot.label}`, SLOT_COLORS[slot.type] || "#38bdf8");
+  return true;
+}
+
 function renderRefitCatalog() {
   if (!draftShip || !profile) return;
   const listEl = $("refitCatalogList");
   const prevScroll = listEl.scrollTop;
   listEl.innerHTML = "";
 
-  if (refitTab === "hull") {
-    $("refitTabHint").textContent = "Hulls define displacement limit, weapon hardpoints, helipad/air wings, and base Tier impact.";
-    for (const h of Object.values(HULLS)) {
-      const unlocked = isPartUnlocked("hulls", h.id);
-      const eq = draftShip.hullId === h.id;
-      const row = document.createElement("div");
-      row.className = "part-row" + (eq ? " equipped" : "");
-      row.innerHTML = `
-        <div>
-          <strong style="color:#38bdf8;">${escapeHtml(h.name)}</strong> <span class="muted">[${escapeHtml(h.shipClass)}]</span><br/>
-          <small class="muted">Max ${h.maxWeight}t • HP ${h.baseHp} • ${h.slots.length} Slots • +${h.tierPts} Tier Pts</small>
-        </div>
-        ${eq
-          ? `<button class="btn btn-cyan btn-sm" disabled>Fitted</button>`
-          : unlocked
-            ? `<button class="btn btn-green btn-sm">Fit Hull</button>`
-            : `<button class="btn btn-amber btn-sm">Shop (${h.cost})</button>`}
-      `;
-      const btn = row.querySelector("button");
-      if (!eq && unlocked) {
-        btn.onclick = () => {
-          draftShip.hullId = h.id;
-          pruneSlotsForDraftHull();
-          refitDirty = true;
-          world.setDrydockShip(draftShip);
-          renderRefitArea();
-          SFX.play("equip");
-        };
-      } else if (!unlocked) {
-        btn.onclick = () => { shopCategory = "hulls"; setDockArea("shop"); };
-      }
-      listEl.appendChild(row);
-    }
-  }
-  else if (refitTab === "engine") {
-    $("refitTabHint").textContent = "Trade off speed & electrical power against tonnage. Lighter diesels leave more weight for armor & silos.";
-    for (const e of Object.values(ENGINES)) {
-      const unlocked = isPartUnlocked("engines", e.id);
-      const eq = draftShip.engineId === e.id;
-      const row = document.createElement("div");
-      row.className = "part-row" + (eq ? " equipped" : "");
-      row.innerHTML = `
-        <div>
-          <strong style="color:#facc15;">${escapeHtml(e.name)}</strong><br/>
-          <small class="muted">Spd ${e.baseSpeed}kt • +${e.powerOut}MW • Wt ${e.weight}t • +${e.tierPts} Tier Pts</small>
-        </div>
-        ${eq
-          ? `<button class="btn btn-cyan btn-sm" disabled>Fitted</button>`
-          : unlocked
-            ? `<button class="btn btn-green btn-sm">Install</button>`
-            : `<button class="btn btn-amber btn-sm">Shop (${e.cost})</button>`}
-      `;
-      const btn = row.querySelector("button");
-      if (!eq && unlocked) {
-        btn.onclick = () => {
-          draftShip.engineId = e.id;
-          refitDirty = true;
-          renderRefitArea();
-          SFX.play("equip");
-        };
-      } else if (!unlocked) {
-        btn.onclick = () => { shopCategory = "engines"; setDockArea("shop"); };
-      }
-      listEl.appendChild(row);
-    }
-  }
-  else if (refitTab === "armor") {
-    $("refitTabHint").textContent = "Heavier armor increases Hull HP and percentage damage reduction at the cost of tonnage and speed.";
-    for (const a of Object.values(ARMORS)) {
-      const unlocked = isPartUnlocked("armors", a.id);
-      const eq = draftShip.armorId === a.id;
-      const row = document.createElement("div");
-      row.className = "part-row" + (eq ? " equipped" : "");
-      row.innerHTML = `
-        <div>
-          <strong style="color:#4ade80;">${escapeHtml(a.name)}</strong><br/>
-          <small class="muted">HP +${a.hpBonus} • -${Math.round(a.dmgRed * 100)}% Dmg • Wt ${a.weight}t • +${a.tierPts} Tier Pts</small>
-        </div>
-        ${eq
-          ? `<button class="btn btn-cyan btn-sm" disabled>Fitted</button>`
-          : unlocked
-            ? `<button class="btn btn-green btn-sm">Install</button>`
-            : `<button class="btn btn-amber btn-sm">Shop (${a.cost})</button>`}
-      `;
-      const btn = row.querySelector("button");
-      if (!eq && unlocked) {
-        btn.onclick = () => {
-          draftShip.armorId = a.id;
-          refitDirty = true;
-          renderRefitArea();
-          SFX.play("equip");
-        };
-      } else if (!unlocked) {
-        btn.onclick = () => { shopCategory = "armors"; setDockArea("shop"); };
-      }
-      listEl.appendChild(row);
-    }
-  }
-  else {
-    $("refitTabHint").textContent = "Customize every deck hardpoint, secondary AA/Flak/CIWS mount, Helipad, and Carrier Air Wing.";
-    const hull = HULLS[draftShip.hullId] || HULLS.hull_frigate;
-    for (const sl of (hull.slots || [])) {
-      const curVal = draftShip.slots?.[sl.key] || "";
-      const col = SLOT_COLORS[sl.type] || "#38bdf8";
-      const isAir = sl.type === "heli" || sl.type === "air";
+  const hull = HULLS[draftShip.hullId] || HULLS.hull_frigate;
+  const sMap = draftShip.slots || {};
 
-      const opts = [`<option value="">— Empty Hardpoint (0t, 0MW) —</option>`];
-      if (isAir) {
-        for (const air of Object.values(AIRCRAFT)) {
-          if (!isPartUnlocked("air", air.id)) continue;
-          if (!canEquipInSlot(sl.type, air.id)) continue;
-          const selAttr = curVal === air.id ? "selected" : "";
-          opts.push(
-            `<option value="${escapeHtml(air.id)}" ${selAttr}>` +
-            `${escapeHtml(air.name)} [${escapeHtml(air.role)}] (${air.weight}t • ${air.powerUse}MW • +${air.tierPts}T)</option>`
-          );
-        }
-      } else {
-        for (const w of Object.values(WEAPONS)) {
-          if (!isPartUnlocked("weapons", w.id)) continue;
-          if (!canEquipInSlot(sl.type, w.id)) continue;
-          const selAttr = curVal === w.id ? "selected" : "";
-          const extra = w.slotType === "aa"
-            ? `AA ${w.aaDps} DPS`
-            : `DMG ${w.damage}${w.salvo > 1 ? "x" + w.salvo : ""}`;
-          opts.push(
-            `<option value="${escapeHtml(w.id)}" ${selAttr}>` +
-            `${escapeHtml(w.name)} (${extra} • ${w.weight}t • ${w.powerUse}MW • +${w.tierPts}T)</option>`
-          );
-        }
-      }
+  // TOP SECTION: CURRENT SHIP HARDPOINTS (DRAG-AND-DROP TARGETS)
+  const slotsHdr = document.createElement("div");
+  slotsHdr.innerHTML = `<div class="muted" style="font-size:0.65rem; font-weight:900; margin-bottom:5px; color:#38bdf8;">SHIP HARDPOINTS — DROP MODULE HERE OR CLEAR</div>`;
+  listEl.appendChild(slotsHdr);
 
-      const block = document.createElement("div");
-      block.className = "slot-block";
-      block.innerHTML = `
-        <div class="slot-head">
-          <span>${escapeHtml(sl.label)} [${escapeHtml(sl.key)}]</span>
-          <span style="color:${col};">${SLOT_LABELS[sl.type] || sl.type}</span>
+  for (const sl of (hull.slots || [])) {
+    const eqId = sMap[sl.key] || null;
+    const eqDef = eqId ? (sl.type === "heli" || sl.type === "air" ? AIRCRAFT[eqId] : WEAPONS[eqId]) : null;
+    const col = SLOT_COLORS[sl.type] || "#38bdf8";
+    const thumbCat = (sl.type === "heli" || sl.type === "air") ? "air" : "weapons";
+    const thumbSrc = eqId ? world.renderPartThumbnail(thumbCat, eqId) : null;
+
+    const dz = document.createElement("div");
+    dz.className = "slot-drop-zone";
+    dz.dataset.slotKey = sl.key;
+    dz.dataset.slotType = sl.type;
+
+    dz.innerHTML = `
+      <div class="slot-drop-thumb">${thumbSrc ? `<img src="${thumbSrc}" alt="" />` : "OPEN"}</div>
+      <div style="flex:1; min-width:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+          <span style="font-size:0.72rem; font-weight:900; color:#f8fafc;">[${escapeHtml(sl.key)}] ${escapeHtml(sl.label)}</span>
+          <span class="badge" style="border:1px solid ${col}; color:${col};">${SLOT_LABELS[sl.type] || sl.type}</span>
         </div>
-        <select>${opts.join("")}</select>
-      `;
-      const selEl = block.querySelector("select");
-      selEl.onchange = () => {
-        if (!draftShip.slots) draftShip.slots = {};
-        draftShip.slots[sl.key] = selEl.value || null;
+        <div style="font-size:0.71rem; font-weight:800; color:${eqDef ? col : "#64748b"}; margin-top:2px;">
+          ${eqDef ? escapeHtml(eqDef.name) : "Empty — drag 3D part onto this slot"}
+        </div>
+      </div>
+      ${eqId ? `<button class="btn btn-rose btn-sm" title="Remove module">✕</button>` : ""}
+    `;
+
+    dz.addEventListener("dragover", (e) => {
+      if (!draggedPart) return;
+      const ok =
+        (draggedPart.kind === "weapon" && sl.type === draggedPart.slotType) ||
+        (draggedPart.kind === "air" && canEquipInSlot(sl.type, draggedPart.id));
+      if (ok) {
+        e.preventDefault();
+        dz.classList.add("drag-over");
+      }
+    });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag-over"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("drag-over");
+      if (!draggedPart) return;
+      equipItemIntoSlot(draggedPart.kind, draggedPart.id, sl.key);
+      draggedPart = null;
+    });
+
+    if (eqId) {
+      const remBtn = dz.querySelector("button");
+      remBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        draftShip.slots[sl.key] = null;
         refitDirty = true;
         world.setDrydockShip(draftShip);
         renderRefitArea();
         SFX.play("equip");
       };
-      listEl.appendChild(block);
+    }
+
+    listEl.appendChild(dz);
+  }
+
+  // BOTTOM SECTION: VISUAL INVENTORY TABS WITH 3D THUMBNAILS
+  const invHdr = document.createElement("div");
+  invHdr.style.marginTop = "8px";
+  invHdr.innerHTML = `<div class="muted" style="font-size:0.65rem; font-weight:900; margin-bottom:6px; color:#facc15;">OWNED VISUAL INVENTORY — DRAG TO SLOT OR CLICK</div>`;
+  listEl.appendChild(invHdr);
+
+  const grid = document.createElement("div");
+  grid.className = "inv-grid";
+
+  const makeTile = (kind, cat, def, isEquipped, extraTag = "") => {
+    const unlocked = isPartUnlocked(cat, def.id);
+    const thumbUrl = world.renderPartThumbnail(cat, def.id);
+    const tile = document.createElement("div");
+    tile.className = "inv-tile" + (isEquipped ? " equipped" : "");
+    tile.draggable = unlocked && (kind === "weapon" || kind === "air");
+
+    tile.innerHTML = `
+      <div>
+        <div class="part-thumb-box">
+          <img class="part-thumb-img" src="${thumbUrl}" alt="${escapeHtml(def.name)}" />
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-top:5px;">
+          <span style="font-size:0.71rem; font-weight:900; color:${def.color || "#38bdf8"}; line-height:1.15;">${escapeHtml(def.name)}</span>
+          ${isEquipped ? `<span class="badge badge-ok">FITTED</span>` : extraTag ? `<span class="badge badge-tier">${escapeHtml(extraTag)}</span>` : ""}
+        </div>
+        <div class="muted" style="font-size:0.61rem; margin-top:2px;">
+          ${def.weight ? `${def.weight}t` : `Max ${def.maxWeight}t`}${def.powerUse ? ` • ${def.powerUse}MW` : ""} • +${def.tierPts}T
+        </div>
+        ${buildVisualGaugesHtml(kind, def)}
+      </div>
+      ${unlocked
+        ? `<button class="btn ${isEquipped ? "btn-cyan" : "btn-green"} btn-sm" style="width:100%;">${isEquipped ? "Fitted" : "Equip"}</button>`
+        : `<button class="btn btn-amber btn-sm" style="width:100%;">Shop (${def.cost})</button>`}
+    `;
+
+    tile.addEventListener("dragstart", (e) => {
+      if (!unlocked) { e.preventDefault(); return; }
+      draggedPart = { kind, id: def.id, slotType: def.slotType || null };
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", `${kind}:${def.id}`);
+      }
+      // Highlight compatible drop slots on the ship
+      for (const el of listEl.querySelectorAll(".slot-drop-zone")) {
+        const ok =
+          (kind === "weapon" && el.dataset.slotType === def.slotType) ||
+          (kind === "air" && canEquipInSlot(el.dataset.slotType, def.id));
+        el.classList.toggle("compatible", ok);
+      }
+    });
+
+    tile.addEventListener("dragend", () => {
+      draggedPart = null;
+      for (const el of listEl.querySelectorAll(".slot-drop-zone")) {
+        el.classList.remove("compatible", "drag-over");
+      }
+    });
+
+    const btn = tile.querySelector("button");
+    if (!unlocked) {
+      btn.onclick = () => { shopCategory = cat; setDockArea("shop"); };
+    } else {
+      const doEquip = () => equipItemIntoSlot(kind, def.id, null);
+      btn.onclick = doEquip;
+      if (kind === "hull" || kind === "engine" || kind === "armor") {
+        tile.onclick = doEquip;
+      }
+    }
+
+    grid.appendChild(tile);
+  };
+
+  if (refitTab === "hulls") {
+    $("refitTabHint").textContent = "Click any 3D hull to refit your vessel class (PT Boat, Corvette, Frigate, Sub, DDG, Cruiser, Carrier).";
+    for (const h of Object.values(HULLS)) {
+      makeTile("hull", "hulls", h, draftShip.hullId === h.id, h.shipClass);
+    }
+  } else if (refitTab === "engines") {
+    $("refitTabHint").textContent = "Click any 3D propulsion unit to balance speed, electrical power output, and weight.";
+    for (const e of Object.values(ENGINES)) {
+      makeTile("engine", "engines", e, draftShip.engineId === e.id, `${e.baseSpeed}kt`);
+    }
+  } else if (refitTab === "armors") {
+    $("refitTabHint").textContent = "Click any 3D armor belt to adjust Hull HP and incoming damage mitigation.";
+    for (const a of Object.values(ARMORS)) {
+      makeTile("armor", "armors", a, draftShip.armorId === a.id, `-${Math.round((a.dmgRed || 0) * 100)}%`);
+    }
+  } else if (refitTab === "air") {
+    $("refitTabHint").textContent = "Drag helicopters or carrier squadrons onto a Helipad [H0] or Air Wing [W0..W2] slot above.";
+    const eqSet = new Set(Object.values(sMap).filter(Boolean));
+    for (const air of Object.values(AIRCRAFT)) {
+      makeTile("air", "air", air, eqSet.has(air.id), air.isHeli ? "HELI" : "JET");
+    }
+  } else {
+    $("refitTabHint").textContent = "Drag any 3D cannon, missile silo, torpedo/ASW, or secondary AA/Flak/CIWS directly onto a matching slot.";
+    const eqSet = new Set(Object.values(sMap).filter(Boolean));
+    for (const w of Object.values(WEAPONS)) {
+      const tag = w.slotType === "gun" ? "GUN" : w.slotType === "missile" ? "MSL" : w.slotType === "torp" ? "TORP" : "AA";
+      makeTile("weapon", "weapons", w, eqSet.has(w.id), tag);
     }
   }
 
+  listEl.appendChild(grid);
   listEl.scrollTop = prevScroll;
 }
 
@@ -743,7 +875,7 @@ $("refitRevertBtn").onclick = () => {
   addToast("Reverted unsaved Shipyard changes.", "#94a3b8");
 };
 
-// ==================== NAVAL ARMORY SHOP ====================
+// ==================== VISUAL NAVAL ARMORY SHOP ====================
 function setShopCategory(cat) {
   shopCategory = cat;
   $("shopCatAll").className     = cat === "all"     ? "btn btn-cyan btn-sm" : "btn btn-sm";
@@ -785,28 +917,26 @@ function renderShopArea() {
     const { cat, label, def } = item;
     const owned = isPartUnlocked(cat, def.id);
     const canAfford = cr >= def.cost;
-
-    let specs = "";
-    if (cat === "hulls")        specs = `${def.shipClass} • Max ${def.maxWeight}t • HP ${def.baseHp} • ${def.slots.length} Slots`;
-    else if (cat === "engines") specs = `Spd ${def.baseSpeed}kt • +${def.powerOut}MW • Wt ${def.weight}t • +${def.tierPts}T`;
-    else if (cat === "armors")  specs = `HP +${def.hpBonus} • -${Math.round(def.dmgRed * 100)}% Dmg • Wt ${def.weight}t`;
-    else if (cat === "weapons") specs = `[${SLOT_LABELS[def.slotType]}] ${def.slotType === "aa" ? `AA ${def.aaDps} DPS` : `DMG ${def.damage}x${def.salvo || 1}`} • ${def.weight}t • ${def.powerUse}MW`;
-    else if (cat === "air")     specs = `${def.role} • ${def.squadSize} Unit${def.squadSize > 1 ? "s" : ""} • ${def.weight}t • ${def.powerUse}MW`;
+    const thumbUrl = world.renderPartThumbnail(cat, def.id);
+    const gaugeKind = cat === "hulls" ? "hull" : cat === "engines" ? "engine" : cat === "armors" ? "armor" : cat === "air" ? "air" : "weapon";
 
     const card = document.createElement("div");
     card.className = "shop-card" + (owned ? " owned" : "");
     card.innerHTML = `
       <div>
+        <div class="part-thumb-box" style="height:78px; margin-bottom:6px;">
+          <img class="part-thumb-img" src="${thumbUrl}" alt="${escapeHtml(def.name)}" />
+        </div>
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <span class="muted" style="font-size:0.62rem; font-weight:900;">${label}</span>
+          <span class="muted" style="font-size:0.60rem; font-weight:900;">${label}</span>
           <span style="font-size:0.74rem; font-weight:900; color:#facc15;">${owned ? "OWNED" : `⚓ ${def.cost} CR`}</span>
         </div>
-        <div style="font-size:0.88rem; font-weight:900; color:${def.color || "#38bdf8"}; margin:3px 0;">${escapeHtml(def.name)}</div>
-        <div style="font-size:0.71rem; font-weight:800; color:#cbd5e1; margin-bottom:4px;">${specs}</div>
-        <div class="muted" style="font-size:0.69rem; line-height:1.35;">${escapeHtml(def.desc || "")}</div>
+        <div style="font-size:0.86rem; font-weight:900; color:${def.color || "#38bdf8"}; margin:2px 0;">${escapeHtml(def.name)}</div>
+        <div class="muted" style="font-size:0.68rem; line-height:1.32; margin-bottom:4px;">${escapeHtml(def.desc || "")}</div>
+        ${buildVisualGaugesHtml(gaugeKind, def)}
       </div>
       <button class="btn ${owned ? "btn-green" : "btn-amber"}" ${owned || !canAfford ? "disabled" : ""}>
-        ${owned ? "✓ Unlocked" : canAfford ? `Unlock (${def.cost} CR)` : `Need ${def.cost} CR`}
+        ${owned ? "✓ In Inventory" : canAfford ? `Unlock (${def.cost} CR)` : `Need ${def.cost} CR`}
       </button>
     `;
     if (!owned && canAfford) {
@@ -833,6 +963,7 @@ $("deployQueueBtn").onclick = () => {
 };
 $("queueCancelBtn").onclick = () => net.send({ type: "queue_cancel" });
 $("queueForceBtn").onclick  = () => net.send({ type: "queue_force_start" });
+
 // ==================== BATTLE HUD, TELEGRAPH, WEAPONS DOCK & RADAR ====================
 function flashHitmarker(killed, asw) {
   const hm = $("hitmarker");
@@ -857,7 +988,6 @@ function updateBattleHud(f) {
   $("aliveRedTxt").textContent  = `RED • ${f.redAlive ?? 0} SHIPS`;
   $("matchTimerTxt").textContent = formatMMSS(f.remainingSec);
 
-  // Capture Sectors + Main Naval Bases strip
   const strip = $("sectorStrip");
   if (f.mode === "domination" && Array.isArray(f.sectors) && f.sectors.length > 0) {
     const sSig = f.sectors.map((s) => `${s.id}:${s.owner}:${s.contested ? 1 : 0}:${Math.round(s.progress / 10)}`).join("|");
@@ -876,7 +1006,6 @@ function updateBattleHud(f) {
     strip.classList.add("hidden");
   }
 
-  // Own Ship Bridge Controls vs Spectator Bar
   const myShip = f.myAlive ? (f.ships || []).find((s) => s.id === myParticipantId) : null;
   $("helmHud").classList.toggle("hidden", !myShip);
   $("weaponsBar").classList.toggle("hidden", !myShip);
@@ -892,14 +1021,12 @@ function updateBattleHud(f) {
     const spd = Number(f.mySpeed || 0);
     $("hudSpeedTxt").textContent = `${spd.toFixed(1)} / ${Number(f.myMaxSpeed || 20).toFixed(1)} kt`;
 
-    // Engine Telegraph highlight (-1..4)
     const thrSteps = $("telegraphRow").querySelectorAll(".tel-step");
     for (const el of thrSteps) {
       const val = parseInt(el.dataset.thr, 10);
       el.classList.toggle("active", val === desiredThrottle);
     }
 
-    // Rudder bar (-1 Port .. +1 Starboard)
     const rud = Number(f.myRudder || 0);
     $("rudderMarker").style.left = `${50 + rud * 46}%`;
     $("hudRudderTxt").textContent = Math.abs(rud) < 0.08
@@ -908,7 +1035,6 @@ function updateBattleHud(f) {
         ? `PORT ${Math.round(Math.abs(rud) * 100)}%`
         : `STBD ${Math.round(rud * 100)}%`;
 
-    // Submarine Depth & Battery
     if (f.myIsSub) {
       showEl("subDepthBox");
       const dep = Number(f.myDepth || 0);
@@ -922,7 +1048,6 @@ function updateBattleHud(f) {
       hideEl("subDepthBox");
     }
 
-    // Sonar & Damage Control Buttons
     const sonarCd = Math.ceil((f.mySonarCdMs || 0) / 1000);
     $("sonarBtn").disabled = sonarCd > 0;
     $("sonarBtn").textContent = sonarCd > 0 ? `Sonar (${sonarCd}s)` : "Sonar [G]";
@@ -931,7 +1056,6 @@ function updateBattleHud(f) {
     $("repairBtn").disabled = repCd > 0 || myShip.hp >= myShip.maxHp;
     $("repairBtn").textContent = repCd > 0 ? `Repair (${repCd}s)` : "Repair [F]";
 
-    // Target Lock Indicator
     const lockedShip = lockTargetId
       ? (f.ships || []).find((s) => s.id === lockTargetId && s.team !== myTeam)
       : null;
@@ -947,7 +1071,6 @@ function updateBattleHud(f) {
       lockBanner.classList.add("hidden");
     }
 
-    // Dynamic Weapon & Air Wing Dock
     renderBattleWeaponsDock(f.myGroups);
   } else if (!matchEnded) {
     showEl("spectateBar");
@@ -1018,7 +1141,7 @@ function renderBattleWeaponsDock(g) {
     badge.innerHTML = `
       <div class="wpn-key" style="color:#facc15;">AUTO DEFENSE</div>
       <div class="wpn-lbl">${g.aaCount} AA / CIWS</div>
-      <div class="wpn-cd">ENGAGING AUTO</div>
+      <div class="wpn-cd">BURST + RELOAD</div>
     `;
     dock.appendChild(badge);
   }
@@ -1038,7 +1161,6 @@ function drawNavalRadar(f) {
   radarCtx.fillStyle = "#061626";
   radarCtx.fillRect(0, 0, size, size);
 
-  // Naval chart grid
   radarCtx.strokeStyle = "rgba(56, 189, 248, 0.14)";
   radarCtx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
@@ -1047,7 +1169,6 @@ function drawNavalRadar(f) {
     radarCtx.beginPath(); radarCtx.moveTo(0, p); radarCtx.lineTo(size, p); radarCtx.stroke();
   }
 
-  // Islands
   radarCtx.fillStyle = "rgba(100, 116, 139, 0.55)";
   for (const isl of (mapDef.islands || [])) {
     const pt = toR(isl.x, isl.z);
@@ -1057,7 +1178,6 @@ function drawNavalRadar(f) {
     radarCtx.fill();
   }
 
-  // Capture Sectors & Main Bases
   if (f.mode === "domination") {
     for (const sec of (f.sectors || [])) {
       const pt = toR(sec.x, sec.z);
@@ -1070,14 +1190,12 @@ function drawNavalRadar(f) {
     }
   }
 
-  // Active Squadrons
   for (const sq of (f.squadrons || [])) {
     const pt = toR(sq.x, sq.z);
     radarCtx.fillStyle = sq.team === myTeam ? "#c084fc" : "#facc15";
     radarCtx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
   }
 
-  // Visible Ships
   for (const sh of (f.ships || [])) {
     const pt = toR(sh.x, sh.z);
     if (sh.id === myParticipantId) {
@@ -1157,7 +1275,6 @@ $("specNextBtn").onclick      = () => net.send({ type: "spectate_cycle", dir: 1 
 $("sonarBtn").onclick         = () => net.send({ type: "sonar_ping" });
 $("repairBtn").onclick        = () => net.send({ type: "repair_kit" });
 
-// Clickable Engine Telegraph steps
 for (const el of $("telegraphRow").querySelectorAll(".tel-step")) {
   el.style.cursor = "pointer";
   el.onclick = () => {
@@ -1170,7 +1287,7 @@ for (const el of $("telegraphRow").querySelectorAll(".tel-step")) {
   };
 }
 
-// ==================== BATTLE CONTROLS (WOWS TELEGRAPH, RUDDER, ORBIT & FIRE) ====================
+// ==================== BATTLE CONTROLS ====================
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
   rudderLeft = false;
@@ -1273,13 +1390,11 @@ window.addEventListener("keydown", (e) => {
   else if (k === "g" && !e.repeat) { net.send({ type: "sonar_ping" }); }
   else if (k === "f" && !e.repeat) { net.send({ type: "repair_kit" }); }
   else if (k === "q" && !e.repeat && myIsSub) {
-    // Ascend one depth step: Deep -> Periscope -> Surface
     const prev = desiredDepth;
     desiredDepth = desiredDepth < -10 ? IT_CONFIG.subPeriscopeDepth : 0;
     if (desiredDepth !== prev) SFX.play("dive", 0.65);
   }
   else if (k === "e" && !e.repeat && myIsSub) {
-    // Dive one depth step: Surface -> Periscope -> Deep
     const prev = desiredDepth;
     desiredDepth = desiredDepth > -3 ? IT_CONFIG.subPeriscopeDepth : IT_CONFIG.subMaxDepth;
     if (desiredDepth !== prev) SFX.play("dive", 0.65);
@@ -1292,7 +1407,6 @@ window.addEventListener("keyup", (e) => {
   if (k === "d" || k === "arrowright") rudderRight = false;
 });
 
-// Send live naval helm, depth, aim & lock state to server at 12.5 Hz (zero-lag)
 setInterval(() => {
   if (!inBattle || !latestFrame?.myAlive || matchEnded) return;
   const rud = (rudderRight ? 1 : 0) - (rudderLeft ? 1 : 0);
@@ -1319,7 +1433,6 @@ function animate(nowMs) {
   }
 
   if (inBattle && latestFrame) {
-    // Keep ocean aim marker tracking the cursor smoothly
     if (latestFrame.myAlive && !matchEnded) {
       const pt = world.getOceanPointFromScreen(lastMouseX, lastMouseY);
       if (pt) {
