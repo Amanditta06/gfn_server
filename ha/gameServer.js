@@ -2,7 +2,8 @@
 // ha/gameServer.js — HEAVY AIR Authoritative Flight Combat Server (ESM)
 // Isolated Routes (/ha, /ha/ws) • PostgreSQL • 2-Min Queue + Fair 5v5 Bots
 // Realistic Quaternion Flight Physics • Stall & Wing-Drop • Inertia/Weight
-// War Thunder Mouse-Aim + Roll Assist • Landing vs Forced Landing vs Crash
+// War Thunder Mouse-Aim + Delayed Roll Hold • Landing vs Forced vs Crash
+// Friendly Fire Enabled • Mid-Air & Runway Aircraft Collisions
 // =========================================================================
 
 import path from "path";
@@ -12,7 +13,6 @@ import { WebSocketServer } from "ws";
 import {
   HA_CONFIG,
   AIRCRAFT,
-  AIRCRAFT_LIST,
   getRunwayAt,
   sampleTerrainHeight,
   quatNormalize,
@@ -262,6 +262,14 @@ export function attachHeavyAir(app, server, db = null) {
     plane.nextFireAt = 0;
     plane.respawnAt = 0;
     plane.gunToggle = 0;
+    plane.manualRollHoldUntil = 0;
+    plane.lastFfWarnAt = 0;
+    plane.spawnAt = Date.now();
+
+    if (plane.isBot && plane.aiState) {
+      plane.aiState.phase = "takeoff";
+      plane.aiState.extendUntil = 0;
+    }
 
     // Reset aim straight down the runway
     const basis = getPlaneBasis(plane.q);
@@ -290,7 +298,8 @@ export function attachHeavyAir(app, server, db = null) {
       tickets: { blue: HA_CONFIG.teamTickets, red: HA_CONFIG.teamTickets },
       planes: new Map(),
       bullets: [],
-      events: []
+      events: [],
+      colCooldowns: new Map()
     };
 
     const usedBotNames = new Set();
@@ -361,6 +370,8 @@ export function attachHeavyAir(app, server, db = null) {
             phase: "takeoff",
             burstUntil: 0,
             pauseUntil: 0,
+            extendUntil: 0,
+            evadeSign: Math.random() < 0.5 ? -1 : 1,
             wobbleSeed: Math.random() * 100,
             patrolAngle: Math.random() * Math.PI * 2
           }
@@ -416,17 +427,30 @@ export function attachHeavyAir(app, server, db = null) {
     const killerId = attackerId || (now - (victim.lastHitAt || 0) < 15000 ? victim.lastAttackerId : null);
     const killer = killerId ? match.planes.get(killerId) : null;
 
-    if (killer && killer.team !== victim.team) {
-      killer.kills++;
-      killerName = killer.name;
-      if (!killer.isBot) {
-        const ks = sessions.get(killer.sessionId);
-        if (ks) {
-          ks.acc.profile.kills = (ks.acc.profile.kills || 0) + 1;
-          ks.acc.profile.credits = (ks.acc.profile.credits || 0) + 65;
-          markDirty();
-          sendJson(ks.ws, { type: "sfx", k: "kill" });
-          sendJson(ks.ws, { type: "toast", text: `Shot down ${victim.name}! (+65 Silver)`, color: "#4ade80" });
+    if (killer && killer.id !== victim.id) {
+      if (killer.team !== victim.team) {
+        killer.kills++;
+        killerName = killer.name;
+        if (!killer.isBot) {
+          const ks = sessions.get(killer.sessionId);
+          if (ks) {
+            ks.acc.profile.kills = (ks.acc.profile.kills || 0) + 1;
+            ks.acc.profile.credits = (ks.acc.profile.credits || 0) + 65;
+            markDirty();
+            sendJson(ks.ws, { type: "sfx", k: "kill" });
+            sendJson(ks.ws, { type: "toast", text: `Shot down ${victim.name}! (+65 Silver)`, color: "#4ade80" });
+          }
+        }
+      } else {
+        // Friendly Fire Teamkill
+        killerName = `${killer.name} [FRIENDLY FIRE]`;
+        if (!killer.isBot) {
+          const ks = sessions.get(killer.sessionId);
+          if (ks) {
+            ks.acc.profile.credits = Math.max(0, (ks.acc.profile.credits || 0) - 50);
+            markDirty();
+            sendJson(ks.ws, { type: "toast", text: `FRIENDLY FIRE! Shot down teammate ${victim.name}! (-50 Silver)`, color: "#f87171" });
+          }
         }
       }
     }
@@ -468,7 +492,7 @@ export function attachHeavyAir(app, server, db = null) {
     const inp = plane.input || {};
     const basis = getPlaneBasis(plane.q);
 
-    // Smooth engine throttle lag (propeller engines don't jump 0->100% instantly!)
+    // Smooth engine throttle lag (propeller engines spool up/down realistically)
     const targetThrottle = clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
     const spoolRate = targetThrottle > plane.throttle ? 0.65 : 0.90;
     plane.throttle += clamp(targetThrottle - plane.throttle, -spoolRate * dt, spoolRate * dt);
@@ -478,7 +502,6 @@ export function attachHeavyAir(app, server, db = null) {
     const vertLocalVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.up);
     const aoa = Math.atan2(-vertLocalVel, Math.max(3, fwdSpeed));
 
-    // Engine health drops when heavily damaged
     const hpRatio = plane.hp / plane.maxHp;
     const engineMult = hpRatio < 0.35 ? 0.68 : hpRatio < 0.60 ? 0.86 : 1.0;
 
@@ -498,63 +521,67 @@ export function attachHeavyAir(app, server, db = null) {
         );
         plane.stalling = clamp(plane.stalling + (0.95 + deficit * 1.4) * dt, 0, 1);
       } else {
-        // Recover smoothly as airspeed builds back above stall speed
         const excess = (fwdSpeed - def.stallSpeed) / Math.max(12, def.stallSpeed);
         plane.stalling = clamp(plane.stalling - (1.25 + excess * 1.8) * dt, 0, 1);
       }
     }
 
-    // 2. WAR THUNDER MOUSE-AIM INSTRUCTOR + ROLL ASSIST + MANUAL A/D ROLL
+    // 2. WAR THUNDER MOUSE-AIM INSTRUCTOR + DELAYED ROLL HOLD + MANUAL A/D ROLL
     const aimDir = normalize3(
       Number.isFinite(inp.aimX) ? inp.aimX : basis.fwd.x,
       Number.isFinite(inp.aimY) ? inp.aimY : basis.fwd.y,
       Number.isFinite(inp.aimZ) ? inp.aimZ : basis.fwd.z
     );
 
-    const localAimX = dot3(aimDir, basis.left); // + = target is LEFT
-    const localAimY = dot3(aimDir, basis.up);   // + = target is ABOVE nose
-    const localAimZ = dot3(aimDir, basis.fwd);  // + = target is AHEAD
+    const localAimX = dot3(aimDir, basis.left);
+    const localAimY = dot3(aimDir, basis.up);
+    const localAimZ = dot3(aimDir, basis.fwd);
 
     const manualRoll = clamp(Number.isFinite(inp.rollInput) ? inp.rollInput : 0, -1, 1);
 
-    let pitchCmd = 0; // + = Nose UP (negative rot around local +X)
-    let yawCmd   = 0; // + = Yaw RIGHT (negative rot around local +Y)
-    let rollCmd  = 0; // + = Roll RIGHT (positive rot around local +Z)
+    let pitchCmd = 0; // + = Nose UP
+    let yawCmd   = 0; // + = Yaw RIGHT
+    let rollCmd  = 0; // + = Roll RIGHT
 
     if (!inp.freeLook) {
-      // Pitch & Yaw smoothly steer nose toward aimDir
       pitchCmd = clamp(localAimY * 2.5, -1, 1);
       yawCmd   = clamp(-localAimX * 1.55, -1, 1);
 
-      // If target is behind us, pull elevator hard to come around
       if (localAimZ < 0) {
         pitchCmd = localAimY >= -0.15 ? 1.0 : -0.8;
       }
 
-      // Mouse-aim ROLL ASSIST (War Thunder style): banks into turns automatically,
-      // and levels wings gently when flying straight — overridden cleanly by manual A/D!
       if (Math.abs(manualRoll) > 0.05) {
         rollCmd = manualRoll;
+        plane.manualRollHoldUntil = now + 2400; // Holds bank angle after releasing A/D
       } else if (!plane.onGround) {
-        // Lateral turn vector perpendicular to plane nose
         const tx = aimDir.x - basis.fwd.x * localAimZ;
         const ty = aimDir.y - basis.fwd.y * localAimZ;
         const tz = aimDir.z - basis.fwd.z * localAimZ;
         const tMag = Math.hypot(tx, ty, tz);
+        const holdingManual = now < (plane.manualRollHoldUntil || 0);
 
-        // Blend world UP with turn pull so wings roll into the turn (max natural bank ~72°)
-        const bankWeight = clamp(tMag * 3.1, 0, 2.6);
-        const desUp = normalize3(tx * bankWeight, 1.0 + ty * bankWeight * 0.45, tz * bankWeight);
-        const rollErr = Math.atan2(-dot3(desUp, basis.left), dot3(desUp, basis.up));
-        rollCmd = clamp(rollErr * 1.65, -0.92, 0.92);
+        if (tMag > (holdingManual ? 0.50 : 0.16)) {
+          // Smooth turn-assist bank into active mouse turns
+          const bankWeight = clamp((tMag - 0.12) * 2.8, 0, 2.4);
+          const desUp = normalize3(tx * bankWeight, 1.0 + ty * bankWeight * 0.45, tz * bankWeight);
+          const rollErr = Math.atan2(-dot3(desUp, basis.left), dot3(desUp, basis.up));
+          rollCmd = clamp(rollErr * 1.15, -0.78, 0.78);
+        } else if (!holdingManual) {
+          // Very slow, natural wing leveling only when flying straight
+          const levelErr = Math.atan2(-basis.left.y, basis.up.y);
+          rollCmd = clamp(levelErr * 0.22, -0.20, 0.20);
+        } else {
+          rollCmd = 0;
+        }
       }
     } else if (Math.abs(manualRoll) > 0.05) {
       rollCmd = manualRoll;
+      plane.manualRollHoldUntil = now + 2400;
     }
 
     // 3. ROTATIONAL INERTIA & STALL LOSS OF CONTROL
     const speedRatio = speed / def.stallSpeed;
-    // Control surfaces lose authority near/below stall speed, and stiffen slightly at extreme dive speeds
     const ctrlAuth = plane.onGround
       ? clamp(speed / def.takeoffSpeed, 0.15, 0.85)
       : clamp(Math.pow(speedRatio, 1.35), 0.14, 1.12) * (1 - plane.stalling * 0.70);
@@ -565,29 +592,25 @@ export function attachHeavyAir(app, server, db = null) {
     let targetY = yawCmd   * def.yawRate   * ctrlAuth;
 
     if (plane.onGround) {
-      // On runway: steer nose smoothly with rudder, keep wings level, lift nose once above ~70% takeoff speed
       targetR = clamp(-basis.left.y * 3.5, -1, 1);
       if (speed < def.takeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
       targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0);
     } else if (plane.stalling > 0.25) {
-      // REALISTIC STALL PHYSICS: nose drops heavily downward & one wing drops unpredictably!
       const sPow = (plane.stalling - 0.25) / 0.75;
-      targetP -= (1.15 + sPow * 0.95);                    // Heavy nose-down pitch
-      targetR += plane.stallDropSign * (0.95 + sPow * 1.4); // Asymmetric wing drop
-      targetY += plane.stallDropSign * 0.45 * sPow;       // Spin tendency
+      targetP -= (1.15 + sPow * 0.95);
+      targetR += plane.stallDropSign * (0.95 + sPow * 1.4);
+      targetY += plane.stallDropSign * 0.45 * sPow;
     }
 
-    // Heavy aircraft have heavier rotational inertia (slower angular acceleration)
     const rotResp = clamp(5.8 - (def.mass / 2400), 2.5, 5.4);
     const rotBlend = 1 - Math.exp(-rotResp * dt);
     plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
     plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
     plane.angVel.y += (targetY - plane.angVel.y) * rotBlend;
 
-    // Apply incremental local rotations to quaternion (note right-handed axis signs!)
-    const dqPitch = quatFromAxisAngle(1, 0, 0, -plane.angVel.p * dt); // +p = Nose UP
-    const dqYaw   = quatFromAxisAngle(0, 1, 0, -plane.angVel.y * dt); // +y = Yaw RIGHT
-    const dqRoll  = quatFromAxisAngle(0, 0, 1,  plane.angVel.r * dt); // +r = Roll RIGHT
+    const dqPitch = quatFromAxisAngle(1, 0, 0, -plane.angVel.p * dt);
+    const dqYaw   = quatFromAxisAngle(0, 1, 0, -plane.angVel.y * dt);
+    const dqRoll  = quatFromAxisAngle(0, 0, 1,  plane.angVel.r * dt);
     plane.q = quatNormalize(quatMultiply(plane.q, quatMultiply(dqYaw, quatMultiply(dqPitch, dqRoll))));
 
     const nb = getPlaneBasis(plane.q);
@@ -596,13 +619,11 @@ export function attachHeavyAir(app, server, db = null) {
     const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
     const airDensity = Math.max(0.28, 1 - altRatio * 0.62);
 
-    // Engine thrust (reduced near ceiling & if engine damaged)
     const thrustAcc = (def.maxThrust / def.mass) * plane.throttle * engineMult * (0.45 + 0.55 * airDensity);
     let ax = nb.fwd.x * thrustAcc;
-    let ay = nb.fwd.y * thrustAcc - 9.81; // Gravity!
+    let ay = nb.fwd.y * thrustAcc - 9.81;
     let az = nb.fwd.z * thrustAcc;
 
-    // Aerodynamic Lift (balances gravity smoothly above stall speed, collapses during stall!)
     const stallLiftMult = 1 - plane.stalling * 0.78;
     const cruiseRef = def.stallSpeed * 1.38;
     const rawLift = 9.81 * Math.pow(fwdSpeed / cruiseRef, 2) * def.liftCoeff * airDensity * stallLiftMult;
@@ -615,7 +636,6 @@ export function attachHeavyAir(app, server, db = null) {
       az += nb.up.z * liftAcc;
     }
 
-    // Parasitic drag + Induced drag from sharp maneuvering (pulling G bleeds energy!)
     const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.5;
     const dragAcc = (def.dragCoeff * speed * speed * airDensity) + (turnLoad * speed * 0.065);
     if (speed > 0.2) {
@@ -628,8 +648,6 @@ export function attachHeavyAir(app, server, db = null) {
     plane.vy += ay * dt;
     plane.vz += az * dt;
 
-    // Velocity-to-Nose alignment governed by Aircraft Weight/Inertia!
-    // Heavy planes drift/slide longer in turns; light biplanes track tightly.
     if (!plane.onGround && speed > 4) {
       const alignRate = def.inertiaLerp * airDensity * (1 - plane.stalling * 0.75);
       const alignBlend = clamp(alignRate * dt, 0, 0.45);
@@ -639,19 +657,16 @@ export function attachHeavyAir(app, server, db = null) {
       plane.vz += (nb.fwd.z * curSpd - plane.vz) * alignBlend;
     }
 
-    // Terminal dive speed cap (structural air resistance)
     const finalSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
     if (finalSpd > def.diveMaxSpeed) {
       const s = def.diveMaxSpeed / finalSpd;
       plane.vx *= s; plane.vy *= s; plane.vz *= s;
     }
 
-    // Integrate world position
     plane.x += plane.vx * dt;
     plane.y += plane.vy * dt;
     plane.z += plane.vz * dt;
 
-    // Soft airspace boundary turnback
     const lim = HA_CONFIG.mapHalfSize - 120;
     if (Math.abs(plane.x) > lim) { plane.x = clamp(plane.x, -lim, lim); plane.vx *= -0.4; }
     if (Math.abs(plane.z) > lim) { plane.z = clamp(plane.z, -lim, lim); plane.vz *= -0.4; }
@@ -660,19 +675,17 @@ export function attachHeavyAir(app, server, db = null) {
       if (plane.vy > 0) plane.vy *= 0.3;
     }
 
-    // 5. GROUND CONTACT: DISTINGUISH NORMAL LANDING vs FORCED LANDING vs CRASH EXPLOSION!
+    // 5. GROUND CONTACT: NORMAL LANDING vs FORCED LANDING vs CRASH EXPLOSION
     const groundY = sampleTerrainHeight(plane.x, plane.z);
     const bellyY = groundY + 1.85;
 
     if (plane.y <= bellyY) {
-      const sinkRate = -plane.vy; // m/s downward impact speed
+      const sinkRate = -plane.vy;
       const rw = getRunwayAt(plane.x, plane.z, 6, 12);
-      const upright = nb.up.y;    // 1.0 = wings perfectly level upright
-      const nosePitch = nb.fwd.y; // -1 = straight down, 0 = level, +1 = straight up
+      const upright = nb.up.y;
+      const nosePitch = nb.fwd.y;
 
       if (!plane.onGround) {
-        // FIRST TOUCHDOWN IMPACT EVALUATION
-        // Armored planes (IL-2, P-47) tolerate slightly harsher forced landings than wooden biplanes
         const crashSinkLimit = def.maxHp >= 260 ? 18.0 : def.maxHp >= 170 ? 15.5 : 13.0;
         const fatalCrash =
           sinkRate > crashSinkLimit ||
@@ -686,7 +699,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // Clean Normal Landing on Runway
         if (rw && sinkRate <= 7.8 && upright >= 0.80) {
           plane.onGround = true;
           plane.landStatus = "runway";
@@ -701,7 +713,6 @@ export function attachHeavyAir(app, server, db = null) {
             }
           }
         } else {
-          // FORCED / BELLY LANDING (Survivable rough touchdown!)
           plane.onGround = true;
           plane.landStatus = "forced";
           plane.gearBroken = true;
@@ -726,20 +737,17 @@ export function attachHeavyAir(app, server, db = null) {
           );
         }
       } else {
-        // ALREADY ROLLING ON GROUND (Takeoff roll, Braking, or Forced-Landing Skid)
         plane.y = bellyY;
         if (plane.vy < 0) plane.vy = 0;
 
-        // Keep horizontal heading while gently flattening roll & excessive negative pitch
         const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
         const allowPitch = clamp(nosePitch, -0.04, 0.24);
         const flatQ = quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -allowPitch));
         plane.q = quatNormalize(flatQ);
 
-        // Ground rolling / skidding friction
         const braking = plane.throttle < 0.15;
         const friction = plane.gearBroken
-          ? 0.42 // Belly skid stops quickly
+          ? 0.42
           : rw
             ? (braking ? 0.22 : 0.035)
             : (braking ? 0.34 : 0.16);
@@ -747,7 +755,6 @@ export function attachHeavyAir(app, server, db = null) {
         plane.vx *= damp;
         plane.vz *= damp;
 
-        // Friendly Runway Auto-Repair & Rearm when slowed down
         if (rw && rw.team === plane.team && finalSpd < 14) {
           const needsFix = plane.hp < plane.maxHp || plane.ammo < plane.maxAmmo || plane.gearBroken;
           if (needsFix) {
@@ -763,7 +770,6 @@ export function attachHeavyAir(app, server, db = null) {
           }
         }
 
-        // Off-runway Forced Landing Recovery once plane skids to a full stop
         if (!rw && plane.landStatus === "forced" && finalSpd < 4.0) {
           plane.stoppedForcedTimer = (plane.stoppedForcedTimer || 0) + dt;
           if (plane.stoppedForcedTimer >= 4.0) {
@@ -775,7 +781,6 @@ export function attachHeavyAir(app, server, db = null) {
           plane.stoppedForcedTimer = 0;
         }
 
-        // Liftoff check!
         if (!plane.gearBroken && fwdSpeed >= def.takeoffSpeed && (pitchCmd > 0.12 || fwdSpeed >= def.takeoffSpeed * 1.18)) {
           plane.onGround = false;
           plane.landStatus = "air";
@@ -788,55 +793,98 @@ export function attachHeavyAir(app, server, db = null) {
       plane.landStatus = "air";
     }
   }
-  // ==================== FAIR BOT AI (NO AIMBOT • FIRES ONLY WHERE NOSE POINTS) ====================
+
+  // ==================== SMARTER BUT FAIR BOT AI (TERRAIN, COLLISION & ENERGY AWARE) ====================
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot) return;
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
     const ai = plane.aiState;
+    if (!ai.evadeSign) ai.evadeSign = Math.random() < 0.5 ? -1 : 1;
+
     const basis = getPlaneBasis(plane.q);
     const speed = Math.hypot(plane.vx, plane.vy, plane.vz);
-    const groundY = sampleTerrainHeight(plane.x, plane.z);
-    const agl = plane.y - groundY;
 
-    // Default safe values
+    // Lookahead terrain altitude checks (prevents flying into hills & cliffs)
+    const groundNow  = sampleTerrainHeight(plane.x, plane.z);
+    const groundNear = sampleTerrainHeight(plane.x + basis.fwd.x * 130, plane.z + basis.fwd.z * 130);
+    const groundFar  = sampleTerrainHeight(plane.x + basis.fwd.x * 260, plane.z + basis.fwd.z * 260);
+    const agl = plane.y - groundNow;
+    const aheadClearance = (plane.y + plane.vy * 2.2) - Math.max(groundNear, groundFar);
+
     let desiredAim = { x: basis.fwd.x, y: basis.fwd.y, z: basis.fwd.z };
     let desiredThrottle = 0.88;
     let wantsFire = false;
 
-    // 1. TAKEOFF SEQUENCE FROM RUNWAY
-    if (plane.onGround || (ai.phase === "takeoff" && agl < 110)) {
+    // Scan closest airborne plane for mid-air collision avoidance (allies & enemies)
+    let evadeVec = null;
+    let nearestOtherDist = 95;
+    if (!plane.onGround) {
+      for (const other of match.planes.values()) {
+        if (!other.alive || other.id === plane.id || other.onGround) continue;
+        const dx = plane.x - other.x;
+        const dy = plane.y - other.y;
+        const dz = plane.z - other.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d < nearestOtherDist && d > 0.1) {
+          nearestOtherDist = d;
+          evadeVec = normalize3(
+            dx / d + basis.left.x * ai.evadeSign * 0.65,
+            dy / d + 0.35,
+            dz / d + basis.left.z * ai.evadeSign * 0.65
+          );
+        }
+      }
+    }
+
+    // 1. TAKEOFF SEQUENCE
+    if (plane.onGround || (ai.phase === "takeoff" && agl < 115)) {
       ai.phase = "takeoff";
       desiredThrottle = 1.0;
       const rwDirZ = plane.team === "blue" ? -1 : 1;
-      const pitchUp = speed >= def.takeoffSpeed * 0.88 ? 0.34 : 0.04;
+      const pitchUp = speed >= def.takeoffSpeed * 0.88 ? 0.30 : 0.04;
       desiredAim = normalize3(0, pitchUp, rwDirZ);
-      if (!plane.onGround && agl >= 105) ai.phase = "combat";
+      if (!plane.onGround && agl >= 110) ai.phase = "combat";
     }
-    // 2. STALL RECOVERY (Drop nose & full throttle to regain airspeed!)
-    else if (plane.stalling > 0.22 || speed < def.stallSpeed * 1.15) {
-      desiredThrottle = 1.0;
-      desiredAim = normalize3(basis.fwd.x, -0.45, basis.fwd.z);
-    }
-    // 3. TERRAIN AVOIDANCE & MAP BOUNDARY RETURN
-    else if (agl < 95 || (agl < 170 && plane.vy < -18)) {
+    // 2. EMERGENCY COLLISION AVOIDANCE
+    else if (evadeVec && nearestOtherDist < 58) {
       desiredThrottle = 0.95;
-      desiredAim = normalize3(basis.fwd.x, 0.42, basis.fwd.z);
+      desiredAim = evadeVec;
     }
-    else if (Math.abs(plane.x) > HA_CONFIG.mapHalfSize - 650 || Math.abs(plane.z) > HA_CONFIG.mapHalfSize - 650) {
-      desiredThrottle = 0.85;
-      desiredAim = normalize3(-plane.x, (320 - plane.y) * 0.4, -plane.z);
+    // 3. STALL / LOW-ENERGY RECOVERY
+    else if (plane.stalling > 0.18 || speed < def.stallSpeed * 1.22) {
+      desiredThrottle = 1.0;
+      const safePitch = agl < 130 ? 0.08 : -0.22;
+      desiredAim = normalize3(basis.fwd.x, safePitch, basis.fwd.z);
     }
-    // 4. FAIR DOGFIGHTING & PATROL
+    // 4. TERRAIN LOOKAHEAD & MAP BOUNDARY RETURN
+    else if (agl < 105 || aheadClearance < 75 || (agl < 175 && plane.vy < -16)) {
+      desiredThrottle = 1.0;
+      desiredAim = normalize3(basis.fwd.x, 0.44, basis.fwd.z);
+    }
+    else if (Math.abs(plane.x) > HA_CONFIG.mapHalfSize - 680 || Math.abs(plane.z) > HA_CONFIG.mapHalfSize - 680) {
+      desiredThrottle = 0.88;
+      desiredAim = normalize3(-plane.x, (360 - plane.y) * 0.45, -plane.z);
+    }
+    // 5. BREAK-OFF / EXTEND MANEUVER (resets cleanly after an overshoot instead of spinning in place)
+    else if (now < (ai.extendUntil || 0)) {
+      desiredThrottle = 1.0;
+      const climbBias = plane.y < 380 ? 0.22 : 0.04;
+      desiredAim = normalize3(
+        basis.fwd.x + basis.left.x * ai.evadeSign * 0.32,
+        climbBias,
+        basis.fwd.z + basis.left.z * ai.evadeSign * 0.32
+      );
+    }
+    // 6. SMART BUT FAIR DOGFIGHTING & PATROL
     else {
-      // Pick closest living airborne enemy (refresh periodically so bots don't insta-snap)
       let target = ai.targetId ? match.planes.get(ai.targetId) : null;
       if (!target || !target.alive || target.team === plane.team || Math.random() < 0.015) {
         let best = null, bestScore = Infinity;
         for (const other of match.planes.values()) {
           if (!other.alive || other.team === plane.team) continue;
           const d = Math.hypot(other.x - plane.x, other.y - plane.y, other.z - plane.z);
-          // Avoid camping enemies sitting helplessly on their runway
-          const score = other.onGround ? d + 1400 : d;
+          const altPenalty = Math.max(0, other.y - plane.y) * 1.1;
+          const score = (other.onGround ? d + 1400 : d) + altPenalty;
           if (score < bestScore) { bestScore = score; best = other; }
         }
         target = best;
@@ -848,41 +896,76 @@ export function attachHeavyAir(app, server, db = null) {
         const dy = target.y - plane.y;
         const dz = target.z - plane.z;
         const dist = Math.hypot(dx, dy, dz) || 1;
+        const toRaw = normalize3(dx, dy, dz);
+        const rawAlign = dot3(basis.fwd, toRaw);
 
-        // Deliberately imperfect human-like lead & wobble so bots are fair, not laser aimbots!
-        const leadT = clamp((dist / def.muzzleSpeed) * 0.72, 0, 1.0);
+        // If target passed behind/beside at close range, extend away cleanly to re-engage
+        if (dist < 135 && rawAlign < 0.30) {
+          ai.extendUntil = now + 2600;
+          ai.evadeSign = Math.random() < 0.5 ? -1 : 1;
+        }
+
+        // Human-like imperfect lead & gentle wobble (fair opponent, not an aimbot ace)
+        const leadT = clamp((dist / def.muzzleSpeed) * 0.78, 0, 1.05);
         const tSec = now * 0.001 + ai.wobbleSeed;
-        const wobbleAmp = 9.0 + Math.min(18, dist * 0.025);
+        const wobbleAmp = 8.0 + Math.min(16, dist * 0.022);
         const aimTx = target.x + target.vx * leadT + Math.sin(tSec * 1.4) * wobbleAmp;
-        const aimTy = target.y + target.vy * leadT + Math.cos(tSec * 1.1) * (wobbleAmp * 0.6);
+        const aimTy = Math.max(
+          sampleTerrainHeight(target.x, target.z) + 75,
+          target.y + target.vy * leadT + Math.cos(tSec * 1.1) * (wobbleAmp * 0.55)
+        );
         const aimTz = target.z + target.vz * leadT + Math.sin(tSec * 1.7 + 1.5) * wobbleAmp;
 
         desiredAim = normalize3(aimTx - plane.x, aimTy - plane.y, aimTz - plane.z);
 
-        // Throttle management: ease off slightly when very close behind target
-        desiredThrottle = dist < 160 ? 0.62 : dist < 350 ? 0.82 : 0.96;
+        // Cap climb angle when slow so bots don't stall chasing high targets
+        if (desiredAim.y > 0.32 && speed < def.maxSpeed * 0.74) {
+          desiredAim = normalize3(desiredAim.x, 0.28, desiredAim.z);
+        }
 
-        // STRICT RULE: Bots ONLY pull the trigger when their ACTUAL AIRCRAFT NOSE (guns) points near target!
+        // Blend soft collision separation when passing within 58m..95m of another plane
+        if (evadeVec) {
+          desiredAim = normalize3(
+            desiredAim.x * 0.55 + evadeVec.x * 0.45,
+            desiredAim.y * 0.55 + evadeVec.y * 0.45,
+            desiredAim.z * 0.55 + evadeVec.z * 0.45
+          );
+        }
+
+        desiredThrottle = dist < 170 ? 0.66 : dist < 380 ? 0.86 : 1.0;
+
+        // STRICT RULE: Bots only fire when nose points at target AND no ally is in the line of fire
         const toTarget = normalize3(aimTx - plane.x, aimTy - plane.y, aimTz - plane.z);
         const noseAlign = dot3(basis.fwd, toTarget);
 
-        if (dist < 480 && dist > 35 && noseAlign > 0.968 && !target.onGround && plane.ammo > 0) {
+        let allyInLine = false;
+        for (const ally of match.planes.values()) {
+          if (!ally.alive || ally.id === plane.id || ally.team !== plane.team) continue;
+          const adx = ally.x - plane.x, ady = ally.y - plane.y, adz = ally.z - plane.z;
+          const ad = Math.hypot(adx, ady, adz);
+          if (ad < Math.min(440, dist + 30) && ad > 1) {
+            if (dot3(basis.fwd, { x: adx / ad, y: ady / ad, z: adz / ad }) > 0.985) {
+              allyInLine = true;
+              break;
+            }
+          }
+        }
+
+        if (!allyInLine && dist < 490 && dist > 45 && noseAlign > 0.968 && !target.onGround && plane.ammo > 0) {
           if (now >= ai.pauseUntil) {
             if (ai.burstUntil < now) {
-              // Start a realistic short burst (0.45s - 0.95s) followed by a cooldown pause
-              ai.burstUntil = now + 450 + Math.random() * 500;
-              ai.pauseUntil = ai.burstUntil + 650 + Math.random() * 900;
+              ai.burstUntil = now + 450 + Math.random() * 480;
+              ai.pauseUntil = ai.burstUntil + 650 + Math.random() * 880;
             }
             if (now <= ai.burstUntil) wantsFire = true;
           }
         }
       } else {
-        // Gentle patrol circle over center valley
-        ai.patrolAngle += dt * 0.12;
-        const px = Math.cos(ai.patrolAngle) * 700;
-        const pz = Math.sin(ai.patrolAngle) * 700;
-        desiredAim = normalize3(px - plane.x, (340 - plane.y) * 0.6, pz - plane.z);
-        desiredThrottle = 0.76;
+        ai.patrolAngle += dt * 0.14;
+        const px = Math.cos(ai.patrolAngle) * 780;
+        const pz = Math.sin(ai.patrolAngle) * 780;
+        desiredAim = normalize3(px - plane.x, (380 - plane.y) * 0.55, pz - plane.z);
+        desiredThrottle = 0.80;
       }
     }
 
@@ -907,7 +990,7 @@ export function attachHeavyAir(app, server, db = null) {
     plane.nextFireAt = now + cdMs;
     plane.ammo = Math.max(0, plane.ammo - 1);
 
-    // Bullet direction comes EXCLUSIVELY from plane.q (where the fuselage/guns point — NEVER the camera!)
+    // Bullet direction comes EXCLUSIVELY from plane.q (where the guns point — NEVER the camera!)
     const basis = getPlaneBasis(plane.q);
     const offsets = def.gunOffsets || [[0, 0.2, 2.0]];
     const off = offsets[(plane.gunToggle++) % offsets.length];
@@ -917,7 +1000,6 @@ export function attachHeavyAir(app, server, db = null) {
     const sy = plane.y + worldOff.y;
     const sz = plane.z + worldOff.z;
 
-    // Slight realistic ballistic spread (slightly wider for bots to keep them fair)
     const spread = def.spread * (plane.isBot ? 1.55 : 1.0);
     const rX = (Math.random() - 0.5) * 2 * spread;
     const rY = (Math.random() - 0.5) * 2 * spread;
@@ -943,7 +1025,6 @@ export function attachHeavyAir(app, server, db = null) {
       maxLifeMs: 2200
     });
 
-    // Queue compact tracer event for 10 Hz broadcast (client animates smoothly at 60 FPS!)
     match.events.push({
       k: "shot",
       t: plane.team === "blue" ? 0 : 1,
@@ -957,7 +1038,7 @@ export function attachHeavyAir(app, server, db = null) {
     });
   }
 
-  // ==================== AUTHORITATIVE BALLISTICS & HIT DETECTION ====================
+  // ==================== AUTHORITATIVE BALLISTICS (FRIENDLY FIRE ENABLED) ====================
   function distPointToSegmentSq(px, py, pz, ax, ay, az, bx, by, bz) {
     const abx = bx - ax, aby = by - ay, abz = bz - az;
     const apx = px - ax, apy = py - ay, apz = pz - az;
@@ -970,7 +1051,7 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   function stepBullets(match, dt, now) {
-    const hitRadiusSq = 5.4 * 5.4; // Generous enough for crisp 30 Hz dogfighting
+    const hitRadiusSq = 5.4 * 5.4;
 
     for (let i = match.bullets.length - 1; i >= 0; i--) {
       const b = match.bullets[i];
@@ -980,21 +1061,20 @@ export function attachHeavyAir(app, server, db = null) {
       }
 
       const ox = b.x, oy = b.y, oz = b.z;
-      b.vy -= 9.81 * dt; // Gravity bullet drop
+      b.vy -= 9.81 * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
 
-      // Ground impact
       if (b.y <= sampleTerrainHeight(b.x, b.z)) {
         match.bullets.splice(i, 1);
         continue;
       }
 
-      // Plane hit check (swept segment against enemy aircraft)
+      // Friendly Fire ENABLED: hits both enemies AND teammates!
       let hitVictim = null;
       for (const p of match.planes.values()) {
-        if (!p.alive || p.team === b.team || p.id === b.ownerId) continue;
+        if (!p.alive || p.id === b.ownerId) continue;
         const dSq = distPointToSegmentSq(p.x, p.y, p.z, ox, oy, oz, b.x, b.y, b.z);
         if (dSq <= hitRadiusSq) {
           hitVictim = p;
@@ -1004,14 +1084,23 @@ export function attachHeavyAir(app, server, db = null) {
 
       if (hitVictim) {
         match.bullets.splice(i, 1);
+        const isFriendly = hitVictim.team === b.team;
         hitVictim.hp = Math.max(0, hitVictim.hp - b.damage);
-        hitVictim.lastAttackerId = b.ownerId;
-        hitVictim.lastHitAt = now;
+        if (!isFriendly) {
+          hitVictim.lastAttackerId = b.ownerId;
+          hitVictim.lastHitAt = now;
+        }
 
         const attacker = match.planes.get(b.ownerId);
         if (attacker && !attacker.isBot) {
           const as = sessions.get(attacker.sessionId);
-          if (as) sendJson(as.ws, { type: "hit_confirm", dmg: b.damage, victimId: hitVictim.id });
+          if (as) {
+            sendJson(as.ws, { type: "hit_confirm", dmg: b.damage, victimId: hitVictim.id });
+            if (isFriendly && now - (attacker.lastFfWarnAt || 0) > 2000) {
+              attacker.lastFfWarnAt = now;
+              sendJson(as.ws, { type: "toast", text: `WARNING: Friendly fire on ${hitVictim.name}!`, color: "#f97316" });
+            }
+          }
         }
         if (!hitVictim.isBot) {
           const vs = sessions.get(hitVictim.sessionId);
@@ -1026,7 +1115,113 @@ export function attachHeavyAir(app, server, db = null) {
         });
 
         if (hitVictim.hp <= 0) {
-          destroyPlane(match, hitVictim, "Shot down in aerial combat!", b.ownerId, now);
+          destroyPlane(
+            match,
+            hitVictim,
+            isFriendly ? "Shot down by friendly fire!" : "Shot down in aerial combat!",
+            b.ownerId,
+            now
+          );
+        }
+      }
+    }
+  }
+
+  // ==================== PLANE-TO-PLANE COLLISIONS (FRIENDLY & ENEMY) ====================
+  function stepPlaneCollisions(match, now) {
+    if (!match.colCooldowns) match.colCooldowns = new Map();
+    const list = Array.from(match.planes.values());
+
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a.alive) continue;
+      const defA = AIRCRAFT[a.aircraftId] || AIRCRAFT.sopwith_camel;
+      const radA = defA.mass >= 4000 ? 4.3 : 3.6;
+
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (!b.alive) continue;
+
+        // Brief spawn protection only while both aircraft are parked on runway
+        if (a.onGround && b.onGround) {
+          const spdA = Math.hypot(a.vx, a.vy, a.vz);
+          const spdB = Math.hypot(b.vx, b.vy, b.vz);
+          if (spdA < 10 && spdB < 10 && (now - (a.spawnAt || 0) < 4000 || now - (b.spawnAt || 0) < 4000)) {
+            continue;
+          }
+        }
+
+        const defB = AIRCRAFT[b.aircraftId] || AIRCRAFT.sopwith_camel;
+        const radB = defB.mass >= 4000 ? 4.3 : 3.6;
+        const minDist = radA + radB;
+
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        const dz = a.z - b.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq >= minDist * minDist) continue;
+
+        const pairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+        if (now < (match.colCooldowns.get(pairKey) || 0)) continue;
+        match.colCooldowns.set(pairKey, now + 450);
+
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 0.01 ? dx / dist : 1;
+        const ny = dist > 0.01 ? dy / dist : 0;
+        const nz = dist > 0.01 ? dz / dist : 0;
+
+        // Separate overlapping airframes physically
+        const push = (minDist - dist) * 0.5 + 0.4;
+        a.x += nx * push; a.y += ny * push; a.z += nz * push;
+        b.x -= nx * push; b.y -= ny * push; b.z -= nz * push;
+
+        // Relative impact velocity & elastic bounce + spin jolt
+        const rvx = a.vx - b.vx;
+        const rvy = a.vy - b.vy;
+        const rvz = a.vz - b.vz;
+        const relSpeed = Math.hypot(rvx, rvy, rvz);
+
+        const totalMass = defA.mass + defB.mass;
+        const impA = (defB.mass / totalMass) * Math.max(8, relSpeed * 0.55);
+        const impB = (defA.mass / totalMass) * Math.max(8, relSpeed * 0.55);
+        a.vx += nx * impA; a.vy += ny * impA; a.vz += nz * impA;
+        b.vx -= nx * impB; b.vy -= ny * impB; b.vz -= nz * impB;
+
+        a.angVel.r += (Math.random() < 0.5 ? -1 : 1) * clamp(relSpeed * 0.045, 0.6, 2.8);
+        b.angVel.r += (Math.random() < 0.5 ? -1 : 1) * clamp(relSpeed * 0.045, 0.6, 2.8);
+
+        // Impact damage scaled by relative speed & aircraft weight ratio
+        const baseDmg = relSpeed >= 38 ? (150 + relSpeed * 2.8) : (22 + relSpeed * 2.5);
+        const dmgA = Math.round(baseDmg * clamp(defB.mass / defA.mass, 0.55, 1.85));
+        const dmgB = Math.round(baseDmg * clamp(defA.mass / defB.mass, 0.55, 1.85));
+
+        a.hp = Math.max(0, a.hp - dmgA);
+        b.hp = Math.max(0, b.hp - dmgB);
+
+        match.events.push({
+          k: "hit",
+          x: Math.round((a.x + b.x) * 0.5),
+          y: Math.round((a.y + b.y) * 0.5),
+          z: Math.round((a.z + b.z) * 0.5)
+        });
+
+        const sameTeam = a.team === b.team;
+        const colCause = sameTeam ? "Mid-air collision with teammate!" : "Mid-air collision!";
+
+        if (a.hp <= 0) {
+          destroyPlane(match, a, colCause, sameTeam ? null : b.id, now);
+        } else if (!a.isBot) {
+          const sa = sessions.get(a.sessionId);
+          if (sa) sendJson(sa.ws, { type: "sfx", k: "hit_self" });
+          notifyPilot(a, `AIRCRAFT COLLISION with ${b.name}! (-${dmgA} HP)`, "#f97316");
+        }
+
+        if (b.hp <= 0) {
+          destroyPlane(match, b, colCause, sameTeam ? null : a.id, now);
+        } else if (!b.isBot) {
+          const sb = sessions.get(b.sessionId);
+          if (sb) sendJson(sb.ws, { type: "sfx", k: "hit_self" });
+          notifyPilot(b, `AIRCRAFT COLLISION with ${a.name}! (-${dmgB} HP)`, "#f97316");
         }
       }
     }
@@ -1165,9 +1360,9 @@ export function attachHeavyAir(app, server, db = null) {
           stepPlanePhysics(match, p, dt, now);
           tryFireGuns(match, p, now);
         }
+        stepPlaneCollisions(match, now);
         stepBullets(match, dt, now);
 
-        // End conditions
         if (humansInMatch === 0) {
           matches.delete(match.id);
           continue;
@@ -1216,7 +1411,6 @@ export function attachHeavyAir(app, server, db = null) {
     const plane = match.planes.get(s.id);
     if (!plane) return;
 
-    // Convert abandoned aircraft smoothly into a fair bot so teams stay 5v5!
     plane.isBot = true;
     plane.sessionId = null;
     plane.name = `${plane.name} [BOT]`;
@@ -1225,6 +1419,8 @@ export function attachHeavyAir(app, server, db = null) {
       phase: plane.onGround ? "takeoff" : "combat",
       burstUntil: 0,
       pauseUntil: 0,
+      extendUntil: 0,
+      evadeSign: Math.random() < 0.5 ? -1 : 1,
       wobbleSeed: Math.random() * 100,
       patrolAngle: Math.random() * Math.PI * 2
     };
@@ -1346,12 +1542,18 @@ export function attachHeavyAir(app, server, db = null) {
 
         if (msg.type === "queue_leave") {
           removeFromQueue(s.id);
-          sendJson(ws, { type: "queue_status", inQueue: false, playersFound: queue.length, maxPlayers: HA_CONFIG.teamSize * 2, remainingSec: HA_CONFIG.queueDurationSec });
+          sendJson(ws, {
+            type: "queue_status",
+            inQueue: false,
+            playersFound: queue.length,
+            maxPlayers: HA_CONFIG.teamSize * 2,
+            remainingSec: HA_CONFIG.queueDurationSec
+          });
           sendProfileSync(s);
           return;
         }
 
-        // --- IN-FLIGHT CONTROLS (MOUSE AIM DIRECTION + A/D ROLL + W/S THROTTLE + FIRE) ---
+        // --- IN-FLIGHT CONTROLS (MOUSE AIM + A/D ROLL + W/S THROTTLE + FIRE) ---
         if (msg.type === "flight_input") {
           if (!s.matchId) return;
           const match = matches.get(s.matchId);
