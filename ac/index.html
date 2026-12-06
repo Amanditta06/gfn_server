@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ACROSS LANDS — Open-World Fantasy RPG</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+  }
+}
+</script>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #07090d; color: #e7e5e4;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  }
+  .serif {
+    font-family: "Cinzel", "Trajan Pro", "Palatino Linotype", Georgia, serif;
+  }
+  #gameCanvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh;
+    display: block; z-index: 4; cursor: crosshair;
+  }
+  .hidden { display: none !important; }
+
+  /* SCROLLBARS */
+  .scroll-y {
+    overflow-y: auto; overflow-x: hidden; min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: #b48a46 rgba(15, 18, 24, 0.75);
+  }
+  .scroll-y::-webkit-scrollbar { width: 6px; }
+  .scroll-y::-webkit-scrollbar-track { background: rgba(15, 18, 24, 0.7); }
+  .scroll-y::-webkit-scrollbar-thumb { background: #b48a46; border-radius: 999px; }
+
+  /* MEDIEVAL FANTASY BUTTONS & INPUTS */
+  .btn {
+    padding: 7px 12px;
+    border: 1px solid rgba(212, 175, 106, 0.36);
+    border-radius: 3px;
+    background: linear-gradient(180deg, rgba(30, 34, 42, 0.94), rgba(16, 19, 25, 0.96));
+    color: #e7e5e4; font-weight: 700; font-size: 0.74rem;
+    letter-spacing: 0.8px; text-transform: uppercase; cursor: pointer;
+    transition: border-color 0.14s, background 0.14s, transform 0.08s;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: #eab308;
+    background: linear-gradient(180deg, rgba(48, 44, 38, 0.96), rgba(26, 24, 22, 0.98));
+    transform: translateY(-1px);
+  }
+  .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  .btn-gold {
+    background: linear-gradient(180deg, #a17732, #78531b);
+    border-color: #facc15; color: #fefce8;
+  }
+  .btn-gold:hover:not(:disabled) { background: linear-gradient(180deg, #b8893c, #8c6222); }
+  .btn-green {
+    background: linear-gradient(180deg, #1f6b3b, #144928);
+    border-color: #4ade80; color: #f0fdf4;
+  }
+  .btn-green:hover:not(:disabled) { background: linear-gradient(180deg, #248246, #185c32); }
+  .btn-crimson {
+    background: linear-gradient(180deg, #881337, #5b0d25);
+    border-color: #fb7185; color: #fff1f2;
+  }
+  .btn-crimson:hover:not(:disabled) { background: linear-gradient(180deg, #a31842, #71112e); }
+  .btn-frost {
+    background: linear-gradient(180deg, #0c4a6e, #082f49);
+    border-color: #38bdf8; color: #e0f2fe;
+  }
+  .btn-rose {
+    background: linear-gradient(180deg, #9d174d, #6b1035);
+    border-color: #f472b6; color: #fdf2f8;
+  }
+  .btn-sm { padding: 4px 8px; font-size: 0.66rem; }
+
+  input[type="text"], input[type="password"], select {
+    width: 100%; padding: 9px 11px; margin: 4px 0 11px;
+    background: rgba(9, 11, 16, 0.92); color: #f5f5f4;
+    border: 1px solid rgba(212, 175, 106, 0.36); border-radius: 3px;
+    font-size: 0.86rem; user-select: text; outline: none;
+  }
+  input[type="text"]:focus, input[type="password"]:focus, select:focus {
+    border-color: #eab308; box-shadow: 0 0 12px rgba(234, 179, 8, 0.22);
+  }
+
+  .rpg-panel {
+    background: rgba(11, 13, 18, 0.90);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(212, 175, 106, 0.34);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    border-radius: 4px;
+    padding: 10px 12px;
+  }
+
+  h1, h2, h3 { margin: 0; text-transform: uppercase; letter-spacing: 1.4px; }
+  h2 { font-size: 0.96rem; color: #e7c682; font-weight: 800; }
+  h3 { font-size: 0.70rem; color: #a8a29e; font-weight: 800; margin-bottom: 6px; }
+  .muted { color: #a8a29e; font-size: 0.74rem; }
+
+  .badge {
+    font-size: 0.62rem; font-weight: 800; padding: 2px 7px; border-radius: 3px;
+    text-transform: uppercase; letter-spacing: 0.6px; display: inline-block;
+  }
+  .badge-gold { background: rgba(234, 179, 8, 0.16); border: 1px solid #d4af6a; color: #fef08a; }
+  .badge-frost { background: rgba(56, 189, 248, 0.16); border: 1px solid #38bdf8; color: #bae6fd; }
+  .badge-green { background: rgba(34, 197, 94, 0.16); border: 1px solid #4ade80; color: #bbf7d0; }
+  .badge-red { background: rgba(244, 63, 94, 0.18); border: 1px solid #fb7185; color: #fecdd3; }
+  .badge-pink { background: rgba(244, 114, 182, 0.18); border: 1px solid #f472b6; color: #fbcfe8; }
+
+  /* ==================== SKYRIM-STYLE FANTASY MAIN MENU ==================== */
+  #loginScreen {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; justify-content: center; align-items: center; padding: 20px;
+    background:
+      radial-gradient(ellipse at 50% 18%, rgba(180, 138, 70, 0.16), transparent 56%),
+      radial-gradient(ellipse at 20% 80%, rgba(56, 189, 248, 0.12), transparent 50%),
+      radial-gradient(ellipse at 85% 78%, rgba(34, 197, 94, 0.08), transparent 48%),
+      linear-gradient(180deg, #0d121a 0%, #07090e 65%, #040508 100%);
+  }
+  .menu-frame {
+    width: 100%; max-width: 470px;
+    background: rgba(11, 13, 19, 0.94);
+    border: 1px solid rgba(212, 175, 106, 0.48);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.90), inset 0 0 28px rgba(212, 175, 106, 0.06);
+    border-radius: 4px; padding: 28px 28px 24px;
+    position: relative;
+  }
+  .menu-frame::before, .menu-frame::after {
+    content: ""; position: absolute; left: 16px; right: 16px; height: 1px;
+    background: linear-gradient(90deg, transparent, #d4af6a, transparent);
+  }
+  .menu-frame::before { top: 10px; }
+  .menu-frame::after { bottom: 10px; }
+
+  .crest-emblem {
+    text-align: center; font-size: 1.4rem; color: #d4af6a;
+    letter-spacing: 6px; margin-bottom: 4px; opacity: 0.9;
+  }
+  .brand-title {
+    text-align: center; font-size: 2.15rem; font-weight: 800; letter-spacing: 6px;
+    color: #f5f5f4; text-shadow: 0 2px 24px rgba(212, 175, 106, 0.36);
+  }
+  .brand-sub {
+    text-align: center; font-size: 0.72rem; letter-spacing: 3px; color: #d4af6a;
+    font-weight: 700; margin: 4px 0 14px; text-transform: uppercase;
+  }
+  .lore-blurb {
+    text-align: center; font-size: 0.74rem; color: #a8a29e; line-height: 1.48;
+    margin-bottom: 16px; padding: 0 6px;
+  }
+  .tab-row { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tab-row .btn { flex: 1; min-width: 72px; }
+  .auth-err {
+    background: rgba(136, 19, 55, 0.32); border: 1px solid #fb7185;
+    color: #fecdd3; padding: 8px 10px; border-radius: 3px;
+    font-size: 0.76rem; font-weight: 700; margin-bottom: 10px;
+  }
+
+  /* ==================== IN-WORLD RPG HUD ==================== */
+  #rpgHud {
+    position: fixed; inset: 0; z-index: 15; pointer-events: none;
+  }
+  #rpgHud .rpg-panel, #rpgHud button { pointer-events: auto; }
+
+  /* TOP COMPASS, CLOCK & REGION BAR */
+  #topCompassBar {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 7px 16px; min-width: min(620px, 92vw); justify-content: space-between;
+    border-top: 2px solid #d4af6a;
+  }
+  #locTitleTxt {
+    font-size: 0.88rem; font-weight: 800; color: #f5f5f4; letter-spacing: 1.4px;
+  }
+  #clockPill {
+    font-size: 0.82rem; font-weight: 800; color: #fef08a;
+    padding: 3px 9px; border-radius: 3px;
+    background: rgba(234, 179, 8, 0.14); border: 1px solid rgba(212, 175, 106, 0.45);
+  }
+  .top-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* TOP-LEFT MINIMAP & ACTION BAR */
+  #minimapWrap {
+    position: fixed; top: 10px; left: 10px; width: 186px; padding: 8px;
+  }
+  #minimapCanvas {
+    display: block; width: 168px; height: 168px;
+    background: #0d131a; border: 1px solid rgba(212, 175, 106, 0.42); border-radius: 3px;
+  }
+  .hud-btn-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 6px;
+  }
+
+  /* TOP-RIGHT STATUS / ACTIVE INTERIOR EXIT */
+  #topRightPanel {
+    position: fixed; top: 10px; right: 10px; width: 226px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .stat-kv {
+    display: flex; justify-content: space-between; font-size: 0.72rem;
+    padding: 2.5px 0; border-bottom: 1px solid rgba(212, 175, 106, 0.10);
+  }
+  .stat-kv b { color: #f5f5f4; }
+
+  /* CROSSHAIR & INTERACT PROMPT */
+  #crosshair {
+    position: fixed; top: 50%; left: 50%; width: 10px; height: 10px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    border: 1.5px solid rgba(254, 240, 138, 0.82);
+    box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+    pointer-events: none; z-index: 22;
+  }
+  #interactPrompt {
+    position: fixed; top: 56%; left: 50%; transform: translateX(-50%);
+    background: rgba(11, 13, 18, 0.90);
+    border: 1px solid #d4af6a; border-radius: 3px;
+    padding: 6px 14px; font-size: 0.80rem; font-weight: 800;
+    color: #fef08a; letter-spacing: 0.8px; text-transform: uppercase;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
+    pointer-events: auto; cursor: pointer; z-index: 22;
+  }
+
+  /* BOTTOM-CENTER SKYRIM-STYLE VITALS (HP, STAMINA, WARMTH) */
+  #vitalsDock {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: min(640px, 92vw); padding: 9px 14px;
+    border-bottom: 2px solid #d4af6a;
+  }
+  .vitals-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  }
+  .vital-head {
+    display: flex; justify-content: space-between; font-size: 0.66rem;
+    font-weight: 800; letter-spacing: 0.7px; margin-bottom: 3px;
+  }
+  .vital-track {
+    height: 9px; background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(212, 175, 106, 0.30); border-radius: 2px; overflow: hidden;
+  }
+  .vital-fill { height: 100%; width: 100%; transition: width 0.14s; }
+  #hpBarFill      { background: linear-gradient(90deg, #991b1b, #ef4444); }
+  #staminaBarFill { background: linear-gradient(90deg, #166534, #22c55e); }
+  #warmthBarFill  { background: linear-gradient(90deg, #0284c7, #f59e0b); }
+
+  .vitals-foot {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; margin-top: 7px; padding-top: 6px;
+    border-top: 1px solid rgba(212, 175, 106, 0.16);
+    font-size: 0.69rem; font-weight: 800; flex-wrap: wrap;
+  }
+
+  /* BOTTOM-RIGHT CONTROLS HINT */
+  #controlsBox {
+    position: fixed; bottom: 14px; right: 10px; width: 236px;
+    font-size: 0.67rem; line-height: 1.5;
+  }
+
+  /* TOAST FEED */
+  #toastFeed {
+    position: fixed; bottom: 112px; left: 12px; width: 340px;
+    display: flex; flex-direction: column-reverse; gap: 5px;
+    pointer-events: none; z-index: 70;
+  }
+  .toast-item {
+    background: rgba(11, 13, 18, 0.94);
+    border: 1px solid rgba(212, 175, 106, 0.34);
+    border-left: 3px solid #d4af6a; padding: 6px 10px; border-radius: 3px;
+    font-size: 0.74rem; font-weight: 700;
+  }
+
+  /* ==================== MODALS (INVENTORY, CRAFT, CHEST, NPC, PROPERTY) ==================== */
+  .overlay {
+    position: fixed; inset: 0; z-index: 55;
+    background: rgba(5, 7, 11, 0.80); backdrop-filter: blur(6px);
+    display: flex; justify-content: center; align-items: center; padding: 16px;
+  }
+  .modal-box {
+    width: 100%; max-width: 820px; max-height: 88vh;
+    display: flex; flex-direction: column;
+    background: #0c0f15;
+    border: 1px solid rgba(212, 175, 106, 0.52);
+    border-top: 3px solid #d4af6a;
+    border-radius: 4px; padding: 16px 18px;
+    box-shadow: 0 26px 80px rgba(0, 0, 0, 0.92);
+  }
+  .modal-narrow { max-width: 480px; }
+  .modal-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; padding-bottom: 10px; margin-bottom: 10px;
+    border-bottom: 1px solid rgba(212, 175, 106, 0.22);
+    flex-shrink: 0;
+  }
+  .split-2 {
+    display: grid; grid-template-columns: 280px 1fr; gap: 14px;
+    min-height: 0; flex: 1; overflow: hidden;
+  }
+  .split-even {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+    min-height: 0; flex: 1; overflow: hidden;
+  }
+  .col-box {
+    display: flex; flex-direction: column; min-height: 0;
+    background: rgba(16, 20, 28, 0.72);
+    border: 1px solid rgba(212, 175, 106, 0.20);
+    border-radius: 4px; padding: 10px;
+  }
+
+  /* ITEM & RECIPE CARDS */
+  .item-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    background: rgba(20, 25, 35, 0.86);
+    border: 1px solid rgba(212, 175, 106, 0.20);
+    border-left: 3px solid #d4af6a;
+    border-radius: 3px; padding: 7px 9px; margin-bottom: 6px;
+  }
+  .item-row-title { font-size: 0.78rem; font-weight: 800; color: #f5f5f4; }
+  .item-row-sub   { font-size: 0.67rem; color: #a8a29e; margin-top: 2px; }
+
+  .equip-slot-card {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    background: rgba(12, 16, 23, 0.90);
+    border: 1px solid rgba(212, 175, 106, 0.28);
+    border-radius: 3px; padding: 7px 9px; margin-bottom: 6px;
+  }
+  .slot-lbl { font-size: 0.62rem; font-weight: 800; color: #d4af6a; text-transform: uppercase; }
+  .slot-val { font-size: 0.76rem; font-weight: 800; color: #f5f5f4; margin-top: 1px; }
+
+  .bond-track {
+    height: 7px; background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px; overflow: hidden; margin: 3px 0 7px;
+  }
+  .bond-fill { height: 100%; transition: width 0.16s; }
+
+  @media (max-width: 900px) {
+    .split-2, .split-even { grid-template-columns: 1fr; }
+    #controlsBox, #topRightPanel { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas" class="hidden"></canvas>
+
+<!-- ==================== SKYRIM-STYLE FANTASY MAIN MENU ==================== -->
+<div id="loginScreen">
+  <div class="menu-frame">
+    <div class="crest-emblem">✦ ⚔ ✦</div>
+    <div class="brand-title serif">ACROSS LANDS</div>
+    <div class="brand-sub serif">Open-World Fantasy Survival RPG</div>
+    <div class="lore-blurb">
+      From the frozen peaks of Frosthold to the green valleys of Oakvale.
+      Start with nothing — forge steel, hunt pelts against the cold, build a homestead off the King's Road,
+      befriend villagers, command companions, or steal beneath the cover of night.
+    </div>
+
+    <div id="connStatus" class="muted" style="text-align:center; margin-bottom:12px;">
+      Connecting to the Realm...
+    </div>
+
+    <div class="tab-row">
+      <button id="tabLoginBtn" class="btn btn-gold">Load Character</button>
+      <button id="tabRegBtn" class="btn">New Adventure</button>
+    </div>
+
+    <div id="authError" class="auth-err hidden"></div>
+
+    <label class="muted" for="nickInput">ADVENTURER NAME</label>
+    <input type="text" id="nickInput" maxlength="18" placeholder="e.g. Lyra_Stormborn" autocomplete="username" />
+
+    <label class="muted" for="passInput">SECRET PASSKEY</label>
+    <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
+
+    <button id="authSubmitBtn" class="btn btn-gold serif" style="width:100%; padding:11px; margin-top:4px; font-size:0.86rem;" disabled>
+      Enter Across Lands
+    </button>
+  </div>
+</div>
+
+<!-- ==================== IN-WORLD RPG HUD ==================== -->
+<div id="rpgHud" class="hidden">
+  <div id="crosshair"></div>
+  <div id="interactPrompt" class="hidden">[E] Interact</div>
+
+  <!-- TOP COMPASS, REGION & 24-HOUR CLOCK -->
+  <div id="topCompassBar" class="rpg-panel">
+    <div>
+      <div id="locTitleTxt" class="serif">CENTRAL CROSSROADS</div>
+      <div id="locSubTxt" class="muted" style="font-size:0.68rem;">Open World • Temperate Plains</div>
+    </div>
+    <div class="top-meta-row">
+      <span id="clockPill">☀ 08:00</span>
+      <span id="goldPill" class="badge badge-gold">0 GOLD</span>
+      <span id="bountyPill" class="badge badge-red hidden">BOUNTY: 0g</span>
+      <span id="onlinePill" class="badge badge-green">1 ONLINE</span>
+    </div>
+  </div>
+
+  <!-- TOP-LEFT MINIMAP & QUICK MENU BUTTONS -->
+  <div id="minimapWrap" class="rpg-panel">
+    <canvas id="minimapCanvas" width="168" height="168"></canvas>
+    <div class="hud-btn-grid">
+      <button id="openInvBtn" class="btn btn-sm">Pack [I]</button>
+      <button id="openCraftBtn" class="btn btn-sm">Craft [C]</button>
+      <button id="muteBtn" class="btn btn-sm">SFX On</button>
+      <button id="exitInteriorBtn" class="btn btn-frost btn-sm hidden">Exit Door</button>
+    </div>
+  </div>
+
+  <!-- TOP-RIGHT CHARACTER READOUT -->
+  <div id="topRightPanel" class="rpg-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <h2 id="hudCharName" class="serif" style="font-size:0.84rem;">ADVENTURER</h2>
+      <span id="hudWeatherBadge" class="badge badge-frost">MILD</span>
+    </div>
+    <div class="stat-kv"><span>Equipped Weapon</span><b id="hudWeaponTxt">Fists</b></div>
+    <div class="stat-kv"><span>Armor Rating</span><b id="hudArmorTxt">0</b></div>
+    <div class="stat-kv"><span>Cold Resistance</span><b id="hudColdTxt" style="color:#38bdf8;">0%</b></div>
+    <div class="stat-kv"><span>Carry Weight</span><b id="hudWeightTxt">0 / 110</b></div>
+    <div class="stat-kv"><span>Nearby Stations</span><b id="hudStationsTxt" style="color:#e7c682;">Hand</b></div>
+  </div>
+
+  <!-- BOTTOM-CENTER SKYRIM-STYLE VITALS -->
+  <div id="vitalsDock" class="rpg-panel">
+    <div class="vitals-grid">
+      <div>
+        <div class="vital-head"><span style="color:#f87171;">HEALTH</span><span id="hpValTxt">100 / 100</span></div>
+        <div class="vital-track"><div id="hpBarFill" class="vital-fill"></div></div>
+      </div>
+      <div>
+        <div class="vital-head"><span style="color:#4ade80;">STAMINA</span><span id="staminaValTxt">100%</span></div>
+        <div class="vital-track"><div id="staminaBarFill" class="vital-fill"></div></div>
+      </div>
+      <div>
+        <div class="vital-head"><span style="color:#38bdf8;">WARMTH</span><span id="warmthValTxt">100%</span></div>
+        <div class="vital-track"><div id="warmthBarFill" class="vital-fill"></div></div>
+      </div>
+    </div>
+    <div class="vitals-foot">
+      <span id="hudHintLeft" class="muted">North = Freezing Snow • South = Green Meadows • Roads cannot be built upon</span>
+      <span id="hudCoordsTxt" style="color:#d4af6a;">X: 0  Z: 0</span>
+    </div>
+  </div>
+
+  <!-- BOTTOM-RIGHT CONTROLS GUIDE -->
+  <div id="controlsBox" class="rpg-panel">
+    <h3 style="color:#d4af6a; margin-bottom:4px;">CONTROLS</h3>
+    <div><b>W A S D</b> — Move • <b>Shift</b> — Sprint</div>
+    <div><b>Click Canvas / Right-Drag</b> — Look Camera</div>
+    <div><b>Left-Click</b> — Attack / Chop / Mine</div>
+    <div><b>E</b> — Talk / Enter / Harvest / Chest / Bed</div>
+    <div><b>I</b> — Inventory &amp; Gear • <b>C</b> — Craft &amp; Build</div>
+    <div><b>V</b> — 1st / 3rd Person • <b>Esc</b> — Close Menu</div>
+  </div>
+</div>
+
+<!-- ==================== INVENTORY, EQUIPMENT & BUILDING MODAL ==================== -->
+<div id="inventoryOverlay" class="overlay hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <h2 class="serif" style="font-size:1.15rem;">INVENTORY &amp; EQUIPMENT</h2>
+        <div id="invSubTxt" class="muted">Equip armor for protection &amp; cold resistance, eat cooked food, or place camps &amp; houses off-road.</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span id="invGoldBadge" class="badge badge-gold">0 GOLD</span>
+        <span id="invWeightBadge" class="badge badge-frost">0 / 110 WT</span>
+        <button id="closeInvBtn" class="btn btn-crimson btn-sm">Close [Esc]</button>
+      </div>
+    </div>
+
+    <div class="split-2">
+      <div class="col-box scroll-y">
+        <h3>EQUIPPED GEAR</h3>
+        <div id="invEquipSlots"></div>
+        <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(212,175,106,0.18);">
+          <h3>CHARACTER STATS</h3>
+          <div class="stat-kv"><span>Attack Damage</span><b id="invStatDmg">8</b></div>
+          <div class="stat-kv"><span>Armor Protection</span><b id="invStatArm">0</b></div>
+          <div class="stat-kv"><span>Cold Resistance</span><b id="invStatCold" style="color:#38bdf8;">0%</b></div>
+          <div class="stat-kv"><span>Carry Load</span><b id="invStatWt">0 / 110</b></div>
+          <div class="stat-kv"><span>Owned / Rented Homes</span><b id="invStatHomes">0</b></div>
+        </div>
+      </div>
+
+      <div class="col-box">
+        <div class="tab-row" style="margin-bottom:8px;">
+          <button id="invTabAll" class="btn btn-gold btn-sm">All</button>
+          <button id="invTabGear" class="btn btn-sm">Gear</button>
+          <button id="invTabFood" class="btn btn-sm">Food</button>
+          <button id="invTabRes" class="btn btn-sm">Materials</button>
+          <button id="invTabBuild" class="btn btn-sm">Camp &amp; Houses</button>
+        </div>
+        <div id="invItemsList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== CRAFTING STATIONS MODAL ==================== -->
+<div id="craftOverlay" class="overlay hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <h2 class="serif" style="font-size:1.15rem;">CRAFTING &amp; WORKBENCHES</h2>
+        <div id="craftStationsTxt" class="muted">Active Nearby Stations: Hand</div>
+      </div>
+      <button id="closeCraftBtn" class="btn btn-crimson btn-sm">Close [Esc]</button>
+    </div>
+
+    <div class="tab-row" style="flex-shrink:0;">
+      <button id="crTabAll" class="btn btn-gold btn-sm">All Recipes</button>
+      <button id="crTabHand" class="btn btn-sm">Hand &amp; Campfire</button>
+      <button id="crTabForge" class="btn btn-sm">Forge / Anvil</button>
+      <button id="crTabTailor" class="btn btn-sm">Tailor Loom</button>
+      <button id="crTabCarp" class="btn btn-sm">Carpentry &amp; Houses</button>
+    </div>
+
+    <div id="craftRecipeList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+  </div>
+</div>
+
+<!-- ==================== STORAGE CHEST / STEALING MODAL ==================== -->
+<div id="chestOverlay" class="overlay hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <h2 id="chestTitleTxt" class="serif" style="font-size:1.12rem;">STORAGE CHEST</h2>
+        <div id="chestWarnTxt" class="muted">Transfer items freely between your pack and this chest.</div>
+      </div>
+      <button id="closeChestBtn" class="btn btn-crimson btn-sm">Close [Esc]</button>
+    </div>
+
+    <div class="split-even">
+      <div class="col-box">
+        <h3 id="chestLeftHdr">CHEST CONTENTS</h3>
+        <div id="chestItemsList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+      <div class="col-box">
+        <h3>YOUR PACK (DEPOSIT)</h3>
+        <div id="chestPlayerList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== NPC DIALOG, QUESTS, TRADE, PARTY, ROMANCE & OUTFIT MODAL ==================== -->
+<div id="npcOverlay" class="overlay hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h2 id="npcNameTxt" class="serif" style="font-size:1.18rem;">VILLAGER</h2>
+          <span id="npcProfBadge" class="badge badge-gold">PROFESSION</span>
+          <span id="npcRelBadge" class="badge badge-frost">STRANGER</span>
+        </div>
+        <div id="npcMetaTxt" class="muted" style="margin-top:3px;">Currently: Working • Home: Frosthold</div>
+      </div>
+      <button id="closeNpcBtn" class="btn btn-crimson btn-sm">Farewell [Esc]</button>
+    </div>
+
+    <div class="tab-row" style="flex-shrink:0;">
+      <button id="npcTabTalk" class="btn btn-gold btn-sm">Talk, Quest &amp; Party</button>
+      <button id="npcTabTrade" class="btn btn-sm">Trade &amp; Goods</button>
+      <button id="npcTabOutfit" class="btn btn-sm">Outfit &amp; Inventory</button>
+    </div>
+
+    <!-- TAB 1: TALK, QUEST, AFFINITY, PARTY, HOME & ROMANCE -->
+    <div id="npcPaneTalk" class="split-even">
+      <div class="col-box scroll-y">
+        <h3>BOND &amp; STANDING</h3>
+        <div style="display:flex; justify-content:space-between; font-size:0.72rem; font-weight:800;">
+          <span style="color:#f472b6;">Affinity</span><span id="npcAffTxt">0 / 100</span>
+        </div>
+        <div class="bond-track"><div id="npcAffBar" class="bond-fill" style="width:0%; background:#f472b6;"></div></div>
+
+        <div style="display:flex; justify-content:space-between; font-size:0.72rem; font-weight:800;">
+          <span style="color:#38bdf8;">Trust</span><span id="npcTrustTxt">0 / 100</span>
+        </div>
+        <div class="bond-track"><div id="npcTrustBar" class="bond-fill" style="width:0%; background:#38bdf8;"></div></div>
+
+        <div class="item-row" style="flex-direction:column; align-items:stretch; gap:6px; margin-top:6px;">
+          <div class="item-row-title" style="color:#fef08a;">VILLAGER REQUEST</div>
+          <div id="npcQuestDesc" class="item-row-sub" style="color:#e7e5e4; line-height:1.4;">-</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
+            <button id="npcChatBtn" class="btn btn-sm" style="flex:1;">Chat (+Affinity)</button>
+            <button id="npcQuestBtn" class="btn btn-gold btn-sm" style="flex:1.3;">Deliver Request</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-box scroll-y">
+        <h3>COMPANION, HOME &amp; ROMANCE</h3>
+        <div id="npcPartyHint" class="muted" style="margin-bottom:8px; line-height:1.4;">
+          Reach 45 Affinity &amp; Trust to recruit into your party, manage their clothes &amp; pack, or assign them a new home. Reach 85 for Romance &amp; Marriage.
+        </div>
+
+        <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+          <button id="npcRecruitBtn" class="btn btn-green" style="flex:1;">Recruit to Party</button>
+          <button id="npcDismissBtn" class="btn btn-crimson hidden" style="flex:1;">Dismiss (Send Home)</button>
+          <button id="npcRomanceBtn" class="btn btn-rose" style="flex:1;">Date / Marry</button>
+        </div>
+
+        <div id="npcHomeAssignBox" style="padding-top:8px; border-top:1px solid rgba(212,175,106,0.18);">
+          <h3>ASSIGN NEW HOME</h3>
+          <select id="npcHomeSelect"></select>
+          <button id="npcSetHomeBtn" class="btn btn-frost btn-sm" style="width:100%;">Set Selected House as Home</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: BUY / SELL -->
+    <div id="npcPaneTrade" class="split-even hidden">
+      <div class="col-box">
+        <h3>VILLAGER WARES (BUY)</h3>
+        <div id="npcBuyList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+      <div class="col-box">
+        <h3>YOUR PACK (SELL FOR GOLD)</h3>
+        <div id="npcSellList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: NPC OUTFIT & INVENTORY MANAGEMENT -->
+    <div id="npcPaneOutfit" class="split-even hidden">
+      <div class="col-box scroll-y">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <h3 style="margin:0;">WORN OUTFIT &amp; GEAR</h3>
+          <button id="npcStripAllBtn" class="btn btn-crimson btn-sm">Take Everything</button>
+        </div>
+        <div id="npcOutfitLockedMsg" class="muted hidden" style="margin-bottom:8px; color:#fb7185;">
+          Gain 45+ Affinity &amp; Trust (or recruit into your party) to manage this companion's outfit and inventory.
+        </div>
+        <div id="npcWornSlots"></div>
+
+        <h3 style="margin-top:8px;">COMPANION'S PACK (ASK TO WEAR OR TAKE)</h3>
+        <div id="npcPackList"></div>
+      </div>
+
+      <div class="col-box">
+        <h3>GIVE FROM YOUR PACK TO COMPANION</h3>
+        <div class="muted" style="font-size:0.68rem; margin-bottom:6px;">
+          Transfer any garment, armor, weapon, or item into their pack first — then click <b>Wear</b> on the left so they equip it!
+        </div>
+        <div id="npcGiveList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== HOUSE BUY / RENT MODAL ==================== -->
+<div id="propertyOverlay" class="overlay hidden">
+  <div class="modal-box modal-narrow">
+    <div class="modal-head">
+      <div>
+        <h2 id="propNameTxt" class="serif">VILLAGE PROPERTY</h2>
+        <div id="propSubTxt" class="muted">Available for Purchase or Rent</div>
+      </div>
+      <button id="closePropBtn" class="btn btn-crimson btn-sm">Close</button>
+    </div>
+    <div id="propDescTxt" class="muted" style="margin-bottom:14px; line-height:1.45;">-</div>
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <button id="propEnterBtn" class="btn btn-frost">Enter Interior</button>
+      <button id="propBuyBtn" class="btn btn-gold">Buy House</button>
+      <button id="propRentBtn" class="btn btn-green">Rent House</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST FEED -->
+<div id="toastFeed"></div>
+
+<script type="module" src="/ac/clientMain.js"></script>
+</body>
+</html>
