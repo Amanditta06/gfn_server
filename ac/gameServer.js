@@ -1,8 +1,8 @@
 // =========================================================================
 // ac/gameServer.js — ACROSS LANDS Persistent Open-World RPG Server (ESM)
 // Isolated Routes (/ac, /ac/ws) • PostgreSQL • 24-Min Day/Night Cycle
-// Seamless World + Instanced Interiors • Living Villagers & Professions
-// Affinity/Trust/Party/Romance/Outfits • Stealing • Off-Road Building
+// Mesh-Synced Ground Height • Exterior & Interior Furniture Collisions
+// Custom Skins Wardrobe • Living Villagers • Party/Romance • Off-Road Build
 // =========================================================================
 
 import path from "path";
@@ -11,13 +11,17 @@ import { fileURLToPath } from "url";
 import { WebSocketServer } from "ws";
 import {
   AC_CONFIG,
+  DEFAULT_APPEARANCE,
+  sanitizeAppearance,
   ITEMS,
   RECIPES,
   WORLD_LOCATIONS,
   NPC_BLUEPRINTS,
-  WATER_FEATURES,
   sampleWorldTerrain,
+  getGroundHeight,
   isPointOnRoad,
+  resolveExteriorCollisions,
+  resolveInteriorCollisions,
   computePlayerLoadoutStats
 } from "./catalog.js";
 
@@ -27,7 +31,7 @@ const __dirname = path.dirname(__filename);
 const DB_KEY = "AC_DATA_V1";
 const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
-const BROADCAST_EVERY_TICKS = 2; // 10 Hz world state broadcast (smooth + zero lag)
+const BROADCAST_EVERY_TICKS = 2; // 10 Hz world state broadcast
 
 const ALLOWED_CLIENT_FILES = new Set([
   "index.html",
@@ -58,8 +62,8 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-// Players start with NOTHING (Skyrim-style fresh start — gather, steal, or craft!)
 function createFreshProfile() {
+  const sx = -48, sz = 68;
   return {
     gold: 0,
     hp: 100,
@@ -67,51 +71,52 @@ function createFreshProfile() {
     stamina: 100,
     warmth: 100,
     bounty: 0,
-    x: -48,
-    y: 2.5,
-    z: 68,
+    x: sx,
+    y: Math.round(getGroundHeight(sx, sz) * 100) / 100,
+    z: sz,
     yaw: 0,
     instanceId: "world",
+    appearance: { ...DEFAULT_APPEARANCE },
     inventory: {},
     equip: { weapon: null, body: null, head: null, legs: null },
-    npcRel: {} // { [npcId]: { affinity, trust, relationship, questCount } }
+    npcRel: {}
   };
 }
 
-// ==================== DETERMINISTIC OPEN-WORLD RESOURCE & WILDLIFE SPAWNERS ====================
+// ==================== DETERMINISTIC OPEN-WORLD ECOLOGY SPAWNERS ====================
 function buildInitialTrees() {
   const trees = [];
   let seq = 1;
   const spots = [];
 
-  // Deterministic scattered forest groves (North snowy pines + South lush oaks)
-  for (let gx = -680; gx <= 680; gx += 68) {
-    for (let gz = -680; gz <= 680; gz += 68) {
+  // Dense scenic forest framing roads, valleys & villages to enclose the horizon
+  for (let gx = -680; gx <= 680; gx += 52) {
+    for (let gz = -680; gz <= 680; gz += 52) {
       const h1 = Math.sin(gx * 0.13 + gz * 0.29) * 43758.5453;
       const r1 = h1 - Math.floor(h1);
       const h2 = Math.sin(gx * 0.37 - gz * 0.17) * 29143.112;
       const r2 = h2 - Math.floor(h2);
-      const x = Math.round(gx + (r1 - 0.5) * 46);
-      const z = Math.round(gz + (r2 - 0.5) * 46);
+      const x = Math.round(gx + (r1 - 0.5) * 36);
+      const z = Math.round(gz + (r2 - 0.5) * 36);
 
-      if (isPointOnRoad(x, z, 11)) continue;
-      // Keep village plazas & building pads clear
-      if (Math.hypot(x + 35, z + 490) < 92) continue;
-      if (Math.hypot(x - 20, z - 490) < 98) continue;
-      if (WORLD_LOCATIONS.some((loc) => Math.hypot(loc.x - x, loc.z - z) < 28)) continue;
+      if (isPointOnRoad(x, z, 9.5)) continue;
+      if (Math.hypot(x + 35, z + 490) < 88) continue;
+      if (Math.hypot(x - 20, z - 490) < 92) continue;
+      if (WORLD_LOCATIONS.some((loc) => Math.hypot(loc.x - x, loc.z - z) < 25)) continue;
 
       const t = sampleWorldTerrain(x, z);
-      if (t.isWater || t.isRock || t.y > 24) continue;
-      spots.push({ x, z, y: t.y, kind: t.snowFactor > 0.45 ? "pine" : "oak" });
+      const gy = getGroundHeight(x, z);
+      if (t.isWater || t.isRock || gy > 26) continue;
+      spots.push({ x, z, y: gy, kind: t.snowFactor > 0.45 ? "pine" : "oak" });
     }
   }
 
-  for (const sp of spots.slice(0, 145)) {
+  for (const sp of spots.slice(0, 235)) {
     trees.push({
       id: `tree_${seq++}`,
       kind: sp.kind,
       x: sp.x,
-      y: Math.round(sp.y * 10) / 10,
+      y: Math.round(sp.y * 100) / 100,
       z: sp.z,
       hp: 40,
       maxHp: 40,
@@ -124,16 +129,14 @@ function buildInitialTrees() {
 function buildInitialCrops() {
   const crops = [];
   let seq = 1;
-  // Oakvale South Wheat Fields
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 5; col++) {
       const x = -84 + col * 9;
       const z = 502 + row * 9;
-      const t = sampleWorldTerrain(x, z);
       crops.push({
         id: `crop_${seq++}`,
         kind: "wheat",
-        x, y: Math.round(t.y * 10) / 10, z,
+        x, y: Math.round(getGroundHeight(x, z) * 100) / 100, z,
         ready: true,
         regrowAt: 0
       });
@@ -153,13 +156,12 @@ function buildInitialWorldOres() {
     { kind: "stone", x: 355, z: 390 }, { kind: "iron", x: 395, z: 445 }
   ];
   rawSpots.forEach((s, i) => {
-    const t = sampleWorldTerrain(s.x, s.z);
     ores.push({
       id: `ore_w_${i + 1}`,
       instanceId: "world",
       kind: s.kind,
       x: s.x,
-      y: Math.round(t.y * 10) / 10,
+      y: Math.round(getGroundHeight(s.x, s.z) * 100) / 100,
       z: s.z,
       hp: 45,
       maxHp: 45,
@@ -167,7 +169,6 @@ function buildInitialWorldOres() {
     });
   });
 
-  // Add interior ore veins for Instanced Mines & Caves
   for (const loc of WORLD_LOCATIONS) {
     for (const node of (loc.interior?.oreNodes || [])) {
       ores.push({
@@ -190,21 +191,19 @@ function buildInitialAnimalsAndWildlife() {
   const list = [];
   let seq = 1;
 
-  // Oakvale Farm Cows & Chickens (yield milk & eggs!)
   const farmSpots = [
     { kind: "cow", x: -28, z: 530 }, { kind: "cow", x: -12, z: 540 }, { kind: "cow", x: -22, z: 552 },
     { kind: "chicken", x: -4, z: 526 }, { kind: "chicken", x: 4, z: 532 },
     { kind: "chicken", x: -8, z: 546 }, { kind: "chicken", x: 6, z: 544 }
   ];
   for (const f of farmSpots) {
-    const t = sampleWorldTerrain(f.x, f.z);
     list.push({
       id: `ani_${seq++}`,
       kind: f.kind,
       hostile: false,
       farm: true,
       homeX: f.x, homeZ: f.z,
-      x: f.x, y: t.y, z: f.z, yaw: Math.random() * Math.PI * 2,
+      x: f.x, y: getGroundHeight(f.x, f.z), z: f.z, yaw: Math.random() * Math.PI * 2,
       hp: f.kind === "cow" ? 65 : 22,
       maxHp: f.kind === "cow" ? 65 : 22,
       alive: true,
@@ -214,7 +213,6 @@ function buildInitialAnimalsAndWildlife() {
     });
   }
 
-  // Wild Deer (South/Mid) + Northern Snow Wolves + Crossroads Bandits
   const wildSpots = [
     { kind: "deer", hostile: false, x: -165, z: 225 },
     { kind: "deer", hostile: false, x: 145, z: 265 },
@@ -228,7 +226,6 @@ function buildInitialAnimalsAndWildlife() {
     { kind: "bandit", hostile: true, x: 265, z: 110 }
   ];
   for (const w of wildSpots) {
-    const t = sampleWorldTerrain(w.x, w.z);
     const maxHp = w.kind === "bandit" ? 95 : w.kind === "wolf" ? 65 : 48;
     list.push({
       id: `ani_${seq++}`,
@@ -236,7 +233,7 @@ function buildInitialAnimalsAndWildlife() {
       hostile: w.hostile,
       farm: false,
       homeX: w.x, homeZ: w.z,
-      x: w.x, y: t.y, z: w.z, yaw: Math.random() * Math.PI * 2,
+      x: w.x, y: getGroundHeight(w.x, w.z), z: w.z, yaw: Math.random() * Math.PI * 2,
       hp: maxHp, maxHp,
       alive: true,
       respawnAt: 0,
@@ -250,15 +247,14 @@ function buildInitialAnimalsAndWildlife() {
 function createInitialNpcs() {
   const map = new Map();
   for (const bp of NPC_BLUEPRINTS) {
-    const t = sampleWorldTerrain(bp.workX, bp.workZ);
     const outfit = Object.assign({ weapon: null, body: null, head: null, legs: null }, bp.defaultOutfit || {});
+    const appearance = sanitizeAppearance(bp.appearance, DEFAULT_APPEARANCE);
     map.set(bp.id, {
       id: bp.id,
       name: bp.name,
       profession: bp.profession,
       profLabel: bp.profLabel,
-      skin: bp.skin,
-      hair: bp.hair,
+      appearance,
       homeId: bp.homeId,
       workX: bp.workX,
       workZ: bp.workZ,
@@ -266,17 +262,15 @@ function createInitialNpcs() {
       questItem: bp.questItem,
       questCount: bp.questCount,
       questText: bp.questText,
-      // Live runtime position & instance
       instanceId: "world",
       x: bp.workX,
-      y: t.y,
+      y: getGroundHeight(bp.workX, bp.workZ),
       z: bp.workZ,
       yaw: 0,
       activity: "Working",
-      // Party / Follower & Editable Outfit + Inventory
-      recruitedBy: null, // sessionId or null
+      recruitedBy: null,
       outfit,
-      inventory: {}, // Items transferred by player or gathered by NPC
+      inventory: {},
       nextWorkTickAt: 0,
       nextAttackAt: 0
     });
@@ -319,20 +313,17 @@ export function attachAcrossLands(app, server, db = null) {
   const accounts = new Map();
   const sessions = new Map();
 
-  // Persistent World State
-  let worldTimeSec = 480; // Starts at 08:00 AM (0..1440s)
-  const propertyState = new Map(); // locId -> { owner, ownerName, mode: "owned"|"rented", rentUntil, chest: {...} }
-  const chestState = new Map();    // locId -> { [itemId]: qty }
-  const playerBuilds = [];         // { id, owner, ownerName, kind, name, x, y, z, rotY, instanceId, interiorId, chest }
+  let worldTimeSec = 480; // Starts at 08:00 AM
+  const propertyState = new Map();
+  const chestState = new Map();
+  const playerBuilds = [];
 
-  // Live Open-World Entities
   const trees = buildInitialTrees();
   const crops = buildInitialCrops();
   const ores = buildInitialWorldOres();
   const animals = buildInitialAnimalsAndWildlife();
   const npcs = createInitialNpcs();
 
-  // Initialize default interior chests
   for (const loc of WORLD_LOCATIONS) {
     chestState.set(loc.id, Object.assign({}, loc.interior?.chestLoot || {}));
   }
@@ -364,7 +355,6 @@ export function attachAcrossLands(app, server, db = null) {
     }
   }
 
-  // ==================== LOCATION & INTERIOR LOOKUP (STATIC + PLAYER HOUSES) ====================
   function getLocationDef(locId) {
     const base = WORLD_LOCATIONS.find((l) => l.id === locId);
     if (base) return base;
@@ -381,12 +371,9 @@ export function attachAcrossLands(app, server, db = null) {
   function getExteriorDoorPos(locDef) {
     const rot = locDef.rotY || 0;
     const off = (locDef.d || 12) * 0.5 + 3.0;
-    const dx = Math.sin(rot) * off;
-    const dz = Math.cos(rot) * off;
-    const x = locDef.x + dx;
-    const z = locDef.z + dz;
-    const t = sampleWorldTerrain(x, z);
-    return { x, y: t.y, z };
+    const x = locDef.x + Math.sin(rot) * off;
+    const z = locDef.z + Math.cos(rot) * off;
+    return { x, y: getGroundHeight(x, z), z };
   }
 
   function getPlayerOwnedOrRentedHouses(nameLower) {
@@ -432,7 +419,6 @@ export function attachAcrossLands(app, server, db = null) {
       const loc = getLocationDef(prof.instanceId);
       for (const st of (loc?.interior?.stations || [])) found.add(st);
     } else {
-      // Outdoor village forge/tailor/carpentry work areas
       if (Math.hypot(prof.x + 66, prof.z + 464) < 16) found.add("forge");
       if (Math.hypot(prof.x + 54, prof.z + 482) < 16) found.add("tailor");
       if (Math.hypot(prof.x - 84, prof.z - 512) < 16) found.add("carpentry");
@@ -466,7 +452,7 @@ export function attachAcrossLands(app, server, db = null) {
     saveInFlight = true;
     try {
       const payload = {
-        version: 1,
+        version: 2,
         worldTimeSec,
         accounts: Array.from(accounts.values()),
         properties: Array.from(propertyState.entries()),
@@ -503,9 +489,13 @@ export function attachAcrossLands(app, server, db = null) {
         if (!a || !a.nameLower || !a.passHash) continue;
         const fresh = createFreshProfile();
         const pr = Object.assign(fresh, a.profile || {});
+        pr.appearance = sanitizeAppearance(pr.appearance, DEFAULT_APPEARANCE);
         pr.inventory = pr.inventory || {};
         pr.equip = Object.assign({ weapon: null, body: null, head: null, legs: null }, pr.equip || {});
         pr.npcRel = pr.npcRel || {};
+        if (pr.instanceId === "world") {
+          pr.y = Math.round(getGroundHeight(pr.x, pr.z) * 100) / 100;
+        }
         accounts.set(a.nameLower, {
           name: a.name,
           nameLower: a.nameLower,
@@ -516,11 +506,13 @@ export function attachAcrossLands(app, server, db = null) {
 
       propertyState.clear();
       for (const [k, v] of (parsed.properties || [])) propertyState.set(k, v);
-
       for (const [k, v] of (parsed.chests || [])) chestState.set(k, v || {});
 
       playerBuilds.length = 0;
       for (const pb of (parsed.playerBuilds || [])) {
+        if (pb.instanceId === "world") {
+          pb.y = Math.round(getGroundHeight(pb.x, pb.z) * 100) / 100;
+        }
         playerBuilds.push(pb);
         const num = parseInt(String(pb.id || "").replace(/\D/g, ""), 10);
         if (Number.isFinite(num) && num >= nextBuildSeq) nextBuildSeq = num + 1;
@@ -542,7 +534,7 @@ export function attachAcrossLands(app, server, db = null) {
 
   if (db) setTimeout(() => loadAllFromDb(), 3400);
 
-  // ==================== ISOLATED HTTP ROUTES (/ac) ====================
+  // ==================== ISOLATED HTTP ROUTES (/ac) & WS (/ac/ws) ====================
   app.get("/ac", (req, res) => {
     res.set("Cache-Control", "no-store");
     res.sendFile(path.join(__dirname, "index.html"));
@@ -567,7 +559,6 @@ export function attachAcrossLands(app, server, db = null) {
     res.sendFile(path.join(__dirname, file));
   });
 
-  // ==================== SAFE MULTI-PATH WEBSOCKET UPGRADE (/ac/ws) ====================
   const wss = new WebSocketServer({ noServer: true });
   setImmediate(() => {
     const existing = server.listeners("upgrade").slice();
@@ -599,6 +590,7 @@ export function attachAcrossLands(app, server, db = null) {
       bounty: prof.bounty || 0,
       instanceId: prof.instanceId,
       instanceDef: activeLoc,
+      appearance: prof.appearance || DEFAULT_APPEARANCE,
       inventory: prof.inventory,
       equip: prof.equip,
       stats,
@@ -606,14 +598,9 @@ export function attachAcrossLands(app, server, db = null) {
       ownedHouses: getPlayerOwnedOrRentedHouses(s.acc.nameLower)
     });
   }
-  // ==================== TEMPERATURE, COMBAT & SURVIVAL HELPERS ====================
-  function getGameHour() {
-    return (worldTimeSec / 60) % 24;
-  }
 
-  function isNightHour(h) {
-    return h < 6.5 || h >= 19.5;
-  }
+  function getGameHour() { return (worldTimeSec / 60) % 24; }
+  function isNightHour(h) { return h < 6.5 || h >= 19.5; }
 
   function sendWorldInit(s) {
     const propsOut = {};
@@ -635,7 +622,7 @@ export function attachAcrossLands(app, server, db = null) {
     prof.instanceId = "world";
     prof.x = -48;
     prof.z = 68;
-    prof.y = sampleWorldTerrain(prof.x, prof.z).y;
+    prof.y = getGroundHeight(prof.x, prof.z);
     const lostGold = Math.floor((prof.gold || 0) * 0.10);
     if (lostGold > 0) prof.gold -= lostGold;
     markDirty();
@@ -671,7 +658,6 @@ export function attachAcrossLands(app, server, db = null) {
 
     if (!attackerSession) return;
     const prof = attackerSession.acc.profile;
-
     if (ani.kind === "deer") {
       addItem(prof.inventory, "raw_meat", 2);
       addItem(prof.inventory, "animal_pelt", 1);
@@ -706,15 +692,15 @@ export function attachAcrossLands(app, server, db = null) {
     ent.z += (dz / dist) * step;
     ent.yaw = Math.atan2(dx, dz);
     if (isWorld) {
-      ent.y = sampleWorldTerrain(ent.x, ent.z).y;
+      ent.y = getGroundHeight(ent.x, ent.z);
     }
     return dist <= step + 0.35;
   }
 
-  // ==================== PLAYER AUTHORITATIVE MOVEMENT, STAIRS & COLD ====================
+  // ==================== PLAYER MOVEMENT (EXACT GROUND HEIGHT + FULL HOUSE/FURNITURE COLLISIONS) ====================
   function stepPlayers(dt, now, gameHour) {
     const isNight = isNightHour(gameHour);
-    const lim = AC_CONFIG.arenaHalfSize - 18;
+    const lim = AC_CONFIG.arenaHalfSize - 24;
 
     for (const s of sessions.values()) {
       const prof = s.acc.profile;
@@ -739,56 +725,66 @@ export function attachAcrossLands(app, server, db = null) {
 
       if (prof.instanceId === "world") {
         const curT = sampleWorldTerrain(prof.x, prof.z);
-        const speedMult = curT.isWater ? 0.66 : curT.onRoad ? 1.08 : 1.0;
-        const nx = clamp(prof.x + mx * baseSpeed * speedMult * dt, -lim, lim);
-        const nz = clamp(prof.z + mz * baseSpeed * speedMult * dt, -lim, lim);
-        const nextT = sampleWorldTerrain(nx, nz);
+        const curY = getGroundHeight(prof.x, prof.z);
+        const speedMult = curT.isWater ? 0.66 : curT.onRoad ? 1.10 : 1.0;
 
-        // Prevent climbing vertical cliff walls (slope anti-cheat)
-        const slope = Math.abs(nextT.y - curT.y) / Math.max(0.15, Math.hypot(nx - prof.x, nz - prof.z));
-        if (slope < 2.25 && nextT.y < 52) {
+        const rawNx = clamp(prof.x + mx * baseSpeed * speedMult * dt, -lim, lim);
+        const rawNz = clamp(prof.z + mz * baseSpeed * speedMult * dt, -lim, lim);
+        // Resolve solid exterior house, chalet & outdoor furniture collisions!
+        const col = resolveExteriorCollisions(rawNx, rawNz, playerBuilds, 0.65);
+        const nx = clamp(col.x, -lim, lim);
+        const nz = clamp(col.z, -lim, lim);
+
+        const nextT = sampleWorldTerrain(nx, nz);
+        const nextGroundY = getGroundHeight(nx, nz);
+        const stepDist = Math.hypot(nx - prof.x, nz - prof.z);
+        const slope = stepDist > 0.02 ? Math.abs(nextGroundY - curY) / stepDist : 0;
+
+        if (slope < 2.25 && nextGroundY < 54) {
           prof.x = nx;
           prof.z = nz;
-          prof.y = nextT.isWater ? Math.max(nextT.y, nextT.waterY - 0.55) : nextT.y;
+          prof.y = nextT.isWater ? Math.max(nextGroundY, nextT.waterY - 0.55) : nextGroundY;
+        } else {
+          prof.y = curT.isWater ? Math.max(curY, curT.waterY - 0.55) : curY;
         }
       } else {
-        // Instanced interior movement (matching 1-floor or 2-floor building layout!)
+        // Instanced interior movement with full furniture & 2nd-floor railing collisions!
         const loc = getLocationDef(prof.instanceId);
-        const hw = ((loc?.interior?.w || 18) * 0.5) - 0.9;
-        const hd = ((loc?.interior?.d || 15) * 0.5) - 0.9;
+        const rawNx = prof.x + mx * baseSpeed * 0.85 * dt;
+        const rawNz = prof.z + mz * baseSpeed * 0.85 * dt;
 
-        prof.x = clamp(prof.x + mx * baseSpeed * 0.85 * dt, -hw, hw);
-        prof.z = clamp(prof.z + mz * baseSpeed * 0.85 * dt, -hd, hd);
-
+        // Calculate stair height cleanly before resolving furniture collisions
+        let nextY = prof.y || 0;
         if (loc?.interior?.floors >= 2) {
           const stairs = (loc.interior.furniture || []).find((f) => f.kind === "stairs");
           if (stairs) {
-            const onStairsX = Math.abs(prof.x - stairs.x) <= 2.3;
-            const onStairsZ = prof.z >= stairs.z - 2.6 && prof.z <= stairs.z + 2.6;
+            const onStairsX = Math.abs(rawNx - stairs.x) <= 2.2;
+            const onStairsZ = rawNz >= stairs.z - 2.6 && rawNz <= stairs.z + 2.6;
             if (onStairsX && onStairsZ) {
-              const frac = clamp((stairs.z + 2.6 - prof.z) / 5.2, 0, 1);
-              prof.y = Math.round(frac * 4.2 * 100) / 100;
-            } else if (prof.y >= 2.1) {
-              // Upper second-floor loft covers z <= stairs.z - 1.4
-              if (prof.z > stairs.z - 1.2) prof.y = 0;
-              else prof.y = 4.2;
+              const frac = clamp((stairs.z + 2.6 - rawNz) / 5.2, 0, 1);
+              nextY = Math.round(frac * 4.2 * 100) / 100;
+            } else if (nextY >= 2.1) {
+              nextY = rawNz > stairs.z - 1.2 ? 0 : 4.2;
             } else {
-              prof.y = 0;
+              nextY = 0;
             }
           } else {
-            prof.y = 0;
+            nextY = 0;
           }
         } else {
-          prof.y = 0;
+          nextY = 0;
         }
+
+        const col = resolveInteriorCollisions(rawNx, nextY, rawNz, loc, playerBuilds, 0.58);
+        prof.x = col.x;
+        prof.z = col.z;
+        prof.y = nextY;
       }
 
-      // Passive gentle HP regen when warm & rested
       if (prof.warmth > 55 && prof.hp < prof.maxHp) {
         prof.hp = Math.min(prof.maxHp, prof.hp + 0.65 * dt);
       }
 
-      // Temperature / Cold Exposure System (Cold at night + Constant cold in Northern snow!)
       const nearWarmth = isPlayerNearWarmth(prof);
       if (nearWarmth) {
         prof.warmth = Math.min(100, prof.warmth + 15.0 * dt);
@@ -803,16 +799,13 @@ export function attachAcrossLands(app, server, db = null) {
           const coldProtect = Math.min(0.88, (stats.coldRes || 0) / 100);
           prof.warmth = Math.max(0, prof.warmth - chillRate * (1 - coldProtect) * dt);
         } else {
-          // Sunny southern daytime gently warms you back up
           prof.warmth = Math.min(100, prof.warmth + 4.5 * dt);
         }
       } else {
-        // Cold damp mines/caves chill slightly unless geared
         const coldProtect = Math.min(0.88, (stats.coldRes || 0) / 100);
         prof.warmth = Math.max(0, prof.warmth - 1.1 * (1 - coldProtect) * dt);
       }
 
-      // Hypothermia damage when warmth hits 0
       if (prof.warmth <= 0.5 && now >= (s.nextFreezeAt || 0)) {
         s.nextFreezeAt = now + AC_CONFIG.freezeTickSec * 1000;
         prof.hp = Math.max(0, prof.hp - 6);
@@ -828,16 +821,14 @@ export function attachAcrossLands(app, server, db = null) {
     }
   }
 
-  // ==================== LIVING VILLAGERS (DAILY WORK ROUTINES & PARTY FOLLOWERS) ====================
+  // ==================== LIVING VILLAGERS & ECOLOGY ====================
   function stepNpcs(dt, now, gameHour) {
     const isNight = isNightHour(gameHour);
 
     for (const npc of npcs.values()) {
-      // 1. RECRUITED PARTY FOLLOWER MODE
       if (npc.recruitedBy) {
         const leader = sessions.get(npc.recruitedBy);
         if (!leader) {
-          // Leader logged out -> return home peacefully
           npc.recruitedBy = null;
           npc.activity = "Returning home";
           continue;
@@ -850,7 +841,6 @@ export function attachAcrossLands(app, server, db = null) {
           npc.z = lp.z - 1.8;
         }
 
-        // Defend leader against nearby hostile wolves/bandits in open world
         let threat = null;
         if (npc.instanceId === "world") {
           let bestD = 15;
@@ -887,15 +877,13 @@ export function attachAcrossLands(app, server, db = null) {
         continue;
       }
 
-      // 2. AUTONOMOUS VILLAGER DAY/NIGHT ROUTINE
       const homeLoc = getLocationDef(npc.homeId) || WORLD_LOCATIONS[0];
       const extDoor = getExteriorDoorPos(homeLoc);
 
       if (isNight) {
         if (npc.instanceId !== homeLoc.id) {
           npc.activity = "Heading home for night";
-          const arrived = moveEntityToward(npc, extDoor.x, extDoor.z, 4.6, dt, true);
-          if (arrived) {
+          if (moveEntityToward(npc, extDoor.x, extDoor.z, 4.6, dt, true)) {
             const intDoor = getInteriorDoorPos(homeLoc);
             npc.instanceId = homeLoc.id;
             npc.x = intDoor.x;
@@ -907,13 +895,12 @@ export function attachAcrossLands(app, server, db = null) {
           const bed = (homeLoc.interior?.furniture || []).find((f) => f.kind === "bed" && f.y === 0)
             || (homeLoc.interior?.furniture || []).find((f) => f.kind === "hearth")
             || { x: -3, z: -2 };
-          moveEntityToward(npc, bed.x, bed.z + 1.5, 2.8, dt, false);
+          moveEntityToward(npc, bed.x, bed.z + 1.8, 2.8, dt, false);
           npc.y = 0;
         }
         continue;
       }
 
-      // DAYTIME: Exit house and perform real profession tasks!
       if (npc.instanceId !== "world") {
         npc.instanceId = "world";
         npc.x = extDoor.x;
@@ -962,7 +949,7 @@ export function attachAcrossLands(app, server, db = null) {
             nearTree.hp -= 20;
             if (nearTree.hp <= 0) {
               nearTree.hp = 0;
-              nearTree.regrowAt = now + 55000; // Replants & regrows automatically!
+              nearTree.regrowAt = now + 55000;
               addItem(npc.inventory, "wood_log", 2);
             }
           }
@@ -1010,29 +997,17 @@ export function attachAcrossLands(app, server, db = null) {
     }
   }
 
-  // ==================== ANIMALS, WILDLIFE & RESOURCE REGROWTH ====================
   function stepWorldEcology(dt, now) {
-    // Regrow felled trees, harvested crops & mined ore veins
     for (const tr of trees) {
-      if (tr.hp <= 0 && tr.regrowAt > 0 && now >= tr.regrowAt) {
-        tr.hp = tr.maxHp;
-        tr.regrowAt = 0;
-      }
+      if (tr.hp <= 0 && tr.regrowAt > 0 && now >= tr.regrowAt) { tr.hp = tr.maxHp; tr.regrowAt = 0; }
     }
     for (const cr of crops) {
-      if (!cr.ready && cr.regrowAt > 0 && now >= cr.regrowAt) {
-        cr.ready = true;
-        cr.regrowAt = 0;
-      }
+      if (!cr.ready && cr.regrowAt > 0 && now >= cr.regrowAt) { cr.ready = true; cr.regrowAt = 0; }
     }
     for (const ore of ores) {
-      if (ore.hp <= 0 && ore.regrowAt > 0 && now >= ore.regrowAt) {
-        ore.hp = ore.maxHp;
-        ore.regrowAt = 0;
-      }
+      if (ore.hp <= 0 && ore.regrowAt > 0 && now >= ore.regrowAt) { ore.hp = ore.maxHp; ore.regrowAt = 0; }
     }
 
-    // Step Farm Livestock, Wild Deer, Snow Wolves & Bandits
     for (const ani of animals) {
       if (!ani.alive) {
         if (ani.respawnAt > 0 && now >= ani.respawnAt) {
@@ -1040,7 +1015,7 @@ export function attachAcrossLands(app, server, db = null) {
           ani.hp = ani.maxHp;
           ani.x = ani.homeX;
           ani.z = ani.homeZ;
-          ani.y = sampleWorldTerrain(ani.x, ani.z).y;
+          ani.y = getGroundHeight(ani.x, ani.z);
           ani.respawnAt = 0;
         }
         continue;
@@ -1062,13 +1037,11 @@ export function attachAcrossLands(app, server, db = null) {
             moveEntityToward(ani, tp.x, tp.z, ani.kind === "wolf" ? 6.6 : 5.4, dt, true);
           } else if (now >= (ani.nextAttackAt || 0)) {
             ani.nextAttackAt = now + 1350;
-            const dmg = ani.kind === "bandit" ? 18 : 13;
-            damagePlayer(targetS, dmg, ani.kind === "bandit" ? "Road Bandit" : "Snow Wolf", now);
+            damagePlayer(targetS, ani.kind === "bandit" ? 18 : 13, ani.kind === "bandit" ? "Road Bandit" : "Snow Wolf", now);
           }
           continue;
         }
       } else if (ani.kind === "deer") {
-        // Wild deer flee when a player approaches closely
         let spook = null;
         for (const s of sessions.values()) {
           const p = s.acc.profile;
@@ -1085,7 +1058,6 @@ export function attachAcrossLands(app, server, db = null) {
         }
       }
 
-      // Calm wandering around home pasture / territory
       if (now >= (ani.aiNextAt || 0)) {
         ani.aiNextAt = now + 3500 + Math.random() * 4000;
         const rad = ani.farm ? 11 : 26;
@@ -1096,7 +1068,6 @@ export function attachAcrossLands(app, server, db = null) {
     }
   }
 
-  // ==================== ZERO-LAG INSTANCE-SCOPED FRAME BROADCAST (10 HZ) ====================
   function broadcastWorldFrames(now) {
     if (sessions.size === 0) return;
 
@@ -1104,7 +1075,6 @@ export function attachAcrossLands(app, server, db = null) {
     const isNight = isNightHour(gameHour);
     const felledTrees = trees.filter((t) => t.hp <= 0).map((t) => t.id);
 
-    // Group active players by instance so interior players never receive exterior clutter!
     const byInst = new Map();
     for (const s of sessions.values()) {
       const iid = s.acc.profile.instanceId || "world";
@@ -1118,12 +1088,13 @@ export function attachAcrossLands(app, server, db = null) {
         return {
           id: s.id,
           name: s.acc.name,
-          x: Math.round(p.x * 10) / 10,
-          y: Math.round(p.y * 10) / 10,
-          z: Math.round(p.z * 10) / 10,
+          x: Math.round(p.x * 100) / 100,
+          y: Math.round(p.y * 100) / 100,
+          z: Math.round(p.z * 100) / 100,
           yaw: Math.round(p.yaw * 100) / 100,
           hp: Math.round(p.hp),
           maxHp: p.maxHp,
+          appearance: p.appearance || DEFAULT_APPEARANCE,
           equip: p.equip,
           swing: (now - (s.lastSwingAt || 0)) < 260
         };
@@ -1136,11 +1107,10 @@ export function attachAcrossLands(app, server, db = null) {
           id: n.id,
           name: n.name,
           profLabel: n.profLabel,
-          skin: n.skin,
-          hair: n.hair,
-          x: Math.round(n.x * 10) / 10,
-          y: Math.round(n.y * 10) / 10,
-          z: Math.round(n.z * 10) / 10,
+          appearance: n.appearance,
+          x: Math.round(n.x * 100) / 100,
+          y: Math.round(n.y * 100) / 100,
+          z: Math.round(n.z * 100) / 100,
           yaw: Math.round(n.yaw * 100) / 100,
           activity: n.activity,
           outfit: n.outfit,
@@ -1185,9 +1155,9 @@ export function attachAcrossLands(app, server, db = null) {
           .filter((a) => a.alive)
           .map((a) => ({
             id: a.id, kind: a.kind, hostile: a.hostile, farm: a.farm,
-            x: Math.round(a.x * 10) / 10,
-            y: Math.round(a.y * 10) / 10,
-            z: Math.round(a.z * 10) / 10,
+            x: Math.round(a.x * 100) / 100,
+            y: Math.round(a.y * 100) / 100,
+            z: Math.round(a.z * 100) / 100,
             yaw: Math.round(a.yaw * 100) / 100,
             hp: Math.round(a.hp), maxHp: a.maxHp
           }));
@@ -1197,7 +1167,6 @@ export function attachAcrossLands(app, server, db = null) {
       for (const s of sList) {
         if (s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < 64000) {
           s.ws.send(raw);
-          // Send live vitals delta cleanly inside sync cadence
           if (tickCount % 20 === 0) {
             const p = s.acc.profile;
             sendJson(s.ws, {
@@ -1214,7 +1183,6 @@ export function attachAcrossLands(app, server, db = null) {
     }
   }
 
-  // ==================== MAIN PERSISTENT WORLD TICK LOOP ====================
   let lastTickAt = Date.now();
   setInterval(() => {
     try {
@@ -1223,24 +1191,19 @@ export function attachAcrossLands(app, server, db = null) {
       lastTickAt = now;
       tickCount++;
 
-      // 24 real minutes = 24 in-game hours (1440 seconds)
       worldTimeSec = (worldTimeSec + dt) % AC_CONFIG.dayDurationSec;
       const gameHour = getGameHour();
 
-      if (sessions.size > 0) {
-        stepPlayers(dt, now, gameHour);
-      }
+      if (sessions.size > 0) stepPlayers(dt, now, gameHour);
       stepNpcs(dt, now, gameHour);
       stepWorldEcology(dt, now);
 
-      if (tickCount % BROADCAST_EVERY_TICKS === 0) {
-        broadcastWorldFrames(now);
-      }
+      if (tickCount % BROADCAST_EVERY_TICKS === 0) broadcastWorldFrames(now);
     } catch (err) {
       console.error("[ACROSS LANDS] serverTick CRASH:", err);
     }
   }, TICK_MS);
-  // ==================== NPC DIALOG & CONTROL HELPERS ====================
+  // ==================== NPC DIALOG, WARDROBE & CHEST HELPERS ====================
   function hasNpcControl(s, npc) {
     if (!s || !npc) return false;
     if (npc.recruitedBy === s.id) return true;
@@ -1355,13 +1318,15 @@ export function attachAcrossLands(app, server, db = null) {
 
     const sid = String(nextSessionId++);
     const prof = acc.profile;
+    prof.appearance = sanitizeAppearance(prof.appearance, DEFAULT_APPEARANCE);
 
-    // Ensure valid spawn instance if a player-built house no longer exists
     if (prof.instanceId !== "world" && !getLocationDef(prof.instanceId)) {
       prof.instanceId = "world";
       prof.x = -48;
       prof.z = 68;
-      prof.y = sampleWorldTerrain(prof.x, prof.z).y;
+      prof.y = getGroundHeight(prof.x, prof.z);
+    } else if (prof.instanceId === "world") {
+      prof.y = getGroundHeight(prof.x, prof.z);
     }
 
     const session = {
@@ -1382,7 +1347,7 @@ export function attachAcrossLands(app, server, db = null) {
     sendPlayerSync(session);
     sendJson(ws, {
       type: "toast",
-      text: `Welcome to Across Lands, ${acc.name}. Gather, craft, trade, or steal to survive!`,
+      text: `Welcome to Across Lands, ${acc.name}. Gather, craft, customize your look [U], trade, or steal!`,
       color: "#facc15"
     });
   }
@@ -1455,6 +1420,16 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
+        // --- PLAYER WARDROBE / CUSTOM SKIN ---
+        if (msg.type === "update_appearance") {
+          prof.appearance = sanitizeAppearance(msg.appearance, prof.appearance || DEFAULT_APPEARANCE);
+          markDirty();
+          sendJson(ws, { type: "sfx", k: "equip" });
+          sendJson(ws, { type: "toast", text: "Appearance updated in your Wardrobe!", color: "#4ade80" });
+          sendPlayerSync(s);
+          return;
+        }
+
         // --- ATTACK / GATHER / HARVEST / MINE ---
         if (msg.type === "action_swing") {
           const stats = computePlayerLoadoutStats(prof.equip, prof.inventory);
@@ -1475,7 +1450,7 @@ export function attachAcrossLands(app, server, db = null) {
           const tool = stats.weaponDef?.tool || null;
           const isRanged = Boolean(stats.weaponDef?.ranged);
 
-          // 1. Check Animals / Bandits (world only)
+          // 1. Animals & Bandits (open world)
           if (prof.instanceId === "world") {
             let bestAni = null, bestD = isRanged ? reach : reach + 1.4;
             for (const ani of animals) {
@@ -1508,7 +1483,7 @@ export function attachAcrossLands(app, server, db = null) {
             }
           }
 
-          // 2. Check Ore Veins (world OR instanced mines/caves!)
+          // 2. Ore Veins (world OR instanced mines/caves)
           let bestOre = null, bestOreD = 5.2;
           for (const ore of ores) {
             if (ore.instanceId !== prof.instanceId || ore.hp <= 0) continue;
@@ -1533,7 +1508,7 @@ export function attachAcrossLands(app, server, db = null) {
             return;
           }
 
-          // 3. Check Trees (world only)
+          // 3. Trees (world only)
           if (prof.instanceId === "world") {
             let bestTree = null, bestTreeD = 5.6;
             for (const tr of trees) {
@@ -1563,10 +1538,9 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- INTERACT WITH CROPS / FARM ANIMALS (E KEY) ---
+        // --- HARVEST CROPS / FARM ANIMALS ---
         if (msg.type === "harvest_near") {
           if (prof.instanceId !== "world") return;
-          // 1. Ready wheat crop
           const crop = crops.find((c) => c.ready && Math.hypot(c.x - prof.x, c.z - prof.z) < 5.5);
           if (crop) {
             crop.ready = false;
@@ -1578,7 +1552,6 @@ export function attachAcrossLands(app, server, db = null) {
             sendPlayerSync(s);
             return;
           }
-          // 2. Farm cow (milk) or chicken (egg)
           const ani = animals.find((a) => a.farm && a.alive && Math.hypot(a.x - prof.x, a.z - prof.z) < 5.2);
           if (ani) {
             if (now < (ani.harvestReadyAt || 0)) {
@@ -1596,7 +1569,7 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- INVENTORY: EQUIP / UNEQUIP / USE FOOD ---
+        // --- INVENTORY: EQUIP / UNEQUIP / USE ---
         if (msg.type === "item_equip") {
           const itemId = String(msg.itemId || "");
           const def = ITEMS[itemId];
@@ -1639,7 +1612,7 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- CRAFTING AT STATIONS (HAND / CAMPFIRE / FORGE / TAILOR / CARPENTRY) ---
+        // --- CRAFTING ---
         if (msg.type === "craft_item") {
           const recipe = RECIPES.find((r) => r.id === String(msg.recipeId || ""));
           if (!recipe) return;
@@ -1665,7 +1638,7 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- ENTER / EXIT INSTANCED INTERIORS (HOUSES, MINES, CAVES, PLAYER HOUSES) ---
+        // --- ENTER / EXIT INSTANCED INTERIORS ---
         if (msg.type === "enter_location") {
           if (prof.instanceId !== "world") return;
           const loc = getLocationDef(String(msg.locId || ""));
@@ -1691,7 +1664,7 @@ export function attachAcrossLands(app, server, db = null) {
         if (msg.type === "exit_location") {
           if (prof.instanceId === "world") return;
           const loc = getLocationDef(prof.instanceId);
-          const extDoor = loc ? getExteriorDoorPos(loc) : { x: -48, y: 2.5, z: 68 };
+          const extDoor = loc ? getExteriorDoorPos(loc) : { x: -48, y: getGroundHeight(-48, 68), z: 68 };
           prof.instanceId = "world";
           prof.x = extDoor.x;
           prof.y = extDoor.y;
@@ -1734,7 +1707,7 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- PLAYER BUILDING (OFF-ROAD ONLY! CAMPFIRE, TENT, CHEST, BED, CHALET, 2-STORY HOUSE) ---
+        // --- PLAYER BUILDING (OFF-ROAD ONLY, MESH-SYNCED GROUND HEIGHT) ---
         if (msg.type === "place_build") {
           const itemId = String(msg.itemId || "");
           const def = ITEMS[itemId];
@@ -1745,13 +1718,13 @@ export function attachAcrossLands(app, server, db = null) {
           }
 
           const kind = def.placeKind;
-          const placeDist = (kind === "player_house_2f" || kind === "cabin") ? 9.0 : 3.2;
-          const bx = Math.round((prof.x + Math.sin(prof.yaw) * placeDist) * 10) / 10;
-          const bz = Math.round((prof.z + Math.cos(prof.yaw) * placeDist) * 10) / 10;
+          const placeDist = (kind === "player_house_2f" || kind === "cabin") ? 9.5 : 3.2;
+          let bx = Math.round((prof.x + Math.sin(prof.yaw) * placeDist) * 10) / 10;
+          let bz = Math.round((prof.z + Math.cos(prof.yaw) * placeDist) * 10) / 10;
           let by = prof.y;
 
           if (prof.instanceId === "world") {
-            const roadPad = (kind === "player_house_2f" || kind === "cabin") ? 11.0 : 5.5;
+            const roadPad = (kind === "player_house_2f" || kind === "cabin") ? 11.5 : 5.5;
             if (isPointOnRoad(bx, bz, roadPad)) {
               sendJson(ws, {
                 type: "toast",
@@ -1773,21 +1746,24 @@ export function attachAcrossLands(app, server, db = null) {
               sendJson(ws, { type: "toast", text: "Too close to another house!", color: "#fb7185" });
               return;
             }
-            by = Math.round(t.y * 10) / 10;
+            by = Math.round(getGroundHeight(bx, bz) * 100) / 100;
           } else {
-            // Inside an interior, only allow furniture & campfires (no houses inside houses!)
             if (kind === "player_house_2f" || kind === "cabin" || kind === "tent") {
               sendJson(ws, { type: "toast", text: "Houses and tents can only be built outdoors!", color: "#fb7185" });
               return;
             }
+            const loc = getLocationDef(prof.instanceId);
+            const hw = ((loc?.interior?.w || 18) * 0.5) - 1.6;
+            const hd = ((loc?.interior?.d || 15) * 0.5) - 1.6;
+            bx = Math.round(clamp(bx, -hw, hw) * 10) / 10;
+            bz = Math.round(clamp(bz, -hd, hd) * 10) / 10;
+            by = prof.y >= 3.0 ? 4.2 : 0;
           }
 
           removeItem(prof.inventory, itemId, 1);
           const bid = `pb_${nextBuildSeq++}`;
           const interiorId = kind === "player_house_2f" ? `phouse_${bid}` : null;
-          if (interiorId) {
-            chestState.set(interiorId, {});
-          }
+          if (interiorId) chestState.set(interiorId, {});
 
           const newBuild = {
             id: bid,
@@ -1825,7 +1801,7 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // --- CHESTS & SKYRIM-STYLE STEALING ---
+        // --- CHESTS & STEALING ---
         if (msg.type === "chest_open") {
           const chestId = String(msg.chestId || "");
           if (!getChestBag(chestId)) return;
@@ -1848,7 +1824,6 @@ export function attachAcrossLands(app, server, db = null) {
             if (!removeItem(info.bag, itemId, qty)) return;
             addItem(prof.inventory, itemId, qty);
 
-            // Stealing from an NPC home chest!
             const isNpcHome = Boolean(info.loc && info.loc.ownership === "npc" && (!info.prop || info.prop.owner !== s.acc.nameLower));
             if (isNpcHome) {
               let witness = null;
@@ -1923,11 +1898,7 @@ export function attachAcrossLands(app, server, db = null) {
           if (rel.relationship === "stranger" && rel.affinity >= 20) rel.relationship = "friend";
           markDirty();
           sendJson(ws, { type: "sfx", k: "buy" });
-          sendJson(ws, {
-            type: "toast",
-            text: `Helped ${npc.name}! +${rewardGold}g, +24 Affinity, +24 Trust!`,
-            color: "#facc15"
-          });
+          sendJson(ws, { type: "toast", text: `Helped ${npc.name}! +${rewardGold}g, +24 Affinity, +24 Trust!`, color: "#facc15" });
           sendPlayerSync(s);
           sendNpcDialog(s, npc);
           return;
@@ -1977,11 +1948,7 @@ export function attachAcrossLands(app, server, db = null) {
             return;
           }
           if (!hasNpcControl(s, npc)) {
-            sendJson(ws, {
-              type: "toast",
-              text: `Reach ${AC_CONFIG.affinityRecruitMin} Affinity & Trust with ${npc.name} first!`,
-              color: "#facc15"
-            });
+            sendJson(ws, { type: "toast", text: `Reach ${AC_CONFIG.affinityRecruitMin} Affinity & Trust with ${npc.name} first!`, color: "#facc15" });
             return;
           }
           if (countPlayerParty(s.id) >= AC_CONFIG.maxPartySize) {
@@ -2028,11 +1995,7 @@ export function attachAcrossLands(app, server, db = null) {
           if (!npc || npc.instanceId !== prof.instanceId) return;
           const rel = getPlayerNpcRel(prof, npc.id);
           if (rel.affinity < AC_CONFIG.affinityRomanceMin || rel.trust < AC_CONFIG.affinityRomanceMin) {
-            sendJson(ws, {
-              type: "toast",
-              text: `Need ${AC_CONFIG.affinityRomanceMin} Affinity & Trust to court/marry ${npc.name}.`,
-              color: "#facc15"
-            });
+            sendJson(ws, { type: "toast", text: `Need ${AC_CONFIG.affinityRomanceMin} Affinity & Trust to court/marry ${npc.name}.`, color: "#facc15" });
             return;
           }
           if (rel.relationship === "married") {
@@ -2052,7 +2015,6 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // Transfer ANY item between Player <-> NPC Inventory (requires Affinity/Party Control)
         if (msg.type === "npc_transfer_item") {
           const npc = npcs.get(String(msg.npcId || ""));
           const itemId = String(msg.itemId || "");
@@ -2075,7 +2037,6 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // Ask NPC to wear an item currently inside the NPC's own inventory
         if (msg.type === "npc_equip_item") {
           const npc = npcs.get(String(msg.npcId || ""));
           const itemId = String(msg.itemId || "");
@@ -2095,7 +2056,6 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // Unequip a single slot from NPC (moves into NPC's pack or directly to player if takeDirect=true)
         if (msg.type === "npc_unequip_slot") {
           const npc = npcs.get(String(msg.npcId || ""));
           const slot = String(msg.slot || "");
@@ -2112,7 +2072,6 @@ export function attachAcrossLands(app, server, db = null) {
           return;
         }
 
-        // Take EVERYTHING from NPC (all equipped gear + all inventory items — accepted peacefully due to affinity/party control!)
         if (msg.type === "npc_strip_all") {
           const npc = npcs.get(String(msg.npcId || ""));
           if (!npc || !hasNpcControl(s, npc)) return;
