@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
 // 17 WWI/WWII Prop Aircraft (Single & Twin-Engine XP-50) • Taildragger Gear
-// Visual Part Damage (Snapped Wings, Broken Rudder, Dead/Smoking Engine)
-// Ejection Parachute • Twin Runways • Instanced Clouds • Smooth 60FPS Slerp
+// Manual Landing Gear Animation ([G]) • Visual Part Damage • Parachute
+// Twin Runways • Instanced Clouds • Smooth 60FPS Slerp • Tracers & Smoke
 // =========================================================================
 
 import * as THREE from "three";
@@ -271,20 +271,17 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const outerMidX = innerSpan * 0.5 + outerLen * 0.5;
 
   if (isBiplane || isTriplane) {
-    // Inner Wing Cores
     addBox(root, baseMat, innerSpan, 0.18, wingChord, 0, -0.36, 0.65);
     addBox(root, baseMat, innerSpan, 0.18, wingChord, 0,  1.12, 0.85);
     if (isTriplane) addBox(root, baseMat, innerSpan, 0.18, wingChord * 0.92, 0, 0.38, 0.75);
     for (const sx of [-1.2, 1.2]) addBox(root, woodMat, 0.11, 1.50, 0.11, sx, 0.38, 0.75);
 
-    // Outer Left Wing (+X -> wingL)
     addBox(wingLTip, baseMat, outerLen * 0.92, 0.18, wingChord,  outerMidX, -0.36, 0.65);
     addBox(wingLTip, baseMat, outerLen,        0.18, wingChord,  outerMidX,  1.12, 0.85);
     addBox(wingLTip, teamMat, 0.90,            0.20, wingChord + 0.04, wingSpan * 0.45, 1.12, 0.85);
     addBox(wingLTip, woodMat, 0.11,            1.50, 0.11,       2.85, 0.38, 0.75);
     if (isTriplane) addBox(wingLTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, outerMidX, 0.38, 0.75);
 
-    // Outer Right Wing (-X -> wingR)
     addBox(wingRTip, baseMat, outerLen * 0.92, 0.18, wingChord, -outerMidX, -0.36, 0.65);
     addBox(wingRTip, baseMat, outerLen,        0.18, wingChord, -outerMidX,  1.12, 0.85);
     addBox(wingRTip, teamMat, 0.90,            0.20, wingChord + 0.04, -wingSpan * 0.45, 1.12, 0.85);
@@ -292,15 +289,12 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     if (isTriplane) addBox(wingRTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, -outerMidX, 0.38, 0.75);
   } else {
     const wingY = isHeavy ? -0.22 : -0.14;
-    // Inner Wing Root
     addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.14, 0, wingY, 0.70);
 
-    // Outer Left Wing (+X -> wingL)
     addBox(wingLTip, baseMat,   outerLen, 0.24, wingChord,        outerMidX, wingY, 0.65);
     addBox(wingLTip, teamMat,   1.05,     0.26, wingChord * 0.90, wingSpan * 0.44, wingY, 0.65);
     addBox(wingLTip, accentMat, 0.70,     0.28, 0.70,             wingSpan * 0.30, wingY, 0.65);
 
-    // Outer Right Wing (-X -> wingR)
     addBox(wingRTip, baseMat,   outerLen, 0.24, wingChord,       -outerMidX, wingY, 0.65);
     addBox(wingRTip, teamMat,   1.05,     0.26, wingChord * 0.90, -wingSpan * 0.44, wingY, 0.65);
     addBox(wingRTip, accentMat, 0.70,     0.28, 0.70,            -wingSpan * 0.30, wingY, 0.65);
@@ -322,7 +316,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const engineSmokeOffsets = [];
 
   if (isTwin) {
-    // Twin Wing Engine Nacelles (XP-50 Skyrocket!)
     for (const sx of [-2.25, 2.25]) {
       addBox(root, baseMat,   1.05, 1.05, 2.85, sx, -0.10, 1.25);
       addBox(root, accentMat, 0.98, 0.98, 0.62, sx, -0.10, 2.65);
@@ -341,7 +334,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   // 7. Blocky Landing Gear (Taller Front Struts on Taildraggers vs Level Tricycle on XP-50)
   const gearGroup = new THREE.Group();
   if (isTricycle) {
-    // Tricycle Nose Wheel + Rear Main Wheels (sits level on runway)
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.10, 0.16,  0,    -0.98,  2.25);
     addBox(gearGroup, MAT_TIRE,       0.24, 0.54, 0.54,  0,    -1.48,  2.25);
     addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.10, 0.18,  2.25, -0.98,  0.45);
@@ -349,7 +341,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62,  2.25, -1.48,  0.45);
     addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62, -2.25, -1.48,  0.45);
   } else {
-    // Classic Taildragger: taller forward main struts & tiny tailwheel -> nose points skyward on ground!
     const gearX = isHeavy ? 1.45 : 1.02;
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16,  gearX, -1.16, 1.15);
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16, -gearX, -1.16, 1.15);
@@ -375,18 +366,15 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
 // ==================== BLOCKY EJECTION PARACHUTE BUILDER ====================
 function buildParachuteMesh() {
   const g = new THREE.Group();
-  // Blocky domed canopy
   addBox(g, MAT_CHUTE,      3.6, 0.35, 3.6,  0,    3.6, 0);
   addBox(g, MAT_CHUTE_TRIM, 2.4, 0.25, 2.4,  0,    3.9, 0);
   addBox(g, MAT_CHUTE,      0.35, 0.85, 3.6,  1.85, 3.15, 0);
   addBox(g, MAT_CHUTE,      0.35, 0.85, 3.6, -1.85, 3.15, 0);
   addBox(g, MAT_CHUTE,      3.6, 0.85, 0.35,  0,    3.15,  1.85);
   addBox(g, MAT_CHUTE,      3.6, 0.85, 0.35,  0,    3.15, -1.85);
-  // Suspension cords
   for (const [cx, cz] of [[1.1, 1.1], [-1.1, 1.1], [1.1, -1.1], [-1.1, -1.1]]) {
     addBox(g, MAT_CHUTE_CORD, 0.07, 2.6, 0.07, cx * 0.55, 1.9, cz * 0.55, cz * 0.28, 0, -cx * 0.28);
   }
-  // Tiny blocky pilot figure hanging underneath
   addBox(g, getSolidMat("#78350f"), 0.55, 0.78, 0.36, 0, 0.35, 0);
   addBox(g, getSolidMat("#e5b58d"), 0.42, 0.42, 0.42, 0, 0.94, 0);
   addBox(g, getSolidMat("#1e293b"), 0.22, 0.55, 0.24, -0.15, -0.28, 0);
@@ -584,7 +572,8 @@ export function createHeavyAirWorld(canvas) {
           curQuat: q.clone(),
           tgtQuat: q.clone(),
           vel: new THREE.Vector3(p.vx, p.vy, p.vz),
-          smokeCd: 0
+          smokeCd: 0,
+          gearAnim: p.gd ? 1 : 0
         };
         planeEnts.set(p.id, ent);
       } else {
@@ -596,6 +585,7 @@ export function createHeavyAirWorld(canvas) {
         if (respawned) {
           ent.curPos.copy(ent.tgtPos);
           ent.curQuat.copy(ent.tgtQuat);
+          ent.gearAnim = p.gd ? 1 : 0;
         }
       }
       ent.meshObj.root.visible = Boolean(p.alive);
@@ -629,7 +619,7 @@ export function createHeavyAirWorld(canvas) {
     const posLerp = 1 - Math.exp(-13.5 * dt);
     const rotLerp = 1 - Math.exp(-15.0 * dt);
 
-    // 1. Interpolate all planes + spin propellers + visual part damage & engine smoke
+    // 1. Interpolate all planes + spin propellers + manual gear + visual part damage
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
@@ -652,19 +642,30 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.wingRTip.visible = wingRHp > 0;
       ent.meshObj.tailFin.visible  = tailHp > 0;
 
-      // Spin propellers (dead engine windmills very slowly instead of roaring!)
+      // Spin propellers (dead engine windmills slowly)
       const rpm = engineHp <= 0 ? 2.2 : (8 + (p.thr || 0) * 44 * (0.4 + 0.6 * (engineHp / 100)));
       for (const pv of ent.meshObj.propPivots) {
         pv.rotation.z += rpm * dt;
       }
 
-      // Landing gear visibility
+      // Manual Landing Gear animation driven exclusively by server p.gd ([G] key)
       if (p.gb) {
+        ent.gearAnim = 0;
         ent.meshObj.gearGroup.visible = false;
-      } else if (ent.meshObj.retractableGear) {
-        ent.meshObj.gearGroup.visible = Boolean(p.onG) || (p.y - sampleTerrainHeight(p.x, p.z) < 42);
-      } else {
+      } else if (!ent.meshObj.retractableGear) {
+        ent.gearAnim = 1;
         ent.meshObj.gearGroup.visible = true;
+        ent.meshObj.gearGroup.scale.y = 1;
+        ent.meshObj.gearGroup.position.y = 0;
+      } else {
+        const tgtG = p.gd ? 1 : 0;
+        const stepG = 1.65 * dt;
+        if (ent.gearAnim < tgtG) ent.gearAnim = Math.min(tgtG, ent.gearAnim + stepG);
+        else if (ent.gearAnim > tgtG) ent.gearAnim = Math.max(tgtG, ent.gearAnim - stepG);
+
+        ent.meshObj.gearGroup.visible = ent.gearAnim > 0.04;
+        ent.meshObj.gearGroup.scale.y = Math.max(0.05, ent.gearAnim);
+        ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
       }
 
       // Engine & Airframe damage smoke/fire trails
@@ -677,7 +678,6 @@ export function createHeavyAirWorld(canvas) {
           ent.smokeCd = critical ? 0.055 : 0.11;
           const isFire = critical && Math.random() < 0.42;
 
-          // Emit smoke directly from engine nose / twin nacelles!
           const smokeOffs = ent.meshObj.engineSmokeOffsets;
           const chosenOff = smokeOffs[Math.floor(Math.random() * smokeOffs.length)];
           tmpSmokePos.copy(chosenOff).applyQuaternion(ent.curQuat).add(ent.curPos);
