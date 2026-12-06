@@ -19,6 +19,7 @@ import { attachODNR } from "./odnr/gameServer.js";
 import { attachMechStrike } from "./mt/gameServer.js";
 import { attachIronTides } from "./it/gameServer.js";
 import { attachAcrossLands } from "./ac/gameServer.js";
+import { attachHeavyAir } from "./ha/gameServer.js";
 
 const { Pool } = pkg;
 
@@ -5623,4 +5624,5 @@ attachODNR(app, server, db);
 attachMechStrike(app, server, db);
 attachIronTides(app, server, db);
 attachAcrossLands(app, server, db);
+attachHeavyAir(app, server, db);
 server.listen(PORT, () => console.log("API + SC2D + WFS running on port", PORT));
