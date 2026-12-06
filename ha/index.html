@@ -404,7 +404,7 @@
     <div class="title-sub">WWI &amp; WWII 5v5 Realistic Prop Combat</div>
     <div class="muted" style="text-align:center; margin-bottom:14px; line-height:1.45;">
       17 WWI/WWII aircraft across 5 nations &amp; 4 Tiers, War Thunder mouse-aim &amp; part damage,
-      realistic dive stall recovery, runway 10s repair, PvP Tier matchmaking &amp; instant Bot Mode.
+      progressive dive stall recovery, manual landing gear [G], runway 10s repair, PvP Tier matchmaking &amp; instant Bot Mode.
     </div>
 
     <div id="connStatus" class="muted" style="text-align:center; margin-bottom:12px;">Connecting to Airfield Server...</div>
@@ -562,6 +562,7 @@
     <div class="inst-row"><span class="inst-lbl">STALL SPD</span><span id="hudStallRefTxt" class="inst-val" style="color:#94a3b8; font-size:0.72rem;">79 km/h</span></div>
     <div class="inst-row"><span class="inst-lbl">ALTITUDE</span><span id="hudAltTxt" class="inst-val">14 m</span></div>
     <div class="inst-row"><span class="inst-lbl">AMMO</span><span id="hudAmmoTxt" class="inst-val" style="color:#fde68a;">600</span></div>
+    <div class="inst-row"><span class="inst-lbl">GEAR [G]</span><span id="hudGearTxt" class="inst-val" style="color:#4ade80;">DOWN</span></div>
 
     <div class="inst-row" style="margin-top:3px;"><span class="inst-lbl">AIRFRAME</span><span id="hudHpTxt" class="inst-val">100%</span></div>
     <div class="stat-track" style="margin:3px 0 5px;"><div id="hudHpBar" class="stat-fill" style="width:100%; background:#4ade80;"></div></div>
@@ -580,15 +581,10 @@
     </div>
     <div class="part-grid">
       <svg viewBox="0 0 80 80" width="72" height="72" style="display:block; margin:0 auto;">
-        <!-- Engine / Nose -->
         <rect id="partEngine" x="33" y="5" width="14" height="17" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <!-- Fuselage -->
         <rect id="partFuselage" x="34" y="22" width="12" height="36" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <!-- Left Wing -->
         <rect id="partWingL" x="4" y="27" width="30" height="13" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <!-- Right Wing -->
         <rect id="partWingR" x="46" y="27" width="30" height="13" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <!-- Tail / Rudder -->
         <rect id="partTail" x="24" y="58" width="32" height="14" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
       </svg>
       <div class="part-list mono">
@@ -617,7 +613,7 @@
     <div><b>Mouse</b> — Aim &amp; Pitch (Auto-Bank Turn Assist)</div>
     <div><b>A / D</b> — Manual Roll • <b>W / S</b> — Throttle</div>
     <div><b>LMB / Space</b> — Fire Guns (Along Nose)</div>
-    <div><b>Hold J (2s)</b> — Emergency Eject</div>
+    <div><b>G</b> — Landing Gear • <b>Hold J (2s)</b> — Eject</div>
     <div><b>Hold C</b> — Free-Look • <b>V</b> — Cockpit / 3rd</div>
     <div class="muted" style="font-size:0.60rem; margin-top:2px;">Stop 10s on friendly runway to Repair &amp; Rearm</div>
   </div>
