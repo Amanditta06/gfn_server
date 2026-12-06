@@ -1,21 +1,92 @@
 // =========================================================================
-// ac/catalog.js — ACROSS LANDS Shared World, RPG Items, Crafting & NPCs
-// Single Seamless Map (North Snow • South Grasslands • Rocky Mountains)
-// Stone Roads & Crossroads • Lakes, Rivers & Waterfalls • Instanced Interiors
+// ac/catalog.js — ACROSS LANDS Shared World, Mesh-Synced Terrain,
+// Collisions (Houses + Interior Furniture), Wardrobe, RPG Items & NPCs
 // =========================================================================
 
 export const AC_CONFIG = {
   arenaHalfSize: 850,          // 1700m x 1700m seamless open world
-  dayDurationSec: 1440,        // 24 real minutes = 24 in-game hours (1 min = 1 hr)
+  terrainSegs: 170,            // Exact 10m grid shared by server & 3D mesh
+  dayDurationSec: 1440,        // 24 real minutes = 24 in-game hours
   baseCarryWeight: 110,
-  affinityRecruitMin: 45,      // Trust/Affinity needed to recruit NPC into party
-  affinityRomanceMin: 85,      // Trust/Affinity needed to date / marry NPC
+  affinityRecruitMin: 45,
+  affinityRomanceMin: 85,
   maxPartySize: 3,
-  coldThresholdNorthZ: -140,   // North of Z = -140 is permanent snowy tundra
+  coldThresholdNorthZ: -140,
   freezeTickSec: 3.0
 };
 
-// ==================== DETERMINISTIC TERRAIN, BIOMES, ROADS & RIVERS ====================
+// ==================== PLAYER & NPC WARDROBE / CUSTOM SKINS ====================
+export const WARDROBE_OPTIONS = {
+  skins: [
+    { id: "fair",   label: "Fair",   hex: "#f3cfb3" },
+    { id: "peach",  label: "Peach",  hex: "#e5b58d" },
+    { id: "tan",    label: "Tan",    hex: "#cfa074" },
+    { id: "olive",  label: "Olive",  hex: "#b88458" },
+    { id: "brown",  label: "Brown",  hex: "#8c5b3c" },
+    { id: "deep",   label: "Deep",   hex: "#5c3824" }
+  ],
+  hairs: [
+    { id: "raven",   label: "Raven Black", hex: "#1f242c" },
+    { id: "chestnut",label: "Chestnut",    hex: "#5a351e" },
+    { id: "auburn",  label: "Auburn",      hex: "#9a4321" },
+    { id: "blonde",  label: "Nord Blonde", hex: "#d9b45a" },
+    { id: "silver",  label: "Frost Silver",hex: "#cbd5e1" },
+    { id: "ash",     label: "Ash Gray",    hex: "#5c6470" }
+  ],
+  hairStyles: [
+    { id: "short",  label: "Short Crop" },
+    { id: "long",   label: "Long Flowing" },
+    { id: "braid",  label: "Nordic Braid" },
+    { id: "hooded", label: "Swept Fringe" }
+  ],
+  eyes: [
+    { id: "blue",  label: "Ice Blue",   hex: "#38bdf8" },
+    { id: "green", label: "Emerald",    hex: "#22c55e" },
+    { id: "amber", label: "Amber Gold", hex: "#d97706" },
+    { id: "brown", label: "Dark Brown", hex: "#4a2e1b" },
+    { id: "violet",label: "Mystic",     hex: "#a855f7" }
+  ],
+  shirts: [
+    { id: "linen",  label: "Natural Linen",  hex: "#c2b29b" },
+    { id: "forest", label: "Ranger Green",   hex: "#2f5d3a" },
+    { id: "cobalt", label: "Frosthold Blue", hex: "#2b5280" },
+    { id: "crimson",label: "Crimson Tunic",  hex: "#7f232c" },
+    { id: "ochre",  label: "Ochre Wool",     hex: "#9e6b2b" },
+    { id: "slate",  label: "Charcoal",       hex: "#374151" }
+  ],
+  pants: [
+    { id: "bark",   label: "Dark Leather", hex: "#423024" },
+    { id: "slate",  label: "Iron Slate",   hex: "#334155" },
+    { id: "moss",   label: "Forest Wool",  hex: "#354a36" },
+    { id: "indigo", label: "Deep Indigo",  hex: "#26334d" },
+    { id: "sand",   label: "Tanned Hide",  hex: "#6e553b" }
+  ]
+};
+
+export const DEFAULT_APPEARANCE = {
+  skin: "#e5b58d",
+  hair: "#5a351e",
+  hairStyle: "short",
+  eyes: "#38bdf8",
+  shirt: "#c2b29b",
+  pants: "#423024"
+};
+
+export function sanitizeAppearance(raw, fallback = DEFAULT_APPEARANCE) {
+  const pickHex = (arr, val, def) => (arr.some((o) => o.hex === val) ? val : def);
+  const pickId  = (arr, val, def) => (arr.some((o) => o.id === val) ? val : def);
+  const src = raw || {};
+  return {
+    skin:      pickHex(WARDROBE_OPTIONS.skins,  src.skin,  fallback.skin),
+    hair:      pickHex(WARDROBE_OPTIONS.hairs,  src.hair,  fallback.hair),
+    hairStyle: pickId(WARDROBE_OPTIONS.hairStyles, src.hairStyle, fallback.hairStyle),
+    eyes:      pickHex(WARDROBE_OPTIONS.eyes,   src.eyes,  fallback.eyes),
+    shirt:     pickHex(WARDROBE_OPTIONS.shirts, src.shirt, fallback.shirt),
+    pants:     pickHex(WARDROBE_OPTIONS.pants,  src.pants, fallback.pants)
+  };
+}
+
+// ==================== DETERMINISTIC NOISE, ROADS, RIVERS & LANDSCAPE ====================
 function hash2(ix, iz, seed = 17) {
   const n = Math.sin(ix * 127.1 + iz * 311.7 + seed * 74.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -41,19 +112,16 @@ export function fbm2D(x, z, seed = 17) {
   );
 }
 
-// Medieval Stone Road Network (Main North-South King's Road + East-West Crossroads)
+// Medieval Stone Block Road Network
 export const ROAD_SEGMENTS = [
-  // Main North-South King's Road (Frosthold North <-> Crossroads <-> Oakvale South)
-  { x1: -40, z1: -660, x2: -10, z2: -260, width: 11 },
-  { x1: -10, z1: -260, x2:   0, z2:    0, width: 12 }, // Central Crossroads
-  { x1:   0, z1:    0, x2:  25, z2:  320, width: 12 },
-  { x1:  25, z1:  320, x2:  15, z2:  640, width: 11 },
-  // West-East Trade Road crossing at (0, 0)
-  { x1: -620, z1: -45, x2: -280, z2: -15, width: 10 },
-  { x1: -280, z1: -15, x2:    0, z2:   0, width: 11 },
-  { x1:    0, z1:   0, x2:  290, z2:  20, width: 11 },
-  { x1:  290, z1:  20, x2:  610, z2: -35, width: 10 },
-  // Spur to Northern Iron Mine & Highland Cave
+  { x1: -40, z1: -640, x2: -10, z2: -260, width: 10 },
+  { x1: -10, z1: -260, x2:   0, z2:    0, width: 11 },
+  { x1:   0, z1:    0, x2:  25, z2:  320, width: 11 },
+  { x1:  25, z1:  320, x2:  15, z2:  620, width: 10 },
+  { x1: -600, z1: -45, x2: -280, z2: -15, width: 9.5 },
+  { x1: -280, z1: -15, x2:    0, z2:   0, width: 10 },
+  { x1:    0, z1:   0, x2:  290, z2:  20, width: 10 },
+  { x1:  290, z1:  20, x2:  590, z2: -35, width: 9.5 },
   { x1: -10, z1: -260, x2: -340, z2: -430, width: 9 },
   { x1:  25, z1:  320, x2:  370, z2:  430, width: 9 }
 ];
@@ -63,9 +131,7 @@ function distToSegment(px, pz, x1, z1, x2, z2) {
   const wx = px - x1, wz = pz - z1;
   const lenSq = vx * vx + vz * vz || 1;
   const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq));
-  const cx = x1 + vx * t;
-  const cz = z1 + vz * t;
-  return Math.hypot(px - cx, pz - cz);
+  return Math.hypot(px - (x1 + vx * t), pz - (z1 + vz * t));
 }
 
 export function getRoadDistance(x, z) {
@@ -82,111 +148,365 @@ export function isPointOnRoad(x, z, extraPad = 0) {
   return getRoadDistance(x, z) <= extraPad;
 }
 
-// River & Mountain Waterfall Path (flows from Northern Mountain Lake down to Southern Valley Lake)
 export function getRiverCenterX(z) {
   return 210 + Math.sin(z * 0.0085) * 85 + Math.cos(z * 0.0035) * 45;
 }
 
 export const WATER_FEATURES = {
-  northLake: { x: 225, z: -470, r: 78, waterY: 16.5 },
-  waterfall: { x: 215, z: -385, topY: 16.5, bottomY: 0.0, width: 22 },
-  southLake: { x: 245, z:  475, r: 96, waterY: 0.0 }
+  northLake: { x: 225, z: -470, r: 76, waterY: 14.0 },
+  waterfall: { x: 215, z: -386, topY: 14.0, bottomY: 0.0, width: 24 },
+  southLake: { x: 245, z:  475, r: 94, waterY: 0.0 }
 };
 
+// Scenic enclosing hills & small rocky bluffs around roads/villages (horizon blocking!)
+const SCENIC_HILLS = [
+  // Framing Central Crossroads & roads so you feel surrounded by valleys
+  { x: -175, z: -150, r: 95,  h: 28, craggy: true },
+  { x:  125, z: -145, r: 85,  h: 24, craggy: true },
+  { x: -185, z:  185, r: 100, h: 25, craggy: false },
+  { x:  130, z:  185, r: 80,  h: 21, craggy: false },
+  { x: -245, z:  355, r: 115, h: 32, craggy: true },
+  { x:  420, z:  215, r: 120, h: 36, craggy: true },
+  { x: -390, z: -185, r: 125, h: 38, craggy: true },
+  { x:  435, z: -200, r: 120, h: 40, craggy: true },
+  // Flanking Frosthold North & Oakvale South
+  { x: -215, z: -555, r: 110, h: 42, craggy: true },
+  { x:  120, z: -595, r: 105, h: 38, craggy: true },
+  { x: -195, z:  615, r: 115, h: 34, craggy: true },
+  { x:  175, z:  640, r: 105, h: 30, craggy: false },
+  // Waterfall cliff shoulders (encloses the waterfall seamlessly — zero water void!)
+  { x:  172, z: -388, r: 44,  h: 24, craggy: true },
+  { x:  258, z: -388, r: 44,  h: 24, craggy: true }
+];
+
 export function sampleWorldTerrain(x, z) {
-  // 1. Biome blend: North (z < -120) = Snow, Transition (-120..+40), South (z > 40) = Lush Grass
   const snowFactor = Math.max(0, Math.min(1, (-40 - z) / 220));
 
-  // 2. Base rolling terrain
-  let h = (fbm2D(x * 0.0045 + 3.1, z * 0.0045 - 2.4, 21) - 0.35) * 18.0;
+  // 1. Base rolling valleys
+  let h = 2.6 + (fbm2D(x * 0.0052 + 3.1, z * 0.0052 - 2.4, 21) - 0.42) * 16.0;
 
-  // 3. Rocky mountain ranges on outer flanks & northern ridge
+  // 2. Enclosing mountain rim (blocks the horizon from every direction!)
   const edgeDist = Math.max(Math.abs(x), Math.abs(z));
-  const rimMountain = Math.max(0, (edgeDist - 610) / 220);
-  const nwMountain = Math.max(0, 1 - Math.hypot(x + 440, z + 470) / 260);
-  const neMountain = Math.max(0, 1 - Math.hypot(x - 450, z + 450) / 250);
-  const seMountain = Math.max(0, 1 - Math.hypot(x - 460, z - 440) / 240);
-  const ridgeFactor = Math.min(1.4, rimMountain * 1.15 + nwMountain * 1.1 + neMountain * 1.05 + seMountain * 0.95);
+  const rimMountain = Math.max(0, (edgeDist - 545) / 260);
+  const nwPeak = Math.max(0, 1 - Math.hypot(x + 460, z + 490) / 280);
+  const nePeak = Math.max(0, 1 - Math.hypot(x - 470, z + 470) / 270);
+  const sePeak = Math.max(0, 1 - Math.hypot(x - 480, z - 460) / 260);
+  const swPeak = Math.max(0, 1 - Math.hypot(x + 470, z - 470) / 260);
+  let ridgeFactor = Math.min(1.65, rimMountain * 1.45 + nwPeak * 1.1 + nePeak * 1.1 + sePeak * 1.0 + swPeak * 1.0);
 
   if (ridgeFactor > 0.02) {
-    const crag = fbm2D(x * 0.016, z * 0.016, 77);
-    h += Math.pow(ridgeFactor, 1.35) * (36 + crag * 34);
+    const crag = fbm2D(x * 0.017, z * 0.017, 77);
+    h += Math.pow(ridgeFactor, 1.32) * (42 + crag * 38);
   }
 
-  // 4. Northern plateau feeding the mountain lake & waterfall
-  const dNorthLake = Math.hypot(x - WATER_FEATURES.northLake.x, z - WATER_FEATURES.northLake.z);
-  if (dNorthLake < WATER_FEATURES.northLake.r + 45) {
-    const blend = Math.max(0, Math.min(1, 1 - (dNorthLake - WATER_FEATURES.northLake.r) / 45));
-    const basinY = dNorthLake < WATER_FEATURES.northLake.r ? 13.8 : 17.2;
-    h = h * (1 - blend) + basinY * blend;
+  // 3. Scenic valley hills & cliff bluffs around roads/villages
+  for (let i = 0; i < SCENIC_HILLS.length; i++) {
+    const sh = SCENIC_HILLS[i];
+    const d = Math.hypot(x - sh.x, z - sh.z);
+    if (d < sh.r) {
+      const u = 1 - d / sh.r;
+      const dome = u * u * (3 - 2 * u);
+      const rough = sh.craggy ? (0.78 + fbm2D(x * 0.028, z * 0.028, 53 + i) * 0.44) : 1.0;
+      h += dome * sh.h * rough;
+      if (sh.craggy && dome > 0.42) ridgeFactor = Math.max(ridgeFactor, dome * 0.85);
+    }
   }
 
-  // 5. Flatten village plazas gently so houses sit cleanly
+  // 4. Northern highland plateau & enclosed North Lake basin (waterY = 14.0)
+  const nl = WATER_FEATURES.northLake;
+  const dNorthLake = Math.hypot(x - nl.x, z - nl.z);
+  if (dNorthLake < nl.r + 54) {
+    const rimBlend = Math.max(0, Math.min(1, 1 - (dNorthLake - nl.r) / 54));
+    const inner = Math.max(0, Math.min(1, (nl.r + 6 - dNorthLake) / 24));
+    const targetY = inner > 0 ? (11.2 + (1 - inner) * 5.2) : 16.4;
+    h = h * (1 - rimBlend) + targetY * rimBlend;
+  }
+
+  // 5. Village terrace grading
   const dFrosthold = Math.hypot(x + 35, z + 490);
-  if (dFrosthold < 135) {
-    const b = Math.max(0, Math.min(1, 1 - (dFrosthold - 95) / 40));
+  if (dFrosthold < 132) {
+    const b = Math.max(0, Math.min(1, 1 - (dFrosthold - 90) / 42));
     h = h * (1 - b) + 6.0 * b;
   }
   const dOakvale = Math.hypot(x - 20, z - 490);
-  if (dOakvale < 145) {
-    const b = Math.max(0, Math.min(1, 1 - (dOakvale - 105) / 40));
-    h = h * (1 - b) + 2.4 * b;
+  if (dOakvale < 142) {
+    const b = Math.max(0, Math.min(1, 1 - (dOakvale - 100) / 42));
+    h = h * (1 - b) + 2.6 * b;
   }
 
-  // 6. Carve River & Southern Lake channel
+  // 6. Cleanly carved River & South Lake basins (zero void edges!)
   const rx = getRiverCenterX(z);
   const distRiver = Math.abs(x - rx);
   let isWater = false;
   let waterY = 0.0;
 
-  if (z >= -390 && z <= 560 && distRiver < 24) {
-    const riverBlend = Math.max(0, Math.min(1, 1 - (distRiver - 11) / 13));
-    const bedY = z < -355 ? 6.0 : -1.8;
-    h = h * (1 - riverBlend) + bedY * riverBlend;
-    if (distRiver < 13) {
+  // Waterfall notch connecting North Lake (z = -396) down to river (z = -364)
+  if (z >= -402 && z <= -364 && Math.abs(x - WATER_FEATURES.waterfall.x) < 22) {
+    const tWf = Math.max(0, Math.min(1, (z - (-402)) / 38));
+    const wfY = 13.5 * (1 - tWf) + (-1.5) * tWf;
+    const wBlend = Math.max(0, Math.min(1, 1 - (Math.abs(x - WATER_FEATURES.waterfall.x) - 11) / 11));
+    h = h * (1 - wBlend) + wfY * wBlend;
+    if (Math.abs(x - WATER_FEATURES.waterfall.x) < 12) {
       isWater = true;
-      waterY = z < -365 ? 8.0 : 0.0;
+      waterY = Math.max(0, 14.0 * (1 - tWf));
     }
   }
 
-  const dSouthLake = Math.hypot(x - WATER_FEATURES.southLake.x, z - WATER_FEATURES.southLake.z);
-  if (dSouthLake < WATER_FEATURES.southLake.r + 22) {
-    const b = Math.max(0, Math.min(1, 1 - (dSouthLake - WATER_FEATURES.southLake.r) / 22));
-    h = h * (1 - b) + (-2.4) * b;
-    if (dSouthLake < WATER_FEATURES.southLake.r) {
+  // Main River channel (z = -368 .. 515, waterY = 0.0)
+  if (z >= -368 && z <= 515 && distRiver < 28) {
+    const bankBlend = Math.max(0, Math.min(1, 1 - (distRiver - 12) / 16));
+    const bedY = -2.8;
+    h = h * (1 - bankBlend) + bedY * bankBlend;
+    if (distRiver < 16) {
       isWater = true;
       waterY = 0.0;
     }
   }
-  if (dNorthLake < WATER_FEATURES.northLake.r) {
+
+  // South Lake basin (waterY = 0.0)
+  const sl = WATER_FEATURES.southLake;
+  const dSouthLake = Math.hypot(x - sl.x, z - sl.z);
+  if (dSouthLake < sl.r + 32) {
+    const b = Math.max(0, Math.min(1, 1 - (dSouthLake - sl.r) / 32));
+    const basinY = dSouthLake < sl.r - 4 ? -3.0 : -0.6;
+    h = h * (1 - b) + basinY * b;
+    if (dSouthLake < sl.r + 2) {
+      isWater = true;
+      waterY = 0.0;
+    }
+  }
+  if (dNorthLake < nl.r + 2) {
     isWater = true;
-    waterY = WATER_FEATURES.northLake.waterY;
+    waterY = nl.waterY;
   }
 
-  // 7. Smooth stone road grading
+  // 7. Medieval Stone Road grading & river bridges
   const roadDist = getRoadDistance(x, z);
   const onRoad = roadDist <= 0;
-  if (roadDist < 8) {
-    const rb = Math.max(0, Math.min(1, 1 - Math.max(0, roadDist) / 8));
-    const smoothH = (fbm2D(x * 0.002 + 3.1, z * 0.002 - 2.4, 21) - 0.35) * 12.0;
-    const baseRoadH = z < -360 ? 6.0 : z > 360 ? 2.4 : Math.max(1.2, smoothH);
-    h = h * (1 - rb * 0.75) + baseRoadH * (rb * 0.75);
-    if (onRoad && isWater) {
-      // Stone bridge over river!
-      h = waterY + 1.15;
+  if (roadDist < 10) {
+    const rb = Math.max(0, Math.min(1, 1 - Math.max(0, roadDist) / 10));
+    const gentle = 2.6 + (fbm2D(x * 0.0024 + 3.1, z * 0.0024 - 2.4, 21) - 0.42) * 11.0;
+    const roadBase = z < -360 ? 6.0 : z > 360 ? 2.6 : Math.max(1.8, gentle);
+    h = h * (1 - rb * 0.84) + roadBase * (rb * 0.84);
+    if (roadDist <= 2.5 && isWater) {
+      // Solid stone bridge decking over the river!
+      h = waterY + 1.35;
       isWater = false;
     }
   }
 
-  const isRock = ridgeFactor > 0.38 || h > 22;
+  const isRock = ridgeFactor > 0.36 || h > 22;
   const biome = onRoad ? "road" : isWater ? "water" : isRock ? "rock" : snowFactor > 0.52 ? "snow" : "grass";
 
   return { y: h, biome, snowFactor, isWater, waterY, onRoad, isRock };
 }
 
+// ==================== EXACT MESH-SYNCED TERRAIN HEIGHT (ZERO SINKING / ZERO FLOATING!) ====================
+// Mirrors Three.js PlaneGeometry(1700, 1700, 170, 170) triangulation identically!
+const TERRAIN_GRID_CACHE = new Float32Array((AC_CONFIG.terrainSegs + 1) * (AC_CONFIG.terrainSegs + 1));
+let terrainCacheBuilt = false;
+
+function ensureTerrainGridCache() {
+  if (terrainCacheBuilt) return;
+  const half = AC_CONFIG.arenaHalfSize;
+  const segs = AC_CONFIG.terrainSegs;
+  const step = (half * 2) / segs;
+  const stride = segs + 1;
+  for (let iz = 0; iz <= segs; iz++) {
+    const vz = -half + iz * step;
+    for (let ix = 0; ix <= segs; ix++) {
+      const vx = -half + ix * step;
+      TERRAIN_GRID_CACHE[iz * stride + ix] = sampleWorldTerrain(vx, vz).y;
+    }
+  }
+  terrainCacheBuilt = true;
+}
+
+export function getGroundHeight(x, z) {
+  ensureTerrainGridCache();
+  const half = AC_CONFIG.arenaHalfSize;
+  const segs = AC_CONFIG.terrainSegs;
+  const step = (half * 2) / segs;
+  const stride = segs + 1;
+
+  const gx = Math.max(0, Math.min(segs - 0.0001, (x + half) / step));
+  const gz = Math.max(0, Math.min(segs - 0.0001, (z + half) / step));
+  const ix = Math.floor(gx);
+  const iz = Math.floor(gz);
+  const u = gx - ix;
+  const v = gz - iz;
+
+  const hA = TERRAIN_GRID_CACHE[iz * stride + ix];             // (0,0)
+  const hD = TERRAIN_GRID_CACHE[iz * stride + (ix + 1)];       // (1,0)
+  const hB = TERRAIN_GRID_CACHE[(iz + 1) * stride + ix];       // (0,1)
+  const hC = TERRAIN_GRID_CACHE[(iz + 1) * stride + (ix + 1)]; // (1,1)
+
+  if (u + v <= 1.0) {
+    return hA + u * (hD - hA) + v * (hB - hA);
+  }
+  return hC + (1 - u) * (hB - hC) + (1 - v) * (hD - hC);
+}
+
+// ==================== SHARED INTERIOR CHEST POSITION & FULL COLLISIONS ====================
+export function getInteriorChestPos(locDef) {
+  const w = locDef?.interior?.w || 18;
+  const d = locDef?.interior?.d || 15;
+  return { x: -w * 0.5 + 2.4, y: 0, z: d * 0.5 - 3.2 };
+}
+
+function resolveCircleRotatedBox(px, pz, pr, bx, bz, bw, bd, rotY = 0) {
+  const dx = px - bx;
+  const dz = pz - bz;
+  const c = Math.cos(-rotY);
+  const s = Math.sin(-rotY);
+  let lx = dx * c - dz * s;
+  let lz = dx * s + dz * c;
+
+  const hx = bw * 0.5;
+  const hz = bd * 0.5;
+  const cx = Math.max(-hx, Math.min(hx, lx));
+  const cz = Math.max(-hz, Math.min(hz, lz));
+
+  const rx = lx - cx;
+  const rz = lz - cz;
+  const distSq = rx * rx + rz * rz;
+
+  if (distSq >= pr * pr) return { x: px, z: pz, hit: false };
+
+  if (distSq > 0.00001) {
+    const d = Math.sqrt(distSq);
+    const push = pr - d;
+    lx += (rx / d) * push;
+    lz += (rz / d) * push;
+  } else {
+    // Center is inside box -> push out along nearest face
+    const penX = hx - Math.abs(lx);
+    const penZ = hz - Math.abs(lz);
+    if (penX < penZ) lx = lx >= 0 ? hx + pr : -hx - pr;
+    else lz = lz >= 0 ? hz + pr : -hz - pr;
+  }
+
+  const c2 = Math.cos(rotY);
+  const s2 = Math.sin(rotY);
+  return {
+    x: bx + (lx * c2 - lz * s2),
+    z: bz + (lx * s2 + lz * c2),
+    hit: true
+  };
+}
+
+export function resolveExteriorCollisions(x, z, playerBuilds = [], radius = 0.65) {
+  let rx = x, rz = z;
+
+  // 1. Static Village Houses, Abandoned Manor, Mine & Cave Mounds
+  for (let i = 0; i < WORLD_LOCATIONS.length; i++) {
+    const loc = WORLD_LOCATIONS[i];
+    const bw = (loc.w || 14) + 0.6;
+    const bd = (loc.d || 12) + 0.6;
+    const res = resolveCircleRotatedBox(rx, rz, radius, loc.x, loc.z, bw, bd, loc.rotY || 0);
+    rx = res.x; rz = res.z;
+  }
+
+  // 2. Player-Built Structures & Outdoor Furniture
+  for (let i = 0; i < playerBuilds.length; i++) {
+    const b = playerBuilds[i];
+    if (b.instanceId !== "world") continue;
+    const rot = b.rotY || 0;
+
+    if (b.kind === "player_house_2f") {
+      const res = resolveCircleRotatedBox(rx, rz, radius, b.x, b.z, 14.6, 12.6, rot);
+      rx = res.x; rz = res.z;
+    } else if (b.kind === "cabin") {
+      // Open-front Timber Chalet: 3 solid walls (back -Z, left -X, right +X), open +Z front!
+      const c = Math.cos(rot), s = Math.sin(rot);
+      const toW = (lx, lz) => ({ x: b.x + lx * c - lz * s, z: b.z + lx * s + lz * c });
+      const backW = toW(0, -2.9);
+      const leftW = toW(-3.1, 0);
+      const rightW = toW(3.1, 0);
+      let r1 = resolveCircleRotatedBox(rx, rz, radius, backW.x, backW.z, 6.8, 0.75, rot);
+      let r2 = resolveCircleRotatedBox(r1.x, r1.z, radius, leftW.x, leftW.z, 0.75, 6.2, rot);
+      let r3 = resolveCircleRotatedBox(r2.x, r2.z, radius, rightW.x, rightW.z, 0.75, 6.2, rot);
+      rx = r3.x; rz = r3.z;
+    } else if (b.kind === "chest") {
+      const res = resolveCircleRotatedBox(rx, rz, radius, b.x, b.z, 1.6, 1.1, rot);
+      rx = res.x; rz = res.z;
+    } else if (b.kind === "bed") {
+      const res = resolveCircleRotatedBox(rx, rz, radius, b.x, b.z, 1.9, 2.7, rot);
+      rx = res.x; rz = res.z;
+    } else if (b.kind === "campfire") {
+      const res = resolveCircleRotatedBox(rx, rz, radius, b.x, b.z, 1.5, 1.5, 0);
+      rx = res.x; rz = res.z;
+    }
+  }
+
+  return { x: rx, z: rz };
+}
+
+export function resolveInteriorCollisions(x, y, z, locDef, playerBuilds = [], radius = 0.58) {
+  const intDef = locDef?.interior || { w: 18, d: 15, floors: 1, furniture: [] };
+  const hw = (intDef.w || 18) * 0.5 - 0.85;
+  const hd = (intDef.d || 15) * 0.5 - 0.85;
+
+  let rx = Math.max(-hw, Math.min(hw, x));
+  let rz = Math.max(-hd, Math.min(hd, z));
+
+  // 1. Interior Furniture Collisions (floor-aware!)
+  const furnDims = {
+    hearth:    [3.5, 1.6],
+    bed:       [1.9, 2.7],
+    table:     [3.3, 1.8],
+    anvil:     [2.1, 1.1],
+    loom:      [2.7, 1.3],
+    workbench: [2.7, 1.3]
+  };
+
+  for (const fn of (intDef.furniture || [])) {
+    if (fn.kind === "stairs") continue;
+    const dims = furnDims[fn.kind];
+    if (!dims) continue;
+    if (Math.abs((y || 0) - (fn.y || 0)) > 2.2) continue;
+    const res = resolveCircleRotatedBox(rx, rz, radius, fn.x, fn.z, dims[0], dims[1], 0);
+    rx = res.x; rz = res.z;
+  }
+
+  // 2. Built-in Interior Storage Chest (ground floor)
+  if ((y || 0) < 2.1) {
+    const cp = getInteriorChestPos(locDef);
+    const res = resolveCircleRotatedBox(rx, rz, radius, cp.x, cp.z, 1.7, 1.2, 0);
+    rx = res.x; rz = res.z;
+  }
+
+  // 3. Player-Placed Furniture inside this interior
+  const instId = locDef?.id;
+  for (let i = 0; i < playerBuilds.length; i++) {
+    const b = playerBuilds[i];
+    if (b.instanceId !== instId) continue;
+    if (Math.abs((y || 0) - (b.y || 0)) > 2.2) continue;
+    const bw = b.kind === "bed" ? 1.9 : 1.6;
+    const bd = b.kind === "bed" ? 2.7 : 1.2;
+    const res = resolveCircleRotatedBox(rx, rz, radius, b.x, b.z, bw, bd, b.rotY || 0);
+    rx = res.x; rz = res.z;
+  }
+
+  // 4. Second-floor mezzanine safety railing (can only exit loft via stairs!)
+  if (intDef.floors >= 2 && (y || 0) >= 3.2) {
+    const stairs = (intDef.furniture || []).find((f) => f.kind === "stairs");
+    if (stairs) {
+      const loftEdgeZ = stairs.z - 1.35;
+      const inStairOpening = Math.abs(rx - stairs.x) <= 1.85;
+      if (!inStairOpening && rz > loftEdgeZ - radius) {
+        rz = loftEdgeZ - radius;
+      }
+    }
+  }
+
+  rx = Math.max(-hw, Math.min(hw, rx));
+  rz = Math.max(-hd, Math.min(hd, rz));
+  return { x: rx, z: rz };
+}
+
 // ==================== RPG ITEMS (WEIGHT, DAMAGE, ARMOR, COLD RESISTANCE) ====================
 export const ITEMS = {
-  // --- WEAPONS & GATHERING TOOLS (slot: "weapon") ---
   rusty_dagger: {
     id: "rusty_dagger", category: "weapon", slot: "weapon",
     name: "Rusty Iron Dagger", weight: 2.0, damage: 14, range: 3.2, cooldown: 0.45,
@@ -224,7 +544,6 @@ export const ITEMS = {
     desc: "Silent longbow favored by Northern hunters to take down deer, wolves, and bandits."
   },
 
-  // --- BODY CLOTHING & ARMOR (slot: "body") ---
   tattered_rags: {
     id: "tattered_rags", category: "armor", slot: "body",
     name: "Tattered Prisoner Tunic", weight: 1.5, damage: 0,
@@ -256,7 +575,6 @@ export const ITEMS = {
     desc: "Master-forged iron breastplate providing superior melee & arrow resistance."
   },
 
-  // --- HEADGEAR (slot: "head") ---
   fur_hood: {
     id: "fur_hood", category: "armor", slot: "head",
     name: "Warm Fur-Lined Hood", weight: 1.5, damage: 0,
@@ -270,7 +588,6 @@ export const ITEMS = {
     desc: "Heavy iron helmet deflecting blows in close combat."
   },
 
-  // --- BOOTS / LEGS (slot: "legs") ---
   fur_boots: {
     id: "fur_boots", category: "armor", slot: "legs",
     name: "Insulated Fur Boots", weight: 2.0, damage: 0,
@@ -284,7 +601,6 @@ export const ITEMS = {
     desc: "Armored shin guards and heavy marching boots."
   },
 
-  // --- RESOURCES, FOOD & POTIONS ---
   wood_log: {
     id: "wood_log", category: "resource", name: "Timber Log",
     weight: 3.0, value: 8, color: "#92400e",
@@ -351,7 +667,6 @@ export const ITEMS = {
     desc: "Alchemical elixir instantly restoring 65 HP."
   },
 
-  // --- CAMPING, FURNITURE & PLAYER HOUSE CONSTRUCTION KITS ---
   campfire_kit: {
     id: "campfire_kit", category: "build", placeKind: "campfire",
     name: "Field Campfire Bundle", weight: 5.0, value: 20, color: "#f97316",
@@ -386,10 +701,8 @@ export const ITEMS = {
 
 // ==================== CRAFTING RECIPES BY STATION ====================
 export const RECIPES = [
-  // Campfire / Hand
   { id: "r_campfire", station: "hand", outId: "campfire_kit", count: 1, req: { wood_log: 2 } },
   { id: "r_steak", station: "campfire", outId: "cooked_steak", count: 1, req: { raw_meat: 1 } },
-  // Forge / Anvil
   { id: "r_ingot", station: "forge", outId: "iron_ingot", count: 1, req: { iron_ore: 2 } },
   { id: "r_axe", station: "forge", outId: "woodcutters_axe", count: 1, req: { wood_log: 1, iron_ingot: 1 } },
   { id: "r_pick", station: "forge", outId: "iron_pickaxe", count: 1, req: { wood_log: 1, iron_ingot: 2 } },
@@ -398,14 +711,12 @@ export const RECIPES = [
   { id: "r_plate", station: "forge", outId: "iron_plate_armor", count: 1, req: { iron_ingot: 5, animal_pelt: 2 } },
   { id: "r_helm", station: "forge", outId: "iron_helm", count: 1, req: { iron_ingot: 2 } },
   { id: "r_greaves", station: "forge", outId: "iron_greaves", count: 1, req: { iron_ingot: 2 } },
-  // Tailor Loom
   { id: "r_wool_tunic", station: "tailor", outId: "wool_tunic", count: 1, req: { wool_cloth: 2 } },
   { id: "r_leather", station: "tailor", outId: "leather_scout_armor", count: 1, req: { animal_pelt: 3 } },
   { id: "r_parka", station: "tailor", outId: "wolf_pelt_parka", count: 1, req: { animal_pelt: 4, wool_cloth: 1 } },
   { id: "r_hood", station: "tailor", outId: "fur_hood", count: 1, req: { animal_pelt: 2 } },
   { id: "r_boots", station: "tailor", outId: "fur_boots", count: 1, req: { animal_pelt: 2 } },
   { id: "r_tent", station: "tailor", outId: "camping_tent", count: 1, req: { animal_pelt: 3, wood_log: 2 } },
-  // Carpentry Workbench
   { id: "r_bow", station: "carpentry", outId: "hunters_bow", count: 1, req: { wood_log: 2, wool_cloth: 1 } },
   { id: "r_chest", station: "carpentry", outId: "wooden_chest", count: 1, req: { wood_log: 3 } },
   { id: "r_bed", station: "carpentry", outId: "oak_bed", count: 1, req: { wood_log: 4, wool_cloth: 2 } },
@@ -414,9 +725,7 @@ export const RECIPES = [
 ];
 
 // ==================== VILLAGES, HOUSES (1 & 2 FLOORS), CAVES & MINES ====================
-// Each building has a matching instanced interior layout (floors, partitions, furniture, loot chests)!
 export const WORLD_LOCATIONS = [
-  // --- NORTHERN SNOW VILLAGE: FROSTHOLD ---
   {
     id: "house_fh_smith",
     name: "Frosthold Forge & Hearth",
@@ -449,7 +758,7 @@ export const WORLD_LOCATIONS = [
     village: "Frosthold (North)",
     kind: "house",
     floors: 2,
-    x: 12, z: -515, rotY: -0.2,
+    x: 16, z: -515, rotY: -0.2,
     w: 15, d: 13,
     ownership: "npc",
     ownerFamily: "Soren & Freya",
@@ -476,7 +785,7 @@ export const WORLD_LOCATIONS = [
     village: "Frosthold (North)",
     kind: "house",
     floors: 1,
-    x: -22, z: -435, rotY: 1.4,
+    x: 26, z: -435, rotY: -1.35,
     w: 12, d: 10,
     ownership: "market",
     buyPrice: 380,
@@ -495,8 +804,6 @@ export const WORLD_LOCATIONS = [
       chestLoot: { wood_log: 3, fur_hood: 1 }
     }
   },
-
-  // --- SOUTHERN MEADOW VILLAGE: OAKVALE ---
   {
     id: "house_ov_farm",
     name: "Oakvale Farmhouse",
@@ -576,8 +883,6 @@ export const WORLD_LOCATIONS = [
       chestLoot: { wool_tunic: 1, health_potion: 1 }
     }
   },
-
-  // --- ABANDONED RUINED HOUSE NEAR CROSSROADS ---
   {
     id: "house_abandoned_1",
     name: "Abandoned Crossroads Manor",
@@ -602,8 +907,6 @@ export const WORLD_LOCATIONS = [
       chestLoot: { rusty_dagger: 1, fur_boots: 1, health_potion: 1, iron_ore: 2 }
     }
   },
-
-  // --- INSTANCED ORE MINE & TREASURE CAVE ---
   {
     id: "mine_iron_north",
     name: "Deepvein Iron & Silver Mine",
@@ -638,7 +941,7 @@ export const WORLD_LOCATIONS = [
     village: "Highland Falls",
     kind: "cave",
     floors: 1,
-    x: 255, z: -375, rotY: -0.9,
+    x: 268, z: -362, rotY: -1.1,
     w: 11, d: 9,
     ownership: "public",
     interior: {
@@ -659,7 +962,7 @@ export const WORLD_LOCATIONS = [
   }
 ];
 
-// ==================== LIVING VILLAGERS & PROFESSIONS ====================
+// ==================== LIVING VILLAGERS WITH UNIQUE CUSTOM SKINS ====================
 export const NPC_BLUEPRINTS = [
   {
     id: "npc_torvald",
@@ -668,7 +971,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Master Blacksmith",
     homeId: "house_fh_smith",
     workX: -66, workZ: -464,
-    skin: "#e0ac69", hair: "#475569",
+    appearance: { skin: "#cfa074", hair: "#5c6470", hairStyle: "short", eyes: "#d97706", shirt: "#374151", pants: "#334155" },
     defaultOutfit: { weapon: "iron_sword", body: "iron_plate_armor", head: "iron_helm", legs: "iron_greaves" },
     shopStock: ["iron_sword", "steel_greatsword", "iron_plate_armor", "iron_helm", "iron_greaves", "iron_pickaxe", "woodcutters_axe", "iron_ingot"],
     questItem: "iron_ore", questCount: 3, questText: "Bring me 3 Raw Iron Ore from Deepvein Mine to stoke the Frosthold forge."
@@ -680,7 +983,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Northern Tailor",
     homeId: "house_fh_smith",
     workX: -54, workZ: -482,
-    skin: "#f1c27d", hair: "#facc15",
+    appearance: { skin: "#f3cfb3", hair: "#d9b45a", hairStyle: "braid", eyes: "#38bdf8", shirt: "#2b5280", pants: "#26334d" },
     defaultOutfit: { weapon: "rusty_dagger", body: "wolf_pelt_parka", head: "fur_hood", legs: "fur_boots" },
     shopStock: ["wolf_pelt_parka", "fur_hood", "fur_boots", "wool_tunic", "camping_tent", "wool_cloth"],
     questItem: "animal_pelt", questCount: 2, questText: "I need 2 Thick Animal Pelts to stitch warm winter cloaks."
@@ -692,7 +995,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Wilderness Hunter",
     homeId: "house_fh_hunter",
     workX: 48, workZ: -440,
-    skin: "#d2996c", hair: "#3f2e21",
+    appearance: { skin: "#b88458", hair: "#5a351e", hairStyle: "hooded", eyes: "#22c55e", shirt: "#2f5d3a", pants: "#423024" },
     defaultOutfit: { weapon: "hunters_bow", body: "wolf_pelt_parka", head: "fur_hood", legs: "fur_boots" },
     shopStock: ["hunters_bow", "raw_meat", "cooked_steak", "animal_pelt", "leather_scout_armor"],
     questItem: "wood_log", questCount: 3, questText: "Gather 3 Timber Logs so I can fletch new ashwood arrows."
@@ -704,7 +1007,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Lumberjack & Forester",
     homeId: "house_fh_hunter",
     workX: -115, workZ: -380,
-    skin: "#f1c27d", hair: "#b45309",
+    appearance: { skin: "#f3cfb3", hair: "#9a4321", hairStyle: "long", eyes: "#22c55e", shirt: "#7f232c", pants: "#423024" },
     defaultOutfit: { weapon: "woodcutters_axe", body: "leather_scout_armor", head: "fur_hood", legs: "fur_boots" },
     shopStock: ["wood_log", "woodcutters_axe", "campfire_kit"],
     questItem: "cooked_steak", questCount: 2, questText: "Chopping pines in the snow works up a fierce hunger — bring 2 Roasted Venison!"
@@ -716,7 +1019,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Grain Farmer",
     homeId: "house_ov_farm",
     workX: -68, workZ: 515,
-    skin: "#e0ac69", hair: "#78350f",
+    appearance: { skin: "#e5b58d", hair: "#5a351e", hairStyle: "short", eyes: "#4a2e1b", shirt: "#9e6b2b", pants: "#6e553b" },
     defaultOutfit: { weapon: "woodcutters_axe", body: "wool_tunic", head: null, legs: "fur_boots" },
     shopStock: ["wheat_bundle", "cooked_steak", "health_potion"],
     questItem: "wood_log", questCount: 2, questText: "Help repair my field fences with 2 Timber Logs."
@@ -728,7 +1031,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Livestock Rancher",
     homeId: "house_ov_farm",
     workX: -18, workZ: 535,
-    skin: "#f1c27d", hair: "#92400e",
+    appearance: { skin: "#f3cfb3", hair: "#9a4321", hairStyle: "braid", eyes: "#a855f7", shirt: "#c2b29b", pants: "#354a36" },
     defaultOutfit: { weapon: "rusty_dagger", body: "wool_tunic", head: null, legs: "fur_boots" },
     shopStock: ["milk_jug", "fresh_egg", "wool_cloth", "cooked_steak"],
     questItem: "wheat_bundle", questCount: 3, questText: "My cows and hens need 3 Golden Wheat Sheaves for feed!"
@@ -740,7 +1043,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Master Carpenter",
     homeId: "house_ov_carp",
     workX: 84, workZ: 512,
-    skin: "#c68642", hair: "#334155",
+    appearance: { skin: "#8c5b3c", hair: "#1f242c", hairStyle: "short", eyes: "#4a2e1b", shirt: "#9e6b2b", pants: "#423024" },
     defaultOutfit: { weapon: "woodcutters_axe", body: "leather_scout_armor", head: null, legs: "iron_greaves" },
     shopStock: ["wooden_chest", "oak_bed", "wooden_cabin_kit", "stone_manor_kit", "hunters_bow"],
     questItem: "wood_log", questCount: 4, questText: "Bring 4 Timber Logs and I'll have plenty of planks for new cottages."
@@ -752,7 +1055,7 @@ export const NPC_BLUEPRINTS = [
     profLabel: "Stonemason",
     homeId: "house_ov_carp",
     workX: 112, workZ: 472,
-    skin: "#e0ac69", hair: "#1e293b",
+    appearance: { skin: "#cfa074", hair: "#1f242c", hairStyle: "long", eyes: "#38bdf8", shirt: "#374151", pants: "#334155" },
     defaultOutfit: { weapon: "iron_pickaxe", body: "leather_scout_armor", head: null, legs: "iron_greaves" },
     shopStock: ["stone_block", "iron_pickaxe", "stone_manor_kit"],
     questItem: "stone_block", questCount: 3, questText: "Quarry 3 Cut Stone Blocks for the Oakvale road repairs."
@@ -768,7 +1071,7 @@ export function computePlayerLoadoutStats(equip = {}, inventory = {}) {
 
   let armor = 0;
   let coldRes = 0;
-  let damage = 8; // Unarmed punch
+  let damage = 8;
   let range = 2.8;
   let cooldown = 0.55;
   let weaponDef = null;
