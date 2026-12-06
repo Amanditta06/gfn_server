@@ -187,7 +187,9 @@ function createShipWeaponsRuntime(stats) {
         weaponId: eq.def.id,
         def: eq.def,
         slot: eq.slot,
-        nextFireAt: 0
+        nextFireAt: 0,
+        burstLeft: eq.def.burstShots || 6,
+        cooldownEndAt: 0
       });
     } else {
       const rec = {
@@ -1060,13 +1062,29 @@ export function attachIronTides(app, server, db = null) {
 
     const fxEvents = [];
 
+    const consumeBurst = (aa, def) => {
+      aa.nextFireAt = now + Math.round(def.fireRate * 1000);
+      aa.burstLeft = (aa.burstLeft ?? (def.burstShots || 6)) - 1;
+      if (aa.burstLeft <= 0) {
+        aa.cooldownEndAt = now + Math.round((def.cooldownSec || 4.0) * 1000);
+      }
+    };
+
     for (const aa of aaList) {
-      if (now < aa.nextFireAt) continue;
       const def = aa.def;
+
+      // AA cooling down / reloading after finishing its burst
+      if (aa.cooldownEndAt > 0) {
+        if (now < aa.cooldownEndAt) continue;
+        aa.cooldownEndAt = 0;
+        aa.burstLeft = def.burstShots || 6;
+      }
+
+      if (now < aa.nextFireAt) continue;
       const orig = getSlotWorldPos(part, aa.slot);
       const rng = def.range || 240;
 
-      // Priority 1: Intercept incoming enemy missiles (CIWS & SAM excel here!)
+      // Priority 1: Intercept incoming enemy missiles (CIWS & SAM)
       let bestMsl = null, bestMslD = rng;
       for (const pr of match.projectiles) {
         if (pr.team === part.team || pr.hp <= 0) continue;
@@ -1075,7 +1093,7 @@ export function attachIronTides(app, server, db = null) {
       }
 
       if (bestMsl) {
-        aa.nextFireAt = now + Math.round(def.fireRate * 1000);
+        consumeBurst(aa, def);
         const dmg = (def.aaDps * def.fireRate) * (def.missileBonus || 1.0);
         bestMsl.hp -= dmg;
         fxEvents.push({
@@ -1104,7 +1122,7 @@ export function attachIronTides(app, server, db = null) {
       }
 
       if (bestSq) {
-        aa.nextFireAt = now + Math.round(def.fireRate * 1000);
+        consumeBurst(aa, def);
         const dmg = (def.aaDps * def.fireRate) * (def.aaSplash > 0 ? 1.25 : 1.0);
         bestSq.hp -= dmg;
         bestSq.planes = Math.max(0, Math.ceil((bestSq.hp / Math.max(1, bestSq.maxHp)) * bestSq.maxPlanes));
@@ -1125,7 +1143,7 @@ export function attachIronTides(app, server, db = null) {
         continue;
       }
 
-      // Priority 3: Secondary Machineguns / Flak fire at nearby surface ships (e.g. rushing PT boats!)
+      // Priority 3: Secondary Machineguns / Flak fire at nearby surface ships
       if ((def.surfaceDps || 0) > 0) {
         let bestShip = null, bestShipD = Math.min(rng, 220);
         for (const other of match.participants.values()) {
@@ -1137,7 +1155,7 @@ export function attachIronTides(app, server, db = null) {
           }
         }
         if (bestShip) {
-          aa.nextFireAt = now + Math.round(def.fireRate * 1000);
+          consumeBurst(aa, def);
           applyDamageToShip(match, bestShip, def.surfaceDps * def.fireRate, part, now, false);
           fxEvents.push({
             kind: def.kind, color: def.color,
