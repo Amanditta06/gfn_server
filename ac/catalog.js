@@ -777,6 +777,7 @@ export function computePlayerLoadoutStats(equip = {}, inventory = {}) {
     const id = equip?.[slot];
     const def = id ? ITEMS[id] : null;
     if (!def) continue;
+    weight += def.weight || 0;
     armor += def.armor || 0;
     coldRes += def.coldRes || 0;
     if (slot === "weapon") {
