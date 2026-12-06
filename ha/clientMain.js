@@ -2,7 +2,7 @@
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
 // Nations & Tier Shop • Tier (±1) PvP Queue • Instant Solo vs Bots (30%)
 // War Thunder Mouse-Aim + Dual Crosshair • Localized Part Damage Schematic
-// 10s Runway Repair Bar • Emergency Eject (Hold J 2s) • 360 Air Radar
+// Manual Landing Gear (G) • 10s Runway Repair Bar • Emergency Eject (J)
 // =========================================================================
 
 import {
@@ -229,7 +229,6 @@ function renderHangar() {
   $("hangarCredits").textContent   = `${myProfile.credits || 0} SILVER`;
   $("hangarStats").textContent     = `${myProfile.kills || 0} Kills • ${myProfile.wins || 0} Wins • ${myProfile.landings || 0} Landings`;
 
-  // Update ±1 Tier Matchmaking Bracket Caption
   const tMin = Math.max(1, (eqDef.tier || 1) - 1);
   const tMax = Math.min(4, (eqDef.tier || 1) + 1);
   $("hangarTierBracketTxt").textContent =
@@ -237,7 +236,6 @@ function renderHangar() {
 
   renderNationAndTierFilters();
 
-  // Filter Aircraft by Nation & Tier, sorted by Tier then Price
   const filtered = AIRCRAFT_LIST
     .filter((ac) => (selectedNation === "all" || ac.nation === selectedNation))
     .filter((ac) => (selectedTier === 0 || ac.tier === selectedTier))
@@ -250,7 +248,6 @@ function renderHangar() {
   }
   if (!AIRCRAFT[inspectedPlaneId]) inspectedPlaneId = equipped;
 
-  // Left Aircraft List
   const listEl = $("aircraftList");
   listEl.innerHTML = "";
   if (filtered.length === 0) {
@@ -287,7 +284,6 @@ function renderHangar() {
     }
   }
 
-  // Right Inspector Details
   const def = AIRCRAFT[inspectedPlaneId] || AIRCRAFT.sopwith_camel;
   const natDef = getNationInfo(def.nation);
   const isOwned = unlocked.has(def.id);
@@ -321,7 +317,6 @@ function renderHangar() {
     actBtn.onclick = () => net.send({ type: "buy_plane", aircraftId: def.id });
   }
 
-  // Performance Bars
   const dps = Math.round(def.damage * def.fireRate);
   const stats = [
     { label: "Top Speed",         val: `${Math.round(def.maxSpeed * 3.6)} km/h`,     pct: clamp((def.maxSpeed / 145) * 100, 10, 100),      col: "#38bdf8" },
@@ -497,7 +492,7 @@ const net = createNetClient({
       const def = AIRCRAFT[myAircraftId] || AIRCRAFT.sopwith_camel;
       $("hudStallRefTxt").textContent = `${Math.round(def.stallSpeed * 3.6)} km/h`;
       addToast(
-        `Cleared for takeoff (${def.name})! Hold W for full throttle. Stop 10s on runway to repair; hold J (2s) to eject.`,
+        `Cleared for takeoff (${def.name})! Hold W for full throttle, press G for landing gear, hold J (2s) to eject.`,
         "#38bdf8"
       );
     }
@@ -642,6 +637,14 @@ function updateMatchHud(frame) {
   $("hudSpdTxt").style.color = (!me.onG && spdMs < def.stallSpeed * 1.08) ? "#f87171" : "#f8fafc";
   $("hudAltTxt").textContent = `${Math.round(me.y)} m`;
   $("hudAmmoTxt").textContent = `${me.ammo} / ${me.mammo}`;
+
+  const gearEl = $("hudGearTxt");
+  if (gearEl) {
+    if (me.gb) { gearEl.textContent = "BROKEN"; gearEl.style.color = "#ef4444"; }
+    else if (!me.gr) { gearEl.textContent = "FIXED"; gearEl.style.color = "#94a3b8"; }
+    else if (me.gd) { gearEl.textContent = "DOWN"; gearEl.style.color = "#4ade80"; }
+    else { gearEl.textContent = "UP"; gearEl.style.color = "#38bdf8"; }
+  }
 
   $("hudHpTxt").textContent = `${hpPct}%`;
   $("hudHpBar").style.width = `${hpPct}%`;
@@ -841,7 +844,7 @@ function drawAirRadar() {
   ctx.fill();
 }
 
-// ==================== INPUT CONTROLS (MOUSE-AIM, A/D ROLL, W/S THROTTLE, HOLD J EJECT) ====================
+// ==================== INPUT CONTROLS (MOUSE-AIM, A/D ROLL, W/S THROTTLE, G GEAR, HOLD J EJECT) ====================
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
   keys.w = keys.s = keys.a = keys.d = keys.c = keys.j = keys.space = false;
@@ -917,6 +920,9 @@ window.addEventListener("keydown", (e) => {
   else if (k === "a" || k === "arrowleft") keys.a = true;
   else if (k === "d" || k === "arrowright") keys.d = true;
   else if (k === "j") keys.j = true;
+  else if (k === "g" && !e.repeat) {
+    net.send({ type: "toggle_gear" });
+  }
   else if (k === " ") { keys.space = true; e.preventDefault(); }
   else if (k === "c") {
     if (!keys.c) {
@@ -999,7 +1005,7 @@ function animate(nowMs) {
     const spd = Math.hypot(p.vx, p.vy, p.vz);
     const engineHp = Array.isArray(p.pt) ? p.pt[3] : 100;
 
-    // Live Piston Engine Audio (cuts to dead-engine airflow if engine module is destroyed!)
+    // Live Piston Engine Audio (cuts to dead-engine airflow if engine module is destroyed)
     const effThr = engineHp <= 0 ? 0 : (p.thr || 0) * (0.35 + 0.65 * (engineHp / 100));
     SFX.updateEngine(true, effThr, spd / def.maxSpeed, p.stl || 0, def.mass >= 4000);
 
