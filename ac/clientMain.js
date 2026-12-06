@@ -6,6 +6,8 @@
 
 import {
   AC_CONFIG,
+  WARDROBE_OPTIONS,
+  DEFAULT_APPEARANCE,
   ITEMS,
   RECIPES,
   WORLD_LOCATIONS,
@@ -71,6 +73,9 @@ let activeChest = null;         // Latest chest_open payload
 let activeNpcData = null;       // Latest npc_dialog payload
 let activeNpcTab = "talk";      // "talk" | "trade" | "outfit"
 let activePropertyLoc = null;   // WORLD_LOCATIONS entry for property modal
+let draftAppearance = { ...DEFAULT_APPEARANCE };
+let wardPreviewYaw = 0.35;
+let wardShowArmor = false;
 
 // Camera & Input State
 let camYaw = 0;
@@ -455,6 +460,7 @@ function closeAllModals() {
   hideEl("chestOverlay");
   hideEl("npcOverlay");
   hideEl("propertyOverlay");
+  hideEl("wardrobeOverlay");
 }
 
 function openModalByName(name) {
@@ -469,6 +475,7 @@ function openModalByName(name) {
   else if (name === "chest") showEl("chestOverlay");
   else if (name === "npc") showEl("npcOverlay");
   else if (name === "property") showEl("propertyOverlay");
+  else if (name === "wardrobe") showEl("wardrobeOverlay");
 }
 
 $("openInvBtn").onclick = () => {
@@ -486,6 +493,80 @@ $("closeCraftBtn").onclick = closeAllModals;
 $("closeChestBtn").onclick = closeAllModals;
 $("closeNpcBtn").onclick = closeAllModals;
 $("closePropBtn").onclick = closeAllModals;
+$("openWardrobeBtn").onclick = () => {
+  if (openModal === "wardrobe") { closeAllModals(); return; }
+  openWardrobeModal();
+};
+$("closeWardrobeBtn").onclick = closeAllModals;
+
+function openWardrobeModal() {
+  draftAppearance = { ...DEFAULT_APPEARANCE, ...(myState?.appearance || {}) };
+  wardPreviewYaw = 0.35;
+  openModalByName("wardrobe");
+  renderWardrobeModal();
+}
+
+function renderWardrobeModal() {
+  $("wardToggleArmorBtn").textContent = wardShowArmor ? "Preview: With Armor" : "Preview: Base Skin";
+
+  const renderSwatches = (containerId, list, propKey) => {
+    const el = $(containerId);
+    el.innerHTML = "";
+    for (const opt of list) {
+      const btn = document.createElement("button");
+      btn.className = "swatch-btn" + (draftAppearance[propKey] === opt.hex ? " active" : "");
+      btn.style.background = opt.hex;
+      btn.title = opt.label;
+      btn.onclick = () => {
+        draftAppearance[propKey] = opt.hex;
+        renderWardrobeModal();
+      };
+      el.appendChild(btn);
+    }
+  };
+
+  renderSwatches("wardSkinGrid",  WARDROBE_OPTIONS.skins,  "skin");
+  renderSwatches("wardHairGrid",  WARDROBE_OPTIONS.hairs,  "hair");
+  renderSwatches("wardEyeGrid",   WARDROBE_OPTIONS.eyes,   "eyes");
+  renderSwatches("wardShirtGrid", WARDROBE_OPTIONS.shirts, "shirt");
+  renderSwatches("wardPantsGrid", WARDROBE_OPTIONS.pants,  "pants");
+
+  const hsEl = $("wardHairStyleGrid");
+  hsEl.innerHTML = "";
+  for (const st of WARDROBE_OPTIONS.hairStyles) {
+    const btn = document.createElement("button");
+    btn.className = draftAppearance.hairStyle === st.id ? "btn btn-gold btn-sm" : "btn btn-sm";
+    btn.textContent = st.label;
+    btn.onclick = () => {
+      draftAppearance.hairStyle = st.id;
+      renderWardrobeModal();
+    };
+    hsEl.appendChild(btn);
+  }
+}
+
+$("wardToggleArmorBtn").onclick = () => {
+  wardShowArmor = !wardShowArmor;
+  renderWardrobeModal();
+};
+
+$("wardRandomBtn").onclick = () => {
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  draftAppearance = {
+    skin:      pick(WARDROBE_OPTIONS.skins).hex,
+    hair:      pick(WARDROBE_OPTIONS.hairs).hex,
+    hairStyle: pick(WARDROBE_OPTIONS.hairStyles).id,
+    eyes:      pick(WARDROBE_OPTIONS.eyes).hex,
+    shirt:     pick(WARDROBE_OPTIONS.shirts).hex,
+    pants:     pick(WARDROBE_OPTIONS.pants).hex
+  };
+  renderWardrobeModal();
+};
+
+$("wardSaveBtn").onclick = () => {
+  net.send({ type: "update_appearance", appearance: draftAppearance });
+  closeAllModals();
+};
 
 $("exitInteriorBtn").onclick = () => net.send({ type: "exit_location" });
 $("muteBtn").onclick = () => {
@@ -1287,6 +1368,11 @@ window.addEventListener("keydown", (e) => {
     else { openModalByName("craft"); renderCraftModal(); }
     return;
   }
+  if (k === "u" && !e.repeat) {
+    if (openModal === "wardrobe") closeAllModals();
+    else openWardrobeModal();
+    return;
+  }
   if (openModal) return;
 
   if (k === "e" && !e.repeat) {
@@ -1350,6 +1436,15 @@ function animate(nowMs) {
 
   world.setCameraControl(camYaw, camPitch, firstPerson);
   world.render(nowMs, dt, myId);
+  if (openModal === "wardrobe") {
+    wardPreviewYaw += dt * 0.75;
+    world.renderWardrobePreview(
+      $("wardrobeCanvas"),
+      draftAppearance,
+      wardShowArmor ? (myState?.equip || {}) : {},
+      wardPreviewYaw
+    );
+  }
 
   // Surface-aware procedural footsteps
   const moving = !openModal && (keys.w || keys.a || keys.s || keys.d);
