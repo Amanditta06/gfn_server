@@ -68,7 +68,7 @@
     border-color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
   }
   input[type="color"] {
-    width: 38px; height: 26px; padding: 1px; background: #060e1a;
+    width: 36px; height: 24px; padding: 1px; background: #060e1a;
     border: 1px solid rgba(56, 189, 248, 0.45); border-radius: 4px; cursor: pointer;
   }
 
@@ -78,17 +78,17 @@
     border: 1px solid rgba(56, 189, 248, 0.30);
     border-top: 2px solid #38bdf8;
     border-radius: 5px;
-    padding: 11px 12px;
+    padding: 10px 12px;
     box-shadow: 0 14px 34px rgba(0, 0, 0, 0.62);
   }
 
   h1, h2, h3 { margin: 0; text-transform: uppercase; letter-spacing: 1px; }
-  h2 { font-size: 0.96rem; color: #38bdf8; font-weight: 900; }
+  h2 { font-size: 0.94rem; color: #38bdf8; font-weight: 900; }
   h3 { font-size: 0.68rem; color: #94a3b8; font-weight: 800; margin-bottom: 5px; }
-  .muted { color: #94a3b8; font-size: 0.73rem; }
+  .muted { color: #94a3b8; font-size: 0.72rem; }
 
   .badge {
-    font-size: 0.61rem; font-weight: 900; padding: 2px 6px; border-radius: 3px;
+    font-size: 0.60rem; font-weight: 900; padding: 2px 6px; border-radius: 3px;
     text-transform: uppercase; letter-spacing: 0.5px; display: inline-block;
   }
   .badge-tier { background: rgba(56, 189, 248, 0.20); border: 1px solid #38bdf8; color: #bae6fd; }
@@ -120,8 +120,8 @@
     font-size: 0.72rem; letter-spacing: 2px; color: #38bdf8;
     font-weight: 800; margin: 2px 0 14px; text-transform: uppercase;
   }
-  .tab-row { display: flex; gap: 6px; margin-bottom: 10px; }
-  .tab-row .btn { flex: 1; }
+  .tab-row { display: flex; gap: 5px; margin-bottom: 8px; flex-wrap: wrap; }
+  .tab-row .btn { flex: 1; min-width: 64px; }
   .auth-err {
     background: rgba(190, 18, 60, 0.25); border: 1px solid #fb7185;
     color: #fecdd3; padding: 8px 10px; border-radius: 4px;
@@ -137,7 +137,7 @@
   #dockTopBar {
     position: fixed; top: 10px; left: 10px; right: 10px; z-index: 22;
     display: flex; justify-content: space-between; align-items: center;
-    gap: 10px; flex-wrap: wrap; padding: 9px 14px;
+    gap: 10px; flex-wrap: wrap; padding: 8px 14px;
   }
   .top-left-brand { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .credits-pill {
@@ -162,27 +162,28 @@
   }
 
   .stat-kv {
-    display: flex; justify-content: space-between; font-size: 0.74rem;
-    padding: 3px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+    display: flex; justify-content: space-between; font-size: 0.72rem;
+    padding: 2.5px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.10);
   }
   .stat-kv b { color: #f8fafc; }
 
   /* AREA 0: FLEET OVERVIEW */
   #shipInfoPanel {
-    position: fixed; top: 76px; left: 10px; width: 290px;
-    max-height: calc(100vh - 255px); z-index: 18;
+    position: fixed; top: 72px; left: 10px; width: 288px;
+    max-height: calc(100vh - 252px); z-index: 18;
   }
   #fleetDock {
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-    width: min(1000px, 95vw); z-index: 18;
+    width: min(1020px, 95vw); z-index: 18;
   }
   #fleetCards {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0 9px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 7px 0 8px;
   }
   .ship-card {
+    display: flex; align-items: center; gap: 9px;
     background: rgba(13, 25, 43, 0.88);
     border: 1.5px solid rgba(56, 189, 248, 0.24);
-    border-radius: 5px; padding: 9px 11px; cursor: pointer;
+    border-radius: 5px; padding: 8px 10px; cursor: pointer;
     transition: border-color 0.12s, background 0.12s;
   }
   .ship-card:hover { border-color: #38bdf8; background: rgba(22, 39, 64, 0.94); }
@@ -191,81 +192,130 @@
     box-shadow: 0 0 18px rgba(56, 189, 248, 0.26);
   }
   .ship-card.invalid { border-color: #f43f5e; }
+  .ship-thumb-mini {
+    width: 68px; height: 46px; object-fit: contain; flex-shrink: 0;
+    background: radial-gradient(circle, rgba(56,189,248,0.16), rgba(4,12,22,0.7));
+    border: 1px solid rgba(56,189,248,0.22); border-radius: 4px;
+  }
   .ship-card-head {
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
-    margin-bottom: 3px;
+    margin-bottom: 2px;
   }
-  .ship-card-name { font-size: 0.85rem; font-weight: 900; color: #f8fafc; }
+  .ship-card-name { font-size: 0.82rem; font-weight: 900; color: #f8fafc; }
   .fleet-dock-foot {
     display: flex; justify-content: space-between; align-items: center;
-    gap: 8px; flex-wrap: wrap; border-top: 1px solid rgba(56, 189, 248, 0.18); padding-top: 8px;
+    gap: 8px; flex-wrap: wrap; border-top: 1px solid rgba(56, 189, 248, 0.18); padding-top: 7px;
   }
 
-  /* AREA 1: SHIPYARD REFIT */
+  /* AREA 1: VISUAL INVENTORY + DRAG-AND-DROP SHIPYARD REFIT */
   #refitLeftCol {
-    position: fixed; top: 76px; left: 10px; bottom: 12px; width: 300px;
+    position: fixed; top: 72px; left: 10px; bottom: 12px; width: 310px;
     display: flex; flex-direction: column; gap: 5px; z-index: 18;
   }
   #refitRightCol {
-    position: fixed; top: 76px; right: 10px; bottom: 12px; width: 390px;
+    position: fixed; top: 72px; right: 10px; bottom: 12px; width: 470px;
     display: flex; flex-direction: column; z-index: 18;
   }
   .tier-banner {
     display: flex; justify-content: space-between; align-items: center;
     background: rgba(14, 165, 233, 0.15); border: 1px solid #38bdf8;
-    border-radius: 4px; padding: 6px 9px; margin: 4px 0 6px;
+    border-radius: 4px; padding: 5px 9px; margin: 3px 0 5px;
   }
-  .meter-wrap { margin: 2px 0 6px; }
+  .meter-wrap { margin: 2px 0 5px; }
   .meter-head {
-    display: flex; justify-content: space-between; font-size: 0.71rem; font-weight: 800;
+    display: flex; justify-content: space-between; font-size: 0.69rem; font-weight: 800;
   }
   .meter-track {
-    height: 7px; background: rgba(148, 163, 184, 0.16);
-    border-radius: 999px; overflow: hidden; margin-top: 3px;
+    height: 6px; background: rgba(148, 163, 184, 0.16);
+    border-radius: 999px; overflow: hidden; margin-top: 2px;
   }
   .meter-fill { height: 100%; width: 0%; transition: width 0.15s; }
   .paint-row {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; margin: 4px 0; font-size: 0.72rem; font-weight: 700;
+    gap: 8px; margin: 3px 0; font-size: 0.70rem; font-weight: 700;
   }
-  .part-row {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    background: rgba(13, 25, 43, 0.88);
-    border: 1px solid rgba(56, 189, 248, 0.20);
-    border-radius: 4px; padding: 8px 9px; margin-bottom: 6px; font-size: 0.73rem;
-  }
-  .part-row.equipped {
-    border-color: #38bdf8; background: rgba(14, 165, 233, 0.18);
-  }
-  .slot-block {
-    background: rgba(13, 25, 43, 0.88);
-    border: 1px solid rgba(56, 189, 248, 0.24);
-    border-radius: 4px; padding: 8px 9px; margin-bottom: 7px;
-  }
-  .slot-head {
-    display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 5px; font-size: 0.72rem; font-weight: 900;
-  }
-  .slot-block select { margin: 0; padding: 6px 8px; font-size: 0.74rem; }
 
-  /* AREA 2: NAVAL ARMORY SHOP */
+  /* Visual Inventory Grid (3D Thumbnails + Drag-and-Drop!) */
+  .inv-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px;
+  }
+  .inv-tile {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 5px;
+    background: rgba(12, 24, 42, 0.92);
+    border: 1.5px solid rgba(56, 189, 248, 0.24);
+    border-radius: 5px; padding: 7px;
+    cursor: grab; transition: border-color 0.12s, transform 0.10s, background 0.12s;
+  }
+  .inv-tile:active { cursor: grabbing; transform: scale(0.98); }
+  .inv-tile:hover { border-color: #38bdf8; background: rgba(20, 38, 66, 0.96); }
+  .inv-tile.equipped {
+    border-color: #4ade80; background: rgba(21, 128, 61, 0.16);
+    box-shadow: 0 0 12px rgba(74, 222, 128, 0.20);
+  }
+  .part-thumb-box {
+    width: 100%; height: 64px; border-radius: 4px;
+    background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.18), rgba(4, 11, 20, 0.85));
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .part-thumb-img {
+    width: 100%; height: 100%; object-fit: contain; pointer-events: none;
+  }
+  .part-mini-bars {
+    display: flex; flex-direction: column; gap: 2px; margin-top: 2px;
+  }
+  .mini-bar-row {
+    display: flex; align-items: center; gap: 5px; font-size: 0.58rem; font-weight: 800; color: #94a3b8;
+  }
+  .mini-bar-row span:first-child { width: 32px; }
+  .mini-bar-track {
+    flex: 1; height: 4px; background: rgba(148, 163, 184, 0.16); border-radius: 999px; overflow: hidden;
+  }
+  .mini-bar-fill { height: 100%; border-radius: 999px; }
+
+  /* Hardpoint Drop Zones on Ship */
+  .slot-drop-zone {
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(13, 25, 43, 0.88);
+    border: 1.5px dashed rgba(56, 189, 248, 0.34);
+    border-radius: 5px; padding: 6px 8px; margin-bottom: 6px;
+    transition: border-color 0.12s, background 0.12s, transform 0.10s;
+  }
+  .slot-drop-zone.drag-over {
+    border-style: solid; border-color: #facc15;
+    background: rgba(250, 204, 21, 0.18);
+    transform: scale(1.015);
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.35);
+  }
+  .slot-drop-zone.compatible {
+    border-color: rgba(56, 189, 248, 0.65);
+  }
+  .slot-drop-thumb {
+    width: 58px; height: 40px; border-radius: 4px; flex-shrink: 0;
+    background: rgba(4, 11, 20, 0.78); border: 1px solid rgba(56, 189, 248, 0.22);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    font-size: 0.60rem; font-weight: 900; color: #64748b;
+  }
+  .slot-drop-thumb img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+  /* AREA 2: VISUAL NAVAL ARMORY SHOP */
   #dockShopArea {
-    position: fixed; top: 76px; left: 10px; right: 10px; bottom: 12px;
+    position: fixed; top: 72px; left: 10px; right: 10px; bottom: 12px;
     z-index: 18; display: flex; flex-direction: column; gap: 10px;
     pointer-events: auto;
   }
   #shopGrid {
     flex: 1; min-height: 0;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
     gap: 10px; padding-right: 4px; align-content: start;
   }
   .shop-card {
     background: rgba(8, 17, 30, 0.94);
     border: 1px solid rgba(56, 189, 248, 0.30);
-    border-radius: 5px; padding: 11px;
-    display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
+    border-radius: 5px; padding: 10px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
   }
-  .shop-card.owned { border-color: rgba(74, 222, 128, 0.45); opacity: 0.84; }
+  .shop-card.owned { border-color: rgba(74, 222, 128, 0.45); opacity: 0.88; }
 
   /* ==================== OVERLAYS (QUEUE / MATCH END) ==================== */
   .overlay {
@@ -310,7 +360,6 @@
     transition: opacity 0.09s;
   }
 
-  /* TOP-CENTER SCOREBOARD & SECTORS + MAIN BASES */
   #scoreHud {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -341,7 +390,6 @@
   .sec-pill.red  { background: rgba(225, 29, 72, 0.40); border-color: #fb7185; color: #ffe4e6; }
   .sec-pill.contested { border-color: #facc15; box-shadow: 0 0 10px rgba(250, 204, 21, 0.65); }
 
-  /* TOP-LEFT TACTICAL RADAR */
   #radarWrap {
     position: fixed; top: 10px; left: 10px; width: 186px;
     padding: 8px; pointer-events: auto;
@@ -353,7 +401,6 @@
   .battle-top-btns { display: flex; gap: 5px; margin-top: 6px; }
   .battle-top-btns .btn { flex: 1; }
 
-  /* TOP-RIGHT KILL FEED */
   #killFeed {
     position: fixed; top: 10px; right: 10px; width: 320px;
     display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
@@ -363,7 +410,6 @@
     padding: 4px 10px; border-radius: 4px; font-size: 0.69rem; font-weight: 800;
   }
 
-  /* BOTTOM-LEFT HELM, SPEED TELEGRAPH, RUDDER & SUBMARINE DEPTH */
   #helmHud {
     position: fixed; bottom: 12px; left: 12px; width: 295px;
     padding: 10px 12px; pointer-events: auto;
@@ -375,9 +421,7 @@
     text-align: center; padding: 3px 0; border-radius: 3px; font-size: 0.63rem; font-weight: 900;
     background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25); color: #94a3b8;
   }
-  .tel-step.active {
-    background: #0284c7; border-color: #38bdf8; color: #f8fafc;
-  }
+  .tel-step.active { background: #0284c7; border-color: #38bdf8; color: #f8fafc; }
   .tel-step.rev.active { background: #be123c; border-color: #fb7185; }
   .rudder-track {
     position: relative; height: 8px; background: rgba(148, 163, 184, 0.18);
@@ -392,7 +436,6 @@
     background: #facc15; border-radius: 2px; transform: translateX(-50%);
   }
 
-  /* BOTTOM-CENTER TACTICAL WEAPONS & AIR WING DOCK */
   #weaponsBar {
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -425,20 +468,17 @@
   .wpn-cd  { font-size: 0.63rem; font-weight: 800; color: #4ade80; margin-top: 2px; }
   .wpn-cd.reloading { color: #facc15; }
 
-  /* BOTTOM-RIGHT TACTICAL CONTROLS HINT */
   #controlsBox {
     position: fixed; bottom: 12px; right: 12px; width: 255px;
     padding: 8px 10px; font-size: 0.66rem; line-height: 1.48;
   }
 
-  /* SPECTATOR BAR */
   #spectateBar {
     position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 9px 14px; pointer-events: auto; z-index: 30;
   }
 
-  /* TOAST FEED */
   #toastFeed {
     position: fixed; bottom: 218px; left: 12px; width: 330px;
     display: flex; flex-direction: column-reverse; gap: 4px;
@@ -450,7 +490,9 @@
     font-size: 0.72rem; font-weight: 800;
   }
 
-  @media (max-width: 960px) {
+  @media (max-width: 1120px) {
+    #refitLeftCol { width: 270px; }
+    #refitRightCol { width: 390px; }
     #fleetCards { grid-template-columns: 1fr; }
     #controlsBox { display: none; }
   }
@@ -502,7 +544,7 @@
 
       <div style="display:flex; gap:5px; flex-wrap:wrap;">
         <button id="navFleetBtn" class="btn btn-cyan">Fleet Dock</button>
-        <button id="navRefitBtn" class="btn">Shipyard Refit</button>
+        <button id="navRefitBtn" class="btn">Shipyard &amp; Inventory</button>
         <button id="navShopBtn" class="btn">Naval Armory</button>
       </div>
     </div>
@@ -563,7 +605,7 @@
           <b>Territory Mode:</b> Hold Sectors A–C for points or capture Enemy Main Base for instant victory • <b>Deathmatch:</b> Sink all enemy ships or lead at 15:00.
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button id="fleetEditBtn" class="btn btn-cyan">Refit in Shipyard</button>
+          <button id="fleetEditBtn" class="btn btn-cyan">Refit &amp; Inventory</button>
           <button id="fleetResetBtn" class="btn btn-amber">Reset Blueprint</button>
           <button id="fleetShopBtn" class="btn">Naval Armory</button>
         </div>
@@ -571,13 +613,13 @@
     </div>
   </div>
 
-  <!-- AREA 1: MODULAR SHIPYARD REFIT -->
+  <!-- AREA 1: VISUAL INVENTORY + DRAG-AND-DROP SHIPYARD REFIT -->
   <div id="dockRefitArea" class="hidden">
     <div id="refitLeftCol" class="naval-card scroll-y">
-      <h2 style="margin-bottom:4px;">WARSHIP SPECS</h2>
+      <h2 style="margin-bottom:3px;">WARSHIP SPECS</h2>
 
       <label class="muted" for="refitNameInput">VESSEL NAME</label>
-      <input type="text" id="refitNameInput" maxlength="26" style="margin-bottom:6px;" />
+      <input type="text" id="refitNameInput" maxlength="26" style="margin-bottom:5px;" />
 
       <div class="paint-row">
         <span>Hull Paint <input type="color" id="refitPaintInput" value="#475569" /></span>
@@ -586,12 +628,12 @@
 
       <div class="tier-banner">
         <div>
-          <div style="font-size:0.63rem; color:#94a3b8; font-weight:800;">COMBAT RATING</div>
-          <div id="rfTierTxt" style="font-size:1.05rem; font-weight:900; color:#38bdf8;">TIER 6</div>
+          <div style="font-size:0.60rem; color:#94a3b8; font-weight:800;">COMBAT RATING</div>
+          <div id="rfTierTxt" style="font-size:1.02rem; font-weight:900; color:#38bdf8;">TIER 6</div>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:0.63rem; color:#94a3b8; font-weight:800;">MATCHMAKING (±1)</div>
-          <div id="rfBracketTxt" style="font-size:0.82rem; font-weight:900; color:#f8fafc;">TIER 5 – 7</div>
+          <div style="font-size:0.60rem; color:#94a3b8; font-weight:800;">MATCHMAKING (±1)</div>
+          <div id="rfBracketTxt" style="font-size:0.80rem; font-weight:900; color:#f8fafc;">TIER 5 – 7</div>
         </div>
       </div>
 
@@ -611,35 +653,42 @@
       <div class="stat-kv"><span>Rudder Turn Rate</span><b id="rfTurn">0</b></div>
       <div class="stat-kv"><span>Auto-AA Rating</span><b id="rfAa" style="color:#facc15;">0 DPS</b></div>
 
-      <div id="rfIssuesBox" style="margin:7px 0; font-size:0.71rem; font-weight:800; line-height:1.4;"></div>
+      <div id="rfIssuesBox" style="margin:6px 0; font-size:0.70rem; font-weight:800; line-height:1.35;"></div>
 
-      <div style="display:flex; gap:6px; margin-top:auto; padding-top:8px;">
+      <div style="display:flex; gap:6px; margin-top:auto; padding-top:6px;">
         <button id="refitSaveBtn" class="btn btn-green" style="flex:1.4;">Save Blueprint</button>
         <button id="refitRevertBtn" class="btn" style="flex:1;">Revert</button>
       </div>
     </div>
 
     <div id="refitRightCol" class="naval-card">
-      <h2 style="margin-bottom:8px;">MODULAR REFIT</h2>
-      <div class="tab-row" style="margin-bottom:8px;">
-        <button id="rtHullBtn" class="btn btn-cyan btn-sm">Hull</button>
-        <button id="rtEngineBtn" class="btn btn-sm">Engine</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
+        <h2>VISUAL INVENTORY &amp; HARDPOINTS</h2>
+        <span class="badge badge-tier">DRAG OR CLICK</span>
+      </div>
+
+      <div class="tab-row" style="margin-bottom:6px;">
+        <button id="rtHullBtn" class="btn btn-cyan btn-sm">Hulls</button>
+        <button id="rtEngineBtn" class="btn btn-sm">Engines</button>
         <button id="rtArmorBtn" class="btn btn-sm">Armor</button>
-        <button id="rtSlotsBtn" class="btn btn-sm">Weapons &amp; Air</button>
+        <button id="rtWeaponsBtn" class="btn btn-sm">Weapons</button>
+        <button id="rtAirBtn" class="btn btn-sm">Air &amp; Heli</button>
       </div>
-      <div id="refitTabHint" class="muted" style="font-size:0.69rem; margin-bottom:8px;">
-        Choose your Hull class: PT Boat, Corvette, Frigate, Submarine, DDG, Cruiser, Hybrid LHD, or Supercarrier CVN.
+
+      <div id="refitTabHint" class="muted" style="font-size:0.68rem; margin-bottom:7px;">
+        Drag any 3D module onto a matching slot on your warship — or click to mount.
       </div>
+
       <div id="refitCatalogList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
     </div>
   </div>
 
-  <!-- AREA 2: NAVAL ARMORY SHOP -->
+  <!-- AREA 2: VISUAL NAVAL ARMORY SHOP -->
   <div id="dockShopArea" class="hidden">
     <div class="naval-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; flex-shrink:0;">
       <div>
         <h2>NAVAL ARMORY SHOP</h2>
-        <div class="muted" style="font-size:0.71rem;">Unlock Destroyers, Cruisers, Carriers, Nuclear Plants, Railguns, Ballistic Missiles, SeaRAM AA &amp; Jet Squadrons.</div>
+        <div class="muted" style="font-size:0.71rem;">Inspect 3D modules &amp; visual gauges — unlock Destroyers, Cruisers, Carriers, Nuclear Plants, Railguns, Ballistic Missiles, SeaRAM AA &amp; Jet Squadrons.</div>
       </div>
       <div style="display:flex; gap:5px; flex-wrap:wrap;">
         <button id="shopCatAll" class="btn btn-cyan btn-sm">All</button>
@@ -676,7 +725,6 @@
 <div id="battleHud" class="hidden">
   <div id="hitmarker"></div>
 
-  <!-- TOP-LEFT TACTICAL RADAR -->
   <div id="radarWrap" class="naval-card">
     <canvas id="radarCanvas" width="168" height="168"></canvas>
     <div class="battle-top-btns">
@@ -685,7 +733,6 @@
     </div>
   </div>
 
-  <!-- TOP-CENTER SCOREBOARD, CLOCK & SECTORS -->
   <div id="scoreHud">
     <div class="score-bar">
       <div class="team-score blue">
@@ -704,10 +751,8 @@
     <div id="sectorStrip"></div>
   </div>
 
-  <!-- TOP-RIGHT KILL FEED -->
   <div id="killFeed"></div>
 
-  <!-- BOTTOM-LEFT HELM, ENGINE TELEGRAPH, RUDDER & SUBMARINE DEPTH -->
   <div id="helmHud" class="naval-card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
       <strong id="hudShipName" style="font-size:0.82rem; color:#38bdf8;">FFG-01 HORIZON</strong>
@@ -741,7 +786,6 @@
       <div id="rudderMarker"></div>
     </div>
 
-    <!-- SUBMARINE DEPTH & BATTERY (SHOWN ONLY FOR SUBMARINES) -->
     <div id="subDepthBox" class="hidden" style="margin-top:6px; padding-top:6px; border-top:1px solid rgba(56,189,248,0.22);">
       <div style="display:flex; justify-content:space-between; font-size:0.67rem; font-weight:800; margin-bottom:4px;">
         <span style="color:#22d3ee;">DEPTH [Q/E]</span>
@@ -759,13 +803,11 @@
     </div>
   </div>
 
-  <!-- BOTTOM-CENTER WEAPON GROUPS & AIR WING LAUNCHERS -->
   <div id="weaponsBar">
     <div id="targetLockBanner" class="hidden">TARGET LOCKED: ENEMY SHIP</div>
     <div class="wpn-dock" id="wpnDockList"></div>
   </div>
 
-  <!-- BOTTOM-RIGHT CONTROLS CHEAT SHEET -->
   <div id="controlsBox" class="naval-card">
     <h3 style="margin-top:0; color:#38bdf8;">BRIDGE CONTROLS</h3>
     <div><b>W / S</b> — Engine Telegraph (Rev to Full)</div>
@@ -777,7 +819,6 @@
     <div><b>F</b> — Damage Control • <b>Q / E</b> — Sub Surface / Dive</div>
   </div>
 
-  <!-- SPECTATOR BAR (WHEN SHIP IS SUNK) -->
   <div id="spectateBar" class="naval-card hidden">
     <span style="font-size:0.75rem; font-weight:900; color:#38bdf8;">SPECTATING:</span>
     <b id="spectateNameTxt" style="font-size:0.79rem; color:#f8fafc;">-</b>
