@@ -703,8 +703,9 @@ function renderRefitCatalog() {
 
     dz.addEventListener("dragover", (e) => {
       if (!draggedPart) return;
+      const isWpn = Boolean(WEAPONS[draggedPart.id]);
       const ok =
-        (draggedPart.kind === "weapon" && sl.type === draggedPart.slotType) ||
+        (isWpn && sl.type === draggedPart.slotType) ||
         (draggedPart.kind === "air" && canEquipInSlot(sl.type, draggedPart.id));
       if (ok) {
         e.preventDefault();
@@ -777,10 +778,11 @@ function renderRefitCatalog() {
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", `${kind}:${def.id}`);
       }
+      const isWpn = Boolean(WEAPONS[def.id]);
       // Highlight compatible drop slots on the ship
       for (const el of listEl.querySelectorAll(".slot-drop-zone")) {
         const ok =
-          (kind === "weapon" && el.dataset.slotType === def.slotType) ||
+          (isWpn && el.dataset.slotType === def.slotType) ||
           (kind === "air" && canEquipInSlot(el.dataset.slotType, def.id));
         el.classList.toggle("compatible", ok);
       }
@@ -833,7 +835,7 @@ function renderRefitCatalog() {
     const eqSet = new Set(Object.values(sMap).filter(Boolean));
     for (const w of Object.values(WEAPONS)) {
       const tag = w.slotType === "gun" ? "GUN" : w.slotType === "missile" ? "MSL" : w.slotType === "torp" ? "TORP" : "AA";
-      makeTile("weapon", "weapons", w, eqSet.has(w.id), tag);
+      makeTile(w.slotType, "weapons", w, eqSet.has(w.id), tag);
     }
   }
 
