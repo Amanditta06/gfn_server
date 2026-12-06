@@ -336,7 +336,26 @@
     border-radius: 999px; overflow: hidden; margin: 3px 0 7px;
   }
   .bond-fill { height: 100%; transition: width 0.16s; }
-
+  /* WARDROBE SWATCHES & 3D PREVIEW */
+  #wardrobeCanvas {
+    display: block; margin: 0 auto;
+    width: 220px; height: 280px;
+    background: radial-gradient(circle at 50% 42%, rgba(212, 175, 106, 0.16), rgba(9, 11, 16, 0.94));
+    border: 1px solid rgba(212, 175, 106, 0.36); border-radius: 4px;
+  }
+  .swatch-grid {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+  }
+  .swatch-btn {
+    width: 28px; height: 28px; border-radius: 3px; cursor: pointer;
+    border: 2px solid rgba(255, 255, 255, 0.18); padding: 0;
+    transition: transform 0.1s, border-color 0.1s;
+  }
+  .swatch-btn:hover { transform: scale(1.1); border-color: #facc15; }
+  .swatch-btn.active {
+    border-color: #fef08a; box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.55);
+    transform: scale(1.1);
+  }
   @media (max-width: 900px) {
     .split-2, .split-even { grid-template-columns: 1fr; }
     #controlsBox, #topRightPanel { display: none; }
@@ -407,8 +426,9 @@
     <div class="hud-btn-grid">
       <button id="openInvBtn" class="btn btn-sm">Pack [I]</button>
       <button id="openCraftBtn" class="btn btn-sm">Craft [C]</button>
+      <button id="openWardrobeBtn" class="btn btn-gold btn-sm">Skin [U]</button>
       <button id="muteBtn" class="btn btn-sm">SFX On</button>
-      <button id="exitInteriorBtn" class="btn btn-frost btn-sm hidden">Exit Door</button>
+      <button id="exitInteriorBtn" class="btn btn-frost btn-sm hidden" style="grid-column: span 2;">Exit Door</button>
     </div>
   </div>
 
@@ -455,6 +475,7 @@
     <div><b>Left-Click</b> — Attack / Chop / Mine</div>
     <div><b>E</b> — Talk / Enter / Harvest / Chest / Bed</div>
     <div><b>I</b> — Inventory &amp; Gear • <b>C</b> — Craft &amp; Build</div>
+    <div><b>U</b> — Wardrobe &amp; Custom Skin</div>
     <div><b>V</b> — 1st / 3rd Person • <b>Esc</b> — Close Menu</div>
   </div>
 </div>
@@ -671,7 +692,51 @@
     </div>
   </div>
 </div>
+<!-- ==================== WARDROBE / CUSTOM SKIN MODAL ==================== -->
+<div id="wardrobeOverlay" class="overlay hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div>
+        <h2 class="serif" style="font-size:1.15rem;">WARDROBE &amp; APPEARANCE</h2>
+        <div class="muted">Customize your character's pixel skin, hair, eyes, and base clothing (saved to your account).</div>
+      </div>
+      <button id="closeWardrobeBtn" class="btn btn-crimson btn-sm">Close [Esc]</button>
+    </div>
 
+    <div class="split-2">
+      <div class="col-box" style="align-items:center; justify-content:space-between;">
+        <canvas id="wardrobeCanvas" width="220" height="280"></canvas>
+        <div style="display:flex; gap:6px; width:100%; margin-top:8px;">
+          <button id="wardToggleArmorBtn" class="btn btn-sm" style="flex:1;">Preview: Base Skin</button>
+          <button id="wardRandomBtn" class="btn btn-frost btn-sm">Random</button>
+        </div>
+        <button id="wardSaveBtn" class="btn btn-gold serif" style="width:100%; margin-top:6px; padding:9px;">
+          Save Appearance
+        </button>
+      </div>
+
+      <div class="col-box scroll-y">
+        <h3>SKIN TONE</h3>
+        <div id="wardSkinGrid" class="swatch-grid"></div>
+
+        <h3>HAIR COLOR</h3>
+        <div id="wardHairGrid" class="swatch-grid"></div>
+
+        <h3>HAIR STYLE</h3>
+        <div id="wardHairStyleGrid" class="tab-row" style="margin-bottom:10px;"></div>
+
+        <h3>EYE COLOR</h3>
+        <div id="wardEyeGrid" class="swatch-grid"></div>
+
+        <h3>BASE TUNIC / SHIRT</h3>
+        <div id="wardShirtGrid" class="swatch-grid"></div>
+
+        <h3>BASE PANTS</h3>
+        <div id="wardPantsGrid" class="swatch-grid"></div>
+      </div>
+    </div>
+  </div>
+</div>
 <!-- TOAST FEED -->
 <div id="toastFeed"></div>
 
