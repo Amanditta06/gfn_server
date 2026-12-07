@@ -576,55 +576,58 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
   const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
 
-  // 1. G-FORCE PHYSIOLOGY (Modern G-suits in Tier VII–VIII slightly improve G tolerance)
+  // 1. G-FORCE PHYSIOLOGY (Gradual G-tolerance scaling by aircraft Tier within the nation)
   const rawG = plane.onGround
     ? 1.0
     : clamp(basis.up.y + (fwdSpeed * plane.angVel.p) / 9.81, -6.8, 12.5);
   plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
 
-  const gLimitOnset = def.tier >= 7 ? 5.2 : def.tier >= 5 ? 4.6 : 4.2;
+  const tierStep = clamp((def.tier || 1) - 1, 0, 7); // 0 (Tier I) -> 7 (Tier VIII)
+  const gOnset = 4.2 + tierStep * 0.42;            // 4.2 G (T-I) up to 7.14 G (T-VIII)
+  const negOnset = -(1.6 + tierStep * 0.24);        // -1.6 G (T-I) up to -3.28 G (T-VIII)
+  const gRateScale = clamp(1.0 - tierStep * 0.085, 0.36, 1.0);
+  const gRecScale = 1.0 + tierStep * 0.14;
+  const glocDurScale = clamp(1.0 - tierStep * 0.075, 0.45, 1.0);
+
   if (plane.onGround || plane.isBot) {
-    plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * dt);
-    plane.gRed   = Math.max(0, (plane.gRed || 0) - 0.55 * dt);
+    plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * gRecScale * dt);
+    plane.gRed   = Math.max(0, (plane.gRed || 0) - 0.55 * gRecScale * dt);
     plane.glocTimer = 0;
     plane.peakG = 1.0;
   } else if (plane.glocTimer > 0) {
     plane.glocTimer = Math.max(0, plane.glocTimer - dt);
     plane.gBlack = 1.0;
-    plane.gRed = Math.max(0, (plane.gRed || 0) - 0.35 * dt);
+    plane.gRed = Math.max(0, (plane.gRed || 0) - 0.35 * gRecScale * dt);
     if (plane.glocTimer <= 0) {
-      plane.gBlack = 0.92;
+      plane.gBlack = clamp(0.92 - tierStep * 0.04, 0.62, 0.92);
       plane.peakG = 1.0;
     }
   } else {
-    if (plane.gForce > gLimitOnset) {
-      const excessG = plane.gForce - gLimitOnset;
-      plane.peakG = Math.max(plane.peakG || gLimitOnset, plane.gForce);
-      const blackRate = 0.080 + excessG * 0.085 + Math.max(0, excessG - 3.0) * 0.045;
+    if (plane.gForce > gOnset) {
+      const excessG = plane.gForce - gOnset;
+      plane.peakG = Math.max(plane.peakG || gOnset, plane.gForce);
+      const blackRate = (0.080 + excessG * 0.085 + Math.max(0, excessG - 3.0) * 0.045) * gRateScale;
       plane.gBlack = clamp((plane.gBlack || 0) + blackRate * dt, 0, 1);
 
       if (plane.gBlack >= 1.0) {
-        plane.glocTimer = clamp(1.0 + Math.max(0, plane.peakG - (gLimitOnset + 1.0)) * 0.20, 1.0, 2.0);
+        const rawGloc = clamp(1.0 + Math.max(0, plane.peakG - (gOnset + 1.0)) * 0.20, 1.0, 2.0);
+        plane.glocTimer = clamp(rawGloc * glocDurScale, 0.45, 2.0);
       }
-    } else if (plane.gForce < gLimitOnset - 0.6) {
-      const recRate = 0.22 + clamp((gLimitOnset - 0.6 - plane.gForce) * 0.055, 0, 0.24);
+    } else if (plane.gForce < gOnset - 0.6) {
+      const recRate = (0.20 + clamp((gOnset - 0.6 - plane.gForce) * 0.055, 0, 0.24)) * gRecScale;
       plane.gBlack = Math.max(0, (plane.gBlack || 0) - recRate * dt);
       if (plane.gBlack < 0.08) plane.peakG = 1.0;
     }
 
-    if (plane.gForce < -1.8) {
-      const negExcess = -1.8 - plane.gForce;
-      const redRate = 0.11 + negExcess * 0.14;
+    if (plane.gForce < negOnset) {
+      const negExcess = negOnset - plane.gForce;
+      const redRate = (0.11 + negExcess * 0.14) * gRateScale;
       plane.gRed = clamp((plane.gRed || 0) + redRate * dt, 0, 1);
-    } else if (plane.gForce > -1.0) {
-      const redRec = 0.20 + clamp((plane.gForce + 1.0) * 0.055, 0, 0.20);
+    } else if (plane.gForce > negOnset + 0.6) {
+      const redRec = (0.20 + clamp((plane.gForce - (negOnset + 0.6)) * 0.055, 0, 0.20)) * gRecScale;
       plane.gRed = Math.max(0, (plane.gRed || 0) - redRec * dt);
     }
   }
-
-  const gCtrlMult = (plane.glocTimer || 0) > 0
-    ? 0.0
-    : Math.min(1.0 - (plane.gBlack || 0) * 0.75, 1.0 - (plane.gRed || 0) * 0.50);
 
   // 2. PROGRESSIVE STALL & DIVE RECOVERY
   if (plane.onGround) {
