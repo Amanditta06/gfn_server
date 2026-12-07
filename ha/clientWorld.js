@@ -1,8 +1,7 @@
 // =========================================================================
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
-// 17 WWI/WWII Prop Aircraft (Single & Twin-Engine XP-50) • Taildragger Gear
-// Manual Landing Gear Animation ([G]) • Visual Part Damage • Parachute
-// Twin Runways • Instanced Clouds • Smooth 60FPS Slerp • Tracers & Smoke
+// 17 Visually Distinct WWI/WWII Prop Aircraft • Zero Z-Fighting Geometry
+// Manual Landing Gear ([G]) • Visual Part Damage • Parachute • Twin Runways
 // =========================================================================
 
 import * as THREE from "three";
@@ -36,7 +35,7 @@ function addBox(parent, mat, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 
   return m;
 }
 
-// ==================== PROCEDURAL RUNWAY & BLOCKY MATERIALS ====================
+// ==================== PROCEDURAL RUNWAY & BLOCKY MATERIALS (ZERO Z-FIGHTING) ====================
 function makeRunwayTex(teamColorHex) {
   const c = document.createElement("canvas");
   c.width = 128; c.height = 512;
@@ -72,20 +71,46 @@ function makeRunwayTex(teamColorHex) {
   return tex;
 }
 
-const MAT_RUNWAY_BLUE = new THREE.MeshLambertMaterial({ map: makeRunwayTex("#3b82f6") });
-const MAT_RUNWAY_RED  = new THREE.MeshLambertMaterial({ map: makeRunwayTex("#ef4444") });
+const MAT_RUNWAY_BLUE = new THREE.MeshLambertMaterial({
+  map: makeRunwayTex("#3b82f6"),
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2
+});
+const MAT_RUNWAY_RED = new THREE.MeshLambertMaterial({
+  map: makeRunwayTex("#ef4444"),
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2
+});
+
 const MAT_HANGAR_WALL = getSolidMat("#525b68");
 const MAT_HANGAR_ROOF = getSolidMat("#333d4b");
-const MAT_GLASS       = new THREE.MeshPhongMaterial({ color: "#7dd3fc", specular: 0xffffff, shininess: 90, transparent: true, opacity: 0.78 });
-const MAT_DARK_STEEL  = getSolidMat("#1e293b", 40);
-const MAT_TIRE        = getSolidMat("#111827");
-const MAT_PROP_BLADE  = getSolidMat("#292524");
-const MAT_PROP_TIP    = getSolidMat("#facc15");
-const MAT_GUN_BARREL  = getSolidMat("#0f172a", 50);
-const MAT_CLOUD       = new THREE.MeshLambertMaterial({ color: "#f8fafc", transparent: true, opacity: 0.90 });
-const MAT_CHUTE       = getSolidMat("#f8fafc");
-const MAT_CHUTE_TRIM  = getSolidMat("#f97316");
-const MAT_CHUTE_CORD  = getSolidMat("#cbd5e1");
+const MAT_GLASS = new THREE.MeshPhongMaterial({
+  color: "#7dd3fc",
+  specular: 0xffffff,
+  shininess: 95,
+  transparent: true,
+  opacity: 0.78,
+  depthWrite: true
+});
+const MAT_DARK_STEEL = getSolidMat("#1e293b", 40);
+const MAT_RADIATOR   = getSolidMat("#0b0f17");
+const MAT_EXHAUST    = getSolidMat("#451a03");
+const MAT_TIRE       = getSolidMat("#111827");
+const MAT_PROP_BLADE = getSolidMat("#292524");
+const MAT_PROP_TIP   = getSolidMat("#facc15");
+const MAT_GUN_BARREL = getSolidMat("#0f172a", 50);
+const MAT_WHITE      = getSolidMat("#f1f5f9");
+const MAT_BLACK      = getSolidMat("#0f172a");
+const MAT_CRIMSON    = getSolidMat("#b91c1c");
+const MAT_YELLOW     = getSolidMat("#eab308");
+const MAT_RAF_BLUE   = getSolidMat("#1d4ed8");
+const MAT_WOOD       = getSolidMat("#5c3d24");
+const MAT_CLOUD      = new THREE.MeshLambertMaterial({ color: "#f8fafc", transparent: true, opacity: 0.90 });
+const MAT_CHUTE      = getSolidMat("#f8fafc");
+const MAT_CHUTE_TRIM = getSolidMat("#f97316");
+const MAT_CHUTE_CORD = getSolidMat("#cbd5e1");
 
 // ==================== SIMPLE TERRAIN + TWIN OPPOSING RUNWAYS & HANGARS ====================
 function buildAirspaceTerrain() {
@@ -136,22 +161,24 @@ function buildAirspaceTerrain() {
     const isBlue = key === "blue";
     const teamMat = getSolidMat(isBlue ? "#3b82f6" : "#ef4444");
 
-    addBox(group, isBlue ? MAT_RUNWAY_BLUE : MAT_RUNWAY_RED, rw.width, 0.5, rw.length, rw.x, rw.y - 0.1, rw.z);
+    // Raised slightly above terrain plateau with polygonOffset -> zero runway flicker at any altitude!
+    addBox(group, isBlue ? MAT_RUNWAY_BLUE : MAT_RUNWAY_RED, rw.width, 0.36, rw.length, rw.x, rw.y + 0.08, rw.z);
 
     const sideX = isBlue ? 80 : -80;
     for (const zOff of [-125, 45]) {
       const hz = rw.z + zOff;
       addBox(group, MAT_HANGAR_WALL, 34, 15, 44, sideX, rw.y + 7.5, hz);
-      addBox(group, MAT_HANGAR_ROOF, 38, 3.5, 48, sideX, rw.y + 16.5, hz);
-      addBox(group, teamMat, 38.4, 2.2, 6, sideX, rw.y + 15.2, hz);
-      addBox(group, MAT_DARK_STEEL, 2, 11, 28, sideX + (isBlue ? -17.2 : 17.2), rw.y + 5.5, hz);
+      addBox(group, MAT_HANGAR_ROOF, 38, 3.2, 48, sideX, rw.y + 16.6, hz);
+      // Team roof stripe sits cleanly proud of roof (never coplanar!)
+      addBox(group, teamMat, 38.4, 2.0, 6.0, sideX, rw.y + 18.4, hz);
+      addBox(group, MAT_DARK_STEEL, 1.4, 11, 28, sideX + (isBlue ? -17.7 : 17.7), rw.y + 5.5, hz);
     }
 
     const tz = rw.z - 40;
-    addBox(group, MAT_HANGAR_WALL, 12, 24, 12, sideX, rw.y + 12, tz);
-    addBox(group, MAT_GLASS,       15,  6, 15, sideX, rw.y + 26, tz);
-    addBox(group, MAT_HANGAR_ROOF, 17,  2, 17, sideX, rw.y + 30, tz);
-    addBox(group, teamMat,          3,  6,  3, sideX, rw.y + 34, tz);
+    addBox(group, MAT_HANGAR_WALL, 12, 24, 12, sideX, rw.y + 12.0, tz);
+    addBox(group, MAT_GLASS,       15,  6, 15, sideX, rw.y + 27.0, tz);
+    addBox(group, MAT_HANGAR_ROOF, 17,  2, 17, sideX, rw.y + 31.0, tz);
+    addBox(group, teamMat,          3,  6,  3, sideX, rw.y + 35.0, tz);
 
     for (let dz = -rw.length * 0.45; dz <= rw.length * 0.45; dz += 55) {
       addBox(group, teamMat, 2.0, 1.4, 2.0, rw.x - rw.width * 0.5 - 3, rw.y + 0.7, rw.z + dz);
@@ -159,7 +186,7 @@ function buildAirspaceTerrain() {
     }
   }
 
-  // Lightweight Instanced Blocky Clouds
+  // Lightweight Instanced Blocky Clouds (zero overlapping coplanar faces)
   const cloudMats = [];
   const dummy = new THREE.Object3D();
   for (let i = 0; i < 65; i++) {
@@ -183,7 +210,8 @@ function buildAirspaceTerrain() {
     dummy.updateMatrix();
     cloudMats.push(dummy.matrix.clone());
 
-    dummy.position.set(cx + cw * 0.14, cy + ch * 0.6, cz - cd * 0.1);
+    // Top puff rests cleanly on top face of base cloud block
+    dummy.position.set(cx + cw * 0.14, cy + ch * 0.875, cz - cd * 0.1);
     dummy.scale.set(cw * 0.62, ch * 0.75, cd * 0.65);
     dummy.updateMatrix();
     cloudMats.push(dummy.matrix.clone());
@@ -197,157 +225,438 @@ function buildAirspaceTerrain() {
   return group;
 }
 
-// ==================== BLOCKY PROPELLER HELPER ====================
-function buildPropellerPivot(accentMat, x, y, z, fourBlade = false, scale = 1.0) {
+// ==================== BLOCKY AIRCRAFT COMPONENT HELPERS (ANTI-CLIPPING) ====================
+function buildPropellerPivot(spinnerMat, x, y, z, blades = 2, scale = 1.0) {
   const piv = new THREE.Group();
   piv.position.set(x, y, z);
-  addBox(piv, accentMat,      0.40 * scale, 0.40 * scale, 0.44 * scale, 0, 0, 0.08);
-  addBox(piv, MAT_PROP_BLADE, 0.20 * scale, 2.20 * scale, 0.08 * scale, 0, 0, 0.12);
-  addBox(piv, MAT_PROP_TIP,   0.21 * scale, 0.22 * scale, 0.09 * scale, 0,  1.02 * scale, 0.12);
-  addBox(piv, MAT_PROP_TIP,   0.21 * scale, 0.22 * scale, 0.09 * scale, 0, -1.02 * scale, 0.12);
-  if (fourBlade) {
-    addBox(piv, MAT_PROP_BLADE, 2.20 * scale, 0.20 * scale, 0.08 * scale, 0, 0, 0.12);
-    addBox(piv, MAT_PROP_TIP,   0.22 * scale, 0.21 * scale, 0.09 * scale,  1.02 * scale, 0, 0.12);
-    addBox(piv, MAT_PROP_TIP,   0.22 * scale, 0.21 * scale, 0.09 * scale, -1.02 * scale, 0, 0.12);
+
+  // Tapered blocky spinner (two stepped blocks — no coplanar overlap)
+  addBox(piv, spinnerMat, 0.42 * scale, 0.42 * scale, 0.30 * scale, 0, 0, 0.15 * scale);
+  addBox(piv, spinnerMat, 0.26 * scale, 0.26 * scale, 0.22 * scale, 0, 0, 0.41 * scale);
+
+  const bZ = 0.14 * scale;
+  if (blades === 3) {
+    for (let i = 0; i < 3; i++) {
+      const ang = (i * Math.PI * 2) / 3;
+      const bHolder = new THREE.Group();
+      bHolder.rotation.z = ang;
+      addBox(bHolder, MAT_PROP_BLADE, 0.18 * scale, 0.96 * scale, 0.06 * scale, 0, 0.56 * scale, bZ);
+      addBox(bHolder, MAT_PROP_TIP,   0.19 * scale, 0.16 * scale, 0.07 * scale, 0, 1.12 * scale, bZ);
+      piv.add(bHolder);
+    }
+  } else {
+    // 2-blade vertical
+    addBox(piv, MAT_PROP_BLADE, 0.19 * scale, 2.02 * scale, 0.06 * scale, 0,  0,            bZ);
+    addBox(piv, MAT_PROP_TIP,   0.20 * scale, 0.16 * scale, 0.07 * scale, 0,  1.09 * scale, bZ);
+    addBox(piv, MAT_PROP_TIP,   0.20 * scale, 0.16 * scale, 0.07 * scale, 0, -1.09 * scale, bZ);
+    if (blades === 4) {
+      // 4-blade horizontal offset by +0.07 on Z so blades never Z-fight at center!
+      const bZ2 = bZ + 0.07 * scale;
+      addBox(piv, MAT_PROP_BLADE, 2.02 * scale, 0.19 * scale, 0.06 * scale,  0,            0, bZ2);
+      addBox(piv, MAT_PROP_TIP,   0.16 * scale, 0.20 * scale, 0.07 * scale,  1.09 * scale, 0, bZ2);
+      addBox(piv, MAT_PROP_TIP,   0.16 * scale, 0.20 * scale, 0.07 * scale, -1.09 * scale, 0, bZ2);
+    }
   }
   return piv;
 }
 
-// ==================== MINECRAFT-STYLE BLOCKY WWI & WWII AIRCRAFT MODELS ====================
-// Frame convention matches catalog.js: +Z = Nose, -Z = Tail, +Y = Cockpit Up, +X = Left Wing, -X = Right Wing
+// Add nation insignia sitting cleanly proud (+0.03 thick) of the wing surface (zero Z-fighting)
+function addWingInsignia(parent, nation, x, y, z, wingH) {
+  const h1 = wingH + 0.03;
+  const h2 = wingH + 0.05;
+  if (nation === "japan") {
+    addBox(parent, MAT_CRIMSON, 0.92, h1, 0.92, x, y, z);
+  } else if (nation === "germany") {
+    // Balkenkreuz (white border + black cross proud on top)
+    addBox(parent, MAT_WHITE, 0.88, h1, 0.30, x, y, z);
+    addBox(parent, MAT_WHITE, 0.30, h1, 0.88, x, y, z);
+    addBox(parent, MAT_BLACK, 0.72, h2, 0.18, x, y, z);
+    addBox(parent, MAT_BLACK, 0.18, h2, 0.72, x, y, z);
+  } else if (nation === "britain") {
+    addBox(parent, MAT_RAF_BLUE, 0.92, h1, 0.92, x, y, z);
+    addBox(parent, MAT_CRIMSON,  0.48, h2, 0.48, x, y, z);
+  } else if (nation === "ussr") {
+    addBox(parent, MAT_CRIMSON, 0.80, h1, 0.80, x, y, z);
+    addBox(parent, MAT_WHITE,   0.32, h2, 0.32, x, y, z);
+  } else {
+    // USA bar & star block
+    addBox(parent, MAT_RAF_BLUE, 1.15, h1, 0.48, x, y, z);
+    addBox(parent, MAT_WHITE,    0.95, h2, 0.22, x, y, z);
+  }
+}
+
+// Clean greenhouse or bubble canopy with proud framing (zero glass/frame clipping!)
+function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
+  if (style === "open") {
+    addBox(parent, MAT_DARK_STEEL, fuseW * 0.64, 0.14, 0.92, 0, fuseTopY + 0.07, zCenter);
+    addBox(parent, MAT_GLASS,      fuseW * 0.56, 0.34, 0.08, 0, fuseTopY + 0.24, zCenter + 0.46, -0.45, 0, 0);
+    addBox(parent, MAT_WOOD,       0.38,         0.36, 0.38, 0, fuseTopY + 0.28, zCenter - 0.10);
+    return;
+  }
+
+  if (style === "bubble") {
+    // Teardrop bubble canopy (P-51D, P-47D, Yak-3, Fw 190)
+    const cw = fuseW * 0.60;
+    addBox(parent, MAT_GLASS, cw,        0.54, 1.48, 0, fuseTopY + 0.27, zCenter);
+    addBox(parent, MAT_GLASS, cw * 0.82, 0.20, 1.04, 0, fuseTopY + 0.64, zCenter - 0.04);
+    addBox(parent, frameMat,  cw + 0.04, 0.10, 0.12, 0, fuseTopY + 0.52, zCenter + 0.56);
+    addBox(parent, frameMat,  cw + 0.04, 0.10, 0.12, 0, fuseTopY + 0.52, zCenter - 0.42);
+    return;
+  }
+
+  if (style === "il2_twin") {
+    // Long armored IL-2 greenhouse + rear dorsal gunner station & tail gun!
+    const cw = fuseW * 0.58;
+    addBox(parent, MAT_GLASS,      cw,        0.52, 1.85, 0, fuseTopY + 0.26, zCenter + 0.15);
+    addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter + 0.65);
+    addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter - 0.05);
+    addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter - 0.68);
+    // Rear gunner dorsal hump & 12.7mm defensive barrel
+    addBox(parent, frameMat,       cw * 0.90, 0.34, 0.72, 0, fuseTopY + 0.17, zCenter - 1.12);
+    addBox(parent, MAT_GUN_BARREL, 0.10,      0.10, 0.88, 0, fuseTopY + 0.44, zCenter - 1.48, -0.22, 0, 0);
+    return;
+  }
+
+  // Standard WWII framed greenhouse + razorback spine (Spitfire, Bf 109, P-40, Hurricane, Zero, Yak-1, Ki-61, XP-50)
+  const cw = fuseW * 0.60;
+  const isAngular = style === "angular";
+  const cLen = isAngular ? 1.56 : 1.72;
+  addBox(parent, MAT_GLASS, cw,        0.52, cLen, 0, fuseTopY + 0.26, zCenter);
+  addBox(parent, frameMat,  cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.50, zCenter + cLen * 0.25);
+  addBox(parent, frameMat,  cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.50, zCenter - cLen * 0.22);
+  // Razorback fuselage fairing behind canopy (distinctly narrower than fuselage -> zero clipping)
+  addBox(parent, frameMat,  cw * 0.78, 0.36, 1.05, 0, fuseTopY + 0.18, zCenter - cLen * 0.5 - 0.52);
+}
+
+// ==================== 17 VISUALLY UNIQUE BLOCKY WWI & WWII AIRCRAFT MODELS ====================
+// Frame convention: +Z = Nose, -Z = Tail, +Y = Cockpit Up, +X = Left Wing, -X = Right Wing
 function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
+  const id = def.id;
   const root = new THREE.Group();
 
-  const baseMat   = getSolidMat(def.colorBase || "#64748b", 12);
-  const accentMat = getSolidMat(def.colorAccent || "#eab308", 18);
+  const baseMat   = getSolidMat(def.colorBase || "#64748b", 14);
+  const accentMat = getSolidMat(def.colorAccent || "#eab308", 20);
   const teamMat   = getSolidMat(team === "red" ? "#ef4444" : "#3b82f6");
-  const woodMat   = getSolidMat("#5c3d24");
+  const bellyMat  = getSolidMat(
+    id === "p51d_mustang" ? "#e2e8f0" :
+    id === "a6m2_zero"    ? "#b8bdb0" :
+    def.nation === "germany" ? "#94a3b8" :
+    def.nation === "ussr"    ? "#7dd3fc" : "#9ca3af",
+    10
+  );
 
+  // Per-aircraft visual architecture specs
   const isBiplane  = def.shape === "biplane";
   const isTriplane = def.shape === "triplane";
-  const isTwin     = def.shape === "twin_engine";
-  const isHeavy    = def.shape === "heavy_monoplane" || def.shape === "armored_monoplane";
-  const isArmored  = def.shape === "armored_monoplane";
+  const isTwin     = id === "xp50";
+  const isSpit     = id === "spitfire_mk1" || id === "spitfire_mk9";
+  const is109      = id === "bf109_e" || id === "bf109_g6";
+  const isYak      = id === "yak1" || id === "yak3";
+  const isRadial   = id === "p47_thunderbolt" || id === "fw190_a5" || id === "a6m2_zero";
+  const isJug      = id === "p47_thunderbolt";
+  const isP51      = id === "p51d_mustang";
+  const isP40      = id === "p40e_warhawk";
+  const isIL2      = id === "il2_sturmovik";
+  const isHurri    = id === "hurricane_mk2";
+  const isZero     = id === "a6m2_zero";
+  const isFw190    = id === "fw190_a5";
+  const isKi61     = id === "ki61_hien";
   const isTricycle = (def.groundPitch || 0) < 0.08;
 
-  const fuseW = isHeavy ? 1.48 : (isBiplane || isTriplane) ? 0.96 : isTwin ? 1.16 : 1.12;
-  const fuseH = isHeavy ? 1.46 : (isBiplane || isTriplane) ? 1.02 : isTwin ? 1.18 : 1.16;
-  const fuseL = isHeavy ? 5.6  : (isBiplane || isTriplane) ? 4.3  : isTwin ? 5.5  : 5.0;
-  const noseZ = fuseL * 0.5 + 0.35;
+  // Dimensions tuned individually per aircraft so silhouettes look immediately recognizable!
+  const fuseW = isJug ? 1.56 : isIL2 ? 1.44 : isFw190 ? 1.34 : isHurri ? 1.24 : isZero ? 1.08 :
+                (isBiplane || isTriplane) ? 0.94 : is109 ? 1.02 : isSpit ? 1.04 : isYak ? 1.06 : 1.14;
+  const fuseH = isJug ? 1.62 : isIL2 ? 1.40 : isP40 ? 1.32 : isFw190 ? 1.32 : isHurri ? 1.28 :
+                (isBiplane || isTriplane) ? 1.00 : is109 ? 1.12 : isSpit ? 1.10 : 1.16;
+  const mainL = isJug ? 2.85 : isIL2 ? 3.10 : isTwin ? 2.85 : (isBiplane || isTriplane) ? 2.20 :
+                id === "spitfire_mk9" ? 2.95 : isP51 ? 2.85 : 2.65;
+  const noseL = isTwin ? 1.55 : isRadial ? 0.92 : (isBiplane || isTriplane) ? 0.72 :
+                id === "spitfire_mk9" ? 1.38 : isKi61 ? 1.32 : isP51 ? 1.26 : 1.12;
+  const rearL = (isBiplane || isTriplane) ? 1.55 : isIL2 ? 2.25 : 2.05;
+  const tailL = (isBiplane || isTriplane) ? 0.85 : 1.10;
 
-  // Separate groups for visual part-breakage (snapped outer wings & broken rudder!)
+  // Non-overlapping abutting Z coordinates (strictly end-to-end -> ZERO fuselage Z-fighting!)
+  const mainCenterZ = 0.25;
+  const mainFrontZ  = mainCenterZ + mainL * 0.5;
+  const mainBackZ   = mainCenterZ - mainL * 0.5;
+  const noseCenterZ = mainFrontZ + noseL * 0.5;
+  const noseTipZ    = mainFrontZ + noseL;
+  const rearCenterZ = mainBackZ - rearL * 0.5;
+  const rearBackZ   = mainBackZ - rearL;
+  const tailCenterZ = rearBackZ - tailL * 0.5;
+  const tailTipZ    = rearBackZ - tailL;
+
   const wingLTip = new THREE.Group();
   const wingRTip = new THREE.Group();
   const tailFin  = new THREE.Group();
   root.add(wingLTip, wingRTip, tailFin);
 
-  // 1. Main Fuselage + Nose Cowling + Tapered Tail Boom
-  addBox(root, baseMat,   fuseW,        fuseH,        fuseL * 0.62, 0, 0.05,  0.45);
-  addBox(root, accentMat, fuseW * 0.92, fuseH * 0.90, 0.95,         0, 0.05,  noseZ - 0.55);
-  addBox(root, baseMat,   fuseW * 0.72, fuseH * 0.74, fuseL * 0.48, 0, 0.08, -fuseL * 0.34);
-  addBox(root, baseMat,   fuseW * 0.48, fuseH * 0.54, fuseL * 0.28, 0, 0.14, -fuseL * 0.62);
-  addBox(root, teamMat,   fuseW * 0.76, fuseH * 0.78, 0.45,         0, 0.08, -fuseL * 0.36);
+  // ==================== 1. FUSELAGE (STEPPED NON-OVERLAPPING SEGMENTS) ====================
+  // Center fuselage + slim light underside belly plate (cleanly below -> zero Z-fighting)
+  addBox(root, baseMat,  fuseW,        fuseH * 0.78, mainL, 0,  fuseH * 0.11, mainCenterZ);
+  addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.22, mainL, 0, -fuseH * 0.39, mainCenterZ);
 
-  // 2. Cockpit / Canopy
-  if (isBiplane || isTriplane) {
-    addBox(root, MAT_DARK_STEEL, fuseW * 0.68, 0.25, 0.95, 0, fuseH * 0.52, -0.35);
-    addBox(root, MAT_GLASS,      fuseW * 0.62, 0.36, 0.12, 0, fuseH * 0.68,  0.18, -0.45, 0, 0);
-    addBox(root, woodMat,        0.42,         0.38, 0.42, 0, fuseH * 0.70, -0.42);
+  // Nose section tailored to Radial vs Sleek Inline vs Twin-Engine Pointed Nose
+  if (isRadial) {
+    // Cylindrical-ish blocky radial cowling + dark intake mouth
+    const cowlMat = isZero ? MAT_BLACK : accentMat;
+    addBox(root, cowlMat,      fuseW * 0.96, fuseH * 0.96, noseL, 0, 0.04, noseCenterZ);
+    addBox(root, MAT_RADIATOR, fuseW * 0.70, fuseH * 0.70, 0.14,  0, 0.04, noseTipZ + 0.02);
+    if (isJug) {
+      // P-47D deep chin turbo-supercharger lip!
+      addBox(root, accentMat,    fuseW * 0.72, 0.42, noseL + 0.45, 0, -fuseH * 0.48, noseCenterZ - 0.15);
+      addBox(root, MAT_RADIATOR, fuseW * 0.56, 0.26, 0.12,         0, -fuseH * 0.48, noseTipZ + 0.08);
+    }
+    if (isFw190) {
+      // Fw 190 iconic yellow under-chin cowling & sleek side exhaust louvers
+      addBox(root, MAT_YELLOW,  fuseW * 0.92, 0.32, noseL * 0.95, 0, -fuseH * 0.44, noseCenterZ);
+      addBox(root, MAT_EXHAUST, 0.10, 0.18, 0.65,  fuseW * 0.50, -0.05, mainFrontZ - 0.35);
+      addBox(root, MAT_EXHAUST, 0.10, 0.18, 0.65, -fuseW * 0.50, -0.05, mainFrontZ - 0.35);
+    }
+  } else if (isTwin) {
+    // XP-50 Skyrocket sleek pointed nose cone housing twin 20mm + .50 cal cannons!
+    addBox(root, baseMat,   fuseW * 0.88, fuseH * 0.84, noseL * 0.62, 0, 0.02, mainFrontZ + noseL * 0.31);
+    addBox(root, accentMat, fuseW * 0.62, fuseH * 0.60, noseL * 0.38, 0, 0.00, mainFrontZ + noseL * 0.81);
   } else {
-    addBox(root, MAT_GLASS, fuseW * 0.66, 0.62, 1.65, 0, fuseH * 0.5 + 0.24, -0.15);
-    addBox(root, baseMat,   fuseW * 0.68, 0.14, 0.16, 0, fuseH * 0.5 + 0.54,  0.22);
-    addBox(root, baseMat,   fuseW * 0.68, 0.14, 0.16, 0, fuseH * 0.5 + 0.54, -0.45);
-    if (isArmored) {
-      addBox(root, baseMat, fuseW * 0.64, 0.42, 1.1, 0, fuseH * 0.5 + 0.14, -1.35);
+    // Inline / WWI noses
+    const noseMat = (is109 || isP51 || isP40 || id === "yak3") ? accentMat : baseMat;
+    addBox(root, noseMat, fuseW * 0.86, fuseH * 0.82, noseL, 0, 0.02, noseCenterZ);
+    // Inline engine exhaust pipes along nose sides
+    if (!isBiplane && !isTriplane) {
+      addBox(root, MAT_EXHAUST, 0.09, 0.14, noseL * 0.72,  fuseW * 0.46, 0.14, noseCenterZ);
+      addBox(root, MAT_EXHAUST, 0.09, 0.14, noseL * 0.72, -fuseW * 0.46, 0.14, noseCenterZ);
     }
   }
 
-  // 3. Wings (Inner Core always intact + Detachable Outer Left (+X) & Outer Right (-X) Tips!)
-  const wingSpan = isTwin ? 11.4 : isHeavy ? 10.6 : (isBiplane || isTriplane) ? 8.2 : 9.5;
-  const wingChord = isHeavy || isTwin ? 1.80 : (isBiplane || isTriplane) ? 1.25 : 1.55;
-  const innerSpan = wingSpan * 0.46;
+  // Rear fuselage taper + tail cone (strictly stepped smaller so zero coplanar faces!)
+  addBox(root, baseMat, fuseW * 0.74, fuseH * 0.74, rearL, 0, 0.08, rearCenterZ);
+  addBox(root, baseMat, fuseW * 0.48, fuseH * 0.50, tailL, 0, 0.14, tailCenterZ);
+
+  // Team identification band sitting slightly proud around rear fuselage (zero Z-fighting)
+  addBox(root, teamMat, fuseW * 0.78, fuseH * 0.78, 0.42, 0, 0.08, rearCenterZ + 0.12);
+
+  // ==================== 2. SIGNATURE HISTORICAL DETAILS PER AIRCRAFT ====================
+  if (isP40) {
+    // P-40E Warhawk iconic huge chin radiator scoop with shark-mouth white teeth band!
+    addBox(root, MAT_CRIMSON,  fuseW * 0.74, 0.56, noseL * 0.92, 0, -fuseH * 0.48, noseCenterZ - 0.04);
+    addBox(root, MAT_RADIATOR, fuseW * 0.56, 0.38, 0.10,         0, -fuseH * 0.48, noseTipZ - 0.04);
+    addBox(root, MAT_WHITE,    fuseW * 0.78, 0.12, 0.62,         0, -fuseH * 0.46, noseCenterZ + 0.10);
+  }
+  if (isP51) {
+    // P-51D Mustang iconic deep belly Meredith-effect radiator scoop + black anti-glare top nose!
+    addBox(root, MAT_DARK_STEEL, fuseW * 0.62, 0.10, noseL * 0.90, 0, fuseH * 0.46, noseCenterZ);
+    addBox(root, bellyMat,       fuseW * 0.68, 0.46, 1.38,         0, -fuseH * 0.62, mainCenterZ - 0.52);
+    addBox(root, MAT_RADIATOR,   fuseW * 0.52, 0.30, 0.10,         0, -fuseH * 0.62, mainCenterZ + 0.20);
+  }
+  if (isHurri) {
+    // Hurricane ventral radiator bath under cockpit
+    addBox(root, baseMat,      0.74, 0.42, 1.15, 0, -fuseH * 0.60, mainCenterZ - 0.25);
+    addBox(root, MAT_RADIATOR, 0.58, 0.26, 0.10, 0, -fuseH * 0.60, mainCenterZ + 0.36);
+  }
+  if (isYak || isKi61) {
+    // Yak-1 / Yak-3 / Ki-61 slim ventral oil/coolant radiator scoop
+    const rLen = id === "yak3" ? 0.95 : 1.25;
+    addBox(root, bellyMat,     0.58, 0.34, rLen, 0, -fuseH * 0.56, mainCenterZ - 0.35);
+    addBox(root, MAT_RADIATOR, 0.44, 0.22, 0.10, 0, -fuseH * 0.56, mainCenterZ - 0.35 + rLen * 0.5 + 0.03);
+    if (id === "yak1") {
+      // Yak-1 chin oil cooler
+      addBox(root, MAT_RADIATOR, 0.42, 0.24, 0.45, 0, -fuseH * 0.44, noseCenterZ);
+    }
+  }
+  if (isZero) {
+    // A6M2 Zero iconic centerline drop fuel tank underneath fuselage
+    addBox(root, bellyMat, 0.46, 0.42, 1.95, 0, -fuseH * 0.66, mainCenterZ + 0.15);
+  }
+  if (id === "bf109_g6") {
+    // Bf 109 G-6 iconic twin MG 131 "Beule" cheek bulges in front of cockpit!
+    addBox(root, baseMat, 0.24, 0.28, 0.72,  fuseW * 0.48, 0.26, mainFrontZ + 0.22);
+    addBox(root, baseMat, 0.24, 0.28, 0.72, -fuseW * 0.48, 0.26, mainFrontZ + 0.22);
+  }
+  if (id === "spitfire_mk9") {
+    // Spitfire Mk.IX D-Day invasion stripes cleanly proud on rear fuselage!
+    addBox(root, MAT_WHITE, fuseW * 0.78, fuseH * 0.78, 0.24, 0, 0.08, rearCenterZ - 0.28);
+    addBox(root, MAT_BLACK, fuseW * 0.79, fuseH * 0.79, 0.22, 0, 0.08, rearCenterZ - 0.52);
+    addBox(root, MAT_WHITE, fuseW * 0.78, fuseH * 0.78, 0.24, 0, 0.08, rearCenterZ - 0.76);
+  }
+  if (isIL2) {
+    // IL-2 armored ventral oil cooler scoop
+    addBox(root, MAT_DARK_STEEL, 0.88, 0.40, 1.35, 0, -fuseH * 0.58, mainCenterZ + 0.45);
+    addBox(root, MAT_RADIATOR,   0.70, 0.26, 0.10, 0, -fuseH * 0.58, mainCenterZ + 1.15);
+  }
+
+  // ==================== 3. COCKPIT / CANOPY ====================
+  const fuseTopY = fuseH * 0.50;
+  const canopyStyle =
+    (isBiplane || isTriplane) ? "open" :
+    isIL2 ? "il2_twin" :
+    (isP51 || isJug || isFw190 || id === "yak3") ? "bubble" :
+    is109 ? "angular" : "greenhouse";
+  const canopyZ = isFw190 ? -0.35 : isSpit ? -0.25 : isTwin ? 0.10 : -0.10;
+  addCanopy(root, baseMat, canopyStyle, fuseW, fuseTopY, canopyZ);
+
+  // ==================== 4. WINGS (DISTINCT SHAPES + ZERO SEAM CLIPPING) ====================
+  const wingSpan = isTwin ? 11.4 : isIL2 ? 11.0 : isJug ? 10.4 : (isBiplane || isTriplane) ? 8.2 :
+                   isSpit ? 9.8 : isZero ? 10.2 : isP51 ? 9.6 : is109 ? 9.0 : 9.4;
+  const wingChord = isIL2 ? 2.00 : isJug ? 1.92 : isTwin ? 1.82 : isHurri ? 1.75 :
+                    (isBiplane || isTriplane) ? 1.24 : is109 ? 1.46 : 1.62;
+  const wingY = (isBiplane || isTriplane) ? -0.36 : isJug ? -0.26 : isIL2 ? -0.22 : -0.16;
+  const wingZ = 0.68;
+
+  const innerSpan = wingSpan * 0.44;
+  const innerHalf = innerSpan * 0.5;
   const outerLen  = (wingSpan - innerSpan) * 0.5;
-  const outerMidX = innerSpan * 0.5 + outerLen * 0.5;
+  const outerMidX = innerHalf + outerLen * 0.5 + 0.01; // +0.01 avoids coplanar seam flicker!
 
   if (isBiplane || isTriplane) {
-    addBox(root, baseMat, innerSpan, 0.18, wingChord, 0, -0.36, 0.65);
-    addBox(root, baseMat, innerSpan, 0.18, wingChord, 0,  1.12, 0.85);
-    if (isTriplane) addBox(root, baseMat, innerSpan, 0.18, wingChord * 0.92, 0, 0.38, 0.75);
-    for (const sx of [-1.2, 1.2]) addBox(root, woodMat, 0.11, 1.50, 0.11, sx, 0.38, 0.75);
+    // Inner Wing Cores (slightly thicker than outer tips -> zero coplanar face!)
+    addBox(root, baseMat, innerSpan, 0.20, wingChord, 0, -0.36, 0.65);
+    addBox(root, baseMat, innerSpan, 0.20, wingChord, 0,  1.14, 0.85);
+    if (isTriplane) addBox(root, baseMat, innerSpan, 0.20, wingChord * 0.92, 0, 0.39, 0.75);
+    for (const sx of [-1.15, 1.15]) addBox(root, MAT_WOOD, 0.11, 1.48, 0.11, sx, 0.39, 0.75);
 
-    addBox(wingLTip, baseMat, outerLen * 0.92, 0.18, wingChord,  outerMidX, -0.36, 0.65);
-    addBox(wingLTip, baseMat, outerLen,        0.18, wingChord,  outerMidX,  1.12, 0.85);
-    addBox(wingLTip, teamMat, 0.90,            0.20, wingChord + 0.04, wingSpan * 0.45, 1.12, 0.85);
-    addBox(wingLTip, woodMat, 0.11,            1.50, 0.11,       2.85, 0.38, 0.75);
-    if (isTriplane) addBox(wingLTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, outerMidX, 0.38, 0.75);
+    // Outer Left (+X) & Outer Right (-X) Detachable Wing Sections
+    for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
+      addBox(grp, baseMat, outerLen * 0.92, 0.18, wingChord,        sgn * outerMidX, -0.36, 0.65);
+      addBox(grp, baseMat, outerLen,        0.18, wingChord,        sgn * outerMidX,  1.14, 0.85);
+      addBox(grp, teamMat, 0.86,            0.22, wingChord + 0.04, sgn * (wingSpan * 0.455), 1.14, 0.85);
+      addBox(grp, MAT_WOOD, 0.11,           1.48, 0.11,             sgn * 2.85, 0.39, 0.75);
+      addWingInsignia(grp, def.nation, sgn * (wingSpan * 0.34), 1.14, 0.85, 0.18);
+      if (isTriplane) {
+        addBox(grp, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, sgn * outerMidX, 0.39, 0.75);
+      }
+    }
+  } else if (isSpit) {
+    // SPITFIRE STEPPED ELLIPTICAL WING (Unmistakable curved blocky silhouette!)
+    addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.18, 0, wingY, wingZ);
+    // Asymmetric underwing radiator (Mk.I has 1 right, Mk.IX has 2!)
+    addBox(root, MAT_DARK_STEEL, 0.56, 0.28, 0.82, -1.55, wingY - 0.28, wingZ - 0.18);
+    if (id === "spitfire_mk9") {
+      addBox(root, MAT_DARK_STEEL, 0.56, 0.28, 0.82, 1.55, wingY - 0.28, wingZ - 0.18);
+    }
 
-    addBox(wingRTip, baseMat, outerLen * 0.92, 0.18, wingChord, -outerMidX, -0.36, 0.65);
-    addBox(wingRTip, baseMat, outerLen,        0.18, wingChord, -outerMidX,  1.12, 0.85);
-    addBox(wingRTip, teamMat, 0.90,            0.20, wingChord + 0.04, -wingSpan * 0.45, 1.12, 0.85);
-    addBox(wingRTip, woodMat, 0.11,            1.50, 0.11,      -2.85, 0.38, 0.75);
-    if (isTriplane) addBox(wingRTip, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, -outerMidX, 0.38, 0.75);
+    const midLen = outerLen * 0.56;
+    const tipLen = outerLen * 0.44;
+    for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
+      const mx = innerHalf + midLen * 0.5 + 0.01;
+      const tx = innerHalf + midLen + tipLen * 0.5 + 0.02;
+      addBox(grp, baseMat, midLen, 0.24, wingChord * 0.92, sgn * mx, wingY + 0.04, wingZ - 0.05);
+      addBox(grp, baseMat, tipLen, 0.20, wingChord * 0.58, sgn * tx, wingY + 0.10, wingZ - 0.14);
+      addBox(grp, teamMat, 0.58,   0.22, wingChord * 0.42, sgn * (tx + tipLen * 0.35), wingY + 0.10, wingZ - 0.14);
+      addWingInsignia(grp, def.nation, sgn * mx, wingY + 0.04, wingZ - 0.05, 0.24);
+    }
   } else {
-    const wingY = isHeavy ? -0.22 : -0.14;
-    addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.14, 0, wingY, 0.70);
+    // WWII MONOPLANE WINGS (Tailored per aircraft!)
+    addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.12, 0, wingY, wingZ);
 
-    addBox(wingLTip, baseMat,   outerLen, 0.24, wingChord,        outerMidX, wingY, 0.65);
-    addBox(wingLTip, teamMat,   1.05,     0.26, wingChord * 0.90, wingSpan * 0.44, wingY, 0.65);
-    addBox(wingLTip, accentMat, 0.70,     0.28, 0.70,             wingSpan * 0.30, wingY, 0.65);
+    // Underwing radiators on Bf 109
+    if (is109) {
+      addBox(root, MAT_DARK_STEEL, 0.65, 0.22, 0.72,  1.45, wingY - 0.25, wingZ - 0.22);
+      addBox(root, MAT_DARK_STEEL, 0.65, 0.22, 0.72, -1.45, wingY - 0.25, wingZ - 0.22);
+    }
+    // Yak-3 flush wing-root oil cooler intake slots
+    if (id === "yak3") {
+      addBox(root, MAT_RADIATOR, 0.55, 0.22, 0.18,  0.92, wingY, wingZ + wingChord * 0.56 + 0.02);
+      addBox(root, MAT_RADIATOR, 0.55, 0.22, 0.18, -0.92, wingY, wingZ + wingChord * 0.56 + 0.02);
+    }
 
-    addBox(wingRTip, baseMat,   outerLen, 0.24, wingChord,       -outerMidX, wingY, 0.65);
-    addBox(wingRTip, teamMat,   1.05,     0.26, wingChord * 0.90, -wingSpan * 0.44, wingY, 0.65);
-    addBox(wingRTip, accentMat, 0.70,     0.28, 0.70,            -wingSpan * 0.30, wingY, 0.65);
+    const midLen = outerLen * 0.62;
+    const tipLen = outerLen * 0.38;
+    const dihedralY = (isP40 || isZero || isIL2) ? 0.10 : 0.04;
+
+    for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
+      const mx = innerHalf + midLen * 0.5 + 0.01;
+      const tx = innerHalf + midLen + tipLen * 0.5 + 0.02;
+      const tipChord = is109 ? wingChord * 0.78 : (isP51 || isFw190) ? wingChord * 0.72 : wingChord * 0.80;
+
+      addBox(grp, baseMat, midLen, 0.24, wingChord * 0.94, sgn * mx, wingY + dihedralY * 0.5, wingZ - 0.04);
+      addBox(grp, baseMat, tipLen, 0.20, tipChord,         sgn * tx, wingY + dihedralY,       wingZ - 0.10);
+      addBox(grp, teamMat, 0.78,   0.23, tipChord * 0.86,  sgn * (tx + tipLen * 0.22), wingY + dihedralY, wingZ - 0.10);
+      addWingInsignia(grp, def.nation, sgn * mx, wingY + dihedralY * 0.5, wingZ - 0.04, 0.24);
+
+      // Bf 109 G-6 iconic underwing 20mm cannon gondolas!
+      if (id === "bf109_g6") {
+        addBox(grp, MAT_DARK_STEEL, 0.32, 0.30, 1.35, sgn * (innerHalf + 0.65), wingY - 0.28, wingZ + 0.12);
+      }
+      // IL-2 heavy 23mm underwing cannon fairings!
+      if (isIL2) {
+        addBox(grp, MAT_DARK_STEEL, 0.34, 0.26, 1.45, sgn * (innerHalf + 0.55), wingY - 0.24, wingZ + 0.25);
+      }
+    }
   }
 
-  // 4. Tailplane (Horizontal Stabilizer + Detachable Vertical Fin / Rudder)
-  const tailZ = -fuseL * 0.68;
-  addBox(root,    baseMat,   wingSpan * 0.34, 0.16, 0.95, 0, 0.22, tailZ);
-  addBox(tailFin, accentMat, 0.18,            1.44, 1.15, 0, 0.86, tailZ - 0.12);
-  addBox(tailFin, teamMat,   0.20,            0.55, 0.55, 0, 1.20, tailZ - 0.42);
+  // ==================== 5. TAILPLANE (HORIZONTAL STAB + DISTINCT VERTICAL FIN) ====================
+  const tailZ = tailCenterZ - 0.05;
+  const hStabSpan = isTwin ? 4.4 : isIL2 ? 4.1 : wingSpan * 0.36;
+  addBox(root, baseMat, hStabSpan, 0.16, 0.92, 0, 0.22, tailZ);
 
-  // 5. Gun Barrels at exact catalog gunOffsets
+  // Bf 109 E-4 iconic braced horizontal tail struts!
+  if (id === "bf109_e") {
+    addBox(root, MAT_DARK_STEEL, 0.08, 0.65, 0.08,  0.75, -0.05, tailZ, 0, 0,  0.55);
+    addBox(root, MAT_DARK_STEEL, 0.08, 0.65, 0.08, -0.75, -0.05, tailZ, 0, 0, -0.55);
+  }
+
+  // Vertical Fin / Rudder (detachable when tail HP = 0)
+  const finMat = (isP51 || id === "bf109_e" || isTriplane) ? accentMat : baseMat;
+  const finH   = isJug ? 1.65 : isP51 ? 1.56 : isTwin ? 1.60 : 1.42;
+  addBox(tailFin, finMat,  0.18, finH,       1.12, 0, 0.22 + finH * 0.5, tailZ - 0.06);
+  addBox(tailFin, teamMat, 0.22, finH * 0.34, 0.54, 0, 0.22 + finH * 0.72, tailZ - 0.38);
+  if (isP51 || isJug) {
+    // Dorsal fin fillet leading into tail
+    addBox(tailFin, baseMat, 0.14, 0.42, 0.95, 0, 0.58, tailZ + 0.92);
+  }
+
+  // ==================== 6. GUN BARRELS (EXACT CATALOG OFFSETS) ====================
   for (const off of (def.gunOffsets || [])) {
-    addBox(root, MAT_GUN_BARREL, 0.12, 0.12, 0.85, off[0], off[1], off[2] + 0.15);
+    const barrelLen = def.damage >= 36 ? 1.15 : 0.78;
+    const barrelW   = def.damage >= 36 ? 0.14 : 0.10;
+    addBox(root, MAT_GUN_BARREL, barrelW, barrelW, barrelLen, off[0], off[1], off[2] + barrelLen * 0.25);
   }
 
-  // 6. Spinning Propellers (Twin Wing Nacelles for XP-50, or Nose Prop for Single-Engine!)
+  // ==================== 7. PROPELLERS & TWIN NACELLES (XP-50) ====================
   const propPivots = [];
   const engineSmokeOffsets = [];
 
   if (isTwin) {
-    for (const sx of [-2.25, 2.25]) {
-      addBox(root, baseMat,   1.05, 1.05, 2.85, sx, -0.10, 1.25);
-      addBox(root, accentMat, 0.98, 0.98, 0.62, sx, -0.10, 2.65);
-      const pv = buildPropellerPivot(accentMat, sx, -0.10, 2.98, false, 0.96);
+    // XP-50 Skyrocket Twin Wing-Mounted Engine Nacelles (protruding forward!)
+    for (const sx of [-2.28, 2.28]) {
+      addBox(root, baseMat,      1.02, 1.02, 2.60, sx, -0.10, 1.25);
+      addBox(root, accentMat,    0.96, 0.96, 0.62, sx, -0.10, 2.86);
+      addBox(root, MAT_RADIATOR, 0.72, 0.72, 0.12, sx, -0.10, 3.18);
+      const pv = buildPropellerPivot(accentMat, sx, -0.10, 3.22, 3, 0.94);
       root.add(pv);
       propPivots.push(pv);
-      engineSmokeOffsets.push(new THREE.Vector3(sx, -0.05, 1.8));
+      engineSmokeOffsets.push(new THREE.Vector3(sx, -0.05, 1.9));
     }
   } else {
-    const pv = buildPropellerPivot(accentMat, 0, 0.05, noseZ + 0.05, isHeavy, 1.0);
+    const blades = (isJug || isP51 || id === "spitfire_mk9") ? 4 :
+                   (isBiplane || isTriplane) ? 2 : 3;
+    const spinMat = (isZero || id === "spitfire_mk1") ? MAT_DARK_STEEL : accentMat;
+    const pv = buildPropellerPivot(spinMat, 0, 0.04, noseTipZ + 0.04, blades, isJug ? 1.12 : 1.0);
     root.add(pv);
     propPivots.push(pv);
-    engineSmokeOffsets.push(new THREE.Vector3(0, 0.1, noseZ - 0.6));
+    engineSmokeOffsets.push(new THREE.Vector3(0, 0.10, noseCenterZ));
   }
 
-  // 7. Blocky Landing Gear (Taller Front Struts on Taildraggers vs Level Tricycle on XP-50)
+  // ==================== 8. LANDING GEAR (TRICYCLE XP-50 vs WIDE/NARROW TAILDRAGGERS) ====================
   const gearGroup = new THREE.Group();
   if (isTricycle) {
-    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.10, 0.16,  0,    -0.98,  2.25);
-    addBox(gearGroup, MAT_TIRE,       0.24, 0.54, 0.54,  0,    -1.48,  2.25);
-    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.10, 0.18,  2.25, -0.98,  0.45);
-    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.10, 0.18, -2.25, -0.98,  0.45);
-    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62,  2.25, -1.48,  0.45);
-    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62, -2.25, -1.48,  0.45);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.08, 0.16,  0,    -0.96,  2.35);
+    addBox(gearGroup, MAT_TIRE,       0.24, 0.54, 0.54,  0,    -1.48,  2.35);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.08, 0.18,  2.28, -0.96,  0.52);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.18, 1.08, 0.18, -2.28, -0.96,  0.52);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62,  2.28, -1.48,  0.52);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62, -2.28, -1.48,  0.52);
   } else {
-    const gearX = isHeavy ? 1.45 : 1.02;
-    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16,  gearX, -1.16, 1.15);
-    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16, -gearX, -1.16, 1.15);
-    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68,  gearX, -1.78, 1.15);
-    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68, -gearX, -1.78, 1.15);
-    addBox(gearGroup, MAT_DARK_STEEL, 0.12, 0.38, 0.12,  0,     -0.38, tailZ);
-    addBox(gearGroup, MAT_TIRE,       0.18, 0.34, 0.34,  0,     -0.56, tailZ);
+    // Wide-track gear on Fw 190 / P-47 / P-51; classic narrow splayed gear on Bf 109 / Spitfire!
+    const gearX = (isFw190 || isJug || isP51 || isIL2) ? 1.62 : is109 ? 0.96 : 1.15;
+    const splay = is109 ? 0.18 : 0.0;
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16,  gearX, -1.16, 1.12, 0, 0, -splay);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16, -gearX, -1.16, 1.12, 0, 0,  splay);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68,  gearX + splay * 0.6, -1.78, 1.12);
+    addBox(gearGroup, MAT_TIRE,       0.28, 0.68, 0.68, -gearX - splay * 0.6, -1.78, 1.12);
+    addBox(gearGroup, MAT_DARK_STEEL, 0.12, 0.36, 0.12,  0, -0.36, tailZ);
+    addBox(gearGroup, MAT_TIRE,       0.18, 0.32, 0.32,  0, -0.54, tailZ);
   }
   root.add(gearGroup);
 
@@ -362,7 +671,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     retractableGear: !(isBiplane || isTriplane)
   };
 }
-
 // ==================== BLOCKY EJECTION PARACHUTE BUILDER ====================
 function buildParachuteMesh() {
   const g = new THREE.Group();
@@ -388,7 +696,7 @@ export function createHeavyAirWorld(canvas) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
-  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 5200);
+  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.5, 5200);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x7cb8e4);
