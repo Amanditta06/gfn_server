@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>HEAVY AIR — WWII Aerial Combat & Tech Trees</title>
+  <title>HEAVY AIR — Props to Modern Jets (Tiers I–VIII)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     html, body {
@@ -61,10 +61,11 @@
     }
     .badge-amber { background: rgba(245, 158, 11, 0.22); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.45); }
     .badge-blue  { background: rgba(59, 130, 246, 0.22); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.45); }
+    .badge-cyan  { background: rgba(6, 182, 212, 0.22);  color: #22d3ee; border: 1px solid rgba(34, 211, 238, 0.50); }
     .badge-green { background: rgba(34, 197, 94, 0.22);  color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.45); }
     .badge-red   { background: rgba(239, 68, 68, 0.22);  color: #f87171; border: 1px solid rgba(248, 113, 113, 0.45); }
     .badge-slate { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
-    .badge-gold  { background: linear-gradient(90deg, rgba(245,158,11,0.32), rgba(234,179,8,0.22)); color: #fde68a; border: 1px solid #f59e0b; }
+    .badge-gold  { background: linear-gradient(90deg, rgba(245,158,11,0.34), rgba(234,179,8,0.22)); color: #fde68a; border: 1px solid #f59e0b; }
 
     .glass {
       background: rgba(11, 18, 30, 0.84);
@@ -80,7 +81,7 @@
       background: radial-gradient(circle at 50% 35%, #17253a, #090e17 75%);
     }
     .login-card {
-      width: 390px; max-width: 92vw; padding: 26px 24px;
+      width: 400px; max-width: 92vw; padding: 26px 24px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
     }
     .login-card h1 {
@@ -88,8 +89,8 @@
       color: #f8fafc; text-align: center;
     }
     .login-sub {
-      text-align: center; font-size: 0.74rem; color: #f59e0b;
-      font-weight: 700; letter-spacing: 0.08em; margin: 4px 0 18px;
+      text-align: center; font-size: 0.72rem; color: #f59e0b;
+      font-weight: 700; letter-spacing: 0.07em; margin: 4px 0 18px;
     }
     .input-field {
       width: 100%; padding: 10px 12px; border-radius: 6px;
@@ -101,7 +102,7 @@
     .auth-err {
       background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(248, 113, 113, 0.45);
       color: #fca5a5; padding: 7px 10px; border-radius: 6px;
-      font-size: 0.74rem; margin-bottom: 10px;
+      font-size: 0.74rem; margin-bottom: 10px; line-height: 1.35;
     }
 
     /* ==================== FULL 3D HANGAR OVERLAY ==================== */
@@ -118,7 +119,7 @@
       gap: 12px; padding: 10px 14px; flex-wrap: wrap;
     }
     .hangar-brand {
-      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     }
     .hangar-logo {
       font-size: 1.15rem; font-weight: 900; letter-spacing: 0.1em; color: #fbbf24;
@@ -137,8 +138,8 @@
       padding: 12px 0; min-height: 0; pointer-events: none;
     }
     .selected-card {
-      width: 315px; max-width: 90vw; padding: 12px 14px;
-      display: flex; flex-direction: column; gap: 8px;
+      width: 325px; max-width: 90vw; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 7px;
     }
     .stat-mini-grid {
       display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px;
@@ -163,14 +164,14 @@
       gap: 8px; flex-wrap: wrap;
     }
     .dock-filter-group {
-      display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
     }
     #ownedAircraftStrip {
       display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px;
       scrollbar-width: thin; scrollbar-color: #475569 transparent;
     }
     .owned-card {
-      flex: 0 0 186px; padding: 8px 10px; border-radius: 8px;
+      flex: 0 0 192px; padding: 8px 10px; border-radius: 8px;
       background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.28);
       cursor: pointer; transition: all 0.14s ease;
@@ -184,30 +185,32 @@
     .owned-card.broken {
       border-color: #ef4444; background: rgba(127, 29, 29, 0.35);
     }
+    .owned-card.jet-card {
+      border-top: 2px solid #38bdf8;
+    }
 
-    /* Progress Bar helper */
     .bar-track {
       width: 100%; height: 6px; background: rgba(15, 23, 42, 0.9);
       border-radius: 99px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.2);
     }
     .bar-fill { height: 100%; transition: width 0.2s ease; }
 
-    /* ==================== LARGE DEDICATED TECH TREE WINDOW ==================== */
+    /* ==================== LARGE DEDICATED TECH TREE WINDOW (TIERS I–VIII) ==================== */
     #techTreeModal {
       position: fixed; inset: 0; z-index: 40;
-      background: rgba(5, 9, 17, 0.82); backdrop-filter: blur(6px);
+      background: rgba(5, 9, 17, 0.84); backdrop-filter: blur(6px);
       display: flex; align-items: center; justify-content: center;
-      padding: 16px;
+      padding: 14px;
     }
     .tt-window {
-      width: 1360px; max-width: 97vw; height: 90vh;
+      width: 1380px; max-width: 97vw; height: 91vh;
       display: flex; flex-direction: column; overflow: hidden;
       box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
     }
     .tt-header {
-      padding: 12px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 11px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.22);
       display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.92);
+      gap: 10px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.94);
     }
     .tt-nation-tabs {
       display: flex; gap: 6px; flex-wrap: wrap;
@@ -219,10 +222,11 @@
       display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
     }
     .tt-body {
-      flex: 1; overflow-y: auto; padding: 14px 16px;
+      flex: 1; overflow-y: auto; padding: 14px 16px 26px;
       display: grid;
-      grid-template-columns: 1fr 1fr 1fr 18px 280px;
+      grid-template-columns: 1fr 1fr 1fr 18px 286px;
       gap: 12px; align-items: start;
+      scrollbar-width: thin; scrollbar-color: #475569 transparent;
     }
     @media (max-width: 1050px) {
       .tt-body { grid-template-columns: 1fr 1fr; }
@@ -235,16 +239,22 @@
       text-align: center; padding: 8px; border-radius: 7px;
       font-size: 0.78rem; font-weight: 900; letter-spacing: 0.08em;
       text-transform: uppercase;
-      background: rgba(30, 41, 59, 0.85);
+      background: rgba(30, 41, 59, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.26);
     }
     .tt-col-head.prem {
-      background: linear-gradient(135deg, rgba(180, 83, 9, 0.45), rgba(113, 63, 18, 0.55));
-      border-color: rgba(245, 158, 11, 0.65); color: #fde68a;
+      background: linear-gradient(135deg, rgba(180, 83, 9, 0.48), rgba(113, 63, 18, 0.58));
+      border-color: rgba(245, 158, 11, 0.68); color: #fde68a;
     }
     .tt-divider {
-      width: 2px; height: 100%; min-height: 520px; justify-self: center;
+      width: 2px; height: 100%; min-height: 820px; justify-self: center;
       background: linear-gradient(180deg, transparent, rgba(245, 158, 11, 0.55), transparent);
+    }
+    .tt-era-banner {
+      text-align: center; font-size: 0.64rem; font-weight: 900; letter-spacing: 0.10em;
+      text-transform: uppercase; padding: 4px 8px; border-radius: 5px; margin: 4px 0 0;
+      color: #38bdf8; background: rgba(14, 116, 144, 0.24);
+      border: 1px dashed rgba(56, 189, 248, 0.50);
     }
     .tt-arrow {
       text-align: center; font-size: 0.78rem; color: #64748b;
@@ -258,6 +268,7 @@
       transition: transform 0.12s ease, border-color 0.12s ease;
     }
     .tt-node:hover { transform: translateY(-1px); border-color: #93c5fd; }
+    .tt-node.jet-node { border-left: 3px solid #38bdf8; }
     .tt-node.owned { border-color: rgba(74, 222, 128, 0.52); background: rgba(20, 46, 34, 0.55); }
     .tt-node.equipped { border-color: #fbbf24; box-shadow: 0 0 0 1px #fbbf24 inset; }
     .tt-node.broken { border-color: #ef4444; background: rgba(100, 22, 22, 0.50); }
@@ -272,13 +283,13 @@
     /* Non-intrusive Corner 3D Hover Preview Tooltip */
     #ttHoverPreview {
       position: fixed; right: 20px; bottom: 20px; z-index: 60;
-      width: 262px; padding: 10px; pointer-events: none;
+      width: 268px; padding: 10px; pointer-events: none;
       background: rgba(9, 14, 24, 0.96);
       border: 1px solid rgba(251, 191, 36, 0.55);
       border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
     }
     #ttHoverCanvas {
-      width: 240px; height: 135px; display: block; border-radius: 6px;
+      width: 246px; height: 138px; display: block; border-radius: 6px;
       background: radial-gradient(circle at 50% 45%, #1e293b, #090e17);
       margin-bottom: 7px;
     }
@@ -317,7 +328,7 @@
     }
     .base-hp-mini > div { height: 100%; background: currentColor; }
 
-    /* Reticles */
+    /* Reticles & Missile Seeker / Lock Indicator */
     #aimCircle {
       position: fixed; width: 34px; height: 34px;
       border: 2px solid rgba(255, 255, 255, 0.85); border-radius: 50%;
@@ -335,6 +346,38 @@
     #noseReticle::before { left: 10px; top: 0; width: 2px; height: 22px; }
     #noseReticle::after  { top: 10px; left: 0; height: 2px; width: 22px; }
     #noseReticle.gunner-mode::before, #noseReticle.gunner-mode::after { background: #f59e0b; }
+
+    #seekerRing {
+      position: fixed; width: 132px; height: 132px;
+      border: 1.5px dashed rgba(250, 204, 21, 0.55); border-radius: 50%;
+      transform: translate(-50%, -50%); z-index: 5;
+      pointer-events: none;
+    }
+    #seekerRing.radar-mode { border-color: rgba(56, 189, 248, 0.62); }
+    #seekerRing.locked { border-style: solid; border-width: 2px; border-color: #ef4444; }
+
+    #missileLockBox {
+      position: fixed; width: 46px; height: 46px;
+      transform: translate(-50%, -50%); z-index: 7;
+      border: 2px solid #facc15; border-radius: 4px;
+      box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+      pointer-events: none;
+    }
+    #missileLockBox.radar-mode {
+      border-color: #38bdf8;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+    }
+    #missileLockBox.locked {
+      border-color: #ef4444; border-width: 2.5px;
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.85);
+      transform: translate(-50%, -50%) rotate(45deg);
+    }
+    #missileLockLabel {
+      position: fixed; transform: translate(-50%, 30px); z-index: 8;
+      font-size: 0.66rem; font-weight: 900; letter-spacing: 0.06em;
+      text-shadow: 0 1px 3px #000; white-space: nowrap;
+      pointer-events: none;
+    }
 
     #hitMarker {
       position: fixed; width: 26px; height: 26px;
@@ -366,7 +409,7 @@
       display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
     }
     #killFeed {
-      display: flex; flex-direction: column; gap: 4px; align-items: flex-end; max-width: 310px;
+      display: flex; flex-direction: column; gap: 4px; align-items: flex-end; max-width: 320px;
     }
     .kf-item {
       background: rgba(11, 18, 30, 0.80); border-right: 3px solid #f59e0b;
@@ -384,7 +427,11 @@
       background: rgba(153, 27, 27, 0.88); color: #fef2f2;
       border: 1px solid #f87171; animation: pulseWarn 0.85s infinite alternate;
     }
-    @keyframes pulseWarn { from { opacity: 0.75; } to { opacity: 1; } }
+    .warn-rwr {
+      background: rgba(220, 38, 38, 0.94); border-color: #fde047; color: #fef08a;
+      animation: pulseWarn 0.28s infinite alternate;
+    }
+    @keyframes pulseWarn { from { opacity: 0.72; } to { opacity: 1; } }
 
     .progress-popup {
       width: 280px; padding: 8px 12px; text-align: center; font-size: 0.76rem; font-weight: 800;
@@ -404,18 +451,18 @@
     /* Bottom Left Flight Instruments */
     .hud-bottom-left {
       position: fixed; bottom: 12px; left: 12px; z-index: 12;
-      width: 270px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+      width: 286px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px;
     }
     .inst-row {
       display: flex; justify-content: space-between; align-items: center;
-      font-size: 0.76rem; font-weight: 800;
+      font-size: 0.75rem; font-weight: 800;
     }
 
     /* Bottom Center Controls Bar */
     .hud-controls-bar {
       position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-      padding: 5px 12px; font-size: 0.67rem; color: #cbd5e1;
-      background: rgba(11, 18, 30, 0.72); border: 1px solid rgba(148, 163, 184, 0.2);
+      padding: 5px 12px; font-size: 0.65rem; color: #cbd5e1;
+      background: rgba(11, 18, 30, 0.74); border: 1px solid rgba(148, 163, 184, 0.2);
       border-radius: 999px; white-space: nowrap; z-index: 12;
     }
 
@@ -480,7 +527,7 @@
   <div id="loginScreen">
     <div class="glass login-card">
       <h1>HEAVY AIR</h1>
-      <div class="login-sub">WWII AERIAL COMBAT • 6 NATIONS • TECH TREES</div>
+      <div class="login-sub">PROPS TO MODERN JETS (TIERS I–VIII) • 6 NATIONS • TECH TREES</div>
 
       <div style="display:flex; gap:8px; margin-bottom:14px;">
         <button id="tabLoginBtn" class="btn btn-amber" style="flex:1;">Pilot Sign-In</button>
@@ -504,14 +551,15 @@
       <div class="hangar-brand">
         <span class="hangar-logo">✈ HEAVY AIR</span>
         <span id="hangarPilotName" style="font-weight:900; font-size:0.86rem;">PILOT</span>
+        <span id="hangarDevBadge" class="badge badge-gold hidden">★ DEV FULL UNLOCK</span>
         <span id="hangarCredits" class="badge badge-amber mono">0 SILVER</span>
         <span id="hangarOnline" class="badge badge-green">1 ONLINE</span>
         <span id="hangarStats" class="muted" style="font-size:0.72rem;">0 Kills • 0 Assists • 0 Wins</span>
       </div>
 
       <div class="hangar-controls">
-        <button id="openTechTreeBtn" class="btn btn-amber">🌳 TECH TREE</button>
-        <select id="mapSelect" class="map-select" title="Select WWII Theater"></select>
+        <button id="openTechTreeBtn" class="btn btn-amber">🌳 TECH TREE (I–VIII)</button>
+        <select id="mapSelect" class="map-select" title="Select Combat Theater"></select>
         <button id="queueBtn" class="btn btn-blue">⚔ PvP Battle</button>
         <button id="botModeBtn" class="btn btn-green">🤖 Solo vs Bots (30%)</button>
         <button id="hangarMuteBtn" class="btn btn-sm">SFX On</button>
@@ -553,7 +601,7 @@
           <button id="repairSelectedBtn" class="btn btn-red btn-sm">🔧 Pay Repair</button>
         </div>
 
-        <div id="selPlaneArmament" style="font-size:0.72rem; color:#fde68a; font-weight:700;"></div>
+        <div id="selPlaneArmament" style="font-size:0.71rem; color:#fde68a; font-weight:700; line-height:1.32;"></div>
 
         <div id="selPlaneQuickStats" class="stat-mini-grid"></div>
 
@@ -563,7 +611,7 @@
             <span style="color:#38bdf8;">ACTIVE RESEARCH</span>
             <span id="selResearchTxt" class="mono" style="color:#cbd5e1;">0 / 0 XP</span>
           </div>
-          <div id="selResearchName" style="font-size:0.76rem; font-weight:900; margin-bottom:4px;">—</div>
+          <div id="selResearchName" style="font-size:0.75rem; font-weight:900; margin-bottom:4px;">—</div>
           <div class="bar-track"><div id="selResearchBar" class="bar-fill" style="width:0%; background:#38bdf8;"></div></div>
         </div>
 
@@ -574,7 +622,7 @@
       <div class="orbit-hint">Drag background to orbit 3D Hangar</div>
     </div>
 
-    <!-- Bottom Owned Aircraft List (Filter by All / Nation / Tier / Class) -->
+    <!-- Bottom Owned Aircraft List (Filter by All / Nation / Tier I–VIII / Class) -->
     <div class="glass hangar-dock interactive">
       <div class="dock-filters">
         <div class="dock-filter-group">
@@ -591,12 +639,12 @@
     </div>
   </div>
 
-  <!-- ==================== 3. LARGE DEDICATED TECH TREE WINDOW ==================== -->
+  <!-- ==================== 3. LARGE DEDICATED TECH TREE WINDOW (TIERS I–VIII) ==================== -->
   <div id="techTreeModal" class="hidden">
     <div class="glass tt-window">
       <div class="tt-header">
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <span style="font-size:1.05rem; font-weight:900; letter-spacing:0.06em; color:#fbbf24;">🌳 NATIONAL TECH TREE</span>
+          <span style="font-size:1.05rem; font-weight:900; letter-spacing:0.06em; color:#fbbf24;">🌳 NATIONAL TECH TREE (TIERS I–VIII)</span>
           <div id="ttNationTabs" class="tt-nation-tabs"></div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
@@ -607,7 +655,7 @@
 
       <div class="tt-subbar">
         <div id="ttActiveResearchTxt" style="font-weight:800; color:#38bdf8;">Select an aircraft to research. XP earned only counts for the nation you fly!</div>
-        <div class="muted">Hover any aircraft for 3D Preview • Same class & tier gives best XP efficiency</div>
+        <div class="muted">Tiers I–IV Props • Tiers V–VIII Early to Modern Jets • Hover any card for 3D Preview</div>
       </div>
 
       <div class="tt-body">
@@ -629,19 +677,19 @@
         <div class="tt-divider"></div>
 
         <div class="tt-col">
-          <div class="tt-col-head prem">★ Premium Aircraft</div>
+          <div class="tt-col-head prem">★ Premium Aircraft (I–VIII)</div>
           <div id="ttColPremium" class="tt-col"></div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Corner 3D Miniature Hover Tooltip (Appears on Tech Tree Hover without blocking) -->
+  <!-- Corner 3D Miniature Hover Tooltip -->
   <div id="ttHoverPreview" class="hidden">
-    <canvas id="ttHoverCanvas" width="240" height="135"></canvas>
+    <canvas id="ttHoverCanvas" width="246" height="138"></canvas>
     <div id="ttPrevName" style="font-weight:900; font-size:0.86rem; color:#f8fafc;"></div>
     <div id="ttPrevBadges" style="display:flex; gap:4px; flex-wrap:wrap; margin:4px 0 6px;"></div>
-    <div id="ttPrevStats" style="font-size:0.69rem; color:#cbd5e1; line-height:1.42;"></div>
+    <div id="ttPrevStats" style="font-size:0.68rem; color:#cbd5e1; line-height:1.40;"></div>
   </div>
 
   <!-- ==================== 4. IN-FLIGHT COMBAT HUD ==================== -->
@@ -650,6 +698,10 @@
     <div id="gRedOverlay"></div>
     <div id="baseMarkersLayer"></div>
     <div id="enemyMarkersLayer"></div>
+
+    <div id="seekerRing" class="hidden"></div>
+    <div id="missileLockBox" class="hidden"></div>
+    <div id="missileLockLabel" class="hidden"></div>
 
     <div id="aimCircle" class="hidden"></div>
     <div id="noseReticle" class="hidden"></div>
@@ -670,7 +722,7 @@
         </div>
       </div>
 
-      <div style="text-align:center; min-width:110px;">
+      <div style="text-align:center; min-width:118px;">
         <div id="matchTimerTxt" class="mono" style="font-size:1.05rem; font-weight:900;">10:00</div>
         <div style="display:flex; justify-content:center; gap:4px; margin:2px 0;">
           <span id="myTeamBadge" class="badge badge-blue">BLUE</span>
@@ -703,6 +755,7 @@
 
     <!-- Center Warnings -->
     <div class="hud-warnings">
+      <div id="missileWarning" class="warn-pill warn-rwr hidden">⚠ MISSILE INCOMING — POP FLARES [E] & BREAK! ⚠</div>
       <div id="fireWarning" class="warn-pill hidden" style="background:rgba(194,65,12,0.92); border-color:#fb923c;">🔥 FIRE 🔥</div>
       <div id="glocWarning" class="warn-pill hidden">⚠ G-LOC ⚠</div>
       <div id="redoutWarning" class="warn-pill hidden">⚠ NEGATIVE -G REDOUT ⚠</div>
@@ -721,7 +774,7 @@
       </div>
     </div>
 
-    <!-- Bottom Left Telemetry, Bombs & Gunners -->
+    <!-- Bottom Left Telemetry, Mach, Missiles, Flares, Bombs & Gunners -->
     <div class="glass hud-bottom-left">
       <div class="inst-row">
         <span class="muted">STATUS</span>
@@ -735,8 +788,8 @@
         <div class="bar-track"><div id="hudThrBar" class="bar-fill" style="width:25%; background:#f59e0b;"></div></div>
       </div>
       <div class="inst-row">
-        <span class="muted">AIRSPEED (Stall <span id="hudStallRefTxt">80 km/h</span>)</span>
-        <span id="hudSpdTxt" class="mono">0 km/h</span>
+        <span class="muted">SPD (Stall <span id="hudStallRefTxt">80 km/h</span>)</span>
+        <span class="mono"><span id="hudSpdTxt">0 km/h</span> <span id="hudMachTxt" style="color:#38bdf8; font-size:0.70rem;">M0.00</span></span>
       </div>
       <div class="inst-row">
         <span class="muted">ALTITUDE / G-LOAD</span>
@@ -745,6 +798,14 @@
       <div class="inst-row">
         <span class="muted">GEAR [G] / AMMO</span>
         <span class="mono"><span id="hudGearTxt" style="color:#4ade80;">DOWN</span> • <span id="hudAmmoTxt">600 / 600</span></span>
+      </div>
+      <div id="hudMissileRow" class="inst-row hidden">
+        <span><span id="hudMissileModeBadge" class="badge badge-amber">IR</span> [Q] / [F]</span>
+        <span id="hudMissileCountsTxt" class="mono" style="color:#fde68a;">IR:0 • RDR:0</span>
+      </div>
+      <div id="hudFlaresRow" class="inst-row hidden">
+        <span style="color:#fb923c;">FLARES / CHAFF [E]</span>
+        <span id="hudFlaresTxt" class="mono" style="color:#fed7aa;">0 / 0</span>
       </div>
       <div id="hudBombsRow" class="inst-row hidden">
         <span style="color:#facc15;">BOMBS [X / HOLD X]</span>
@@ -758,7 +819,7 @@
 
     <!-- Bottom Center Controls Reminder -->
     <div class="hud-controls-bar">
-      <b>Mouse</b> Aim • <b>W/S</b> Throttle • <b>A/D</b> Roll • <b>LMB/Space</b> Fire • <b>X / Hold X</b> Bombs • <b>T</b> Gunners • <b>G</b> Gear • <b>C</b> Look • <b>V</b> View • <b>Hold J</b> Eject
+      <b>Mouse</b> Aim • <b>W/S</b> Thr • <b>A/D</b> Roll • <b>LMB</b> Guns • <b>Q</b> IR/Radar • <b>F</b> Missile • <b>E</b> Flares • <b>X</b> Bombs • <b>T</b> Gunners • <b>G</b> Gear • <b>C</b> Look • <b>V</b> View • <b>J</b> Eject
     </div>
 
     <!-- Bottom Right Damage Schematic + Air Radar -->
@@ -800,7 +861,6 @@
         <div id="endRewardTxt" class="badge badge-amber mono" style="margin-top:8px; font-size:0.80rem; padding:4px 12px;">+0 SILVER</div>
       </div>
 
-      <!-- Research XP + Repair Settlement Box -->
       <div id="endResearchBox" style="background:rgba(15,23,42,0.85); border:1px solid rgba(56,189,248,0.35); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:5px; font-size:0.78rem;">
         <div id="endXpSummaryTxt" style="font-weight:800; color:#38bdf8;"></div>
         <div id="endFfPenaltyTxt" class="hidden" style="font-weight:800; color:#f87171;"></div>
