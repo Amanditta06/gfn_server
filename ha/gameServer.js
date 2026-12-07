@@ -2,7 +2,7 @@
 // ha/gameServer.js — HEAVY AIR Authoritative Flight Combat Server (ESM)
 // Tiers I–X • Pre-Match Briefing (READY) • Speed-Scaled Jet Airspawns
 // Airfield AAA Defense • Bomb Payloads & Weight • Base Destruction Assists
-// Dodgeable IR/Radar Missiles (No Ground Lock) • Squads • Skins (Part 1/2)
+// Dodgeable IR/Radar Missiles • Squads • Skins • DEV Admin & Redeem Codes (Part 1/2)
 // =========================================================================
 
 import path from "path";
@@ -228,7 +228,8 @@ function createFreshProfile(nameLower = "") {
     matches: 0,
     landings: 0,
     basesDestroyed: 0,
-    baseAssists: 0
+    baseAssists: 0,
+    redeemedCodes: []
   };
   return normalizeProfile(base, nameLower);
 }
@@ -255,7 +256,8 @@ function normalizeProfile(raw, nameLower = "") {
     matches: 0,
     landings: 0,
     basesDestroyed: 0,
-    baseAssists: 0
+    baseAssists: 0,
+    redeemedCodes: []
   }, raw || {});
 
   if (!pr.ownedMissiles || typeof pr.ownedMissiles !== "object") pr.ownedMissiles = {};
@@ -263,6 +265,7 @@ function normalizeProfile(raw, nameLower = "") {
   if (!pr.equippedLoadout || typeof pr.equippedLoadout !== "object") pr.equippedLoadout = {};
   if (!pr.ownedSkins || typeof pr.ownedSkins !== "object") pr.ownedSkins = {};
   if (!pr.equippedSkins || typeof pr.equippedSkins !== "object") pr.equippedSkins = {};
+  if (!Array.isArray(pr.redeemedCodes)) pr.redeemedCodes = [];
 
   const isDev = isDevAccountName(nameLower);
   const allIds = AIRCRAFT_LIST.map((a) => a.id);
@@ -357,6 +360,9 @@ export function attachHeavyAir(app, server, db = null) {
   const sessions = new Map();
   const matches = new Map();
   const squads = new Map();
+  const accountBans = new Map(); // nameLower -> { nameLower, reason, createdAt, expiresAt }
+  const ipBans      = new Map(); // ip -> { ip, reason, createdAt, expiresAt }
+  const redeemCodes = new Map(); // CODE -> { code, silver, xp, xpNation, aircraftId, skinKey, maxUses, usedCount, createdAt, expiresAt }
 
   const queue = [];
 
@@ -372,6 +378,97 @@ export function attachHeavyAir(app, server, db = null) {
   function markDirty() { saveDirty = true; }
   function sendJson(ws, obj) {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+  }
+
+  // ==================== ADMIN BAN & REDEEM CODE HELPERS ====================
+  function getClientIp(req) {
+    const xff = req?.headers?.["x-forwarded-for"];
+    let raw = Array.isArray(xff) ? xff[0] : String(xff || "").split(",")[0].trim();
+    if (!raw) raw = String(req?.socket?.remoteAddress || "unknown").trim();
+    if (raw.startsWith("::ffff:")) raw = raw.slice(7);
+    return raw || "unknown";
+  }
+
+  function formatBanRemaining(expiresAt, now) {
+    if (!expiresAt || expiresAt <= 0) return "PERMANENT";
+    const remMs = Math.max(0, expiresAt - now);
+    const totalMin = Math.ceil(remMs / 60000);
+    if (totalMin < 60) return `${totalMin}m remaining`;
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    if (h < 24) return `${h}h ${m}m remaining`;
+    const d = Math.floor(h / 24);
+    return `${d}d ${h % 24}h remaining`;
+  }
+
+  function getActiveAccountBan(nameLower, now = Date.now()) {
+    const key = String(nameLower || "").toLowerCase();
+    if (isDevAccountName(key)) return null;
+    const ban = accountBans.get(key);
+    if (!ban) return null;
+    if (ban.expiresAt > 0 && now >= ban.expiresAt) {
+      accountBans.delete(key);
+      markDirty();
+      return null;
+    }
+    return ban;
+  }
+
+  function getActiveIpBan(ip, now = Date.now()) {
+    const clean = String(ip || "").trim();
+    if (!clean || clean === "unknown") return null;
+    const ban = ipBans.get(clean);
+    if (!ban) return null;
+    if (ban.expiresAt > 0 && now >= ban.expiresAt) {
+      ipBans.delete(clean);
+      markDirty();
+      return null;
+    }
+    return ban;
+  }
+
+  function getDuplicateAircraftSilver(acDef) {
+    if (!acDef) return 0;
+    if (acDef.price > 0) return acDef.price;
+    if (acDef.premium) return Math.max(2500, Math.round((acDef.realPriceUsd || 5) * 1000));
+    return Math.max(1000, (acDef.tier || 1) * 1200);
+  }
+
+  function kickSessionForBan(targetSession, message) {
+    if (!targetSession) return;
+    removeFromQueue(targetSession.id);
+    removeSessionFromSquad(targetSession);
+    convertPlayerToBotInMatch(targetSession, false);
+    sessions.delete(targetSession.id);
+    sendJson(targetSession.ws, { type: "force_banned", message });
+    try { targetSession.ws.close(4003, "Banned"); } catch (e) {}
+  }
+
+  function buildAdminStatePayload(now = Date.now()) {
+    for (const [k, b] of accountBans.entries()) {
+      if (b.expiresAt > 0 && now >= b.expiresAt) { accountBans.delete(k); markDirty(); }
+    }
+    for (const [k, b] of ipBans.entries()) {
+      if (b.expiresAt > 0 && now >= b.expiresAt) { ipBans.delete(k); markDirty(); }
+    }
+
+    const onlinePlayers = Array.from(sessions.values()).map((s) => ({
+      id: s.id,
+      name: s.acc.name,
+      ip: s.ip || "unknown",
+      inMatch: Boolean(s.matchId),
+      isDev: isDevAccountName(s.acc.nameLower)
+    }));
+
+    return {
+      type: "admin_state",
+      now,
+      totalAccounts: accounts.size,
+      onlinePlayers,
+      accountBans: Array.from(accountBans.values()).sort((a, b) => b.createdAt - a.createdAt),
+      ipBans: Array.from(ipBans.values()).sort((a, b) => b.createdAt - a.createdAt),
+      redeemCodes: Array.from(redeemCodes.values()).sort((a, b) => b.createdAt - a.createdAt)
+    };
   }
 
   // ==================== SQUAD / PARTY MANAGEMENT (UP TO 3 PILOTS) ====================
@@ -468,8 +565,11 @@ export function attachHeavyAir(app, server, db = null) {
     saveInFlight = true;
     try {
       const payload = {
-        version: 6,
-        accounts: Array.from(accounts.values())
+        version: 7,
+        accounts: Array.from(accounts.values()),
+        accountBans: Array.from(accountBans.values()),
+        ipBans: Array.from(ipBans.values()),
+        redeemCodes: Array.from(redeemCodes.values())
       };
       await db.query(
         `INSERT INTO kvstore (id, value) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`,
@@ -495,10 +595,23 @@ export function attachHeavyAir(app, server, db = null) {
           name: a.name,
           nameLower: a.nameLower,
           passHash: a.passHash,
+          lastIp: a.lastIp || "unknown",
           profile: normalizeProfile(a.profile, a.nameLower)
         });
       }
-      console.log(`[HEAVY AIR] Loaded ${accounts.size} pilots.`);
+      accountBans.clear();
+      for (const b of (parsed.accountBans || [])) {
+        if (b && b.nameLower) accountBans.set(b.nameLower, b);
+      }
+      ipBans.clear();
+      for (const b of (parsed.ipBans || [])) {
+        if (b && b.ip) ipBans.set(b.ip, b);
+      }
+      redeemCodes.clear();
+      for (const c of (parsed.redeemCodes || [])) {
+        if (c && c.code) redeemCodes.set(c.code, c);
+      }
+      console.log(`[HEAVY AIR] Loaded ${accounts.size} pilots, ${accountBans.size} acc bans, ${ipBans.size} IP bans, ${redeemCodes.size} codes.`);
     } catch (e) {
       console.error("[HEAVY AIR] DB load error:", e.message);
     }
@@ -710,15 +823,13 @@ export function attachHeavyAir(app, server, db = null) {
       const latOffset = ((slotIdx % 2 === 0 ? -1 : 1) * (72 + slotIdx * 48));
       const x = rw.x + latOffset;
 
-      // Speed-scaled setback behind runway for fast jets (Tiers VII–X):
-      // Fast jet bombers spawn far back; fast jet interceptors spawn EVEN FURTHER behind the bombers!
-      let zOffsetFromRunway = -220; // Default forward of runway for slow props & early T5–T6 jets
+      let zOffsetFromRunway = -220;
       if (def.isJet && def.tier >= 7) {
         const speedNorm = clamp((def.maxSpeed - 220) / 210, 0, 1);
         if (def.roleClass === "bomber") {
-          zOffsetFromRunway = 480 + speedNorm * 720;   // +480m to +1200m BEHIND runway
+          zOffsetFromRunway = 480 + speedNorm * 720;
         } else if (def.roleClass === "interceptor") {
-          zOffsetFromRunway = 1220 + speedNorm * 820;  // +1220m to +2040m BEHIND runway (behind jet bombers!)
+          zOffsetFromRunway = 1220 + speedNorm * 820;
         }
       } else if (def.isJet && def.tier === 6) {
         const speedNorm = clamp((def.maxSpeed - 190) / 80, 0, 1);
@@ -827,7 +938,6 @@ export function attachHeavyAir(app, server, db = null) {
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
     const modeMult = match.rewardMult || 1.0;
 
-    // Never charge repair if the pilot never deployed from the Briefing screen
     if (plane.waitingDeploy) {
       return {
         rewardSilver: 0,
@@ -948,7 +1058,7 @@ export function attachHeavyAir(app, server, db = null) {
           hp: HA_CONFIG.baseMaxHp,
           maxHp: HA_CONFIG.baseMaxHp,
           alive: true,
-          damageBy: new Map() // Tracks per-pilot damage for Base Killer + Base Assists!
+          damageBy: new Map()
         });
       }
     }
@@ -969,7 +1079,7 @@ export function attachHeavyAir(app, server, db = null) {
       tierMax,
       startedAt: now,
       endsAt: now + HA_CONFIG.matchDurationSec * 1000,
-      combatActive: false, // Bots hold until first human clicks READY (or 25s max)
+      combatActive: false,
       forceStartAt: now + 25000,
       ended: false,
       tickets: { blue: HA_CONFIG.teamTickets, red: HA_CONFIG.teamTickets },
@@ -1062,7 +1172,6 @@ export function attachHeavyAir(app, server, db = null) {
           ffXpPenalty: 0,
           settled: false
         };
-        // Human players enter the Pre-Match Briefing screen first until they click READY!
         initPlaneSpawnState(plane, slot, mapId, false, true);
         match.planes.set(plane.id, plane);
 
@@ -1875,7 +1984,6 @@ export function attachHeavyAir(app, server, db = null) {
 
     for (const other of match.planes.values()) {
       if (!other.alive || other.team === plane.team) continue;
-      // STRICT RULE: Cannot lock missiles onto grounded, landed, or runway-rolling aircraft!
       if (isTargetGroundedOrLanded(other, mapId)) continue;
 
       const dx = other.x - plane.x;
@@ -2080,7 +2188,6 @@ export function attachHeavyAir(app, server, db = null) {
       }
 
       let target = m.targetId ? match.planes.get(m.targetId) : null;
-      // Drop guidance immediately if target dies or touches down/lands
       if (target && (!target.alive || isTargetGroundedOrLanded(target, mapId))) {
         m.targetId = null;
         target = null;
@@ -2136,7 +2243,6 @@ export function attachHeavyAir(app, server, db = null) {
 
         let aimY = dy + target.vy * leadT * 0.88;
 
-        // Ground Multipath Effect (top-down radar missiles crash into terrain if target hugs the deck!)
         if (m.guidance === "radar") {
           const targetSurfY = sampleSurfaceHeight(target.x, target.z, mapId);
           const targetAgl = Math.max(0, target.y - targetSurfY);
@@ -2353,7 +2459,6 @@ export function attachHeavyAir(app, server, db = null) {
           if (base.hp <= 0) {
             base.alive = false;
 
-            // Highest total damage contributor gets Base Kill; other contributors get Base Assist!
             let baseKiller = attacker || null;
             let topDmg = 0;
             for (const [pid, dealt] of base.damageBy.entries()) {
@@ -2687,7 +2792,6 @@ export function attachHeavyAir(app, server, db = null) {
       const safePull = speed < minSafeSpeed ? 0.26 : 0.46;
       desiredAim = normalize3(basis.fwd.x, safePull, basis.fwd.z);
     }
-    // Stay completely out of Enemy Airfield AAA defense dome!
     else if (distEnemyRw < aaAvoidRadius) {
       desiredThrottle = 1.0;
       const awayX = plane.x - enemyRw.x + ai.evadeSign * 240;
@@ -2748,7 +2852,6 @@ export function attachHeavyAir(app, server, db = null) {
         let best = null, bestScore = Infinity;
         for (const other of match.planes.values()) {
           if (!other.alive || other.waitingDeploy || other.team === plane.team || other.onGround) continue;
-          // Bots refuse to chase enemies camping/landing inside the enemy airfield AAA dome
           if (Math.hypot(other.x - enemyRw.x, other.z - enemyRw.z) < aaAvoidRadius - 120) continue;
 
           const oDef = AIRCRAFT[other.aircraftId];
@@ -2982,12 +3085,11 @@ export function attachHeavyAir(app, server, db = null) {
       let hitPt = null;
       for (const p of match.planes.values()) {
         if (!p.alive || p.waitingDeploy || p.id === b.ownerId) continue;
-        // Airfield AAA never damages friendly aircraft
         if (b.isAAA && p.team === b.team) continue;
 
         const pDef = AIRCRAFT[p.aircraftId];
         const baseRad = pDef?.shape === "heavy_bomber" ? 7.6 : (pDef?.shape === "twin_bomber" || pDef?.shape === "jet_bomber") ? 6.4 : 5.4;
-        const hitRad = b.isAAA ? (baseRad + 4.5) : baseRad; // Proximity flak burst radius
+        const hitRad = b.isAAA ? (baseRad + 4.5) : baseRad;
         const hit = closestPointOnSegment(p.x, p.y, p.z, ox, oy, oz, b.x, b.y, b.z);
         if (hit.dSq <= hitRad * hitRad) {
           hitVictim = p;
@@ -3493,7 +3595,7 @@ export function attachHeavyAir(app, server, db = null) {
     }
 
     const sid = String(nextSessionId++);
-    const session = { id: sid, ws, acc, matchId: null, squadCode: null };
+    const session = { id: sid, ws, acc, ip: ws._haIp || "unknown", matchId: null, squadCode: null };
     ws._haId = sid;
     sessions.set(sid, session);
 
@@ -3501,8 +3603,9 @@ export function attachHeavyAir(app, server, db = null) {
     sendProfileSync(session);
   }
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
     ws.isAlive = true;
+    ws._haIp = getClientIp(req);
     ws.on("pong", () => { ws.isAlive = true; });
     sendJson(ws, { type: "welcome", onlineCount: sessions.size });
 
@@ -3512,8 +3615,22 @@ export function attachHeavyAir(app, server, db = null) {
 
       try {
         if (msg.type === "register") {
+          const now = Date.now();
           const name = sanitizeText(msg.name, 18);
           const password = String(msg.password || "").trim();
+          const key = name.toLowerCase();
+
+          if (!isDevAccountName(key)) {
+            const ipBan = getActiveIpBan(ws._haIp, now);
+            if (ipBan) {
+              sendJson(ws, {
+                type: "auth_error",
+                message: `IP BANNED (${formatBanRemaining(ipBan.expiresAt, now)}). Reason: ${ipBan.reason || "Violation"}`
+              });
+              return;
+            }
+          }
+
           if (name.length < 3) {
             sendJson(ws, { type: "auth_error", message: "Callsign must be at least 3 characters." });
             return;
@@ -3522,7 +3639,6 @@ export function attachHeavyAir(app, server, db = null) {
             sendJson(ws, { type: "auth_error", message: "Password must be 4–32 characters." });
             return;
           }
-          const key = name.toLowerCase();
           if (accounts.has(key)) {
             sendJson(ws, { type: "auth_error", message: "Callsign already taken. Use Pilot Sign-In." });
             return;
@@ -3535,7 +3651,13 @@ export function attachHeavyAir(app, server, db = null) {
             return;
           }
 
-          const acc = { name, nameLower: key, passHash: hashPassword(key, password), profile: createFreshProfile(key) };
+          const acc = {
+            name,
+            nameLower: key,
+            passHash: hashPassword(key, password),
+            lastIp: ws._haIp || "unknown",
+            profile: createFreshProfile(key)
+          };
           accounts.set(key, acc);
           markDirty();
           saveAllToDb();
@@ -3544,9 +3666,30 @@ export function attachHeavyAir(app, server, db = null) {
         }
 
         if (msg.type === "login") {
+          const now = Date.now();
           const name = sanitizeText(msg.name, 18);
           const password = String(msg.password || "").trim();
           const key = name.toLowerCase();
+
+          if (!isDevAccountName(key)) {
+            const ipBan = getActiveIpBan(ws._haIp, now);
+            if (ipBan) {
+              sendJson(ws, {
+                type: "auth_error",
+                message: `IP BANNED (${formatBanRemaining(ipBan.expiresAt, now)}). Reason: ${ipBan.reason || "Violation"}`
+              });
+              return;
+            }
+            const accBan = getActiveAccountBan(key, now);
+            if (accBan) {
+              sendJson(ws, {
+                type: "auth_error",
+                message: `ACCOUNT BANNED (${formatBanRemaining(accBan.expiresAt, now)}). Reason: ${accBan.reason || "Violation"}`
+              });
+              return;
+            }
+          }
+
           const acc = accounts.get(key);
           if (!acc) {
             sendJson(ws, { type: "auth_error", message: "Pilot not found. Switch to Enlist New Pilot." });
@@ -3556,7 +3699,9 @@ export function attachHeavyAir(app, server, db = null) {
             sendJson(ws, { type: "auth_error", message: "Incorrect password." });
             return;
           }
+          acc.lastIp = ws._haIp || acc.lastIp || "unknown";
           acc.profile = normalizeProfile(acc.profile, key);
+          markDirty();
           spawnSession(ws, acc);
           return;
         }
@@ -3805,6 +3950,312 @@ export function attachHeavyAir(app, server, db = null) {
             removeSessionFromSquad(targetSession, "You were removed from the squad by the Squad Leader.");
             sendJson(ws, { type: "toast", text: `Removed ${targetSession.acc.name} from squad.`, color: "#facc15" });
           }
+          return;
+        }
+
+        // --- PLAYER REDEEM CODE (1 USE PER ACCOUNT PER CODE • DUPLICATE AIRCRAFT -> SILVER!) ---
+        if (msg.type === "redeem_code") {
+          const codeKey = String(msg.code || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24);
+          if (!codeKey) {
+            sendJson(ws, { type: "redeem_result", ok: false, message: "Enter a valid redeem code." });
+            return;
+          }
+          const entry = redeemCodes.get(codeKey);
+          if (!entry) {
+            sendJson(ws, { type: "redeem_result", ok: false, message: "Invalid or non-existent redeem code." });
+            return;
+          }
+          if (entry.expiresAt > 0 && now >= entry.expiresAt) {
+            sendJson(ws, { type: "redeem_result", ok: false, message: "This redeem code has expired." });
+            return;
+          }
+          if (entry.maxUses > 0 && (entry.usedCount || 0) >= entry.maxUses) {
+            sendJson(ws, { type: "redeem_result", ok: false, message: "This redeem code has reached its maximum uses." });
+            return;
+          }
+          if (!Array.isArray(prof.redeemedCodes)) prof.redeemedCodes = [];
+          if (prof.redeemedCodes.includes(codeKey)) {
+            sendJson(ws, { type: "redeem_result", ok: false, message: "You have already redeemed this code on your account!" });
+            return;
+          }
+
+          const rewardsDesc = [];
+
+          if ((entry.silver || 0) > 0) {
+            prof.credits = (prof.credits || 0) + entry.silver;
+            rewardsDesc.push(`+${entry.silver.toLocaleString()} Silver`);
+          }
+
+          if ((entry.xp || 0) > 0) {
+            const curPlane = AIRCRAFT[prof.selectedPlane] || AIRCRAFT.sopwith_camel;
+            const nation = (entry.xpNation && entry.xpNation !== "active") ? entry.xpNation : curPlane.nation;
+            if (isDev) {
+              rewardsDesc.push(`+${entry.xp.toLocaleString()} XP (DEV already unlocked all)`);
+            } else {
+              let remainingXp = entry.xp;
+              let appliedTotal = 0;
+              const completedNames = [];
+              let guard = 0;
+              while (remainingXp > 0 && guard++ < 12) {
+                let tgtId = prof.researchTargets[nation] || null;
+                if (!tgtId || !canResearchAircraft(prof, AIRCRAFT[tgtId])) {
+                  tgtId = findAutoResearchTarget(prof, nation, curPlane.roleClass);
+                  if (tgtId) prof.researchTargets[nation] = tgtId;
+                }
+                if (!tgtId || !AIRCRAFT[tgtId]) break;
+                const tDef = AIRCRAFT[tgtId];
+                const cur = prof.researchXp[tgtId] || 0;
+                const need = Math.max(0, tDef.xpCost - cur);
+                const add = Math.min(remainingXp, need);
+                prof.researchXp[tgtId] = cur + add;
+                remainingXp -= add;
+                appliedTotal += add;
+                if (prof.researchXp[tgtId] >= tDef.xpCost && !prof.researched.includes(tgtId)) {
+                  prof.researched.push(tgtId);
+                  completedNames.push(tDef.name);
+                  const nextAuto = findAutoResearchTarget(prof, nation, tDef.roleClass);
+                  if (nextAuto) prof.researchTargets[nation] = nextAuto;
+                  else delete prof.researchTargets[nation];
+                } else {
+                  break;
+                }
+              }
+              if (appliedTotal > 0) {
+                const doneTxt = completedNames.length ? ` (Unlocked research: ${completedNames.join(", ")})` : "";
+                rewardsDesc.push(`+${appliedTotal.toLocaleString()} ${nation.toUpperCase()} Research XP${doneTxt}`);
+              } else {
+                const fallbackSilver = Math.round(entry.xp * 0.5);
+                prof.credits = (prof.credits || 0) + fallbackSilver;
+                rewardsDesc.push(`All ${nation.toUpperCase()} planes researched -> +${fallbackSilver.toLocaleString()} Silver`);
+              }
+            }
+          }
+
+          if (entry.aircraftId && AIRCRAFT[entry.aircraftId]) {
+            const acDef = AIRCRAFT[entry.aircraftId];
+            if (prof.unlocked.includes(acDef.id)) {
+              const compSilver = getDuplicateAircraftSilver(acDef);
+              prof.credits = (prof.credits || 0) + compSilver;
+              rewardsDesc.push(`Already owned ${acDef.name} -> +${compSilver.toLocaleString()} Silver`);
+            } else {
+              prof.unlocked.push(acDef.id);
+              if (!prof.researched.includes(acDef.id)) prof.researched.push(acDef.id);
+              rewardsDesc.push(`✈ Aircraft: ${acDef.name}`);
+            }
+          }
+
+          if (entry.skinKey && entry.skinKey.includes("|")) {
+            const [sAcId, sSkinId] = entry.skinKey.split("|");
+            const skinObj = (AIRCRAFT_SKINS[sAcId] || []).find((sk) => sk.id === sSkinId);
+            if (skinObj) {
+              if (!Array.isArray(prof.ownedSkins[sAcId])) prof.ownedSkins[sAcId] = [];
+              if (prof.ownedSkins[sAcId].includes(sSkinId)) {
+                prof.credits = (prof.credits || 0) + (skinObj.price || 1500);
+                rewardsDesc.push(`Already owned skin "${skinObj.name}" -> +${(skinObj.price || 1500).toLocaleString()} Silver`);
+              } else {
+                prof.ownedSkins[sAcId].push(sSkinId);
+                rewardsDesc.push(`🎨 Skin: ${skinObj.name} (${AIRCRAFT[sAcId]?.name || sAcId})`);
+              }
+            }
+          }
+
+          prof.redeemedCodes.push(codeKey);
+          entry.usedCount = (entry.usedCount || 0) + 1;
+          markDirty();
+          saveAllToDb();
+
+          const summaryText = rewardsDesc.length ? rewardsDesc.join(" • ") : "Code redeemed!";
+          sendJson(ws, { type: "redeem_result", ok: true, message: `Redeemed ${codeKey}: ${summaryText}` });
+          sendJson(ws, { type: "toast", text: `🎁 ${codeKey}: ${summaryText}`, color: "#4ade80" });
+          sendProfileSync(s);
+          return;
+        }
+
+        // --- DEV-ONLY ADMIN PANEL HANDLERS ---
+        if (msg.type === "admin_get_state") {
+          if (!isDev) return;
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_ban_account") {
+          if (!isDev) return;
+          const targetName = sanitizeText(msg.targetName, 18);
+          const targetKey = targetName.toLowerCase();
+          if (!targetKey) {
+            sendJson(ws, { type: "toast", text: "Enter a pilot callsign to ban.", color: "#f87171" });
+            return;
+          }
+          if (isDevAccountName(targetKey)) {
+            sendJson(ws, { type: "toast", text: "Cannot ban the DEV account!", color: "#f87171" });
+            return;
+          }
+
+          const durationMin = Math.max(0, Math.floor(Number(msg.durationMin) || 0));
+          const reason = sanitizeText(msg.reason || "Rule violation", 80) || "Rule violation";
+          const expiresAt = durationMin > 0 ? now + durationMin * 60000 : 0;
+
+          accountBans.set(targetKey, { nameLower: targetKey, reason, createdAt: now, expiresAt });
+
+          let foundIp = accounts.get(targetKey)?.lastIp || null;
+          for (const sess of Array.from(sessions.values())) {
+            if (sess.acc.nameLower === targetKey) {
+              if (sess.ip && sess.ip !== "unknown") foundIp = sess.ip;
+              kickSessionForBan(
+                sess,
+                `ACCOUNT BANNED (${formatBanRemaining(expiresAt, now)}). Reason: ${reason}`
+              );
+            }
+          }
+
+          if (msg.alsoBanIp && foundIp && foundIp !== "unknown" && foundIp !== s.ip) {
+            ipBans.set(foundIp, { ip: foundIp, reason: `[Acc: ${targetName}] ${reason}`, createdAt: now, expiresAt });
+            for (const sess of Array.from(sessions.values())) {
+              if (!isDevAccountName(sess.acc.nameLower) && sess.ip === foundIp) {
+                kickSessionForBan(
+                  sess,
+                  `IP BANNED (${formatBanRemaining(expiresAt, now)}). Reason: ${reason}`
+                );
+              }
+            }
+          }
+
+          markDirty();
+          saveAllToDb();
+          sendJson(ws, {
+            type: "toast",
+            text: `Banned account "${targetName}" (${formatBanRemaining(expiresAt, now)})${msg.alsoBanIp && foundIp ? ` + IP ${foundIp}` : ""}.`,
+            color: "#f97316"
+          });
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_unban_account") {
+          if (!isDev) return;
+          const key = String(msg.targetName || "").trim().toLowerCase();
+          if (accountBans.delete(key)) {
+            markDirty();
+            saveAllToDb();
+            sendJson(ws, { type: "toast", text: `Unbanned account "${key}".`, color: "#4ade80" });
+          }
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_ban_ip") {
+          if (!isDev) return;
+          let cleanIp = String(msg.ip || "").trim().slice(0, 64);
+          if (cleanIp.startsWith("::ffff:")) cleanIp = cleanIp.slice(7);
+          if (!cleanIp || cleanIp === "unknown") {
+            sendJson(ws, { type: "toast", text: "Enter a valid IP address to ban.", color: "#f87171" });
+            return;
+          }
+          if (cleanIp === s.ip) {
+            sendJson(ws, { type: "toast", text: "Blocked: You cannot IP-ban your own current DEV IP!", color: "#ef4444" });
+            return;
+          }
+
+          const durationMin = Math.max(0, Math.floor(Number(msg.durationMin) || 0));
+          const reason = sanitizeText(msg.reason || "IP violation", 80) || "IP violation";
+          const expiresAt = durationMin > 0 ? now + durationMin * 60000 : 0;
+
+          ipBans.set(cleanIp, { ip: cleanIp, reason, createdAt: now, expiresAt });
+
+          for (const sess of Array.from(sessions.values())) {
+            if (!isDevAccountName(sess.acc.nameLower) && sess.ip === cleanIp) {
+              kickSessionForBan(
+                sess,
+                `IP BANNED (${formatBanRemaining(expiresAt, now)}). Reason: ${reason}`
+              );
+            }
+          }
+
+          markDirty();
+          saveAllToDb();
+          sendJson(ws, {
+            type: "toast",
+            text: `Banned IP ${cleanIp} (${formatBanRemaining(expiresAt, now)}).`,
+            color: "#f97316"
+          });
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_unban_ip") {
+          if (!isDev) return;
+          const cleanIp = String(msg.ip || "").trim();
+          if (ipBans.delete(cleanIp)) {
+            markDirty();
+            saveAllToDb();
+            sendJson(ws, { type: "toast", text: `Unbanned IP ${cleanIp}.`, color: "#4ade80" });
+          }
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_create_code") {
+          if (!isDev) return;
+          const codeKey = String(msg.code || "").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24);
+          if (codeKey.length < 3) {
+            sendJson(ws, { type: "toast", text: "Code must be 3–24 chars (A-Z, 0-9, -, _).", color: "#f87171" });
+            return;
+          }
+
+          const silver = Math.max(0, Math.min(10000000, Math.floor(Number(msg.silver) || 0)));
+          const xp     = Math.max(0, Math.min(2000000,  Math.floor(Number(msg.xp) || 0)));
+          const xpNation = String(msg.xpNation || "active");
+          const aircraftId = (msg.aircraftId && AIRCRAFT[msg.aircraftId]) ? msg.aircraftId : null;
+          let skinKey = null;
+          if (msg.skinKey && String(msg.skinKey).includes("|")) {
+            const [sAcId, sSkinId] = String(msg.skinKey).split("|");
+            if ((AIRCRAFT_SKINS[sAcId] || []).some((sk) => sk.id === sSkinId)) {
+              skinKey = `${sAcId}|${sSkinId}`;
+            }
+          }
+
+          if (silver <= 0 && xp <= 0 && !aircraftId && !skinKey) {
+            sendJson(ws, { type: "toast", text: "Set at least one reward (Silver, XP, Aircraft, or Skin).", color: "#f87171" });
+            return;
+          }
+
+          const durationMin = Math.max(0, Math.floor(Number(msg.durationMin) || 0));
+          const maxUses = Math.max(0, Math.floor(Number(msg.maxUses) || 0));
+          const expiresAt = durationMin > 0 ? now + durationMin * 60000 : 0;
+
+          redeemCodes.set(codeKey, {
+            code: codeKey,
+            silver,
+            xp,
+            xpNation,
+            aircraftId,
+            skinKey,
+            maxUses,
+            usedCount: 0,
+            createdAt: now,
+            expiresAt
+          });
+
+          markDirty();
+          saveAllToDb();
+          sendJson(ws, {
+            type: "toast",
+            text: `Created Redeem Code "${codeKey}" (${expiresAt ? formatBanRemaining(expiresAt, now) : "PERMANENT"})!`,
+            color: "#4ade80"
+          });
+          sendJson(ws, buildAdminStatePayload(now));
+          return;
+        }
+
+        if (msg.type === "admin_delete_code") {
+          if (!isDev) return;
+          const codeKey = String(msg.code || "").toUpperCase().trim();
+          if (redeemCodes.delete(codeKey)) {
+            markDirty();
+            saveAllToDb();
+            sendJson(ws, { type: "toast", text: `Deleted Redeem Code "${codeKey}".`, color: "#facc15" });
+          }
+          sendJson(ws, buildAdminStatePayload(now));
           return;
         }
 
