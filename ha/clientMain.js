@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
-// Zero-Lag 0ms Client Prediction + Smooth Seq/Ack Reconciliation
-// 15Hz Compact Array Decoder • 25Hz Compact Controls • 10 WWII Maps
-// Localized Fire & Part Damage • 60FPS G-Force Blackout/Redout • Gear (G)
+// Zero-Lag 0ms Client Prediction + Zero-Flicker Half-RTT Reconciliation
+// 60FPS Continuous Visual Error Absorption • 15Hz Compact Decoder
+// 10 WWII Maps • Localized Fire & Part Damage • G-Force • Manual Gear (G)
 // =========================================================================
 
 import {
@@ -16,7 +16,8 @@ import {
   AIRCRAFT_LIST,
   sampleSurfaceHeight,
   stepFlightKinematics,
-  quatNormalize
+  quatNormalize,
+  quatMultiply
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createHeavyAirWorld } from "./clientWorld.js";
@@ -48,9 +49,13 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function quatConj(q) {
+  return { x: -q.x, y: -q.y, z: -q.z, w: q.w };
+}
+
 function nlerpQuat(a, b, t) {
   let bx = b.x, by = b.y, bz = b.z, bw = b.w;
-  let dot = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  const dot = a.x * bx + a.y * by + a.z * bz + a.w * bw;
   if (dot < 0) {
     bx = -bx; by = -by; bz = -bz; bw = -bw;
   }
@@ -129,13 +134,28 @@ let myAircraftId = "sopwith_camel";
 let latestFrame = null;
 let wasAlive = true;
 
-// Static Match Roster Cache (sent once in match_start -> saves ~75% bandwidth!)
+// Static Match Roster Cache
 const matchRoster = new Map();
 
-// 0ms Local Client Flight Prediction & Reconciliation State
+// 0ms Local Client Flight Prediction + Zero-Flicker Visual Error Absorption
 let localPred = null;
 let inputSeq = 0;
-const pendingInputs = [];
+let smoothRttSec = 0.12;
+const inputHistory = []; // Ring buffer [{ seq, ts, inp }] for half-RTT replay & RTT measurement
+
+const visErrPos = { x: 0, y: 0, z: 0 };
+let visErrQ = { x: 0, y: 0, z: 0, w: 1 };
+const QUAT_ID = { x: 0, y: 0, z: 0, w: 1 };
+
+const renderPred = {
+  alive: false,
+  x: 0, y: 0, z: 0,
+  vx: 0, vy: 0, vz: 0,
+  q: { x: 0, y: 0, z: 0, w: 1 },
+  throttle: 0.25,
+  gearDown: true,
+  stalling: 0
+};
 
 // Flight Control State
 let aimYaw = Math.PI;
@@ -227,6 +247,13 @@ function updateMapDescText() {
 
 initMapSelector();
 
+function resetVisualError() {
+  visErrPos.x = 0;
+  visErrPos.y = 0;
+  visErrPos.z = 0;
+  visErrQ = { x: 0, y: 0, z: 0, w: 1 };
+}
+
 function resetGVisuals() {
   targetGBlack = 0;
   targetGRed = 0;
@@ -252,7 +279,8 @@ function resetAimToRunway(team) {
   ejectHoldSec = 0;
   ejectSent = false;
   localPred = null;
-  pendingInputs.length = 0;
+  inputHistory.length = 0;
+  resetVisualError();
   resetGVisuals();
 }
 
@@ -278,7 +306,7 @@ function getCurrentFlightInput() {
   };
 }
 
-// ==================== 0MS CLIENT PREDICTION & RECONCILIATION ====================
+// ==================== 0MS CLIENT PREDICTION & ZERO-FLICKER RECONCILIATION ====================
 function createPredFromServer(p) {
   const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
   return {
@@ -311,36 +339,65 @@ function createPredFromServer(p) {
   };
 }
 
+function pickInputAtTime(tsMs, fallbackInp) {
+  let chosen = fallbackInp;
+  for (let i = inputHistory.length - 1; i >= 0; i--) {
+    if (inputHistory[i].ts <= tsMs) {
+      chosen = inputHistory[i].inp;
+      break;
+    }
+  }
+  return chosen;
+}
+
 function reconcileLocalPrediction(serverMe, ackSeq) {
   if (!serverMe || !serverMe.alive) {
     localPred = null;
-    pendingInputs.length = 0;
+    inputHistory.length = 0;
+    resetVisualError();
     return;
   }
 
-  // Drop inputs already processed by the authoritative server
-  while (pendingInputs.length > 0 && pendingInputs[0].seq <= ackSeq) {
-    pendingInputs.shift();
+  const nowMs = performance.now();
+
+  // Measure real RTT from ackSeq without mutating replay duration to full RTT
+  if (ackSeq > 0) {
+    for (let i = inputHistory.length - 1; i >= 0; i--) {
+      if (inputHistory[i].seq === ackSeq) {
+        const sampleRtt = clamp((nowMs - inputHistory[i].ts) / 1000, 0.02, 0.55);
+        smoothRttSec += (sampleRtt - smoothRttSec) * 0.14;
+        break;
+      }
+    }
+  }
+  // Keep only the last 1.2s of input history
+  while (inputHistory.length > 0 && (nowMs - inputHistory[0].ts) > 1200) {
+    inputHistory.shift();
   }
 
   const def = AIRCRAFT[serverMe.ac] || AIRCRAFT.sopwith_camel;
   const recon = createPredFromServer(serverMe);
 
-  // Replay unacknowledged inputs forward from authoritative server snapshot
-  const nowMs = performance.now();
-  for (let i = 0; i < pendingInputs.length; i++) {
-    const entry = pendingInputs[i];
-    const nextTs = i + 1 < pendingInputs.length ? pendingInputs[i + 1].ts : nowMs;
-    const stepDt = clamp((nextTs - entry.ts) / 1000, 0.008, 0.055);
-    stepFlightKinematics(recon, def, entry.inp, stepDt, currentMapId, true);
+  // Server snapshot is ONE-WAY latency (~half RTT) in the past, NOT full RTT!
+  const replaySec = clamp(smoothRttSec * 0.5, 0.015, 0.24);
+  const subStep = 1 / 30;
+  let simMs = nowMs - replaySec * 1000;
+  const curInp = getCurrentFlightInput();
+
+  while (simMs < nowMs - 2) {
+    const dtStep = Math.min(subStep, (nowMs - simMs) / 1000);
+    const stepInp = pickInputAtTime(simMs, curInp);
+    stepFlightKinematics(recon, def, stepInp, dtStep, currentMapId, true);
+    simMs += dtStep * 1000;
   }
 
   if (!localPred || !localPred.alive) {
     localPred = recon;
+    resetVisualError();
     return;
   }
 
-  // Always trust server for damage, gear, fire, ground touchdown & G-LOC timers
+  // Always trust server for authoritative modules, gear & G-LOC physiology
   localPred.parts = recon.parts;
   localPred.gearBroken = recon.gearBroken;
   localPred.gearRetractable = recon.gearRetractable;
@@ -349,34 +406,63 @@ function reconcileLocalPrediction(serverMe, ackSeq) {
   localPred.gBlack = recon.gBlack;
   localPred.gRed = recon.gRed;
   localPred.glocTimer = recon.glocTimer;
-  localPred.stalling = localPred.stalling + (recon.stalling - localPred.stalling) * 0.4;
+  localPred.stalling = localPred.stalling + (recon.stalling - localPred.stalling) * 0.30;
+
+  // Capture current rendered pose BEFORE applying any correction so screen movement = 0mm!
+  const oldVisX = localPred.x + visErrPos.x;
+  const oldVisY = localPred.y + visErrPos.y;
+  const oldVisZ = localPred.z + visErrPos.z;
+  const oldVisQ = quatNormalize(quatMultiply(visErrQ, localPred.q));
 
   const posErr = Math.hypot(recon.x - localPred.x, recon.y - localPred.y, recon.z - localPred.z);
-  const groundFlip = recon.onGround !== localPred.onGround;
 
-  // Hard snap only on respawn, large desync (>45m), or authoritative touchdown/crash transition
-  if (posErr > 45 || (groundFlip && recon.onGround)) {
+  // Hard teleport only on huge desync (>75m, e.g. respawn or severe packet drop)
+  if (posErr > 75) {
     localPred = recon;
+    resetVisualError();
     return;
   }
 
-  localPred.onGround = recon.onGround;
+  // Avoid slamming aircraft back onto runway during client-predicted takeoff liftoff
+  const takingOff = !localPred.onGround && recon.onGround && throttleCmd > 0.45 && Math.hypot(localPred.vx, localPred.vz) > def.takeoffSpeed * 0.85;
+  if (!takingOff) {
+    localPred.onGround = recon.onGround;
+  }
 
-  // Ultra-smooth drift correction (zero visible rubber-banding during high-ping maneuvers!)
-  const pAlpha = posErr > 12 ? 0.30 : posErr > 3.5 ? 0.18 : 0.10;
-  localPred.x  += (recon.x  - localPred.x)  * pAlpha;
-  localPred.y  += (recon.y  - localPred.y)  * pAlpha;
-  localPred.z  += (recon.z  - localPred.z)  * pAlpha;
-  localPred.vx += (recon.vx - localPred.vx) * 0.24;
-  localPred.vy += (recon.vy - localPred.vy) * 0.24;
-  localPred.vz += (recon.vz - localPred.vz) * 0.24;
+  // Deadzone + gentle drift correction (never fights active maneuvers!)
+  if (posErr > 1.2) {
+    const pAlpha = posErr > 18 ? 0.20 : posErr > 6 ? 0.12 : 0.06;
+    localPred.x  += (recon.x  - localPred.x)  * pAlpha;
+    localPred.y  += (recon.y  - localPred.y)  * pAlpha;
+    localPred.z  += (recon.z  - localPred.z)  * pAlpha;
+    localPred.vx += (recon.vx - localPred.vx) * (pAlpha * 1.4);
+    localPred.vy += (recon.vy - localPred.vy) * (pAlpha * 1.4);
+    localPred.vz += (recon.vz - localPred.vz) * (pAlpha * 1.4);
+  }
 
-  localPred.q = nlerpQuat(localPred.q, recon.q, 0.20);
-  localPred.angVel.p += (recon.angVel.p - localPred.angVel.p) * 0.26;
-  localPred.angVel.r += (recon.angVel.r - localPred.angVel.r) * 0.26;
-  localPred.angVel.y += (recon.angVel.y - localPred.angVel.y) * 0.26;
-  localPred.throttle += (recon.throttle - localPred.throttle) * 0.25;
-  localPred.manualRollBlend += (recon.manualRollBlend - localPred.manualRollBlend) * 0.25;
+  const qDot = Math.abs(
+    localPred.q.x * recon.q.x +
+    localPred.q.y * recon.q.y +
+    localPred.q.z * recon.q.z +
+    localPred.q.w * recon.q.w
+  );
+  // Only nudge rotation when noticeably diverged (> ~4 deg)
+  if (qDot < 0.9994) {
+    const rAlpha = qDot < 0.96 ? 0.16 : 0.08;
+    localPred.q = nlerpQuat(localPred.q, recon.q, rAlpha);
+    localPred.angVel.p += (recon.angVel.p - localPred.angVel.p) * rAlpha;
+    localPred.angVel.r += (recon.angVel.r - localPred.angVel.r) * rAlpha;
+    localPred.angVel.y += (recon.angVel.y - localPred.angVel.y) * rAlpha;
+  }
+
+  localPred.throttle += (recon.throttle - localPred.throttle) * 0.18;
+  localPred.manualRollBlend += (recon.manualRollBlend - localPred.manualRollBlend) * 0.18;
+
+  // Absorb exact delta into continuous 60FPS visual error offset -> ZERO 15Hz flicker!
+  visErrPos.x = clamp(oldVisX - localPred.x, -35, 35);
+  visErrPos.y = clamp(oldVisY - localPred.y, -35, 35);
+  visErrPos.z = clamp(oldVisZ - localPred.z, -35, 35);
+  visErrQ = quatNormalize(quatMultiply(oldVisQ, quatConj(localPred.q)));
 }
 
 // ==================== COMPACT 15 HZ FRAME DECODER ====================
@@ -679,11 +765,12 @@ function enterHangarView() {
   inMatch = false;
   latestFrame = null;
   localPred = null;
-  pendingInputs.length = 0;
+  inputHistory.length = 0;
   matchRoster.clear();
   firing = false;
   ejectHoldSec = 0;
   ejectSent = false;
+  resetVisualError();
   resetGVisuals();
   keys.w = keys.s = keys.a = keys.d = keys.c = keys.j = keys.space = false;
   if (document.pointerLockElement === canvas) {
@@ -788,6 +875,7 @@ const net = createNetClient({
       firing = false;
       latestFrame = null;
       inputSeq = 0;
+      smoothRttSec = 0.12;
 
       matchRoster.clear();
       for (const r of (msg.roster || [])) {
@@ -833,7 +921,8 @@ const net = createNetClient({
     else if (msg.type === "plane_destroyed") {
       if (msg.victimId === myId) {
         localPred = null;
-        pendingInputs.length = 0;
+        inputHistory.length = 0;
+        resetVisualError();
       }
       if (msg.isEject) {
         world.spawnParachute(msg.x, msg.y + 3, msg.z);
@@ -879,9 +968,10 @@ function showMatchEndModal(msg) {
   inMatch = false;
   firing = false;
   localPred = null;
-  pendingInputs.length = 0;
+  inputHistory.length = 0;
   ejectHoldSec = 0;
   ejectSent = false;
+  resetVisualError();
   resetGVisuals();
   SFX.silenceEngine();
   if (document.pointerLockElement === canvas) {
@@ -996,7 +1086,6 @@ function updateMatchHud(frame) {
   const srcPos = (localPred && localPred.alive) ? localPred : me;
   const agl = Math.max(0, Math.round(srcPos.y - sampleSurfaceHeight(srcPos.x, srcPos.z, currentMapId)));
 
-  // Localized Onboard Fire Alert Banner (fm bitmask: 1=wingL, 2=wingR, 4=tail, 8=engine)
   const fm = me.alive ? (me.fm || 0) : 0;
   const fireEl = $("fireWarning");
   if (fireEl) {
@@ -1392,15 +1481,15 @@ window.addEventListener("keyup", (e) => {
   else if (k === " ") keys.space = false;
 });
 
-// Send Compact Flight Control Inputs ("fi") at 25 Hz with Sequence Numbers for 0ms Reconciliation
+// Send Compact Flight Control Inputs ("fi") at 25 Hz
 setInterval(() => {
   if (!inMatch) return;
   const inp = getCurrentFlightInput();
   const seq = ++inputSeq;
 
   if (localPred && localPred.alive) {
-    pendingInputs.push({ seq, ts: performance.now(), inp });
-    if (pendingInputs.length > 35) pendingInputs.shift();
+    inputHistory.push({ seq, ts: performance.now(), inp });
+    if (inputHistory.length > 40) inputHistory.shift();
   }
 
   net.send({
@@ -1416,7 +1505,7 @@ setInterval(() => {
   });
 }, 40);
 
-// ==================== MAIN 60 FPS PREDICTION, RENDER & AUDIO LOOP ====================
+// ==================== MAIN 60 FPS PREDICTION, ZERO-FLICKER BLEND & AUDIO LOOP ====================
 function animate(nowMs) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -1438,11 +1527,37 @@ function animate(nowMs) {
 
   if (hitMarkerTimer > 0) hitMarkerTimer = Math.max(0, hitMarkerTimer - dt);
 
-  // Step 0ms Local Flight Prediction at full 60 FPS for butter-smooth maneuvers!
+  // Step 0ms Local Flight Prediction + Continuous 60FPS Visual Error Decay
   const curInp = getCurrentFlightInput();
+  let predForRender = null;
+
   if (localPred && localPred.alive) {
     const myDef = AIRCRAFT[localPred.aircraftId] || AIRCRAFT.sopwith_camel;
     stepFlightKinematics(localPred, myDef, curInp, dt, currentMapId, true);
+
+    const decay = Math.exp(-8.5 * dt);
+    visErrPos.x *= decay;
+    visErrPos.y *= decay;
+    visErrPos.z *= decay;
+    if (Math.abs(visErrPos.x) < 0.005) visErrPos.x = 0;
+    if (Math.abs(visErrPos.y) < 0.005) visErrPos.y = 0;
+    if (Math.abs(visErrPos.z) < 0.005) visErrPos.z = 0;
+
+    visErrQ = nlerpQuat(visErrQ, QUAT_ID, 1 - decay);
+
+    renderPred.alive = true;
+    renderPred.x = localPred.x + visErrPos.x;
+    renderPred.y = localPred.y + visErrPos.y;
+    renderPred.z = localPred.z + visErrPos.z;
+    renderPred.vx = localPred.vx;
+    renderPred.vy = localPred.vy;
+    renderPred.vz = localPred.vz;
+    renderPred.q = quatNormalize(quatMultiply(visErrQ, localPred.q));
+    renderPred.throttle = localPred.throttle;
+    renderPred.gearDown = localPred.gearDown;
+    renderPred.stalling = localPred.stalling;
+    predForRender = renderPred;
+
     if (nowMs - lastHudPredMs >= 50) {
       lastHudPredMs = nowMs;
       updateLiveFlightInstruments(localPred, myDef);
@@ -1455,7 +1570,7 @@ function animate(nowMs) {
   world.render(dt, myId, aimVec, {
     cockpit: cockpitView,
     freeLookDir: freeVec
-  }, localPred);
+  }, predForRender);
 
   updateDualReticlesAndMarkers();
   updateGForceOverlays(dt);
@@ -1483,7 +1598,6 @@ function animate(nowMs) {
       }
     }
 
-    // Hold [J] for 2.0s Emergency Eject
     if (keys.j && !ejectSent) {
       ejectHoldSec += dt;
       const rem = Math.max(0, HA_CONFIG.ejectHoldSec - ejectHoldSec);
