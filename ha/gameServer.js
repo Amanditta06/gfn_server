@@ -1793,6 +1793,8 @@ export function attachHeavyAir(app, server, db = null) {
     match.missiles.push({
       id: nextMissileId++,
       ownerId: plane.id,
+      ownerNetIdx: plane.netIdx,
+      launchSide: side,
       team: plane.team,
       targetId: target.id,
       guidance: mDef.guidance,
@@ -1837,7 +1839,8 @@ export function attachHeavyAir(app, server, db = null) {
       Math.round(sz * 10) / 10,
       Math.round((plane.vx * 0.45 - basis.up.x * 16) * 10) / 10,
       Math.round((plane.vy * 0.45 - basis.up.y * 16 - 10) * 10) / 10,
-      Math.round((plane.vz * 0.45 - basis.up.z * 16) * 10) / 10
+      Math.round((plane.vz * 0.45 - basis.up.z * 16) * 10) / 10,
+      plane.netIdx
     ]);
 
     if (!plane.isBot) {
@@ -2108,7 +2111,8 @@ export function attachHeavyAir(app, server, db = null) {
       Math.round(sz * 10) / 10,
       Math.round(bvx * 10) / 10,
       Math.round(bvy * 10) / 10,
-      Math.round(bvz * 10) / 10
+      Math.round(bvz * 10) / 10,
+      plane.netIdx
     ]);
   }
 
@@ -2258,7 +2262,11 @@ export function attachHeavyAir(app, server, db = null) {
       Math.round(sz * 10) / 10,
       Math.round(bvx),
       Math.round(bvy),
-      Math.round(bvz)
+      Math.round(bvz),
+      plane.netIdx,
+      turret.pos[0],
+      turret.pos[1],
+      turret.pos[2]
     ]);
   }
 
@@ -2693,7 +2701,11 @@ export function attachHeavyAir(app, server, db = null) {
       Math.round(sz * 10) / 10,
       Math.round(bvx),
       Math.round(bvy),
-      Math.round(bvz)
+      Math.round(bvz),
+      plane.netIdx,
+      off[0],
+      off[1],
+      off[2]
     ]);
   }
 
@@ -3012,7 +3024,9 @@ export function attachHeavyAir(app, server, db = null) {
       Math.round(m.z * 10) / 10,
       Math.round(m.vx * 10) / 10,
       Math.round(m.vy * 10) / 10,
-      Math.round(m.vz * 10) / 10
+      Math.round(m.vz * 10) / 10,
+      m.ownerNetIdx !== undefined ? m.ownerNetIdx : -1,
+      m.launchSide || 0
     ]);
 
     const sharedPrefix = JSON.stringify({
