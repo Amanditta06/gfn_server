@@ -1457,6 +1457,8 @@ export function attachHeavyAir(app, server, db = null) {
     plane.irCount = plane.irMax || 0;
     plane.radarCount = plane.radarMax || 0;
     plane.flares = plane.maxFlares || 0;
+    plane.missileMode = plane.irCount > 0 ? "ir" : plane.radarCount > 0 ? "radar" : null;
+    plane.seekerActive = Boolean(plane.missileMode);
     plane.lockTargetId = null;
     plane.lockProgress = 0;
     plane.lockState = 0;
@@ -3482,6 +3484,7 @@ export function attachHeavyAir(app, server, db = null) {
         }
 
         // --- BUY & EQUIP REAL-WORLD MISSILES IN HANGAR ---
+        // --- BUY & EQUIP REAL-WORLD MISSILES IN HANGAR ---
         if (msg.type === "buy_missile") {
           const acId = String(msg.aircraftId || "");
           const mslId = String(msg.missileId || "");
@@ -3490,11 +3493,14 @@ export function attachHeavyAir(app, server, db = null) {
           if (!acDef || !mDef || s.matchId || isSessionInQueue(s.id)) return;
           if (!isDev && !prof.unlocked.includes(acId)) return;
 
-          const allowed = [...(acDef.irPool || []), ...(acDef.radPool || [])];
+          const irPool = acDef.irPool || [];
+          const radPool = acDef.radPool || [];
+          const allowed = [...irPool, ...radPool];
           if (!allowed.includes(mslId)) return;
 
           if (!Array.isArray(prof.ownedMissiles[acId])) prof.ownedMissiles[acId] = [];
-          const alreadyOwned = isDev || mDef.price === 0 || mslId === allowed[0] || prof.ownedMissiles[acId].includes(mslId);
+          const isStarterSlot = mslId === irPool[0] || mslId === radPool[0];
+          const alreadyOwned = isDev || mDef.price === 0 || isStarterSlot || prof.ownedMissiles[acId].includes(mslId);
           if (!alreadyOwned) {
             if ((prof.credits || 0) < mDef.price) {
               sendJson(ws, { type: "toast", text: `Need ${mDef.price} Silver to unlock ${mDef.name}.`, color: "#f87171" });
