@@ -1,9 +1,9 @@
 // =========================================================================
 // ha/gameServer.js — HEAVY AIR Authoritative Flight Combat Server (ESM)
 // Isolated Routes (/ha, /ha/ws) • PostgreSQL • Tier (±1) Matchmaking
-// Instant Solo vs Bots (30% Silver) • Progressive Stall & Dive Recovery
-// Responsive Turns • Gentle Immediate Roll Return • War Thunder Part Damage
-// Manual Landing Gear (G) • Taildragger Pitch • 10s Repair • Emergency Eject (J)
+// Instant Solo vs Bots (30% Silver) • Realistic Turn Arcs & G-Force Physics
+// Progressive Blackout (1–2s G-LOC) & Negative-G Redout (50% Ctrl Loss)
+// Progressive Stall & Dive Recovery • War Thunder Part Damage • Gear (G)
 // =========================================================================
 
 import path from "path";
@@ -270,6 +270,14 @@ export function attachHeavyAir(app, server, db = null) {
     plane.gearDown = true;
     plane.stalling = 0;
     plane.stallDropSign = Math.random() < 0.5 ? -1 : 1;
+
+    // Pilot G-Force & Consciousness Physiology
+    plane.gForce = 1.0;
+    plane.gBlack = 0;      // 0..1 progressive blackout
+    plane.gRed = 0;        // 0..1 progressive redout
+    plane.glocTimer = 0;   // >0 seconds completely unconscious (1.0s - 2.0s)
+    plane.peakG = 1.0;
+
     plane.repairTimer = 0;
     plane.repairNotified = false;
     plane.stoppedForcedTimer = 0;
@@ -567,7 +575,7 @@ export function attachHeavyAir(app, server, db = null) {
     });
   }
 
-  // ==================== REALISTIC AERODYNAMICS, PROGRESSIVE STALL, RESPONSIVE TURNS & MANUAL GEAR ====================
+  // ==================== REALISTIC FLIGHT PHYSICS, TURN ARCS, G-FORCE BLACKOUT/REDOUT & MANUAL GEAR ====================
   function stepPlanePhysics(match, plane, dt, now) {
     if (!plane.alive) {
       if (plane.respawnAt > 0 && now >= plane.respawnAt && match.tickets[plane.team] > 0) {
@@ -584,7 +592,14 @@ export function attachHeavyAir(app, server, db = null) {
 
     const engineRatio = clamp(parts.engine / 100, 0, 1);
     const engineDead = parts.engine <= 0;
-    const targetThrottle = engineDead ? 0 : clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
+    const isUnconscious = (plane.glocTimer || 0) > 0;
+
+    // Pilot throttle remains frozen where left during full G-LOC blackout
+    const targetThrottle = engineDead
+      ? 0
+      : isUnconscious
+        ? plane.throttle
+        : clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
     const spoolRate = targetThrottle > plane.throttle ? 0.68 : 0.92;
     plane.throttle += clamp(targetThrottle - plane.throttle, -spoolRate * dt, spoolRate * dt);
 
@@ -598,7 +613,67 @@ export function attachHeavyAir(app, server, db = null) {
     const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
     const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
 
-    // 1. PROGRESSIVE REALISTIC STALL & DIVE-TECHNIQUE RECOVERY (NO SUDDEN NOSE JERK!)
+    // 1. REALISTIC G-FORCE PHYSIOLOGY (SPEED x PITCH -> PROGRESSIVE BLACKOUT, 1–2s G-LOC & REDOUT)
+    // Positive angVel.p = pulling nose UP (+G centripetal load); Negative angVel.p = pushing nose DOWN (-G)
+    const rawG = plane.onGround
+      ? 1.0
+      : clamp(basis.up.y + (fwdSpeed * plane.angVel.p) / 9.81, -6.8, 12.0);
+    plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
+
+    if (plane.onGround || plane.isBot) {
+      plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * dt);
+      plane.gRed   = Math.max(0, (plane.gRed || 0) - 0.55 * dt);
+      plane.glocTimer = 0;
+      plane.peakG = 1.0;
+    } else if (plane.glocTimer > 0) {
+      // Completely passed out (1.0s to 2.0s depending on peak G applied) — ZERO control response
+      plane.glocTimer = Math.max(0, plane.glocTimer - dt);
+      plane.gBlack = 1.0;
+      plane.gRed = Math.max(0, (plane.gRed || 0) - 0.35 * dt);
+      if (plane.glocTimer <= 0) {
+        // Wakes up gradually (never snaps instantly back to 100% clear vision)
+        plane.gBlack = 0.92;
+        plane.peakG = 1.0;
+      }
+    } else {
+      // POSITIVE G -> PROGRESSIVE BLACKOUT
+      if (plane.gForce > 4.2) {
+        const excessG = plane.gForce - 4.2;
+        plane.peakG = Math.max(plane.peakG || 4.2, plane.gForce);
+        const blackRate = 0.085 + excessG * 0.088 + Math.max(0, excessG - 3.0) * 0.045;
+        plane.gBlack = clamp((plane.gBlack || 0) + blackRate * dt, 0, 1);
+
+        if (plane.gBlack >= 1.0) {
+          // Calculate 1.0s – 2.0s blackout duration dynamically from peak G load!
+          plane.glocTimer = clamp(1.0 + Math.max(0, plane.peakG - 5.2) * 0.22, 1.0, 2.0);
+        }
+      } else if (plane.gForce < 3.6) {
+        // Gradual vision & blood-flow recovery once pilot eases off high G
+        const recRate = 0.20 + clamp((3.6 - plane.gForce) * 0.055, 0, 0.22);
+        plane.gBlack = Math.max(0, (plane.gBlack || 0) - recRate * dt);
+        if (plane.gBlack < 0.08) plane.peakG = 1.0;
+      }
+
+      // NEGATIVE G -> PROGRESSIVE REDOUT (Up to 50% control loss)
+      if (plane.gForce < -1.6) {
+        const negExcess = -1.6 - plane.gForce;
+        const redRate = 0.11 + negExcess * 0.145;
+        plane.gRed = clamp((plane.gRed || 0) + redRate * dt, 0, 1);
+      } else if (plane.gForce > -1.0) {
+        const redRec = 0.20 + clamp((plane.gForce + 1.0) * 0.055, 0, 0.20);
+        plane.gRed = Math.max(0, (plane.gRed || 0) - redRec * dt);
+      }
+    }
+
+    // G-Force control responsiveness penalty:
+    // - G-LOC = 0% control (pilot unconscious)
+    // - Blackout building = smooth sluggish decay down to 25% right before passing out
+    // - Redout building = smooth loss up to 50% (half control response!)
+    const gCtrlMult = (plane.glocTimer || 0) > 0
+      ? 0.0
+      : Math.min(1.0 - (plane.gBlack || 0) * 0.75, 1.0 - (plane.gRed || 0) * 0.50);
+
+    // 2. PROGRESSIVE REALISTIC STALL & DIVE-TECHNIQUE RECOVERY
     if (plane.onGround) {
       plane.stalling = 0;
     } else {
@@ -623,7 +698,7 @@ export function attachHeavyAir(app, server, db = null) {
       }
     }
 
-    // 2. WAR THUNDER MOUSE-AIM + RESPONSIVE TURN ELEVATOR + GENTLE IMMEDIATE ROLL RETURN
+    // 3. WAR THUNDER MOUSE-AIM (CALIBRATED REALISTIC TURN RATE — NO INSTANT 180 SNAP!)
     const aimDir = normalize3(
       Number.isFinite(inp.aimX) ? inp.aimX : basis.fwd.x,
       Number.isFinite(inp.aimY) ? inp.aimY : basis.fwd.y,
@@ -640,37 +715,42 @@ export function attachHeavyAir(app, server, db = null) {
     let yawCmd   = 0; // + = Yaw RIGHT
     let rollCmd  = 0; // + = Roll RIGHT
 
-    if (!inp.freeLook) {
-      pitchCmd = clamp(localAimY * 3.8, -1, 1);
-      yawCmd   = clamp(-localAimX * 1.8, -1, 1);
+    if ((plane.glocTimer || 0) <= 0) {
+      if (!inp.freeLook) {
+        pitchCmd = clamp(localAimY * 2.55, -1, 1);
+        yawCmd   = clamp(-localAimX * 1.45, -1, 1);
 
-      if (localAimZ < 0) {
-        pitchCmd = localAimY >= -0.22 ? 1.0 : -0.85;
-      }
-
-      if (Math.abs(manualRoll) > 0.05) {
-        rollCmd = manualRoll;
-      } else if (!plane.onGround) {
-        const tx = aimDir.x - basis.fwd.x * localAimZ;
-        const ty = aimDir.y - basis.fwd.y * localAimZ;
-        const tz = aimDir.z - basis.fwd.z * localAimZ;
-        const tMag = Math.hypot(tx, ty, tz);
-
-        if (tMag > 0.085) {
-          const bankWeight = clamp((tMag - 0.05) * 4.0, 0, 3.2);
-          const desUp = normalize3(tx * bankWeight, 1.0 + ty * bankWeight * 0.45, tz * bankWeight);
-          const rollErr = Math.atan2(-dot3(desUp, basis.left), dot3(desUp, basis.up));
-          rollCmd = clamp(rollErr * 1.52, -0.95, 0.95);
-        } else {
-          const levelErr = Math.atan2(-basis.left.y, basis.up.y);
-          rollCmd = clamp(levelErr * 0.16, -0.15, 0.15);
+        // Looking straight behind carves a realistic banked turn instead of whipping instantly nose-over-tail
+        if (localAimZ < 0) {
+          const bankPull = clamp(0.42 + Math.abs(localAimY) * 0.58, 0.45, 0.88);
+          pitchCmd = localAimY >= -0.25 ? bankPull : -0.68;
         }
+
+        if (Math.abs(manualRoll) > 0.05) {
+          rollCmd = manualRoll;
+        } else if (!plane.onGround) {
+          const tx = aimDir.x - basis.fwd.x * localAimZ;
+          const ty = aimDir.y - basis.fwd.y * localAimZ;
+          const tz = aimDir.z - basis.fwd.z * localAimZ;
+          const tMag = Math.hypot(tx, ty, tz);
+
+          if (tMag > 0.085) {
+            const bankWeight = clamp((tMag - 0.05) * 3.9, 0, 3.1);
+            const desUp = normalize3(tx * bankWeight, 1.0 + ty * bankWeight * 0.45, tz * bankWeight);
+            const rollErr = Math.atan2(-dot3(desUp, basis.left), dot3(desUp, basis.up));
+            rollCmd = clamp(rollErr * 1.48, -0.94, 0.94);
+          } else {
+            // Immediate, gentle wing leveling
+            const levelErr = Math.atan2(-basis.left.y, basis.up.y);
+            rollCmd = clamp(levelErr * 0.16, -0.15, 0.15);
+          }
+        }
+      } else if (Math.abs(manualRoll) > 0.05) {
+        rollCmd = manualRoll;
       }
-    } else if (Math.abs(manualRoll) > 0.05) {
-      rollCmd = manualRoll;
     }
 
-    // 3. PART DAMAGE AUTHORITY, RESPONSIVE TURN CONTROL & GRADUAL STALL NOSE-HEAVINESS
+    // 4. PART DAMAGE AUTHORITY, REALISTIC TURN CEILING & G-LOAD CONTROL RESPONSE
     const tailRatio = clamp(parts.tail / 100, 0, 1);
     const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
     const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);
@@ -679,15 +759,27 @@ export function attachHeavyAir(app, server, db = null) {
     const speedRatio = fwdSpeed / effStallSpeed;
     const ctrlAuth = plane.onGround
       ? clamp(fwdSpeed / def.takeoffSpeed, 0.18, 0.90)
-      : clamp(Math.pow(Math.max(0.18, speedRatio), 1.12), 0.18, 1.18) * (1 - plane.stalling * 0.52);
-    const highSpeedStiff = speed > def.maxSpeed
-      ? clamp(1 - (speed - def.maxSpeed) / (def.diveMaxSpeed * 2.0), 0.74, 1)
-      : 1;
+      : clamp(Math.pow(Math.max(0.18, speedRatio), 1.10), 0.18, 1.08) * (1 - plane.stalling * 0.52);
 
-    let targetP = pitchCmd * (def.pitchRate * 1.18) * ctrlAuth * highSpeedStiff * pitchPartMult;
-    let targetR = rollCmd  * (def.rollRate  * 1.06) * ctrlAuth * highSpeedStiff * rollPartMult;
-    let targetY = yawCmd   * (def.yawRate   * 1.08) * ctrlAuth * yawPartMult;
+    // Realistic high-speed aerodynamic compression (fast aircraft carve wider turn arcs!)
+    const highSpeedStiff = speed > def.maxSpeed * 0.82
+      ? clamp(1 - (speed - def.maxSpeed * 0.82) / (def.diveMaxSpeed * 1.25), 0.54, 1.0)
+      : 1.0;
 
+    // Aerodynamic G-envelope ceiling prevents unrealistic UFO snap-turns at high speed
+    const maxAeroPitch = plane.onGround
+      ? def.pitchRate
+      : Math.max(0.46, (9.8 * 9.81) / Math.max(24, fwdSpeed));
+
+    let targetP = clamp(
+      pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult,
+      -maxAeroPitch * 0.65,
+      maxAeroPitch
+    );
+    let targetR = rollCmd * (def.rollRate * 0.98) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult;
+    let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult;
+
+    // Broken / Damaged Wing asymmetric roll pull
     if (!plane.onGround) {
       const wingImbalance = (parts.wingL - parts.wingR) / 100;
       if (Math.abs(wingImbalance) > 0.05) {
@@ -713,7 +805,9 @@ export function attachHeavyAir(app, server, db = null) {
       }
     }
 
-    const rotResp = clamp(7.4 - (def.mass / 2800), 4.4, 6.8);
+    // Sluggish rotational responsiveness as blackout/redout builds
+    const gRespScale = (plane.glocTimer || 0) > 0 ? 0.32 : (0.45 + 0.55 * gCtrlMult);
+    const rotResp = clamp(6.0 - (def.mass / 3000), 3.4, 5.4) * gRespScale;
     const rotBlend = 1 - Math.exp(-rotResp * dt);
     plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
     plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
@@ -726,7 +820,7 @@ export function attachHeavyAir(app, server, db = null) {
 
     const nb = getPlaneBasis(plane.q);
 
-    // 4. REALISTIC PROGRESSIVE LIFT, TURN CENTRIPETAL FORCE, THRUST, DRAG & INERTIA
+    // 5. REALISTIC PROGRESSIVE LIFT, THRUST, TURN ENERGY BLEED & INERTIA
     const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
     const airDensity = Math.max(0.28, 1 - altRatio * 0.62);
 
@@ -742,10 +836,10 @@ export function attachHeavyAir(app, server, db = null) {
 
     const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.15), 2);
     const aoaCl = Math.abs(aoa) <= 0.48
-      ? (aoa * 3.35)
-      : Math.sign(aoa) * Math.max(0.24, 1.60 - (Math.abs(aoa) - 0.48) * 2.2);
+      ? (aoa * 3.05)
+      : Math.sign(aoa) * Math.max(0.24, 1.46 - (Math.abs(aoa) - 0.48) * 2.2);
     const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl;
-    const liftAcc = clamp(baseLift + maneuverLift, -24, 46);
+    const liftAcc = clamp(baseLift + maneuverLift, -24, 42);
 
     if (!plane.onGround || fwdSpeed > def.takeoffSpeed * 0.85) {
       ax += nb.up.x * liftAcc;
@@ -756,7 +850,8 @@ export function attachHeavyAir(app, server, db = null) {
     const gearDrag = (!plane.onGround && plane.gearRetractable && plane.gearDown && !plane.gearBroken) ? 0.00028 : 0;
     const damageDrag = 1 + (1 - wingIntegrity) * 0.45 + (1 - tailRatio) * 0.15;
     const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.45;
-    const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.056);
+    // Realistic induced drag during hard G-turns bleeds speed naturally
+    const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.086);
     if (speed > 0.2) {
       ax -= (plane.vx / speed) * dragAcc;
       ay -= (plane.vy / speed) * dragAcc;
@@ -768,8 +863,8 @@ export function attachHeavyAir(app, server, db = null) {
     plane.vz += az * dt;
 
     if (!plane.onGround && speed > 4) {
-      const alignRate = (def.inertiaLerp * 1.25) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.30);
-      const alignBlend = clamp(alignRate * dt, 0, 0.50);
+      const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.25);
+      const alignBlend = clamp(alignRate * dt, 0, 0.44);
       const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
       plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
       plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
@@ -794,7 +889,7 @@ export function attachHeavyAir(app, server, db = null) {
       if (plane.vy > 0) plane.vy *= 0.3;
     }
 
-    // 5. GROUND CONTACT: TAILDRAGGER PITCH, MANUAL GEAR CHECK, LANDING, FORCED LANDING & 10s REPAIR
+    // 6. GROUND CONTACT: TAILDRAGGER PITCH, MANUAL GEAR CHECK, LANDING, FORCED LANDING & 10s REPAIR
     const groundY = sampleTerrainHeight(plane.x, plane.z);
     const bellyY = groundY + 1.85;
 
@@ -1156,9 +1251,11 @@ export function attachHeavyAir(app, server, db = null) {
     };
   }
 
-  // ==================== WEAPON FIRING (STRICTLY ALONG AIRCRAFT NOSE / GUNS!) ====================
+  // ==================== WEAPON FIRING (STRICTLY ALONG AIRCRAFT NOSE / BLOCKED IN G-LOC) ====================
   function tryFireGuns(match, plane, now) {
     if (!plane.alive || !plane.input?.firing || plane.ammo <= 0 || plane.onGround) return;
+    if ((plane.glocTimer || 0) > 0) return; // Cannot pull trigger while unconscious!
+
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
     const cdMs = 1000 / Math.max(1, def.fireRate);
     if (now < (plane.nextFireAt || 0)) return;
@@ -1477,6 +1574,10 @@ export function attachHeavyAir(app, server, db = null) {
         onG: p.onGround ? 1 : 0,
         ls: p.landStatus,
         stl: Math.round(p.stalling * 100) / 100,
+        gf: Math.round((p.gForce ?? 1.0) * 10) / 10,
+        gbk: Math.round((p.gBlack || 0) * 100) / 100,
+        grd: Math.round((p.gRed || 0) * 100) / 100,
+        gloc: Math.round((p.glocTimer || 0) * 10) / 10,
         gb: p.gearBroken ? 1 : 0,
         gd: p.gearDown ? 1 : 0,
         gr: p.gearRetractable ? 1 : 0,
@@ -1584,6 +1685,9 @@ export function attachHeavyAir(app, server, db = null) {
     plane.isBot = true;
     plane.sessionId = null;
     plane.name = `${plane.name} [BOT]`;
+    plane.glocTimer = 0;
+    plane.gBlack = 0;
+    plane.gRed = 0;
     plane.aiState = {
       targetId: null,
       phase: plane.onGround ? "takeoff" : "combat",
@@ -1747,6 +1851,7 @@ export function attachHeavyAir(app, server, db = null) {
           const match = matches.get(s.matchId);
           const plane = match?.planes?.get(s.id);
           if (!plane || !plane.alive) return;
+          if ((plane.glocTimer || 0) > 0) return;
           if (!plane.gearRetractable) {
             notifyPilot(plane, "This aircraft has fixed landing gear.", "#94a3b8");
             return;
@@ -1809,7 +1914,7 @@ export function attachHeavyAir(app, server, db = null) {
       if (s) {
         removeFromQueue(s.id);
         convertPlayerToBotInMatch(s);
-        sessions.delete(ws._haId);
+        sessions.delete(s.id);
         markDirty();
         if (sessions.size === 0) saveAllToDb();
       }
