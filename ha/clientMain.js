@@ -2,7 +2,7 @@
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
 // Nations & Tier Shop • Tier (±1) PvP Queue • Instant Solo vs Bots (30%)
 // War Thunder Mouse-Aim + Dual Crosshair • Localized Part Damage Schematic
-// Manual Landing Gear (G) • 10s Runway Repair Bar • Emergency Eject (J)
+// Smooth 60FPS G-Force Blackout / G-LOC / Redout • Manual Gear (G) • Eject (J)
 // =========================================================================
 
 import {
@@ -119,6 +119,13 @@ let firing = false;
 let isRightDragging = false;
 let lastDragX = 0, lastDragY = 0;
 
+// Smooth 60 FPS G-Force Blackout / Redout Visual State
+let targetGBlack = 0;
+let targetGRed = 0;
+let smoothGBlack = 0;
+let smoothGRed = 0;
+let currentGlocSec = 0;
+
 // Emergency Eject (Hold J for 2s)
 let ejectHoldSec = 0;
 let ejectSent = false;
@@ -134,6 +141,20 @@ const markerPool = new Map();
 
 try { $("nickInput").value = localStorage.getItem("ha_nick") || ""; } catch (e) {}
 
+function resetGVisuals() {
+  targetGBlack = 0;
+  targetGRed = 0;
+  smoothGBlack = 0;
+  smoothGRed = 0;
+  currentGlocSec = 0;
+  const bEl = $("gBlackOverlay");
+  const rEl = $("gRedOverlay");
+  if (bEl) bEl.style.opacity = "0";
+  if (rEl) rEl.style.opacity = "0";
+  hideEl("glocWarning");
+  hideEl("redoutWarning");
+}
+
 function resetAimToRunway(team) {
   const rw = HA_CONFIG.runways[team] || HA_CONFIG.runways.blue;
   aimYaw = rw.heading;
@@ -143,6 +164,7 @@ function resetAimToRunway(team) {
   throttleCmd = 0.25;
   ejectHoldSec = 0;
   ejectSent = false;
+  resetGVisuals();
 }
 
 function getVecFromAngles(yaw, pitch) {
@@ -384,6 +406,7 @@ function enterHangarView() {
   firing = false;
   ejectHoldSec = 0;
   ejectSent = false;
+  resetGVisuals();
   keys.w = keys.s = keys.a = keys.d = keys.c = keys.j = keys.space = false;
   if (document.pointerLockElement === canvas) {
     try { document.exitPointerLock(); } catch (e) {}
@@ -492,7 +515,7 @@ const net = createNetClient({
       const def = AIRCRAFT[myAircraftId] || AIRCRAFT.sopwith_camel;
       $("hudStallRefTxt").textContent = `${Math.round(def.stallSpeed * 3.6)} km/h`;
       addToast(
-        `Cleared for takeoff (${def.name})! Hold W for full throttle, press G for landing gear, hold J (2s) to eject.`,
+        `Cleared for takeoff (${def.name})! Hold W for full throttle, press G for gear, watch your G-load in hard turns.`,
         "#38bdf8"
       );
     }
@@ -534,7 +557,7 @@ const net = createNetClient({
 });
 net.connect();
 
-// ==================== IN-FLIGHT HUD, PART SCHEMATIC, DUAL CROSSHAIR & RADAR ====================
+// ==================== IN-FLIGHT HUD, G-FORCE, PART SCHEMATIC, DUAL CROSSHAIR & RADAR ====================
 function clearEnemyMarkers() {
   const layer = $("enemyMarkersLayer");
   if (layer) layer.innerHTML = "";
@@ -546,6 +569,7 @@ function showMatchEndModal(msg) {
   firing = false;
   ejectHoldSec = 0;
   ejectSent = false;
+  resetGVisuals();
   SFX.silenceEngine();
   if (document.pointerLockElement === canvas) {
     try { document.exitPointerLock(); } catch (e) {}
@@ -631,6 +655,35 @@ function updateMatchHud(frame) {
   const hpPct = Math.max(0, Math.round((me.hp / Math.max(1, me.mhp)) * 100));
   const agl = Math.max(0, Math.round(me.y - sampleTerrainHeight(me.x, me.z)));
 
+  // G-Force Telemetry & Targets for Smooth 60 FPS Blackout/Redout Blending
+  const gVal = Number.isFinite(me.gf) ? me.gf : 1.0;
+  targetGBlack = me.alive ? clamp(me.gbk || 0, 0, 1) : 0;
+  targetGRed   = me.alive ? clamp(me.grd || 0, 0, 1) : 0;
+  currentGlocSec = me.alive ? Math.max(0, me.gloc || 0) : 0;
+
+  const gEl = $("hudGTxt");
+  if (gEl) {
+    gEl.textContent = `${gVal >= 0 ? "+" : ""}${gVal.toFixed(1)} G`;
+    gEl.style.color =
+      currentGlocSec > 0 || gVal >= 6.0 || gVal <= -1.8 ? "#ef4444" :
+      gVal >= 4.2 || gVal <= -1.0 ? "#facc15" : "#f8fafc";
+  }
+
+  // G-LOC & Negative-G Redout Banners
+  const glocEl = $("glocWarning");
+  if (glocEl) {
+    if (me.alive && currentGlocSec > 0) {
+      glocEl.classList.remove("hidden");
+      glocEl.textContent = `⚠ G-LOC — PILOT UNCONSCIOUS (${currentGlocSec.toFixed(1)}s) ⚠`;
+    } else if (me.alive && targetGBlack >= 0.48) {
+      glocEl.classList.remove("hidden");
+      glocEl.textContent = "⚠ HIGH +G — BLACKOUT APPROACHING (EASE PITCH) ⚠";
+    } else {
+      glocEl.classList.add("hidden");
+    }
+  }
+  $("redoutWarning").classList.toggle("hidden", !me.alive || targetGRed < 0.34);
+
   $("hudThrTxt").textContent = `${thrPct}%`;
   $("hudThrBar").style.width = `${thrPct}%`;
   $("hudSpdTxt").textContent = `${spdKmh} km/h`;
@@ -657,6 +710,9 @@ function updateMatchHud(frame) {
   const lsEl = $("hudLandStatus");
   if (!me.alive) {
     lsEl.textContent = "DESTROYED";
+    lsEl.className = "badge badge-red";
+  } else if (currentGlocSec > 0) {
+    lsEl.textContent = "G-LOC";
     lsEl.className = "badge badge-red";
   } else if (repTimer > 0.05) {
     lsEl.textContent = "REPAIRING";
@@ -697,6 +753,45 @@ function updateMatchHud(frame) {
     respEl.textContent = me.resp > 0
       ? `AIRCRAFT LOST — RESPAWNING ON RUNWAY IN ${me.resp}s`
       : "PREPARING NEXT AIRCRAFT...";
+  }
+}
+
+function updateGForceOverlays(dt) {
+  const bBlend = 1 - Math.exp(-8.5 * dt);
+  smoothGBlack += (targetGBlack - smoothGBlack) * bBlend;
+  smoothGRed   += (targetGRed   - smoothGRed)   * bBlend;
+
+  const bEl = $("gBlackOverlay");
+  if (bEl) {
+    if (smoothGBlack < 0.01 && currentGlocSec <= 0) {
+      bEl.style.opacity = "0";
+    } else if (currentGlocSec > 0 || smoothGBlack >= 0.96) {
+      // Full unconscious blackout (pitch dark screen)
+      bEl.style.background = "rgba(0, 0, 0, 0.985)";
+      bEl.style.opacity = "1";
+    } else {
+      // Progressive tunnel-vision vignette closing in as +G accumulates
+      const centerAlpha = clamp((smoothGBlack - 0.35) * 1.45, 0, 0.94);
+      const innerPct = Math.round(clamp(56 - smoothGBlack * 54, 2, 56));
+      const outerPct = Math.round(clamp(92 - smoothGBlack * 36, 48, 92));
+      bEl.style.background =
+        `radial-gradient(circle at 50% 50%, rgba(2,4,8,${centerAlpha.toFixed(2)}) ${innerPct}%, rgba(0,0,0,0.98) ${outerPct}%)`;
+      bEl.style.opacity = clamp(smoothGBlack * 1.05, 0, 0.98).toFixed(3);
+    }
+  }
+
+  const rEl = $("gRedOverlay");
+  if (rEl) {
+    if (smoothGRed < 0.01) {
+      rEl.style.opacity = "0";
+    } else {
+      const centerAlpha = clamp(smoothGRed * 0.42, 0, 0.42);
+      const edgeAlpha   = clamp(0.30 + smoothGRed * 0.62, 0.30, 0.90);
+      const innerPct    = Math.round(clamp(46 - smoothGRed * 32, 12, 46));
+      rEl.style.background =
+        `radial-gradient(circle at 50% 50%, rgba(185,28,28,${centerAlpha.toFixed(2)}) ${innerPct}%, rgba(127,18,18,${edgeAlpha.toFixed(2)}) 86%)`;
+      rEl.style.opacity = clamp(smoothGRed * 0.96, 0, 0.92).toFixed(3);
+    }
   }
 }
 
@@ -899,14 +994,14 @@ window.addEventListener("mousemove", (e) => {
   if (keys.c) {
     freeYaw -= dx * sens;
     freePitch = clamp(freePitch - dy * sens, -1.35, 1.35);
-  } else {
+  } else if (currentGlocSec <= 0) {
     aimYaw -= dx * sens;
     aimPitch = clamp(aimPitch - dy * sens, -1.38, 1.38);
   }
 });
 
 window.addEventListener("wheel", (e) => {
-  if (!inMatch) return;
+  if (!inMatch || currentGlocSec > 0) return;
   throttleCmd = clamp(throttleCmd - Math.sign(e.deltaY) * 0.06, 0, 1);
 }, { passive: true });
 
@@ -966,7 +1061,7 @@ setInterval(() => {
   });
 }, 50);
 
-// ==================== MAIN 60 FPS RENDER, EJECT HOLD & ENGINE AUDIO LOOP ====================
+// ==================== MAIN 60 FPS RENDER, G-OVERLAYS, EJECT HOLD & ENGINE AUDIO LOOP ====================
 function animate(nowMs) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -980,9 +1075,11 @@ function animate(nowMs) {
     return;
   }
 
-  // Smooth W/S Engine Throttle Adjustment
-  if (keys.w) throttleCmd = clamp(throttleCmd + 0.58 * dt, 0, 1);
-  if (keys.s) throttleCmd = clamp(throttleCmd - 0.65 * dt, 0, 1);
+  // Smooth W/S Engine Throttle Adjustment (frozen while unconscious in G-LOC)
+  if (currentGlocSec <= 0) {
+    if (keys.w) throttleCmd = clamp(throttleCmd + 0.58 * dt, 0, 1);
+    if (keys.s) throttleCmd = clamp(throttleCmd - 0.65 * dt, 0, 1);
+  }
 
   if (hitMarkerTimer > 0) hitMarkerTimer = Math.max(0, hitMarkerTimer - dt);
 
@@ -995,6 +1092,7 @@ function animate(nowMs) {
   });
 
   updateDualReticlesAndMarkers();
+  updateGForceOverlays(dt);
 
   const mySt = world.getPlaneRenderState(myId);
   const ejectBox = $("ejectBox");
@@ -1009,8 +1107,8 @@ function animate(nowMs) {
     const effThr = engineHp <= 0 ? 0 : (p.thr || 0) * (0.35 + 0.65 * (engineHp / 100));
     SFX.updateEngine(true, effThr, spd / def.maxSpeed, p.stl || 0, def.mass >= 4000);
 
-    // Own Gunfire SFX
-    if ((firing || keys.space) && !p.onG && p.ammo > 0) {
+    // Own Gunfire SFX (blocked while unconscious in G-LOC)
+    if ((firing || keys.space) && !p.onG && p.ammo > 0 && currentGlocSec <= 0) {
       const gapMs = 1000 / Math.max(2, def.fireRate);
       if (nowMs - lastFireSfxAt >= gapMs) {
         lastFireSfxAt = nowMs;
