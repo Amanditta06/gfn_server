@@ -1456,8 +1456,8 @@ export function attachHeavyAir(app, server, db = null) {
     }
   }
 
-  // ==================== DEFENSIVE BOMBER GUNNERS (AUTO AI + MANUAL PLAYER CONTROL) ====================
-  function fireTurretBullet(match, plane, turret, dir, spread, now) {
+  // ==================== DEFENSIVE BOMBER GUNNERS (AUTO AI NERFED + MANUAL PLAYER CONTROL) ====================
+  function fireTurretBullet(match, plane, turret, dir, spread, now, dmgMult = 1.0) {
     const worldOff = quatRotateVec(plane.q, turret.pos[0], turret.pos[1], turret.pos[2]);
     const sx = plane.x + worldOff.x;
     const sy = plane.y + worldOff.y;
@@ -1472,12 +1472,14 @@ export function attachHeavyAir(app, server, db = null) {
     const bvy = plane.vy + fDir.y * turret.muzzleSpeed;
     const bvz = plane.vz + fDir.z * turret.muzzleSpeed;
 
+    const finalDmg = Math.max(2, Math.round(turret.damage * dmgMult));
+
     match.bullets.push({
       id: nextBulletId++,
       ownerId: plane.id,
       team: plane.team,
-      damage: turret.damage,
-      heavy: turret.damage >= 24,
+      damage: finalDmg,
+      heavy: finalDmg >= 24,
       x: sx, y: sy, z: sz,
       vx: bvx, vy: bvy, vz: bvz,
       bornAt: now,
@@ -1487,7 +1489,7 @@ export function attachHeavyAir(app, server, db = null) {
     match.events.push([
       0,
       plane.team === "blue" ? 0 : 1,
-      turret.damage >= 24 ? 1 : 0,
+      finalDmg >= 24 ? 1 : 0,
       Math.round(sx * 10) / 10,
       Math.round(sy * 10) / 10,
       Math.round(sz * 10) / 10,
@@ -1512,7 +1514,16 @@ export function attachHeavyAir(app, server, db = null) {
     if (!def || !Array.isArray(def.gunners) || def.gunners.length === 0) return;
 
     const basis = getPlaneBasis(plane.q);
-    if (!plane.gunnerCooldowns) plane.gunnerCooldowns = def.gunners.map(() => 0);
+    if (!plane.gunnerCooldowns || plane.gunnerCooldowns.length !== def.gunners.length) {
+      plane.gunnerCooldowns = def.gunners.map(() => 0);
+    }
+    if (!plane.gunnerAiState || plane.gunnerAiState.length !== def.gunners.length) {
+      plane.gunnerAiState = def.gunners.map(() => ({
+        burstLeft: 0,
+        pauseUntil: 0,
+        seed: Math.random() * 100
+      }));
+    }
 
     const isManual = !plane.isBot && Boolean(plane.gunnerMode) && (plane.glocTimer || 0) <= 0;
 
@@ -1529,18 +1540,21 @@ export function attachHeavyAir(app, server, db = null) {
         if (now < (plane.gunnerCooldowns[idx] || 0)) continue;
         if (!isDirectionInTurretArc(t.arc, aimDir, basis)) continue;
         plane.gunnerCooldowns[idx] = now + (1000 / Math.max(2, t.fireRate));
-        fireTurretBullet(match, plane, t, aimDir, 0.018, now);
+        fireTurretBullet(match, plane, t, aimDir, 0.018, now, 1.0);
       }
       return;
     }
 
-    // Automatic AI Gunners (when player is piloting front view OR for bot bombers) — intentionally moderate accuracy!
+    // Automatic AI Gunners (short defensive bursts, short range, wide spread & reduced damage)
     for (let idx = 0; idx < def.gunners.length; idx++) {
       const t = def.gunners[idx];
+      const aiT = plane.gunnerAiState[idx];
       if (now < (plane.gunnerCooldowns[idx] || 0)) continue;
+      if (now < (aiT.pauseUntil || 0)) continue;
 
+      const autoRange = Math.min(t.range * 0.52, 260 + (def.tier || 1) * 25);
       let bestEnemy = null;
-      let bestDist = t.range;
+      let bestDist = autoRange;
       let bestDir = null;
 
       for (const other of match.planes.values()) {
@@ -1549,13 +1563,21 @@ export function attachHeavyAir(app, server, db = null) {
         const dy = other.y - plane.y;
         const dz = other.z - plane.z;
         const d = Math.hypot(dx, dy, dz);
-        if (d > bestDist || d < 20) continue;
+        if (d > bestDist || d < 24) continue;
 
-        const leadT = clamp(d / t.muzzleSpeed, 0, 1.0) * 0.72;
-        const aimDir = normalize3(
+        // Under-lead + aim wander so attacking fighters can dodge by maneuvering
+        const leadT = clamp(d / t.muzzleSpeed, 0, 0.85) * 0.42;
+        const tSec = now * 0.0019 + aiT.seed;
+        const wander = 0.055;
+        const baseDir = normalize3(
           dx + (other.vx - plane.vx) * leadT,
-          dy + (other.vy - plane.vy) * leadT + 0.5 * 9.81 * leadT * leadT,
+          dy + (other.vy - plane.vy) * leadT,
           dz + (other.vz - plane.vz) * leadT
+        );
+        const aimDir = normalize3(
+          baseDir.x + Math.sin(tSec * 2.1) * wander,
+          baseDir.y + Math.cos(tSec * 1.7) * wander,
+          baseDir.z + Math.sin(tSec * 2.5 + 1.2) * wander
         );
         if (!isDirectionInTurretArc(t.arc, aimDir, basis)) continue;
 
@@ -1579,12 +1601,20 @@ export function attachHeavyAir(app, server, db = null) {
       }
       if (allyBlocking) continue;
 
-      // Slightly slower & wider spread than manual player gunnery
-      plane.gunnerCooldowns[idx] = now + (1000 / Math.max(1.8, t.fireRate * 0.68));
-      fireTurretBullet(match, plane, t, bestDir, 0.056, now);
+      if (aiT.burstLeft <= 0) {
+        aiT.burstLeft = 3 + Math.floor(Math.random() * 3); // 3 to 5 shots per burst
+      }
+      aiT.burstLeft--;
+
+      plane.gunnerCooldowns[idx] = now + (1000 / Math.max(1.5, t.fireRate * 0.38));
+      if (aiT.burstLeft <= 0) {
+        aiT.pauseUntil = now + 950 + Math.random() * 850; // 0.95s–1.8s pause between bursts
+      }
+
+      fireTurretBullet(match, plane, t, bestDir, 0.105, now, 0.55);
     }
   }
-
+  
   // ==================== SMARTER BOT AI (BOMBERS ATTACK 4 BASES • INTERCEPTORS HUNT BOMBERS) ====================
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot) return;
