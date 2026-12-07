@@ -1,10 +1,10 @@
 // =========================================================================
 // ha/catalog.js — HEAVY AIR Shared Flight Math (Props & Jets Tiers I–X),
-// Dodgeable IR/Radar Missiles, Shared Clouds, Terrain LOS & O(1) Cache (Part 1/2)
+// Bomb Weight Physics, Airfield AAA Config, Clouds, Terrain LOS & O(1) Cache (Part 1/2)
 // =========================================================================
 
 export const HA_CONFIG = {
-  mapHalfSize: 4000,         // 8.0km x 8.0km airspace (room for Mach 2+ & BVR)
+  mapHalfSize: 4800,         // 9.6km x 9.6km airspace (room for deep supersonic spawns & BVR)
   maxCeiling: 3800,          // High-altitude ceiling for Tier IX–X modern jets (m)
   maxTier: 10,               // Tiers I–IV (Props) & Tiers V–X (Early to 5th-Gen Jets)
   maxSquadSize: 3,           // Party / Squad up to 3 pilots (Leader + 2 friends)
@@ -26,25 +26,40 @@ export const HA_CONFIG = {
   interceptorSpawnAltOffset: 300,
   bombGravity: 9.81,
   bombDrag: 0.00018,
+  aaBaseRange: 1080,         // Base airfield AAA protection radius (scales up in Jet Tiers)
   runways: {
-    blue: { team: "blue", x: 0, z:  2450, heading: Math.PI, length: 560, width: 68, y: 14 }, // Faces North (-Z)
-    red:  { team: "red",  x: 0, z: -2450, heading: 0,       length: 560, width: 68, y: 14 }  // Faces South (+Z)
+    blue: { team: "blue", x: 0, z:  2550, heading: Math.PI, length: 560, width: 68, y: 14 }, // Faces North (-Z)
+    red:  { team: "red",  x: 0, z: -2550, heading: 0,       length: 560, width: 68, y: 14 }  // Faces South (+Z)
+  },
+  aaBatteries: {
+    blue: [
+      { id: "b_aa_1", x: -135, z:  2320 },
+      { id: "b_aa_2", x:  135, z:  2320 },
+      { id: "b_aa_3", x: -135, z:  2780 },
+      { id: "b_aa_4", x:  135, z:  2780 }
+    ],
+    red: [
+      { id: "r_aa_1", x: -135, z: -2320 },
+      { id: "r_aa_2", x:  135, z: -2320 },
+      { id: "r_aa_3", x: -135, z: -2780 },
+      { id: "r_aa_4", x:  135, z: -2780 }
+    ]
   }
 };
 
 // 4 strategic bases per team positioned along the frontline corridor
 export const TEAM_BASES = {
   blue: [
-    { id: "b_base_1", name: "Base Alpha",   x: -1300, z: 1400, radius: 46 },
-    { id: "b_base_2", name: "Base Bravo",   x:  -430, z: 1560, radius: 46 },
-    { id: "b_base_3", name: "Base Charlie", x:   430, z: 1560, radius: 46 },
-    { id: "b_base_4", name: "Base Delta",   x:  1300, z: 1400, radius: 46 }
+    { id: "b_base_1", name: "Base Alpha",   x: -1350, z: 1480, radius: 46 },
+    { id: "b_base_2", name: "Base Bravo",   x:  -450, z: 1640, radius: 46 },
+    { id: "b_base_3", name: "Base Charlie", x:   450, z: 1640, radius: 46 },
+    { id: "b_base_4", name: "Base Delta",   x:  1350, z: 1480, radius: 46 }
   ],
   red: [
-    { id: "r_base_1", name: "Base Alpha",   x: -1300, z: -1400, radius: 46 },
-    { id: "r_base_2", name: "Base Bravo",   x:  -430, z: -1560, radius: 46 },
-    { id: "r_base_3", name: "Base Charlie", x:   430, z: -1560, radius: 46 },
-    { id: "r_base_4", name: "Base Delta",   x:  1300, z: -1400, radius: 46 }
+    { id: "r_base_1", name: "Base Alpha",   x: -1350, z: -1480, radius: 46 },
+    { id: "r_base_2", name: "Base Bravo",   x:  -450, z: -1640, radius: 46 },
+    { id: "r_base_3", name: "Base Charlie", x:   450, z: -1640, radius: 46 },
+    { id: "r_base_4", name: "Base Delta",   x:  1350, z: -1480, radius: 46 }
   ]
 };
 
@@ -68,43 +83,48 @@ export const TIER_ROMAN = {
   6: "VI", 7: "VII", 8: "VIII", 9: "IX", 10: "X"
 };
 
+export function getAirfieldAaRange(tier = 1) {
+  if (tier >= 8) return 1650;
+  if (tier >= 5) return 1350;
+  return HA_CONFIG.aaBaseRange;
+}
+
 // ==================== DODGEABLE MISSILE DEFINITIONS (REALISTIC IR & RADAR) ====================
-// Turn rates & gimbal cones are tuned so sharp close-range break turns can defeat incoming missiles!
 export const MISSILE_TYPES = {
   ir_early: {
     id: "ir_early", name: "Early IR (AIM-9B / R-3S)", guidance: "ir", allAspect: false,
     maxRange: 1650, lockConeCos: 0.955, lockTimeSec: 1.65,
-    speed: 440, turnRate: 1.05, gimbalCos: 0.62, lifeSec: 8.0,
+    burnSec: 1.8, speed: 440, turnRate: 1.05, gimbalCos: 0.62, lifeSec: 8.0,
     damage: 255, blastRadius: 14, flareResist: 0.08, heatSensitivity: 1.0
   },
   ir_mid: {
     id: "ir_mid", name: "Mid-Gen IR (AIM-9J / R-60)", guidance: "ir", allAspect: false,
     maxRange: 2150, lockConeCos: 0.940, lockTimeSec: 1.25,
-    speed: 525, turnRate: 1.55, gimbalCos: 0.56, lifeSec: 9.0,
+    burnSec: 2.3, speed: 525, turnRate: 1.55, gimbalCos: 0.56, lifeSec: 9.0,
     damage: 295, blastRadius: 15, flareResist: 0.20, heatSensitivity: 0.85
   },
   ir_modern: {
     id: "ir_modern", name: "All-Aspect IR (AIM-9X / R-73)", guidance: "ir", allAspect: true,
     maxRange: 2700, lockConeCos: 0.915, lockTimeSec: 0.90,
-    speed: 605, turnRate: 2.15, gimbalCos: 0.46, lifeSec: 10.0,
+    burnSec: 3.1, speed: 605, turnRate: 2.15, gimbalCos: 0.46, lifeSec: 10.0,
     damage: 340, blastRadius: 16, flareResist: 0.36, heatSensitivity: 0.68
   },
   radar_sarh: {
     id: "radar_sarh", name: "Radar SARH (AIM-7 / R-24R)", guidance: "radar", allAspect: true,
     maxRange: 3400, lockConeCos: 0.900, lockTimeSec: 1.45,
-    speed: 625, turnRate: 1.45, gimbalCos: 0.55, lifeSec: 12.5,
+    burnSec: 3.0, speed: 625, turnRate: 1.45, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 350, blastRadius: 17, chaffResist: 0.28, multipathSens: 1.05, cloudSens: 0.95
   },
   radar_phoenix: {
     id: "radar_phoenix", name: "Long-Range Radar (AIM-54 / R-33)", guidance: "radar", allAspect: true,
     maxRange: 4600, lockConeCos: 0.885, lockTimeSec: 1.65,
-    speed: 735, turnRate: 1.25, gimbalCos: 0.58, lifeSec: 15.5,
+    burnSec: 5.5, speed: 735, turnRate: 1.25, gimbalCos: 0.58, lifeSec: 15.5,
     damage: 410, blastRadius: 19, chaffResist: 0.34, multipathSens: 1.15, cloudSens: 0.85
   },
   radar_modern: {
     id: "radar_modern", name: "Active Radar Fox-3 (AMRAAM / R-77)", guidance: "radar", allAspect: true,
     maxRange: 4200, lockConeCos: 0.870, lockTimeSec: 0.98,
-    speed: 710, turnRate: 2.05, gimbalCos: 0.48, lifeSec: 14.0,
+    burnSec: 4.0, speed: 710, turnRate: 2.05, gimbalCos: 0.48, lifeSec: 14.0,
     damage: 385, blastRadius: 18, chaffResist: 0.44, multipathSens: 0.90, cloudSens: 0.72
   }
 };
@@ -114,70 +134,70 @@ export const MAPS = {
   kursk_fields: {
     id: "kursk_fields", name: "Kursk Farmlands", region: "Eastern Front",
     biome: "fields", mountainous: false, waterLevel: null, seed: 11.3,
-    skyColor: 0x7cb8e4, fogColor: 0x9ec8e6, fogDensity: 0.00018, sunColor: 0xfffbeb,
+    skyColor: 0x7cb8e4, fogColor: 0x9ec8e6, fogDensity: 0.00016, sunColor: 0xfffbeb,
     waterColor: 0x2563eb, radarBg: "#122216",
     desc: "Flat steppe patchwork of wheat fields, plowed earth, meadows & dirt roads."
   },
   ardennes_hills: {
     id: "ardennes_hills", name: "Ardennes Highlands", region: "Western Front",
     biome: "fields", mountainous: true, waterLevel: null, seed: 27.9,
-    skyColor: 0x75a6cf, fogColor: 0x9cb9cf, fogDensity: 0.00019, sunColor: 0xfff5d6,
+    skyColor: 0x75a6cf, fogColor: 0x9cb9cf, fogDensity: 0.00017, sunColor: 0xfff5d6,
     waterColor: 0x1d4ed8, radarBg: "#122218",
     desc: "Rolling forest ridges, deep valleys, winding supply roads & highland farms."
   },
   normandy_coast: {
     id: "normandy_coast", name: "Normandy Coast", region: "English Channel",
     biome: "coast", mountainous: false, waterLevel: 7.5, seed: 41.7,
-    skyColor: 0x79b2dc, fogColor: 0xa2c6e0, fogDensity: 0.00018, sunColor: 0xfff7e2,
+    skyColor: 0x79b2dc, fogColor: 0xa2c6e0, fogDensity: 0.00016, sunColor: 0xfff7e2,
     waterColor: 0x1c5d8c, radarBg: "#0d1f2a",
     desc: "Bocage farmlands, coastal roads, sandy landing beaches & Channel sea."
   },
   norway_fjords: {
     id: "norway_fjords", name: "Norway Fjords", region: "North Sea",
     biome: "coast", mountainous: true, waterLevel: 7.5, seed: 58.2,
-    skyColor: 0x6f9ec4, fogColor: 0x9bb7cf, fogDensity: 0.00020, sunColor: 0xeef6ff,
+    skyColor: 0x6f9ec4, fogColor: 0x9bb7cf, fogDensity: 0.00018, sunColor: 0xeef6ff,
     waterColor: 0x14456b, radarBg: "#0b1b28",
     desc: "Steep rocky fjord cliffs plunging into icy coastal waters & offshore islands."
   },
   midway_atoll: {
     id: "midway_atoll", name: "Midway Atoll", region: "Central Pacific",
     biome: "ocean", mountainous: false, waterLevel: 8.0, seed: 73.4,
-    skyColor: 0x5caee8, fogColor: 0x8cc9f0, fogDensity: 0.00016, sunColor: 0xfffdf0,
+    skyColor: 0x5caee8, fogColor: 0x8cc9f0, fogDensity: 0.00014, sunColor: 0xfffdf0,
     waterColor: 0x0e5c8a, radarBg: "#071a2b",
     desc: "Vast blue Pacific ocean with flat coral atolls & opposing airbase islands."
   },
   guadalcanal_peaks: {
     id: "guadalcanal_peaks", name: "Guadalcanal Peaks", region: "Solomon Islands",
     biome: "ocean", mountainous: true, waterLevel: 8.0, seed: 89.6,
-    skyColor: 0x66b3e3, fogColor: 0x94c7e6, fogDensity: 0.00018, sunColor: 0xfff7db,
+    skyColor: 0x66b3e3, fogColor: 0x94c7e6, fogDensity: 0.00016, sunColor: 0xfff7db,
     waterColor: 0x0f547d, radarBg: "#081c29",
     desc: "Jungle volcanic islands rising sharply from the Pacific between opposing airbases."
   },
   el_alamein: {
     id: "el_alamein", name: "El Alamein", region: "North Africa",
     biome: "desert", mountainous: false, waterLevel: null, seed: 104.5,
-    skyColor: 0x8ec5e8, fogColor: 0xd9c6a3, fogDensity: 0.00018, sunColor: 0xfff1c4,
+    skyColor: 0x8ec5e8, fogColor: 0xd9c6a3, fogDensity: 0.00016, sunColor: 0xfff1c4,
     waterColor: 0x1d4ed8, radarBg: "#241d11",
     desc: "Sun-baked Egyptian desert flats, sweeping dunes, convoy tracks & dry salt pans."
   },
   kasserine_pass: {
     id: "kasserine_pass", name: "Kasserine Pass", region: "Tunisia",
     biome: "desert", mountainous: true, waterLevel: null, seed: 121.8,
-    skyColor: 0x89bee0, fogColor: 0xd4be9b, fogDensity: 0.00019, sunColor: 0xffecc2,
+    skyColor: 0x89bee0, fogColor: 0xd4be9b, fogDensity: 0.00017, sunColor: 0xffecc2,
     waterColor: 0x1d4ed8, radarBg: "#261b12",
     desc: "Towering desert mesas, rocky canyons, sand corridors & mountain supply roads."
   },
   karelia_tundra: {
     id: "karelia_tundra", name: "Karelia Tundra", region: "Arctic Front",
     biome: "arctic", mountainous: false, waterLevel: 7.5, seed: 139.2,
-    skyColor: 0x9cb8d1, fogColor: 0xc2d4e3, fogDensity: 0.00019, sunColor: 0xf0f7ff,
+    skyColor: 0x9cb8d1, fogColor: 0xc2d4e3, fogDensity: 0.00017, sunColor: 0xf0f7ff,
     waterColor: 0x1b435e, radarBg: "#13202b",
     desc: "Snow-covered plains, dark pine tundra, icy frozen sea inlets & cleared winter roads."
   },
   narvik_arctic: {
     id: "narvik_arctic", name: "Narvik Alps", region: "Arctic Norway",
     biome: "arctic", mountainous: true, waterLevel: 7.5, seed: 157.1,
-    skyColor: 0x92b0cc, fogColor: 0xbdcfe0, fogDensity: 0.00020, sunColor: 0xedf6ff,
+    skyColor: 0x92b0cc, fogColor: 0xbdcfe0, fogDensity: 0.00018, sunColor: 0xedf6ff,
     waterColor: 0x153952, radarBg: "#101d29",
     desc: "Jagged glacial peaks, deep snow valleys & frigid Arctic channels."
   }
@@ -236,12 +256,12 @@ function normalize3(x, y, z) {
 }
 
 export const OCEAN_ISLANDS = [
-  { x: -1150, z:  -520, r: 440, hFlat: 24, hPeak: 215 },
-  { x:  1180, z:   460, r: 470, hFlat: 26, hPeak: 235 },
+  { x: -1250, z:  -540, r: 440, hFlat: 24, hPeak: 215 },
+  { x:  1280, z:   480, r: 470, hFlat: 26, hPeak: 235 },
   { x:   -80, z:    80, r: 390, hFlat: 22, hPeak: 190 },
-  { x: -1250, z:  1020, r: 350, hFlat: 20, hPeak: 155 },
-  { x:  1240, z: -1080, r: 360, hFlat: 20, hPeak: 165 },
-  { x:   720, z:  -120, r: 240, hFlat: 17, hPeak: 115 }
+  { x: -1350, z:  1080, r: 350, hFlat: 20, hPeak: 155 },
+  { x:  1340, z: -1120, r: 360, hFlat: 20, hPeak: 165 },
+  { x:   740, z:  -120, r: 240, hFlat: 17, hPeak: 115 }
 ];
 
 export function getRunwayAt(x, z, padX = 0, padZ = 0) {
@@ -261,14 +281,14 @@ export function sampleRoadMask(x, z, mapId = "kursk_fields") {
   const m = getMapDef(mapId);
   if (m.biome === "ocean") return 0;
 
-  const nsCenter = -420 + Math.sin(z * 0.0014 + m.seed * 0.1) * 190 + Math.cos(z * 0.0006) * 90;
+  const nsCenter = -440 + Math.sin(z * 0.0014 + m.seed * 0.1) * 190 + Math.cos(z * 0.0006) * 90;
   const dNS = Math.abs(x - nsCenter);
 
   const ewCenter = 120 + Math.sin(x * 0.0013 - m.seed * 0.2) * 210;
   const dEW = Math.abs(z - ewCenter);
 
-  const dSpurB = (x < 40 && x > nsCenter - 40) ? Math.abs(z - 2450) : 9999;
-  const dSpurR = (x < 40 && x > nsCenter - 40) ? Math.abs(z + 2450) : 9999;
+  const dSpurB = (x < 40 && x > nsCenter - 40) ? Math.abs(z - 2550) : 9999;
+  const dSpurR = (x < 40 && x > nsCenter - 40) ? Math.abs(z + 2550) : 9999;
 
   const diagCenter = -x * 0.52 + 480 + Math.sin(x * 0.0018) * 140;
   const dDiag = Math.abs(z - diagCenter);
@@ -306,8 +326,8 @@ function computeRawTerrainHeight(x, z, mapId) {
     }
     for (const key of ["blue", "red"]) {
       const rw = HA_CONFIG.runways[key];
-      const dx = Math.max(0, Math.abs(x - rw.x) - 140);
-      const dz = Math.max(0, Math.abs(z - rw.z) - 380);
+      const dx = Math.max(0, Math.abs(x - rw.x) - 185);
+      const dz = Math.max(0, Math.abs(z - rw.z) - 410);
       const dist = Math.hypot(dx, dz) + (nMid - 0.5) * 85;
       if (dist < 320) {
         const sm = smoothstep01(1 - dist / 320);
@@ -325,7 +345,7 @@ function computeRawTerrainHeight(x, z, mapId) {
     }
   }
   else if (m.biome === "coast") {
-    const coastX = 560 + Math.sin(z * 0.0011 + s) * 280 + (nLow - 0.5) * 440;
+    const coastX = 620 + Math.sin(z * 0.0011 + s) * 280 + (nLow - 0.5) * 440;
     const inland = coastX - x;
     if (inland > 0) {
       const landFactor = smoothstep01(inland / 360);
@@ -335,7 +355,7 @@ function computeRawTerrainHeight(x, z, mapId) {
     } else {
       const seaDepth = smoothstep01((-inland) / 280);
       h = 7.5 - seaDepth * 5.8;
-      for (const [ix, iz, ir] of [[1750, -680, 380], [1620, 820, 340]]) {
+      for (const [ix, iz, ir] of [[1850, -700, 380], [1720, 860, 340]]) {
         const d = Math.hypot(x - ix, z - iz) + (nMid - 0.5) * 90;
         if (d < ir) {
           const sm = smoothstep01(1 - d / ir);
@@ -354,7 +374,7 @@ function computeRawTerrainHeight(x, z, mapId) {
     }
   }
   else if (m.biome === "arctic") {
-    const fjordX = 940 + Math.sin(z * 0.0014 + s) * 340 + (nLow - 0.5) * 380;
+    const fjordX = 980 + Math.sin(z * 0.0014 + s) * 340 + (nLow - 0.5) * 380;
     const inland = fjordX - x;
     if (inland > 0) {
       const lf = smoothstep01(inland / 290);
@@ -373,8 +393,8 @@ function computeRawTerrainHeight(x, z, mapId) {
 
   if (m.biome !== "ocean") {
     const edge = Math.max(Math.abs(x), Math.abs(z));
-    if (edge > 3100) {
-      const t = smoothstep01((edge - 3100) / 900);
+    if (edge > 4100 && Math.abs(x) > 850) {
+      const t = smoothstep01((edge - 4100) / 700);
       const isSeaSide = (m.biome === "coast" || m.biome === "arctic") && x > 700;
       if (!isSeaSide) h += t * (m.mountainous ? 135 : 68);
     }
@@ -382,8 +402,8 @@ function computeRawTerrainHeight(x, z, mapId) {
 
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
-    const dx = Math.max(0, Math.abs(x - rw.x) - (rw.width * 0.5 + 85));
-    const dz = Math.max(0, Math.abs(z - rw.z) - (rw.length * 0.5 + 105));
+    const dx = Math.max(0, Math.abs(x - rw.x) - (rw.width * 0.5 + 140));
+    const dz = Math.max(0, Math.abs(z - rw.z) - (rw.length * 0.5 + 120));
     const dist = Math.hypot(dx, dz);
     if (dist < 280) {
       const smooth = smoothstep01(1 - dist / 280);
@@ -479,7 +499,7 @@ export function getMapClouds(mapId = "kursk_fields") {
 
   const m = getMapDef(id);
   const s = m.seed || 11.3;
-  const cloudCount = m.biome === "desert" ? 36 : 74;
+  const cloudCount = m.biome === "desert" ? 40 : 80;
   list = [];
 
   for (let i = 0; i < cloudCount; i++) {
@@ -490,11 +510,11 @@ export function getMapClouds(mapId = "kursk_fields") {
     const h3 = Math.sin(i * 19.9 + s * 0.8) * 18421.77;
     const r3 = h3 - Math.floor(h3);
 
-    const cx = (r1 - 0.5) * 7000;
-    const cz = (r2 - 0.5) * 7000;
-    const cy = 540 + r3 * 940;
-    const cw = 110 + r1 * 155;
-    const cd = 90 + r2 * 135;
+    const cx = (r1 - 0.5) * 8600;
+    const cz = (r2 - 0.5) * 8600;
+    const cy = 540 + r3 * 980;
+    const cw = 115 + r1 * 160;
+    const cd = 95 + r2 * 140;
     const ch = 30 + r3 * 34;
 
     list.push({ cx, cy, cz, cw, ch, cd });
@@ -504,7 +524,7 @@ export function getMapClouds(mapId = "kursk_fields") {
 }
 
 export function isPointInCloud(x, y, z, mapId = "kursk_fields") {
-  if (y < 480 || y > 1600) return false;
+  if (y < 480 || y > 1650) return false;
   const clouds = getMapClouds(mapId);
   for (let i = 0; i < clouds.length; i++) {
     const c = clouds[i];
@@ -521,7 +541,6 @@ export function isPointInCloud(x, y, z, mapId = "kursk_fields") {
 
 export function isSegmentInCloud(ax, ay, az, bx, by, bz, mapId = "kursk_fields") {
   if (isPointInCloud(bx, by, bz, mapId)) return true;
-  // Quick 3-point sample along radar beam to detect dense cloud bank between shooter & target
   for (const t of [0.35, 0.65, 0.85]) {
     if (isPointInCloud(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, mapId)) {
       return true;
@@ -530,11 +549,10 @@ export function isSegmentInCloud(ax, ay, az, bx, by, bz, mapId = "kursk_fields")
   return false;
 }
 
-// Fast terrain / hill line-of-sight occlusion check (blocks radar/IR locks behind mountains!)
 export function hasTerrainLineOfSight(ax, ay, az, bx, by, bz, mapId = "kursk_fields") {
   const dist = Math.hypot(bx - ax, by - ay, bz - az);
   if (dist < 60) return true;
-  const steps = Math.min(18, Math.max(5, Math.ceil(dist / 220)));
+  const steps = Math.min(20, Math.max(5, Math.ceil(dist / 220)));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
     const sx = ax + (bx - ax) * t;
@@ -636,7 +654,7 @@ export function dot3(a, b) {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// ==================== SHARED FLIGHT KINEMATICS (PROPS & JETS TIERS I–X) ====================
+// ==================== SHARED FLIGHT KINEMATICS (WITH LIVE BOMB WEIGHT & SAFE TAKEOFF) ====================
 export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict = false) {
   const basis = getPlaneBasis(plane.q);
   const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
@@ -645,6 +663,16 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const engineDead = parts.engine <= 0;
   const isUnconscious = (plane.glocTimer || 0) > 0;
   const isJet = Boolean(def.isJet);
+
+  // Live Bomb Weight & Drag Impact (heavier until dropped — lightens immediately on bomb release!)
+  const remBombs = Math.max(0, plane.bombs || 0);
+  const unitBombMass = Number.isFinite(plane.bombUnitMass) ? plane.bombUnitMass : (def.defaultBombMass || 0);
+  const unitBombDrag = Number.isFinite(plane.bombUnitDrag) ? plane.bombUnitDrag : (def.defaultBombDrag || 0);
+  const extraBombMass = remBombs * unitBombMass;
+  const weightRatio = clamp((def.mass + extraBombMass) / Math.max(1, def.mass), 1.0, 1.48);
+  const loadAgiMult = 1 / Math.pow(weightRatio, 0.72);
+  const loadStallMult = Math.sqrt(Math.min(1.22, weightRatio));
+  const bombDrag = remBombs * unitBombDrag;
 
   const targetThrottle = engineDead
     ? 0
@@ -665,7 +693,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
 
   const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
-  const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
+  const effStallSpeed = (def.stallSpeed * loadStallMult) / Math.sqrt(Math.max(0.45, wingIntegrity));
+  const effTakeoffSpeed = def.takeoffSpeed * Math.min(1.07, loadStallMult);
 
   // 1. G-FORCE PHYSIOLOGY (Gradual G-tolerance scaling across Tiers I–X within the nation)
   const rawG = plane.onGround
@@ -673,9 +702,9 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     : clamp(basis.up.y + (fwdSpeed * plane.angVel.p) / 9.81, -7.2, 13.5);
   plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
 
-  const tierStep = clamp((def.tier || 1) - 1, 0, 9); // 0 (Tier I) -> 9 (Tier X)
-  const gOnset = 4.2 + tierStep * 0.44;             // 4.2 G (T-I) gradually up to 8.16 G (T-X)
-  const negOnset = -(1.6 + tierStep * 0.22);        // -1.6 G (T-I) up to -3.58 G (T-X)
+  const tierStep = clamp((def.tier || 1) - 1, 0, 9);
+  const gOnset = 4.2 + tierStep * 0.44;
+  const negOnset = -(1.6 + tierStep * 0.22);
   const gRateScale = clamp(1.0 - tierStep * 0.078, 0.28, 1.0);
   const gRecScale = 1.0 + tierStep * 0.14;
   const glocDurScale = clamp(1.0 - tierStep * 0.068, 0.38, 1.0);
@@ -815,7 +844,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     }
   }
 
-  // 4. PART DAMAGE AUTHORITY & CONTROL RESPONSE
+  // 4. PART DAMAGE + BOMB WEIGHT CONTROL RESPONSE
   const tailRatio = clamp(parts.tail / 100, 0, 1);
   const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
   const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);
@@ -823,7 +852,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   const speedRatio = fwdSpeed / effStallSpeed;
   const ctrlAuth = plane.onGround
-    ? clamp(fwdSpeed / def.takeoffSpeed, 0.18, 0.90)
+    ? clamp(fwdSpeed / effTakeoffSpeed, 0.18, 0.90)
     : clamp(Math.pow(Math.max(0.18, speedRatio), 1.10), 0.18, 1.08) * (1 - plane.stalling * 0.52);
 
   const highSpeedStiff = speed > def.maxSpeed * 0.82
@@ -836,12 +865,12 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     : Math.max(0.46, (maxGCap * 9.81) / Math.max(24, fwdSpeed));
 
   let targetP = clamp(
-    pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult,
+    pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult * loadAgiMult,
     -maxAeroPitch * 0.65,
     maxAeroPitch
   );
-  let targetR = rollCmd * (def.rollRate * 1.08) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult;
-  let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult;
+  let targetR = rollCmd * (def.rollRate * 1.08) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult * loadAgiMult;
+  let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult * loadAgiMult;
 
   if (!plane.onGround) {
     const wingImbalance = (parts.wingL - parts.wingR) / 100;
@@ -854,7 +883,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   if (plane.onGround) {
     targetR = clamp(-basis.left.y * 3.5, -1, 1);
-    if (fwdSpeed < def.takeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
+    if (fwdSpeed < effTakeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
     targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0) * Math.max(0.25, yawPartMult);
   } else if (plane.stalling > 0.05) {
     const sCurve = Math.pow(plane.stalling, 1.85);
@@ -869,7 +898,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   }
 
   const gRespScale = (plane.glocTimer || 0) > 0 ? 0.32 : (0.45 + 0.55 * gCtrlMult);
-  const rotResp = clamp(6.0 - (def.mass / (isJet ? 7600 : 3400)), 3.1, 5.7) * gRespScale;
+  const rotResp = clamp(6.0 - ((def.mass + extraBombMass * 0.65) / (isJet ? 7600 : 3400)), 2.8, 5.7) * gRespScale;
   const rotBlend = 1 - Math.exp(-rotResp * dt);
   plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
   plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
@@ -882,18 +911,23 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   const nb = getPlaneBasis(plane.q);
 
-  // 5. LIFT, THRUST (PROP vs TURBOJET / AFTERBURNER), DRAG & INERTIA
+  // 5. LIFT, THRUST (WITH SAFE RUNWAY TAKEOFF UNDER HEAVY BOMBS), DRAG & INERTIA
   const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
   const airDensity = Math.max(0.28, 1 - altRatio * (isJet ? 0.42 : 0.62));
 
+  // Protect runway takeoff acceleration even under max bomb load so bombers always lift off safely
+  const effMass = plane.onGround
+    ? (def.mass * Math.min(weightRatio, 1.10))
+    : (def.mass + extraBombMass);
+
   const staticBoost = isJet
     ? (def.tier === 5 ? (0.84 + 0.20 * clamp(fwdSpeed / def.maxSpeed, 0, 1)) : 1.0)
-    : (1.0 + 0.42 * clamp(1 - fwdSpeed / (def.takeoffSpeed * 1.25), 0, 1));
+    : (1.0 + 0.44 * clamp(1 - fwdSpeed / (effTakeoffSpeed * 1.25), 0, 1));
   const afterburnerBoost = (def.afterburner && plane.throttle > 0.88)
     ? (1.0 + ((plane.throttle - 0.88) / 0.12) * 0.28)
     : 1.0;
 
-  const thrustAcc = (def.maxThrust / def.mass) * plane.throttle * engineMult * staticBoost * afterburnerBoost * (isJet ? (0.62 + 0.38 * airDensity) : (0.45 + 0.55 * airDensity));
+  const thrustAcc = (def.maxThrust / effMass) * plane.throttle * engineMult * staticBoost * afterburnerBoost * (isJet ? (0.62 + 0.38 * airDensity) : (0.45 + 0.55 * airDensity));
   let ax = nb.fwd.x * thrustAcc;
   let ay = nb.fwd.y * thrustAcc - 9.81;
   let az = nb.fwd.z * thrustAcc;
@@ -902,14 +936,14 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
-  const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.15), 2);
+  const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
   const aoaCl = Math.abs(aoa) <= 0.48
     ? (aoa * 3.05)
     : Math.sign(aoa) * Math.max(0.24, 1.46 - (Math.abs(aoa) - 0.48) * 2.2);
-  const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl;
+  const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl * loadAgiMult;
   const liftAcc = clamp(baseLift + maneuverLift, -28, isJet ? 60 : 42);
 
-  if (!plane.onGround || fwdSpeed > def.takeoffSpeed * 0.85) {
+  if (!plane.onGround || fwdSpeed > effTakeoffSpeed * 0.85) {
     ax += nb.up.x * liftAcc;
     ay += nb.up.y * liftAcc;
     az += nb.up.z * liftAcc;
@@ -923,7 +957,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     ? (1 + (1 - Math.abs(mach - 1.0) / 0.12) * (def.tier >= 8 ? 0.10 : 0.34))
     : 1.0;
 
-  const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag * waveDrag) + (turnLoad * speed * (def.turnBleed || 0.082));
+  const runwayBombDrag = plane.onGround ? bombDrag * 0.25 : bombDrag;
+  const dragAcc = ((def.dragCoeff + gearDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag) + (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio);
   if (speed > 0.2) {
     ax -= (plane.vx / speed) * dragAcc;
     ay -= (plane.vy / speed) * dragAcc;
@@ -935,7 +970,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   plane.vz += az * dt;
 
   if (!plane.onGround && speed > 4) {
-    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.25);
+    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
     const alignBlend = clamp(alignRate * dt, 0, 0.44);
     const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
     plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
@@ -992,7 +1027,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
     const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
     const restPitch = (plane.gearBroken || !plane.gearDown) ? 0.0 : (def.groundPitch || 0);
-    const tailLiftFrac = clamp((fwdSpeed - def.takeoffSpeed * 0.32) / Math.max(8, def.takeoffSpeed * 0.45), 0, 1);
+    const tailLiftFrac = clamp((fwdSpeed - effTakeoffSpeed * 0.32) / Math.max(8, effTakeoffSpeed * 0.45), 0, 1);
     const minGroundPitch = restPitch * (1 - tailLiftFrac);
     const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
 
@@ -1034,7 +1069,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     }
 
     let liftedOff = false;
-    if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= def.takeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= def.takeoffSpeed * 1.10)) {
+    if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= effTakeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= effTakeoffSpeed * 1.10)) {
       plane.onGround = false;
       plane.landStatus = "air";
       plane.vy = Math.max(plane.vy, isJet ? 6.2 : 4.4);
@@ -1054,8 +1089,6 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   return {};
 }
 // ==================== REAL-WORLD NATION-SPECIFIC MISSILES (STRENGTHS & WEAKNESSES) ====================
-// Each missile has distinct burnSec (rocket motor burn time), speed, maxRange, turnRate (dodgeability),
-// gimbalCos (tracking stickiness), lockTimeSec, flareResist / chaffResist, and Silver unlock price.
 Object.assign(MISSILE_TYPES, {
   // --- USA / NATO IR MISSILES ---
   aim9b: {
@@ -1258,11 +1291,207 @@ Object.assign(MISSILE_TYPES, {
   }
 });
 
+// ==================== REAL-WORLD NATION-SPECIFIC BOMBS (LIGHT, MEDIUM, HEAVY & SUPERHEAVY) ====================
+// Bomb massKg & drag directly affect speed, climb & turn rate until dropped!
+export const BOMB_TYPES = {
+  // --- USA ---
+  us_100lb:  { id: "us_100lb",  name: "AN-M30 (100 lb)",  nation: "usa",     tierClass: "Light",      price: 0,    massKg: 50,   drag: 0.000010, damage: 95,  radius: 26, pros: "Very light • High drop count, minimal drag", cons: "Small blast — needs multiple direct hits" },
+  us_500lb:  { id: "us_500lb",  name: "AN-M64 (500 lb)",  nation: "usa",     tierClass: "Medium",     price: 1200, massKg: 230,  drag: 0.000024, damage: 235, radius: 36, pros: "Balanced WWII workhorse • Good base damage", cons: "Noticeable wing weight until dropped" },
+  us_1000lb: { id: "us_1000lb", name: "AN-M65 (1000 lb)", nation: "usa",     tierClass: "Heavy",      price: 2800, massKg: 460,  drag: 0.000042, damage: 390, radius: 46, pros: "2 direct hits destroy a base", cons: "Heavy load reduces climb & turn speed" },
+  us_2000lb: { id: "us_2000lb", name: "AN-M66 (2000 lb)", nation: "usa",     tierClass: "Superheavy", price: 4800, massKg: 910,  drag: 0.000068, damage: 660, radius: 58, pros: "Single direct hit obliterates a base!", cons: "Very heavy — fly sluggish until released" },
+  us_mk82:   { id: "us_mk82",   name: "Mk.82 (500 lb LDGP)", nation: "usa",  tierClass: "Jet Med",    price: 2200, massKg: 230,  drag: 0.000014, damage: 255, radius: 38, pros: "Low-drag jet body • Carry many for carpet runs", cons: "Takes 3 hits per base" },
+  us_mk83:   { id: "us_mk83",   name: "Mk.83 (1000 lb)",  nation: "usa",     tierClass: "Jet Heavy",  price: 4200, massKg: 455,  drag: 0.000024, damage: 425, radius: 48, pros: "Streamlined heavy jet bomb • 2 hits kill base", cons: "Moderate weight slows supersonic dash" },
+  us_mk84:   { id: "us_mk84",   name: "Mk.84 / GBU-10 (2000 lb)", nation: "usa", tierClass: "Jet Super", price: 6800, massKg: 910, drag: 0.000040, damage: 690, radius: 60, pros: "1-hit base killer • Huge shockwave", cons: "Heavy jet payload until released" },
+
+  // --- GERMANY ---
+  de_sc50:   { id: "de_sc50",   name: "SC50 (50 kg)",     nation: "germany", tierClass: "Light",      price: 0,    massKg: 50,   drag: 0.000010, damage: 92,  radius: 25, pros: "Light & agile dive-bombing load", cons: "Low explosive filler per bomb" },
+  de_sc250:  { id: "de_sc250",  name: "SC250 (250 kg)",   nation: "germany", tierClass: "Medium",     price: 1200, massKg: 250,  drag: 0.000025, damage: 245, radius: 36, pros: "Standard Luftwaffe medium bomb", cons: "Moderate speed penalty when full" },
+  de_sc500:  { id: "de_sc500",  name: "SC500 (500 kg)",   nation: "germany", tierClass: "Heavy",      price: 2800, massKg: 500,  drag: 0.000044, damage: 410, radius: 47, pros: "Strong blast — 2 hits flatten a base", cons: "Heavy under-fuselage drag" },
+  de_sc1000: { id: "de_sc1000", name: "SC1000 Hermann (1000 kg)", nation: "germany", tierClass: "Superheavy", price: 5000, massKg: 1000, drag: 0.000072, damage: 685, radius: 60, pros: "Massive 1-ton blast destroys a base in 1 hit!", cons: "Severe weight penalty until dropped" },
+  de_mk82:   { id: "de_mk82",   name: "Mk.82 NATO (250 kg)", nation: "germany", tierClass: "Jet Med", price: 2400, massKg: 240,  drag: 0.000014, damage: 260, radius: 38, pros: "Low-drag supersonic strike bomb", cons: "Needs 3 hits per base" },
+  de_mk84:   { id: "de_mk84",   name: "Mk.84 / GBU-24 (900 kg)", nation: "germany", tierClass: "Jet Super", price: 6800, massKg: 910, drag: 0.000040, damage: 690, radius: 60, pros: "1-hit base destroyer for Tornado/Alpha Jet", cons: "Heavy load reduces climb rate" },
+
+  // --- USSR ---
+  ru_fab100: { id: "ru_fab100", name: "FAB-100 (100 kg)", nation: "ussr",    tierClass: "Light",      price: 0,    massKg: 100,  drag: 0.000014, damage: 135, radius: 29, pros: "Light & flexible multi-drop load", cons: "Requires 5 hits to finish a base" },
+  ru_fab250: { id: "ru_fab250", name: "FAB-250 (250 kg)", nation: "ussr",    tierClass: "Medium",     price: 1200, massKg: 250,  drag: 0.000024, damage: 245, radius: 36, pros: "Reliable Soviet medium bomb", cons: "Adds drag on early frames" },
+  ru_fab500: { id: "ru_fab500", name: "FAB-500 (500 kg)", nation: "ussr",    tierClass: "Heavy",      price: 2900, massKg: 500,  drag: 0.000040, damage: 415, radius: 48, pros: "High explosive yield • 2 hits destroy a base", cons: "Heavy load slows turns until released" },
+  ru_fab1500:{ id: "ru_fab1500",name: "FAB-1500 (1500 kg)",nation: "ussr",   tierClass: "Superheavy", price: 5400, massKg: 1350, drag: 0.000078, damage: 760, radius: 66, pros: "Colossal blast radius — 1-hit base eraser!", cons: "Extremely heavy • Few drops" },
+  ru_fab500m:{ id: "ru_fab500m",name: "FAB-500M-62 (Low-Drag)", nation: "ussr", tierClass: "Jet Heavy", price: 4200, massKg: 500, drag: 0.000024, damage: 435, radius: 49, pros: "Supersonic low-drag casing • 2 hits per base", cons: "Moderate weight until released" },
+  ru_kab1500:{ id: "ru_kab1500",name: "KAB-1500L (1500 kg)", nation: "ussr", tierClass: "Jet Super",  price: 7200, massKg: 1350, drag: 0.000048, damage: 790, radius: 68, pros: "Devastating 1-hit modern bunker buster", cons: "Very heavy — drops maneuverability while loaded" },
+
+  // --- BRITAIN ---
+  uk_250lb:  { id: "uk_250lb",  name: "250 lb GP Mk.IV",  nation: "britain", tierClass: "Light",      price: 0,    massKg: 115,  drag: 0.000015, damage: 145, radius: 30, pros: "Light RAF general-purpose bomb", cons: "Needs 5 hits per base" },
+  uk_500lb:  { id: "uk_500lb",  name: "500 lb MC Mk.II",  nation: "britain", tierClass: "Medium",     price: 1200, massKg: 230,  drag: 0.000024, damage: 240, radius: 36, pros: "High-capacity RAF medium bomb", cons: "Moderate wing drag" },
+  uk_1000lb: { id: "uk_1000lb", name: "1000 lb MC Mk.I",  nation: "britain", tierClass: "Heavy",      price: 2900, massKg: 460,  drag: 0.000040, damage: 405, radius: 47, pros: "Classic RAF base-buster • 2 hits per base", cons: "Heavy load reduces climb rate" },
+  uk_4000lb: { id: "uk_4000lb", name: "4000 lb HC Cookie",nation: "britain", tierClass: "Superheavy", price: 5600, massKg: 1650, drag: 0.000084, damage: 850, radius: 72, pros: "Legendary Lancaster blockbuster — 1-hit base wipe!", cons: "Massive weight • Very sluggish until dropped" },
+  uk_paveway:{ id: "uk_paveway",name: "Paveway IV (1000 lb)", nation: "britain", tierClass: "Jet Heavy", price: 4800, massKg: 460, drag: 0.000022, damage: 445, radius: 50, pros: "Low-drag modern RAF strike bomb", cons: "Needs 2 hits per base" },
+
+  // --- JAPAN ---
+  jp_60kg:   { id: "jp_60kg",   name: "Type 97 (60 kg)",  nation: "japan",   tierClass: "Light",      price: 0,    massKg: 60,   drag: 0.000011, damage: 100, radius: 26, pros: "Ultra-light • Preserves Japanese agility", cons: "Small warhead per drop" },
+  jp_250kg:  { id: "jp_250kg",  name: "Type 98 (250 kg)", nation: "japan",   tierClass: "Medium",     price: 1200, massKg: 250,  drag: 0.000025, damage: 245, radius: 36, pros: "Iconic Val/Betty medium bomb", cons: "Slows light Japanese airframes" },
+  jp_500kg:  { id: "jp_500kg",  name: "Type 92 (500 kg)", nation: "japan",   tierClass: "Heavy",      price: 2800, massKg: 500,  drag: 0.000042, damage: 410, radius: 47, pros: "Strong armor-piercing & base blast", cons: "Heavy penalty until released" },
+  jp_800kg:  { id: "jp_800kg",  name: "Type 99 No.80 (800 kg)", nation: "japan", tierClass: "Superheavy", price: 4800, massKg: 800, drag: 0.000064, damage: 660, radius: 58, pros: "Single direct hit kills a base!", cons: "Heavy load reduces turn rate" },
+  jp_gcs1:   { id: "jp_gcs1",   name: "JM117 / GCS-1 (750 lb)", nation: "japan", tierClass: "Jet Heavy", price: 4400, massKg: 360, drag: 0.000020, damage: 370, radius: 45, pros: "JASDF low-drag strike ordnance", cons: "2 hits per base" },
+
+  // --- CHINA ---
+  cn_100kg:  { id: "cn_100kg",  name: "Type 100 (100 kg)",nation: "china",   tierClass: "Light",      price: 0,    massKg: 100,  drag: 0.000014, damage: 135, radius: 29, pros: "Light bomb load with many drops", cons: "Low damage per individual bomb" },
+  cn_250kg:  { id: "cn_250kg",  name: "Type 250-3 (250 kg)", nation: "china", tierClass: "Medium",    price: 1200, massKg: 250,  drag: 0.000024, damage: 245, radius: 36, pros: "Balanced PLAAF/ROC medium bomb", cons: "Adds weight & drag until dropped" },
+  cn_500kg:  { id: "cn_500kg",  name: "Type 500-3 (500 kg)", nation: "china", tierClass: "Heavy",     price: 2800, massKg: 500,  drag: 0.000040, damage: 415, radius: 48, pros: "2 hits flatten an enemy base", cons: "Heavy load slows climb" },
+  cn_ls500:  { id: "cn_ls500",  name: "LS-500J (500 kg LD)", nation: "china", tierClass: "Jet Heavy", price: 4200, massKg: 500,  drag: 0.000022, damage: 440, radius: 50, pros: "Low-drag precision jet strike bomb", cons: "Moderate weight until dropped" },
+  cn_1500kg: { id: "cn_1500kg", name: "GB-1000 / 1500 kg",nation: "china",   tierClass: "Jet Super",  price: 6800, massKg: 1200, drag: 0.000046, damage: 760, radius: 65, pros: "1-hit base killer for JH-7A & H-6K", cons: "Heavy strategic load" }
+};
+
+export function resolveBombLoadoutSpec(acDef, requestedBombId = null) {
+  if (!acDef) return { bombId: "none", bombDef: null, count: 0, damage: 0, radius: 0, unitMass: 0, unitDrag: 0, totalMass: 0 };
+  const pool = acDef.bombPool || [];
+  if (pool.length === 0) {
+    return { bombId: "none", bombDef: null, count: 0, damage: 0, radius: 0, unitMass: 0, unitDrag: 0, totalMass: 0 };
+  }
+
+  let bombId = requestedBombId;
+  if (!bombId) bombId = acDef.defaultBombType || (acDef.allowCleanBombs ? "none" : pool[0]);
+  if (bombId === "none" && acDef.allowCleanBombs) {
+    return { bombId: "none", bombDef: null, count: 0, damage: 0, radius: 0, unitMass: 0, unitDrag: 0, totalMass: 0 };
+  }
+  if (!pool.includes(bombId) || !BOMB_TYPES[bombId]) {
+    bombId = acDef.defaultBombType && BOMB_TYPES[acDef.defaultBombType] ? acDef.defaultBombType : pool[0];
+  }
+
+  const bDef = BOMB_TYPES[bombId];
+  const capKg = acDef.bombCapacityKg || 600;
+  const maxDrops = acDef.maxBombHardpoints || 12;
+  const count = clamp(Math.floor(capKg / Math.max(40, bDef.massKg)), 1, maxDrops);
+
+  return {
+    bombId,
+    bombDef: bDef,
+    count,
+    damage: bDef.damage,
+    radius: bDef.radius,
+    unitMass: bDef.massKg,
+    unitDrag: bDef.drag,
+    totalMass: count * bDef.massKg
+  };
+}
+
+function resolveNationBombDefaults(nation, roleClass, tier, shape, cfg) {
+  const isBomber = roleClass === "bomber";
+  const isJet = tier >= 5;
+  const isHeavyProp = shape === "heavy_bomber";
+  const isTwinProp = shape === "twin_bomber";
+  const id = cfg.id || "";
+  const isStratJet = id.includes("b1b") || id.includes("tu160") || id.includes("h6k") || id.includes("vulcan");
+  const isFighterBomber =
+    !isBomber && (
+      cfg.bombCount > 0 ||
+      id.includes("p47") || id.includes("f4u") || id.includes("p51d") || id.includes("fw190") ||
+      id.includes("fa18") || id.includes("f16c") || id.includes("f4e") || id.includes("f4f") ||
+      id.includes("typhoon") || id.includes("ef2000") || id.includes("mig29") || id.includes("su27") ||
+      id.includes("j16") || id.includes("jf17")
+    );
+
+  if (!isBomber && !isFighterBomber) {
+    return {
+      bombPool: [],
+      allowCleanBombs: true,
+      defaultBombType: "none",
+      bombCapacityKg: 0,
+      maxBombHardpoints: 0,
+      bombCount: 0,
+      bombDamage: 0,
+      bombRadius: 0,
+      defaultBombMass: 0,
+      defaultBombDrag: 0
+    };
+  }
+
+  // Realistic payload capacities (kg) & hardpoint limits
+  let capKg = cfg.bombCapacityKg;
+  let maxHp = cfg.maxBombHardpoints;
+  if (!capKg) {
+    if (!isBomber) {
+      capKg = tier <= 4 ? 750 : tier <= 7 ? 1400 : 2200;
+      maxHp = tier <= 4 ? 4 : 6;
+    } else if (isStratJet) {
+      capKg = 7200; maxHp = 18;
+    } else if (isHeavyProp) {
+      capKg = tier >= 4 ? 3800 : 2600; maxHp = 14;
+    } else if (isTwinProp) {
+      capKg = tier <= 1 ? 800 : tier === 2 ? 1300 : tier === 3 ? 1900 : 2400; maxHp = 10;
+    } else if (isJet) {
+      capKg = tier === 5 ? 1800 : tier === 6 ? 2200 : tier === 7 ? 3200 : tier === 8 ? 3800 : 4800;
+      maxHp = tier <= 6 ? 8 : tier <= 8 ? 12 : 16;
+    } else {
+      capKg = tier === 1 ? 520 : tier === 2 ? 950 : 1250; maxHp = 6;
+    }
+  }
+  if (!maxHp) maxHp = isBomber ? 12 : 6;
+
+  let pool = Array.isArray(cfg.bombPool) ? cfg.bombPool.slice() : null;
+  if (!pool) {
+    if (nation === "usa") {
+      if (isJet && tier >= 7) pool = ["us_mk82", "us_mk83", "us_mk84"];
+      else if (isJet) pool = ["us_500lb", "us_1000lb", "us_mk82"];
+      else if (capKg >= 2400) pool = ["us_500lb", "us_1000lb", "us_2000lb"];
+      else if (capKg >= 900) pool = ["us_100lb", "us_500lb", "us_1000lb"];
+      else pool = ["us_100lb", "us_500lb"];
+    } else if (nation === "germany") {
+      if (isJet && tier >= 7) pool = ["de_mk82", "de_sc500", "de_mk84"];
+      else if (capKg >= 2200) pool = ["de_sc250", "de_sc500", "de_sc1000"];
+      else if (capKg >= 900) pool = ["de_sc50", "de_sc250", "de_sc500"];
+      else pool = ["de_sc50", "de_sc250"];
+    } else if (nation === "ussr") {
+      if (isJet && tier >= 7) pool = ["ru_fab250", "ru_fab500m", "ru_kab1500"];
+      else if (capKg >= 2400) pool = ["ru_fab250", "ru_fab500", "ru_fab1500"];
+      else if (capKg >= 900) pool = ["ru_fab100", "ru_fab250", "ru_fab500"];
+      else pool = ["ru_fab100", "ru_fab250"];
+    } else if (nation === "britain") {
+      if (isJet && tier >= 7) pool = ["uk_500lb", "uk_paveway", "uk_4000lb"];
+      else if (capKg >= 2400) pool = ["uk_500lb", "uk_1000lb", "uk_4000lb"];
+      else if (capKg >= 900) pool = ["uk_250lb", "uk_500lb", "uk_1000lb"];
+      else pool = ["uk_250lb", "uk_500lb"];
+    } else if (nation === "japan") {
+      if (isJet && tier >= 7) pool = ["jp_250kg", "jp_gcs1", "jp_800kg"];
+      else if (capKg >= 1600) pool = ["jp_250kg", "jp_500kg", "jp_800kg"];
+      else if (capKg >= 800) pool = ["jp_60kg", "jp_250kg", "jp_500kg"];
+      else pool = ["jp_60kg", "jp_250kg"];
+    } else {
+      if (isJet && tier >= 7) pool = ["cn_250kg", "cn_ls500", "cn_1500kg"];
+      else if (capKg >= 1800) pool = ["cn_250kg", "cn_500kg", "cn_1500kg"];
+      else if (capKg >= 800) pool = ["cn_100kg", "cn_250kg", "cn_500kg"];
+      else pool = ["cn_100kg", "cn_250kg"];
+    }
+  }
+
+  pool = pool.filter((bid) => Boolean(BOMB_TYPES[bid]) && BOMB_TYPES[bid].massKg <= capKg * 1.15);
+  if (pool.length === 0) pool = ["us_500lb"];
+
+  const allowCleanBombs = !isBomber;
+  const defaultBombType = allowCleanBombs ? "none" : pool[0];
+  const spec = resolveBombLoadoutSpec({ bombPool: pool, allowCleanBombs, defaultBombType, bombCapacityKg: capKg, maxBombHardpoints: maxHp }, defaultBombType);
+
+  return {
+    bombPool: pool,
+    allowCleanBombs,
+    defaultBombType,
+    bombCapacityKg: capKg,
+    maxBombHardpoints: maxHp,
+    bombCount: spec.count,
+    bombDamage: spec.damage,
+    bombRadius: spec.radius,
+    defaultBombMass: spec.unitMass,
+    defaultBombDrag: spec.unitDrag
+  };
+}
+
 // ==================== PURCHASABLE SILVER SKINS (FAMOUS ICONIC AIRCRAFT ONLY) ====================
 export const AIRCRAFT_SKINS = {
   p51d_mustang: [
     { id: "red_tails",    name: "Tuskegee Red Tails",     price: 3500, colorBase: "#d8dee9", colorAccent: "#dc2626" },
     { id: "big_beautiful",name: "Checkered Nose Ace",     price: 5500, colorBase: "#cbd5e1", colorAccent: "#1d4ed8" }
+  ],
+  usa_f4u1d_corsair: [
+    { id: "jolly_corsair",name: "VF-17 Jolly Rogers",     price: 4200, colorBase: "#1e3a5f", colorAccent: "#f8fafc" }
   ],
   usa_f14a_tomcat: [
     { id: "jolly_rogers", name: "VF-84 Jolly Rogers",     price: 12000, colorBase: "#94a3b8", colorAccent: "#0f172a" },
@@ -1313,7 +1542,6 @@ export const AIRCRAFT_SKINS = {
 // ==================== TECH TREE AIRCRAFT BUILDER (TIERS I–X • 6 NATIONS) ====================
 const CLASS_BASE_STATS = {
   fighter: {
-    //             T1      T2      T3      T4      T5(Early) T6(Swept) T7(EarlySup) T8(Gen4) T9(Gen4.5) T10(Gen5)
     mass:      [  720,   2750,   3450,   4100,     5400,     7100,     10200,      13800,     15400,     16800],
     thrust:    [ 4600,  15600,  20200,  25800,    25500,    51000,     98000,     158000,    198000,    236000],
     maxSpd:    [   65,    105,    119,    133,      164,      232,       308,        346,       376,       404],
@@ -1372,7 +1600,6 @@ const CLASS_BASE_STATS = {
   }
 };
 
-// Escalating XP, Silver & Repair tables across 12 steps (steps 0–1 free T1 starters; steps 6–11 Jets T5–T10)
 const TREE_XP_COST     = [0, 0, 1200, 2300, 4400, 8600, 15000, 26000, 44000, 72000, 115000, 175000];
 const TREE_PRICE       = [0, 0, 1450, 2600, 4600, 7800, 13500, 23000, 38000, 62000,  96000, 145000];
 const TREE_REPAIR_COST = [0, 0,  210,  340,  580,  940,  1400,  2000,  2800,  3750,   4900,   6200];
@@ -1411,7 +1638,6 @@ function resolveNationMissileDefaults(nation, roleClass, tier, cfg) {
   let flares = cfg.flares !== undefined ? cfg.flares : 0;
 
   if (!irPool && !radPool && tier >= 6) {
-    const isUs = nation === "usa";
     const isRu = nation === "ussr";
     const isUk = nation === "britain";
     const isDe = nation === "germany";
@@ -1424,7 +1650,7 @@ function resolveNationMissileDefaults(nation, roleClass, tier, cfg) {
       flares = 10;
     } else if (tier === 7) {
       irPool = isRu ? ["r3s", "r60"] : isUk ? ["aim9b", "sraam"] : isCn ? ["pl5b"] : ["aim9b", "aim9j"];
-      irSlots = roleClass === "bomber" ? 2 : 2;
+      irSlots = 2;
       if (roleClass !== "bomber") {
         radPool = isRu ? ["r24r"] : isUk ? ["skyflash"] : ["aim7e"];
         radSlots = roleClass === "interceptor" ? 4 : 2;
@@ -1439,7 +1665,7 @@ function resolveNationMissileDefaults(nation, roleClass, tier, cfg) {
       }
       flares = 36;
     } else if (tier === 9) {
-      irPool = isRu ? ["r60m", "r73"] : isDe ? ["aim9l", "irist"] : isUk ? ["aim9l", "irist"] : isJp ? ["aim9l", "aam3"] : isCn ? ["pl5b", "pl10"] : ["aim9l", "aim9x"];
+      irPool = isRu ? ["r60m", "r73"] : (isDe || isUk) ? ["aim9l", "irist"] : isJp ? ["aim9l", "aam3"] : isCn ? ["pl5b", "pl10"] : ["aim9l", "aim9x"];
       irSlots = roleClass === "bomber" ? 2 : 4;
       radPool = isRu ? ["r27er", "r77"] : isDe ? ["aim7m", "meteor"] : isUk ? ["skyflash", "meteor"] : isJp ? ["aim7m", "aam4"] : isCn ? ["pl15"] : ["aim7m", "aim120c"];
       radSlots = roleClass === "interceptor" ? 6 : roleClass === "fighter" ? 4 : 2;
@@ -1480,7 +1706,17 @@ function makeAircraft(cfg) {
   const isBomber = roleClass === "bomber";
   const isJet = cfg.isJet !== undefined ? Boolean(cfg.isJet) : tier >= 5;
   const afterburner = cfg.afterburner !== undefined ? Boolean(cfg.afterburner) : (isJet && tier >= 7);
-  const isHeavyBomber = cfg.shape === "heavy_bomber" || cfg.shape === "twin_bomber";
+
+  const defaultShape =
+    tier >= 9 ? (isBomber ? "jet_bomber" : "jet_modern") :
+    tier >= 7 ? (isBomber ? "jet_bomber" : "jet_supersonic") :
+    tier === 6 ? (isBomber ? "jet_bomber" : "jet_swept") :
+    tier === 5 ? (isBomber ? "jet_bomber" : "jet_early") :
+    tier === 1 ? "biplane" :
+    isBomber ? "twin_bomber" : "monoplane";
+
+  const shape = cfg.shape || defaultShape;
+  const isHeavyBomber = shape === "heavy_bomber" || shape === "twin_bomber";
 
   const spdM = cfg.spdM || 1.0;
   const agiM = cfg.agiM || 1.0;
@@ -1503,25 +1739,18 @@ function makeAircraft(cfg) {
     ? []
     : isJet
       ? [[-0.45, -0.15, 3.2], [0.45, -0.15, 3.2]]
-      : cfg.shape === "twin_engine" || cfg.shape === "twin_bomber"
+      : shape === "twin_engine" || shape === "twin_bomber"
         ? [[-0.35, 0.05, 2.5], [0.35, 0.05, 2.5]]
         : tier === 1
           ? [[-0.40, 0.36, 2.1], [0.40, 0.36, 2.1]]
           : [[-1.9, -0.05, 1.3], [1.9, -0.05, 1.3]];
-
-  const bombCount = isBomber
-    ? (cfg.bombCount || (tier === 1 ? 4 : tier === 2 ? 6 : tier === 3 ? 10 : tier === 4 ? 14 : tier === 5 ? 6 : tier === 6 ? 10 : tier <= 8 ? 14 : 18))
-    : (cfg.bombCount || 0);
-  const bombDamage = isBomber
-    ? (cfg.bombDamage || (tier === 1 ? 120 : tier === 2 ? 175 : tier === 3 ? 230 : tier === 4 ? 290 : tier === 5 ? 260 : tier === 6 ? 310 : tier <= 8 ? 375 : 445))
-    : (cfg.bombDamage || 0);
-  const bombRadius = isBomber ? (32 + Math.min(6, tier) * 5) : 0;
 
   const gunners = isBomber && !cfg.noGunners
     ? buildGunnersForBomber(tier, isHeavyBomber, isJet)
     : (cfg.gunners || []);
 
   const msl = resolveNationMissileDefaults(cfg.nation, roleClass, tier, cfg);
+  const bombInfo = resolveNationBombDefaults(cfg.nation, roleClass, tier, shape, cfg);
 
   const stepIdx = cfg.stepIdx || 0;
   const xpCost = isPremium ? 0 : (cfg.xpCost !== undefined ? cfg.xpCost : (TREE_XP_COST[stepIdx] || 175000));
@@ -1536,7 +1765,7 @@ function makeAircraft(cfg) {
   const silverMult = Number(((TIER_SILVER_MULT[tier] || 1) * (isPremium ? 1.80 : 1.0)).toFixed(2));
 
   const eraByTier = {
-    1: (cfg.shape === "biplane" || cfg.shape === "triplane") ? "Interwar / WWI Prop" : "Early Prop",
+    1: (shape === "biplane" || shape === "triplane") ? "Interwar / WWI Prop" : "Early Prop",
     2: "Early WWII",
     3: "Mid WWII",
     4: "Late WWII",
@@ -1548,15 +1777,6 @@ function makeAircraft(cfg) {
     10: "5th-Gen Stealth Apex"
   };
 
-  const defaultShape =
-    tier >= 9 ? (isBomber ? "jet_bomber" : "jet_modern") :
-    tier >= 7 ? (isBomber ? "jet_bomber" : "jet_supersonic") :
-    tier === 6 ? (isBomber ? "jet_bomber" : "jet_swept") :
-    tier === 5 ? (isBomber ? "jet_bomber" : "jet_early") :
-    tier === 1 ? "biplane" :
-    isBomber ? "twin_bomber" : "monoplane";
-
-  const shape = cfg.shape || defaultShape;
   const isJetGround = isJet || shape === "twin_engine";
 
   return {
@@ -1607,18 +1827,15 @@ function makeAircraft(cfg) {
     muzzleSpeed: Math.round(b.muzzle[tIdx]),
     spread: b.spread[tIdx],
     ammo: hasFrontGuns ? Math.round(b.ammo[tIdx] * (cfg.ammoM || 1.0)) : 0,
-    bombCount,
-    bombDamage,
-    bombRadius,
-    bombDropInterval: isJet ? 0.18 : isHeavyBomber ? 0.24 : 0.30,
+    bombDropInterval: isJet ? 0.20 : isHeavyBomber ? 0.26 : 0.30,
     gunners,
+    ...bombInfo,
     ...msl,
-    pros: cfg.pros || (isJet ? "Jet speed & climb • Custom missile loadouts in Hangar" : isBomber ? "High-altitude airspawn • Heavy base bomb load" : "Responsive prop agility"),
+    pros: cfg.pros || (isJet ? "Jet speed & climb • Custom missile/bomb payloads" : isBomber ? "High-altitude airspawn • Custom bomb loadouts" : "Responsive prop agility"),
     cons: cfg.cons || (isJet && tier === 5 ? "Sluggish early turbine spool-up • High stall speed" : isJet ? "High stall speed • Higher repair cost" : "Slower than jet aircraft")
   };
 }
 
-// 12 steps per line: [T1, T1, T2, T2, T3, T4, T5, T6, T7, T8, T9, T10] + 10 Premiums (1 per Tier I–X)
 function registerNationTree(store, nation, palette, lines, premiums) {
   const tiers = [1, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   for (const roleClass of ["fighter", "interceptor", "bomber"]) {
@@ -1663,7 +1880,7 @@ function registerNationTree(store, nation, palette, lines, premiums) {
 
 export const AIRCRAFT = {};
 
-// ==================== 1. USA TECH TREE (46 AIRCRAFT • TIERS I–X • INCLUDES F-14A & F/A-18C NON-PREMIUM) ====================
+// ==================== 1. USA TECH TREE (46 AIRCRAFT • TIERS I–X) ====================
 registerNationTree(AIRCRAFT, "usa", {
   fighter: "#54634f", interceptor: "#5d6975", bomber: "#4b5a46", accent: "#dc2626",
   jetBase: "#94a3b8", jetAccent: "#2563eb", premiumBase: "#b8c4d0", premiumAccent: "#f59e0b"
@@ -1673,7 +1890,7 @@ registerNationTree(AIRCRAFT, "usa", {
     { id: "usa_f3f2",           name: "F3F-2 Flying Barrel", shape: "biplane", agiM: 1.08, spdM: 0.96, weaponName: "1x 12.7mm + 1x 7.62mm" },
     { id: "p40e_warhawk",       name: "P-40E Warhawk", shape: "monoplane_angular", hpM: 1.15, spdM: 1.02, agiM: 0.92, weaponName: "6x 12.7mm .50 Cal" },
     { id: "usa_f4f_wildcat",    name: "F4F-4 Wildcat", shape: "heavy_monoplane", hpM: 1.18, agiM: 0.98, weaponName: "6x 12.7mm .50 Cal" },
-    { id: "usa_f4u1d_corsair",  name: "F4U-1D Corsair", shape: "heavy_monoplane", spdM: 1.05, hpM: 1.10, weaponName: "6x 12.7mm M2 .50 Cal" },
+    { id: "usa_f4u1d_corsair",  name: "F4U-1D Corsair", shape: "heavy_monoplane", colorBase: "#243b55", spdM: 1.05, hpM: 1.10, weaponName: "6x 12.7mm M2 .50 Cal" },
     { id: "p51d_mustang",       name: "P-51D Mustang", shape: "monoplane_angular", colorBase: "#cbd5e1", spdM: 1.06, rollM: 1.08, weaponName: "6x 12.7mm M2 Late" },
     { id: "usa_p80a_star",      name: "P-80A Shooting Star", shape: "jet_early", spdM: 0.95, spoolUp: 0.29, weaponName: "6x 12.7mm M2 Browning" },
     { id: "usa_f86f_sabre",     name: "F-86F-25 Sabre", shape: "jet_swept", colorBase: "#cbd5e1", agiM: 1.10, irPool: ["aim9b"], irSlots: 2, flares: 10, weaponName: "6x 12.7mm M3 + AIM-9B" },
@@ -1697,30 +1914,30 @@ registerNationTree(AIRCRAFT, "usa", {
     { id: "usa_yf23_widow",     name: "YF-23A Black Widow II", shape: "jet_modern", colorBase: "#1e293b", colorAccent: "#64748b", spdM: 1.09, agiM: 1.08, irPool: ["aim9x"], irSlots: 4, radPool: ["aim120c"], radSlots: 6, flares: 68, weaponName: "20mm + Ultra-Fast Stealth Interceptor" }
   ],
   bomber: [
-    { id: "usa_sbd3_dauntless", name: "SBD-3 Dauntless", shape: "monoplane", hasFrontGuns: true, bombCount: 4, bombDamage: 125, weaponName: "2x 12.7mm + Rear Gunner" },
-    { id: "usa_tbd1_devastator",name: "TBD-1 Devastator", shape: "monoplane", hasFrontGuns: true, bombCount: 5, bombDamage: 115, weaponName: "1x 7.62mm + Rear Gunner" },
-    { id: "usa_a20g_havoc",     name: "A-20G Havoc", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 6, bombDamage: 165, weaponName: "6x 12.7mm + 2 Turrets" },
-    { id: "usa_b25j_mitchell",  name: "B-25J Mitchell", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 185, weaponName: "5x 12.7mm + 2 Turrets" },
-    { id: "usa_b17e_fortress",  name: "B-17E Flying Fortress", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.25, bombCount: 12, bombDamage: 235, weaponName: "3x .50 Cal Turrets" },
-    { id: "usa_b24d_liberator", name: "B-24D Liberator", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.28, bombCount: 16, bombDamage: 280, weaponName: "3x Heavy .50 Cal Turrets" },
-    { id: "usa_b57a_canberra",  name: "B-57A Canberra", shape: "jet_bomber", hasFrontGuns: false, bombCount: 8, bombDamage: 265, weaponName: "Unarmed Early Jet Bomber" },
-    { id: "usa_a4b_skyhawk",    name: "A-4B Skyhawk", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCount: 10, bombDamage: 305, irPool: ["aim9b"], irSlots: 2, flares: 16, weaponName: "2x 20mm + Bombs + AIM-9B" },
-    { id: "usa_a10a_warthog",   name: "A-10A Thunderbolt II", shape: "jet_bomber", colorBase: "#4d5d4e", spdM: 0.82, hpM: 1.38, dmgM: 1.45, hasFrontGuns: true, forceFrontGuns: true, bombCount: 16, bombDamage: 380, irPool: ["aim9j", "aim9l"], irSlots: 2, flares: 60, weaponName: "30mm GAU-8 Avenger + 16x Bombs" },
-    { id: "usa_f105d_thud",     name: "F-105D Thunderchief", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 14, bombDamage: 390, irPool: ["aim9j", "aim9l"], irSlots: 2, flares: 36, weaponName: "20mm Vulcan + Supersonic Bomb Run" },
-    { id: "usa_f15e_strike",    name: "F-15E Strike Eagle", shape: "jet_modern", colorBase: "#374151", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCount: 18, bombDamage: 440, irPool: ["aim9l", "aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 2, flares: 56, weaponName: "20mm Vulcan + 18x Heavy Bombs + AMRAAM" },
-    { id: "usa_b1b_lancer",     name: "B-1B Lancer", shape: "jet_bomber", colorBase: "#334155", hasFrontGuns: false, hpM: 1.35, spdM: 1.06, bombCount: 24, bombDamage: 480, flares: 72, weaponName: "24x Supersonic Heavy Strategic Bombs" }
+    { id: "usa_sbd3_dauntless", name: "SBD-3 Dauntless", shape: "monoplane", hasFrontGuns: true, bombCapacityKg: 540, weaponName: "2x 12.7mm + Rear Gunner" },
+    { id: "usa_tbd1_devastator",name: "TBD-1 Devastator", shape: "monoplane", hasFrontGuns: true, bombCapacityKg: 560, weaponName: "1x 7.62mm + Rear Gunner" },
+    { id: "usa_a20g_havoc",     name: "A-20G Havoc", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1100, weaponName: "6x 12.7mm + 2 Turrets" },
+    { id: "usa_b25j_mitchell",  name: "B-25J Mitchell", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1500, weaponName: "5x 12.7mm + 2 Turrets" },
+    { id: "usa_b17e_fortress",  name: "B-17E Flying Fortress", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.25, bombCapacityKg: 2800, weaponName: "3x .50 Cal Turrets" },
+    { id: "usa_b24d_liberator", name: "B-24D Liberator", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.28, bombCapacityKg: 3800, weaponName: "3x Heavy .50 Cal Turrets" },
+    { id: "usa_b57a_canberra",  name: "B-57A Canberra", shape: "jet_bomber", hasFrontGuns: false, bombCapacityKg: 2400, weaponName: "Unarmed Early Jet Bomber" },
+    { id: "usa_a4b_skyhawk",    name: "A-4B Skyhawk", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCapacityKg: 2200, irPool: ["aim9b"], irSlots: 2, flares: 16, weaponName: "2x 20mm + Bombs + AIM-9B" },
+    { id: "usa_a10a_warthog",   name: "A-10A Thunderbolt II", shape: "jet_bomber", colorBase: "#4d5d4e", spdM: 0.82, hpM: 1.38, dmgM: 1.45, hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 3600, irPool: ["aim9j", "aim9l"], irSlots: 2, flares: 60, weaponName: "30mm GAU-8 Avenger + Heavy Strike" },
+    { id: "usa_f105d_thud",     name: "F-105D Thunderchief", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 3800, irPool: ["aim9j", "aim9l"], irSlots: 2, flares: 36, weaponName: "20mm Vulcan + Supersonic Bomb Run" },
+    { id: "usa_f15e_strike",    name: "F-15E Strike Eagle", shape: "jet_modern", colorBase: "#374151", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCapacityKg: 5000, irPool: ["aim9l", "aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 2, flares: 56, weaponName: "20mm Vulcan + Heavy Bombs + AMRAAM" },
+    { id: "usa_b1b_lancer",     name: "B-1B Lancer", shape: "jet_bomber", colorBase: "#334155", hasFrontGuns: false, hpM: 1.35, spdM: 1.06, bombCapacityKg: 7400, flares: 72, weaponName: "Supersonic Strategic Bomb Bays" }
   ]
 }, [
   { id: "usa_prem_f3f_galer",  name: "Galer's F3F-2 ★",       tier: 1, roleClass: "fighter",     shape: "biplane", agiM: 1.12, weaponName: "2x 12.7mm Custom MG" },
   { id: "usa_prem_p40c_tiger", name: "Flying Tiger P-40C ★",  tier: 2, roleClass: "fighter",     shape: "monoplane_angular", spdM: 1.04, weaponName: "2x 12.7mm + 4x 7.62mm" },
   { id: "xp50",                name: "XP-50 Skyrocket ★",     tier: 3, roleClass: "interceptor", shape: "twin_engine", groundPitch: 0.02, spdM: 1.05, agiM: 1.08, weaponName: "2x 20mm + 2x .50 Cal" },
-  { id: "usa_prem_btd1",       name: "BTD-1 Destroyer ★",     tier: 4, roleClass: "bomber",      shape: "heavy_monoplane", hasFrontGuns: true, forceFrontGuns: true, bombCount: 10, bombDamage: 295, weaponName: "2x 20mm AN/M2 + Gunner" },
+  { id: "usa_prem_btd1",       name: "BTD-1 Destroyer ★",     tier: 4, roleClass: "bomber",      shape: "heavy_monoplane", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1850, weaponName: "2x 20mm AN/M2 + Gunner" },
   { id: "usa_prem_f89b",       name: "F-89B Scorpion ★",      tier: 5, roleClass: "interceptor", shape: "jet_early", hpM: 1.12, weaponName: "6x 20mm T-31 Cannons" },
   { id: "usa_prem_f86f35",     name: "F-86F-35 Skyblazers ★", tier: 6, roleClass: "fighter",     shape: "jet_swept", colorBase: "#e2e8f0", colorAccent: "#ef4444", agiM: 1.10, irPool: ["aim9b"], irSlots: 2, flares: 12, weaponName: "6x 12.7mm M3 + AIM-9B" },
   { id: "usa_prem_f5c",        name: "F-5C Skoshi Tiger ★",   tier: 7, roleClass: "fighter",     shape: "jet_supersonic", agiM: 1.14, irPool: ["aim9j"], irSlots: 2, flares: 30, weaponName: "2x 20mm M39 + AIM-9J" },
-  { id: "usa_prem_f14b_iran",  name: "F-14B Bombcat Ace ★",   tier: 8, roleClass: "interceptor", shape: "jet_supersonic", agiM: 1.08, bombCount: 8, bombDamage: 360, irPool: ["aim9l"], irSlots: 2, radPool: ["aim7m", "aim54a"], radSlots: 6, flares: 56, weaponName: "20mm + Phoenix + Bombs" },
-  { id: "usa_prem_f16xl",      name: "F-16XL Cranked-Arrow ★",tier: 9, roleClass: "bomber",      shape: "jet_modern", agiM: 1.14, bombCount: 16, bombDamage: 430, irPool: ["aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 4, flares: 60, weaponName: "20mm + 16x Bombs + AMRAAM" },
-  { id: "usa_prem_f35a",       name: "F-35A Lightning II ★",  tier: 10, roleClass: "fighter",    shape: "jet_modern", colorBase: "#334155", agiM: 1.12, bombCount: 8, bombDamage: 460, irPool: ["aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 6, flares: 68, weaponName: "25mm + Beast Mode Stealth" }
+  { id: "usa_prem_f14b_iran",  name: "F-14B Bombcat Ace ★",   tier: 8, roleClass: "interceptor", shape: "jet_supersonic", agiM: 1.08, bombCapacityKg: 2400, bombCount: 4, irPool: ["aim9l"], irSlots: 2, radPool: ["aim7m", "aim54a"], radSlots: 6, flares: 56, weaponName: "20mm + Phoenix + Bombs" },
+  { id: "usa_prem_f16xl",      name: "F-16XL Cranked-Arrow ★",tier: 9, roleClass: "bomber",      shape: "jet_modern", agiM: 1.14, bombCapacityKg: 4800, irPool: ["aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 4, flares: 60, weaponName: "20mm + Heavy Bombs + AMRAAM" },
+  { id: "usa_prem_f35a",       name: "F-35A Lightning II ★",  tier: 10, roleClass: "fighter",    shape: "jet_modern", colorBase: "#334155", agiM: 1.12, bombCapacityKg: 2200, bombCount: 4, irPool: ["aim9x"], irSlots: 2, radPool: ["aim120c"], radSlots: 6, flares: 68, weaponName: "25mm + Beast Mode Stealth" }
 ]);
 
 // ==================== 2. GERMANY TECH TREE (46 AIRCRAFT • TIERS I–X) ====================
@@ -1757,28 +1974,28 @@ registerNationTree(AIRCRAFT, "germany", {
     { id: "ger_ef2000_tranche4",name: "Typhoon Tranche 4", shape: "jet_modern", colorBase: "#334155", spdM: 1.08, agiM: 1.14, irPool: ["irist"], irSlots: 4, radPool: ["meteor"], radSlots: 6, flares: 64, weaponName: "27mm + 6x Meteor Ramjet BVR" }
   ],
   bomber: [
-    { id: "ger_hs123_a1",       name: "Hs 123 A-1", shape: "biplane", hasFrontGuns: true, bombCount: 4, bombDamage: 120, weaponName: "2x 7.92mm + Rear MG" },
-    { id: "ger_ju87_b2",        name: "Ju 87 B-2 Stuka", shape: "monoplane_angular", hasFrontGuns: true, bombCount: 5, bombDamage: 135, weaponName: "2x 7.92mm + Rear Gunner" },
-    { id: "ger_ju87_d5",        name: "Ju 87 D-5", shape: "monoplane_angular", hasFrontGuns: true, forceFrontGuns: true, bombCount: 6, bombDamage: 175, weaponName: "2x 20mm + Rear Gunner" },
-    { id: "ger_he111_h6",       name: "He 111 H-6", shape: "twin_bomber", hasFrontGuns: false, hpM: 1.14, bombCount: 10, bombDamage: 180, weaponName: "2x Defensive Turrets" },
-    { id: "ger_ju88_a4",        name: "Ju 88 A-4", shape: "twin_bomber", hasFrontGuns: false, spdM: 1.06, bombCount: 12, bombDamage: 225, weaponName: "3x Defensive Turrets" },
-    { id: "ger_he177_a5",       name: "He 177 A-5 Greif", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.24, bombCount: 16, bombDamage: 290, weaponName: "3x 13mm/20mm Turrets" },
-    { id: "ger_ar234_b2",       name: "Ar 234 B-2 Blitz", shape: "jet_bomber", hasFrontGuns: false, bombCount: 6, bombDamage: 270, weaponName: "1st-Gen Jet Bomber" },
-    { id: "ger_g91_r3",         name: "G.91 R/3 Gina", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 295, weaponName: "2x 30mm DEFA + Bombs" },
-    { id: "ger_su22_um3k",      name: "Su-22UM3K (NVA)", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 12, bombDamage: 365, irPool: ["r60"], irSlots: 2, flares: 28, weaponName: "2x 30mm NR-30 + Bombs + R-60" },
-    { id: "ger_alpha_jet",      name: "Alpha Jet A", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.16, bombCount: 12, bombDamage: 380, irPool: ["aim9l"], irSlots: 2, flares: 36, weaponName: "27mm Mauser + Agile Strike Load" },
-    { id: "ger_tornado_ids",    name: "Tornado IDS ASSTA", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 18, bombDamage: 440, irPool: ["aim9l", "irist"], irSlots: 2, flares: 54, weaponName: "2x 27mm + 18x Heavy Bombs" },
-    { id: "ger_tornado_ecr",    name: "Tornado ECR Strike", shape: "jet_bomber", colorBase: "#374151", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.07, bombCount: 22, bombDamage: 470, irPool: ["irist"], irSlots: 2, radPool: ["meteor"], radSlots: 2, flares: 64, weaponName: "2x 27mm + 22x Bombs + IRIS-T" }
+    { id: "ger_hs123_a1",       name: "Hs 123 A-1", shape: "biplane", hasFrontGuns: true, bombCapacityKg: 450, weaponName: "2x 7.92mm + Rear MG" },
+    { id: "ger_ju87_b2",        name: "Ju 87 B-2 Stuka", shape: "monoplane_angular", hasFrontGuns: true, bombCapacityKg: 600, weaponName: "2x 7.92mm + Rear Gunner" },
+    { id: "ger_ju87_d5",        name: "Ju 87 D-5", shape: "monoplane_angular", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1050, weaponName: "2x 20mm + Rear Gunner" },
+    { id: "ger_he111_h6",       name: "He 111 H-6", shape: "twin_bomber", hasFrontGuns: false, hpM: 1.14, bombCapacityKg: 2050, weaponName: "2x Defensive Turrets" },
+    { id: "ger_ju88_a4",        name: "Ju 88 A-4", shape: "twin_bomber", hasFrontGuns: false, spdM: 1.06, bombCapacityKg: 2250, weaponName: "3x Defensive Turrets" },
+    { id: "ger_he177_a5",       name: "He 177 A-5 Greif", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.24, bombCapacityKg: 4050, weaponName: "3x 13mm/20mm Turrets" },
+    { id: "ger_ar234_b2",       name: "Ar 234 B-2 Blitz", shape: "jet_bomber", hasFrontGuns: false, bombCapacityKg: 1550, weaponName: "1st-Gen Jet Bomber" },
+    { id: "ger_g91_r3",         name: "G.91 R/3 Gina", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1400, weaponName: "2x 30mm DEFA + Bombs" },
+    { id: "ger_su22_um3k",      name: "Su-22UM3K (NVA)", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 3200, irPool: ["r60"], irSlots: 2, flares: 28, weaponName: "2x 30mm NR-30 + Bombs + R-60" },
+    { id: "ger_alpha_jet",      name: "Alpha Jet A", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.16, bombCapacityKg: 2400, irPool: ["aim9l"], irSlots: 2, flares: 36, weaponName: "27mm Mauser + Agile Strike Load" },
+    { id: "ger_tornado_ids",    name: "Tornado IDS ASSTA", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 4800, irPool: ["aim9l", "irist"], irSlots: 2, flares: 54, weaponName: "2x 27mm + Heavy Strike Bombs" },
+    { id: "ger_tornado_ecr",    name: "Tornado ECR Strike", shape: "jet_bomber", colorBase: "#374151", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.07, bombCapacityKg: 5600, irPool: ["irist"], irSlots: 2, radPool: ["meteor"], radSlots: 2, flares: 64, weaponName: "2x 27mm + Heavy Bombs + IRIS-T" }
   ]
 }, [
   { id: "ger_prem_flegel_109", name: "Flegel's Bf 109A ★",    tier: 1, roleClass: "fighter",     shape: "monoplane_angular", spdM: 1.06, weaponName: "2x 7.92mm MG 17" },
-  { id: "ger_prem_bv238_mini", name: "He 111 H-16 Ace ★",     tier: 2, roleClass: "bomber",      shape: "twin_bomber", hasFrontGuns: false, bombCount: 10, bombDamage: 195, weaponName: "2x Heavy Turrets" },
+  { id: "ger_prem_bv238_mini", name: "He 111 H-16 Ace ★",     tier: 2, roleClass: "bomber",      shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 2100, weaponName: "2x Heavy Turrets" },
   { id: "ger_prem_ta154",      name: "Ta 154 A-1 Moskito ★",  tier: 3, roleClass: "interceptor", shape: "twin_engine", dmgM: 1.22, weaponName: "2x 30mm + 2x 20mm" },
   { id: "ger_prem_fw190_d13",  name: "Fw 190 D-13 Dora ★",    tier: 4, roleClass: "fighter",     shape: "heavy_monoplane", spdM: 1.06, rollM: 1.20, weaponName: "3x 20mm MG 151/20" },
   { id: "ger_prem_ho229",      name: "Ho 229 V3 Flying Wing ★", tier: 5, roleClass: "fighter",   shape: "jet_early", agiM: 1.15, dmgM: 1.18, weaponName: "2x 30mm MK 103" },
   { id: "ger_prem_seahawk",    name: "Sea Hawk Mk.100 ★",     tier: 6, roleClass: "fighter",     shape: "jet_swept", irPool: ["aim9b"], irSlots: 2, flares: 12, weaponName: "4x 20mm Hispano + AIM-9B" },
   { id: "ger_prem_mig21_lazur",name: "MiG-21bis Lazur-M ★",   tier: 7, roleClass: "interceptor", shape: "jet_supersonic", spdM: 1.06, irPool: ["r60", "r60m"], irSlots: 4, flares: 28, weaponName: "23mm GSh-23 + R-60M" },
-  { id: "ger_prem_tornado_mfg",name: "Tornado Marineflieger ★", tier: 8, roleClass: "bomber",    shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 16, bombDamage: 410, irPool: ["aim9l"], irSlots: 2, flares: 48, weaponName: "2x 27mm + Heavy Bombs" },
+  { id: "ger_prem_tornado_mfg",name: "Tornado Marineflieger ★", tier: 8, roleClass: "bomber",    shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 4600, irPool: ["aim9l"], irSlots: 2, flares: 48, weaponName: "2x 27mm + Heavy Bombs" },
   { id: "ger_prem_f4f_kw",     name: "F-4F KWS LV Ace ★",     tier: 9, roleClass: "fighter",     shape: "jet_supersonic", irPool: ["aim9l"], irSlots: 4, radPool: ["aim120c"], radSlots: 4, flares: 52, weaponName: "20mm Vulcan + AMRAAM" },
   { id: "ger_prem_ef_tiger",   name: "Typhoon Ghost Tiger ★", tier: 10, roleClass: "fighter",    shape: "jet_modern", agiM: 1.16, irPool: ["irist"], irSlots: 4, radPool: ["meteor"], radSlots: 6, flares: 68, weaponName: "27mm + IRIS-T / Meteor" }
 ]);
@@ -1817,28 +2034,28 @@ registerNationTree(AIRCRAFT, "ussr", {
     { id: "ussr_su35s",         name: "Su-35S Super Flanker", shape: "jet_modern", colorBase: "#334155", spdM: 1.08, agiM: 1.16, irPool: ["r73"], irSlots: 4, radPool: ["r77"], radSlots: 6, flares: 64, weaponName: "30mm + 10x R-73 / R-77-1" }
   ],
   bomber: [
-    { id: "ussr_bb1",           name: "BB-1 (Su-2)", shape: "monoplane", hasFrontGuns: true, bombCount: 4, bombDamage: 125, weaponName: "4x 7.62mm + Rear Gunner" },
-    { id: "ussr_sb2m_100",      name: "SB 2M-100", shape: "twin_bomber", hasFrontGuns: false, bombCount: 6, bombDamage: 115, weaponName: "2x ShKAS Turrets" },
-    { id: "ussr_pe2_1",         name: "Pe-2-1 Peshka", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 6, bombDamage: 175, weaponName: "2x 7.62mm + 2 Turrets" },
-    { id: "ussr_il4",           name: "IL-4", shape: "twin_bomber", hasFrontGuns: false, bombCount: 10, bombDamage: 185, weaponName: "2x Defensive Turrets" },
-    { id: "il2_sturmovik",      name: "IL-2 Sturmovik", shape: "armored_monoplane", hasFrontGuns: true, forceFrontGuns: true, hpM: 1.15, dmgM: 1.22, bombCount: 6, bombDamage: 205, weaponName: "2x 23mm VYa + Rear Gunner" },
-    { id: "ussr_pe8",           name: "Pe-8", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.30, bombCount: 14, bombDamage: 320, weaponName: "3x 20mm/12.7mm Turrets" },
-    { id: "ussr_il28",          name: "Il-28 Beagle", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 270, weaponName: "2x 23mm + Rear 23mm Turret" },
-    { id: "ussr_su7b",          name: "Su-7B Fitter", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 8, bombDamage: 315, weaponName: "2x 30mm NR-30 + Bombs" },
-    { id: "ussr_su25_frog",     name: "Su-25 Frogfoot", shape: "jet_bomber", colorBase: "#4d5e48", spdM: 0.86, hpM: 1.32, hasFrontGuns: true, forceFrontGuns: true, bombCount: 14, bombDamage: 380, irPool: ["r60", "r60m"], irSlots: 2, flares: 56, weaponName: "30mm Twin-Barrel + R-60M + Bombs" },
-    { id: "ussr_su24m",         name: "Su-24M Fencer", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCount: 16, bombDamage: 410, irPool: ["r60m"], irSlots: 2, flares: 48, weaponName: "23mm Rotary + 16x Bombs" },
-    { id: "ussr_su34_fullback", name: "Su-34 Fullback", shape: "jet_modern", colorBase: "#3b5875", hasFrontGuns: true, forceFrontGuns: true, hpM: 1.20, bombCount: 18, bombDamage: 445, irPool: ["r73"], irSlots: 2, radPool: ["r77"], radSlots: 2, flares: 60, weaponName: "30mm + 18x Heavy Bombs + R-77" },
-    { id: "ussr_tu160_swan",    name: "Tu-160 Blackjack", shape: "jet_bomber", colorBase: "#e2e8f0", hasFrontGuns: false, hpM: 1.38, spdM: 1.08, bombCount: 24, bombDamage: 485, flares: 76, weaponName: "24x Supersonic Strategic Bombs" }
+    { id: "ussr_bb1",           name: "BB-1 (Su-2)", shape: "monoplane", hasFrontGuns: true, bombCapacityKg: 550, weaponName: "4x 7.62mm + Rear Gunner" },
+    { id: "ussr_sb2m_100",      name: "SB 2M-100", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 650, weaponName: "2x ShKAS Turrets" },
+    { id: "ussr_pe2_1",         name: "Pe-2-1 Peshka", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 1100, weaponName: "2x 7.62mm + 2 Turrets" },
+    { id: "ussr_il4",           name: "IL-4", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 1900, weaponName: "2x Defensive Turrets" },
+    { id: "il2_sturmovik",      name: "IL-2 Sturmovik", shape: "armored_monoplane", hasFrontGuns: true, forceFrontGuns: true, hpM: 1.15, dmgM: 1.22, bombCapacityKg: 1050, weaponName: "2x 23mm VYa + Rear Gunner" },
+    { id: "ussr_pe8",           name: "Pe-8", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.30, bombCapacityKg: 4100, weaponName: "3x 20mm/12.7mm Turrets" },
+    { id: "ussr_il28",          name: "Il-28 Beagle", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2600, weaponName: "2x 23mm + Rear 23mm Turret" },
+    { id: "ussr_su7b",          name: "Su-7B Fitter", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 2100, weaponName: "2x 30mm NR-30 + Bombs" },
+    { id: "ussr_su25_frog",     name: "Su-25 Frogfoot", shape: "jet_bomber", colorBase: "#4d5e48", spdM: 0.86, hpM: 1.32, hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 3500, irPool: ["r60", "r60m"], irSlots: 2, flares: 56, weaponName: "30mm Twin-Barrel + R-60M + Bombs" },
+    { id: "ussr_su24m",         name: "Su-24M Fencer", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCapacityKg: 4400, irPool: ["r60m"], irSlots: 2, flares: 48, weaponName: "23mm Rotary + Heavy Bombs" },
+    { id: "ussr_su34_fullback", name: "Su-34 Fullback", shape: "jet_modern", colorBase: "#3b5875", hasFrontGuns: true, forceFrontGuns: true, hpM: 1.20, bombCapacityKg: 5400, irPool: ["r73"], irSlots: 2, radPool: ["r77"], radSlots: 2, flares: 60, weaponName: "30mm + Heavy Bombs + R-77" },
+    { id: "ussr_tu160_swan",    name: "Tu-160 Blackjack", shape: "jet_bomber", colorBase: "#e2e8f0", hasFrontGuns: false, hpM: 1.38, spdM: 1.08, bombCapacityKg: 7600, flares: 76, weaponName: "Supersonic Strategic Bomb Bays" }
   ]
 }, [
   { id: "ussr_prem_zhukovsky", name: "Zhukovsky's I-153 ★",   tier: 1, roleClass: "fighter",     shape: "biplane", agiM: 1.14, weaponName: "4x 7.62mm Rapid ShKAS" },
   { id: "ussr_prem_p39k",      name: "P-39K-1 Lend-Lease ★",  tier: 2, roleClass: "interceptor", shape: "monoplane_angular", groundPitch: 0.02, dmgM: 1.18, weaponName: "1x 37mm + 4x 7.62mm" },
-  { id: "ussr_prem_be6_b25",   name: "B-25J-30 Soviet ★",     tier: 3, roleClass: "bomber",      shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 10, bombDamage: 235, weaponName: "5x 12.7mm + 2 Turrets" },
+  { id: "ussr_prem_be6_b25",   name: "B-25J-30 Soviet ★",     tier: 3, roleClass: "bomber",      shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1900, weaponName: "5x 12.7mm + 2 Turrets" },
   { id: "ussr_prem_yak3_vk107",name: "Yak-3 (VK-107) ★",      tier: 4, roleClass: "fighter",     shape: "monoplane", spdM: 1.06, agiM: 1.12, weaponName: "2x 20mm B-20S" },
   { id: "ussr_prem_su11",      name: "Su-11 Prototype ★",     tier: 5, roleClass: "fighter",     shape: "jet_early", spdM: 1.06, weaponName: "1x 37mm + 2x 23mm" },
   { id: "ussr_prem_mig17as",   name: "MiG-17AS Cuban ★",      tier: 6, roleClass: "fighter",     shape: "jet_swept", agiM: 1.10, irPool: ["r3s"], irSlots: 2, flares: 12, weaponName: "1x 37mm + 2x 23mm + R-3S" },
   { id: "ussr_prem_mig23ml",   name: "MiG-23ML Ace ★",        tier: 7, roleClass: "interceptor", shape: "jet_supersonic", spdM: 1.07, irPool: ["r60m"], irSlots: 4, radPool: ["r24r"], radSlots: 2, flares: 34, weaponName: "23mm + R-60M / R-24R" },
-  { id: "ussr_prem_su39",      name: "Su-39 Tank-Buster ★",   tier: 8, roleClass: "bomber",      shape: "jet_bomber", hpM: 1.34, hasFrontGuns: true, forceFrontGuns: true, bombCount: 16, bombDamage: 410, irPool: ["r60m", "r73"], irSlots: 2, flares: 56, weaponName: "30mm + 16x Bombs + R-73" },
+  { id: "ussr_prem_su39",      name: "Su-39 Tank-Buster ★",   tier: 8, roleClass: "bomber",      shape: "jet_bomber", hpM: 1.34, hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 4200, irPool: ["r60m", "r73"], irSlots: 2, flares: 56, weaponName: "30mm + Heavy Bombs + R-73" },
   { id: "ussr_prem_su30sm",    name: "Su-30SM Flanker-H ★",   tier: 9, roleClass: "fighter",     shape: "jet_modern", agiM: 1.16, irPool: ["r73"], irSlots: 4, radPool: ["r77"], radSlots: 6, flares: 62, weaponName: "30mm + R-73 / R-77" },
   { id: "ussr_prem_su47",      name: "Su-47 Berkut ★",         tier: 10, roleClass: "fighter",    shape: "jet_modern", colorBase: "#111827", colorAccent: "#ef4444", agiM: 1.20, irPool: ["r73"], irSlots: 4, radPool: ["r77"], radSlots: 6, flares: 68, weaponName: "30mm + Forward-Swept Stealth" }
 ]);
@@ -1877,26 +2094,26 @@ registerNationTree(AIRCRAFT, "britain", {
     { id: "uk_f35b_raf",        name: "F-35B Lightning (RAF)", shape: "jet_modern", colorBase: "#334155", agiM: 1.13, spdM: 1.02, irPool: ["irist"], irSlots: 4, radPool: ["meteor"], radSlots: 6, flares: 68, weaponName: "25mm + STOVL Stealth Interceptor" }
   ],
   bomber: [
-    { id: "uk_swordfish_mk1",   name: "Swordfish Mk.I", shape: "biplane", hasFrontGuns: true, bombCount: 4, bombDamage: 120, weaponName: "1x 7.7mm + Rear Gunner" },
-    { id: "uk_blenheim_mk4",    name: "Blenheim Mk.IV", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 5, bombDamage: 125, weaponName: "1x 7.7mm + Dorsal Turret" },
-    { id: "uk_beaufort_mk8",    name: "Beaufort Mk.VIII", shape: "twin_bomber", hasFrontGuns: false, bombCount: 6, bombDamage: 175, weaponName: "2x 12.7mm Turrets" },
-    { id: "uk_wellington_mk1",  name: "Wellington Mk.Ic", shape: "twin_bomber", hasFrontGuns: false, hpM: 1.16, bombCount: 10, bombDamage: 185, weaponName: "2x Defensive Turrets" },
-    { id: "uk_halifax_b3",      name: "Halifax B Mk.IIIa", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.22, bombCount: 12, bombDamage: 245, weaponName: "3x Quad-MG Turrets" },
-    { id: "uk_lancaster_b1",    name: "Lancaster B Mk.I", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.26, bombCount: 16, bombDamage: 300, weaponName: "3x Quad-7.7mm Turrets" },
-    { id: "uk_canberra_b2",     name: "Canberra B Mk.2", shape: "jet_bomber", hasFrontGuns: false, bombCount: 8, bombDamage: 270, weaponName: "Unarmed Early Jet Bomber" },
-    { id: "uk_buccaneer_s2",    name: "Buccaneer S.2", shape: "jet_bomber", hasFrontGuns: false, bombCount: 12, bombDamage: 310, irPool: ["aim9b"], irSlots: 2, flares: 24, weaponName: "Low-Level Strike Bomber" },
-    { id: "uk_jaguar_gr1",      name: "Jaguar GR.1A", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 12, bombDamage: 365, irPool: ["aim9j"], irSlots: 2, flares: 32, weaponName: "2x 30mm ADEN + Bombs + AIM-9J" },
-    { id: "uk_harrier_gr7",     name: "Harrier GR.7", shape: "jet_swept", colorBase: "#3f533e", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCount: 14, bombDamage: 395, irPool: ["aim9l"], irSlots: 2, flares: 48, weaponName: "2x 25mm ADEN + 14x Bombs" },
-    { id: "uk_tornado_gr4",     name: "Tornado GR.4", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCount: 18, bombDamage: 440, irPool: ["irist"], irSlots: 2, flares: 58, weaponName: "27mm + 18x Paveway Bombs" },
-    { id: "uk_vulcan_b2",       name: "Avro Vulcan B.2", shape: "jet_bomber", colorBase: "#e2e8f0", hasFrontGuns: false, hpM: 1.38, bombCount: 24, bombDamage: 480, flares: 72, weaponName: "24x Heavy Delta-Wing Strategic Bombs" }
+    { id: "uk_swordfish_mk1",   name: "Swordfish Mk.I", shape: "biplane", hasFrontGuns: true, bombCapacityKg: 520, weaponName: "1x 7.7mm + Rear Gunner" },
+    { id: "uk_blenheim_mk4",    name: "Blenheim Mk.IV", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 650, weaponName: "1x 7.7mm + Dorsal Turret" },
+    { id: "uk_beaufort_mk8",    name: "Beaufort Mk.VIII", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 1100, weaponName: "2x 12.7mm Turrets" },
+    { id: "uk_wellington_mk1",  name: "Wellington Mk.Ic", shape: "twin_bomber", hasFrontGuns: false, hpM: 1.16, bombCapacityKg: 2050, weaponName: "2x Defensive Turrets" },
+    { id: "uk_halifax_b3",      name: "Halifax B Mk.IIIa", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.22, bombCapacityKg: 3200, weaponName: "3x Quad-MG Turrets" },
+    { id: "uk_lancaster_b1",    name: "Lancaster B Mk.I", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.26, bombCapacityKg: 4600, weaponName: "3x Quad-7.7mm Turrets" },
+    { id: "uk_canberra_b2",     name: "Canberra B Mk.2", shape: "jet_bomber", hasFrontGuns: false, bombCapacityKg: 2500, weaponName: "Unarmed Early Jet Bomber" },
+    { id: "uk_buccaneer_s2",    name: "Buccaneer S.2", shape: "jet_bomber", hasFrontGuns: false, bombCapacityKg: 3200, irPool: ["aim9b"], irSlots: 2, flares: 24, weaponName: "Low-Level Strike Bomber" },
+    { id: "uk_jaguar_gr1",      name: "Jaguar GR.1A", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 3000, irPool: ["aim9j"], irSlots: 2, flares: 32, weaponName: "2x 30mm ADEN + Bombs + AIM-9J" },
+    { id: "uk_harrier_gr7",     name: "Harrier GR.7", shape: "jet_swept", colorBase: "#3f533e", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCapacityKg: 3200, irPool: ["aim9l"], irSlots: 2, flares: 48, weaponName: "2x 25mm ADEN + Heavy Strike" },
+    { id: "uk_tornado_gr4",     name: "Tornado GR.4", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.05, bombCapacityKg: 5000, irPool: ["irist"], irSlots: 2, flares: 58, weaponName: "27mm + Paveway Strike Load" },
+    { id: "uk_vulcan_b2",       name: "Avro Vulcan B.2", shape: "jet_bomber", colorBase: "#e2e8f0", hasFrontGuns: false, hpM: 1.38, bombCapacityKg: 7400, flares: 72, weaponName: "Heavy Delta-Wing Strategic Bays" }
   ]
 }, [
   { id: "uk_prem_tuck_glad",  name: "Tuck's Gladiator ★",     tier: 1, roleClass: "fighter",     shape: "biplane", agiM: 1.12, weaponName: "4x 7.7mm Ace Belt" },
   { id: "uk_prem_boomerang",  name: "Boomerang Mk.I ★",       tier: 2, roleClass: "fighter",     shape: "heavy_monoplane", agiM: 1.08, dmgM: 1.14, weaponName: "2x 20mm + 4x 7.7mm" },
   { id: "uk_prem_wyvern_mb5", name: "Hornet Prototype ★",     tier: 3, roleClass: "interceptor", shape: "twin_engine", spdM: 1.08, weaponName: "4x 20mm Hispano" },
   { id: "uk_prem_spit_14c",   name: "Spitfire Mk.XIVc ★",     tier: 4, roleClass: "fighter",     shape: "monoplane", spdM: 1.05, agiM: 1.12, weaponName: "2x 20mm + 4x 7.7mm" },
-  { id: "uk_prem_meteor_reap",name: "Meteor F.8 Reaper ★",    tier: 5, roleClass: "fighter",     shape: "jet_early", spdM: 1.05, bombCount: 4, bombDamage: 230, weaponName: "4x 20mm Hispano + Bombs" },
-  { id: "uk_prem_harrier_gr1",name: "Harrier GR.1 ★",         tier: 6, roleClass: "bomber",      shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 300, irPool: ["sraam"], irSlots: 2, flares: 16, weaponName: "2x 30mm ADEN + SRAAM" },
+  { id: "uk_prem_meteor_reap",name: "Meteor F.8 Reaper ★",    tier: 5, roleClass: "fighter",     shape: "jet_early", spdM: 1.05, bombCapacityKg: 1000, bombCount: 4, weaponName: "4x 20mm Hispano + Bombs" },
+  { id: "uk_prem_harrier_gr1",name: "Harrier GR.1 ★",         tier: 6, roleClass: "bomber",      shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2100, irPool: ["sraam"], irSlots: 2, flares: 16, weaponName: "2x 30mm ADEN + SRAAM" },
   { id: "uk_prem_phantom_fg1",name: "Phantom F-4J(UK) ★",     tier: 7, roleClass: "interceptor", shape: "jet_supersonic", irPool: ["aim9j"], irSlots: 4, radPool: ["skyflash"], radSlots: 4, flares: 34, weaponName: "20mm Pod + Skyflash" },
   { id: "uk_prem_bison_cf188",name: "CF-188A Hornet (RCAF) ★",tier: 8, roleClass: "fighter",     shape: "jet_modern", agiM: 1.14, irPool: ["aim9l"], irSlots: 4, radPool: ["aim7m"], radSlots: 4, flares: 48, weaponName: "20mm Vulcan + RCAF Hornet" },
   { id: "uk_prem_gripen_uk",  name: "JAS39C Gripen (SAAF) ★", tier: 9, roleClass: "fighter",     shape: "jet_modern", agiM: 1.17, irPool: ["irist"], irSlots: 4, radPool: ["meteor"], radSlots: 4, flares: 60, weaponName: "27mm Mauser + Meteor" },
@@ -1937,18 +2154,18 @@ registerNationTree(AIRCRAFT, "japan", {
     { id: "jpn_x2_shinshin",    name: "X-2 Shinshin Stealth", shape: "jet_modern", colorBase: "#f8fafc", colorAccent: "#dc2626", agiM: 1.18, spdM: 1.06, irPool: ["aam3"], irSlots: 4, radPool: ["aam4"], radSlots: 6, flares: 68, weaponName: "Thrust-Vectoring Stealth Fighter" }
   ],
   bomber: [
-    { id: "jpn_d3a1_val",       name: "D3A1 Val", shape: "monoplane", hasFrontGuns: true, bombCount: 4, bombDamage: 120, weaponName: "2x 7.7mm + Rear Gunner" },
-    { id: "jpn_b5n2_kate",      name: "B5N2 Kate", shape: "monoplane", hasFrontGuns: false, bombCount: 5, bombDamage: 130, weaponName: "Rear Defensive Gunner" },
-    { id: "jpn_b7a2_ryusei",    name: "B7A2 Ryusei", shape: "monoplane", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.15, bombCount: 6, bombDamage: 175, weaponName: "2x 20mm + Rear Gunner" },
-    { id: "jpn_ki49_donryu",    name: "Ki-49-II Donryu", shape: "twin_bomber", hasFrontGuns: false, bombCount: 10, bombDamage: 185, weaponName: "2x 20mm/7.7mm Turrets" },
-    { id: "jpn_g4m1_betty",     name: "G4M1 Betty", shape: "twin_bomber", hasFrontGuns: false, bombCount: 12, bombDamage: 230, weaponName: "3x 20mm/7.7mm Turrets" },
-    { id: "jpn_g8n1_renzan",    name: "G8N1 Renzan", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.24, bombCount: 14, bombDamage: 290, weaponName: "3x Twin-20mm Turrets" },
-    { id: "jpn_r2y2_v1",        name: "R2Y2 Keiun-Kai V1", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 6, bombDamage: 265, weaponName: "4x 30mm Type 5 + Bombs" },
-    { id: "jpn_r2y2_v3",        name: "R2Y2 Keiun-Kai V3", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.04, bombCount: 8, bombDamage: 300, weaponName: "4x 30mm + Swept Intake" },
-    { id: "jpn_f1_strike",      name: "Mitsubishi F-1", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 12, bombDamage: 365, irPool: ["aim9j"], irSlots: 2, flares: 28, weaponName: "20mm JM61 + Bombs + AIM-9J" },
-    { id: "jpn_f2b_kai",        name: "Mitsubishi F-2B", shape: "jet_modern", colorBase: "#1e3a5f", colorAccent: "#60a5fa", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCount: 14, bombDamage: 405, irPool: ["aim9l", "aam3"], irSlots: 2, radPool: ["aam4"], radSlots: 2, flares: 48, weaponName: "20mm + 14x Bombs + AAM-3" },
-    { id: "jpn_f2a_viperzero",  name: "Mitsubishi F-2A Super", shape: "jet_modern", colorBase: "#1e3a5f", colorAccent: "#38bdf8", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.14, bombCount: 18, bombDamage: 445, irPool: ["aam3"], irSlots: 2, radPool: ["aam4"], radSlots: 4, flares: 60, weaponName: "20mm + 18x Heavy Bombs + AAM-4" },
-    { id: "jpn_gcap_tempest",   name: "GCAP Strike Stealth", shape: "jet_modern", colorBase: "#334155", hasFrontGuns: true, forceFrontGuns: true, bombCount: 20, bombDamage: 475, irPool: ["aam3"], irSlots: 2, radPool: ["aam4", "meteor"], radSlots: 4, flares: 68, weaponName: "20mm + 20x Bombs + Meteor" }
+    { id: "jpn_d3a1_val",       name: "D3A1 Val", shape: "monoplane", hasFrontGuns: true, bombCapacityKg: 480, weaponName: "2x 7.7mm + Rear Gunner" },
+    { id: "jpn_b5n2_kate",      name: "B5N2 Kate", shape: "monoplane", hasFrontGuns: false, bombCapacityKg: 820, weaponName: "Rear Defensive Gunner" },
+    { id: "jpn_b7a2_ryusei",    name: "B7A2 Ryusei", shape: "monoplane", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.15, bombCapacityKg: 850, weaponName: "2x 20mm + Rear Gunner" },
+    { id: "jpn_ki49_donryu",    name: "Ki-49-II Donryu", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 1400, weaponName: "2x 20mm/7.7mm Turrets" },
+    { id: "jpn_g4m1_betty",     name: "G4M1 Betty", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 1700, weaponName: "3x 20mm/7.7mm Turrets" },
+    { id: "jpn_g8n1_renzan",    name: "G8N1 Renzan", shape: "heavy_bomber", hasFrontGuns: false, hpM: 1.24, bombCapacityKg: 3400, weaponName: "3x Twin-20mm Turrets" },
+    { id: "jpn_r2y2_v1",        name: "R2Y2 Keiun-Kai V1", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1650, weaponName: "4x 30mm Type 5 + Bombs" },
+    { id: "jpn_r2y2_v3",        name: "R2Y2 Keiun-Kai V3", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.04, bombCapacityKg: 1900, weaponName: "4x 30mm + Swept Intake" },
+    { id: "jpn_f1_strike",      name: "Mitsubishi F-1", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2600, irPool: ["aim9j"], irSlots: 2, flares: 28, weaponName: "20mm JM61 + Bombs + AIM-9J" },
+    { id: "jpn_f2b_kai",        name: "Mitsubishi F-2B", shape: "jet_modern", colorBase: "#1e3a5f", colorAccent: "#60a5fa", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.12, bombCapacityKg: 3400, irPool: ["aim9l", "aam3"], irSlots: 2, radPool: ["aam4"], radSlots: 2, flares: 48, weaponName: "20mm + Bombs + AAM-3" },
+    { id: "jpn_f2a_viperzero",  name: "Mitsubishi F-2A Super", shape: "jet_modern", colorBase: "#1e3a5f", colorAccent: "#38bdf8", hasFrontGuns: true, forceFrontGuns: true, agiM: 1.14, bombCapacityKg: 4200, irPool: ["aam3"], irSlots: 2, radPool: ["aam4"], radSlots: 4, flares: 60, weaponName: "20mm + Heavy Bombs + AAM-4" },
+    { id: "jpn_gcap_tempest",   name: "GCAP Strike Stealth", shape: "jet_modern", colorBase: "#334155", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 5200, irPool: ["aam3"], irSlots: 2, radPool: ["aam4", "meteor"], radSlots: 4, flares: 68, weaponName: "20mm + Stealth Strike + Meteor" }
   ]
 }, [
   { id: "jpn_prem_hagiri_a5m", name: "Hagiri's A5M4 ★",       tier: 1, roleClass: "fighter",     shape: "monoplane", agiM: 1.15, weaponName: "2x 7.7mm Ace MG" },
@@ -1958,7 +2175,7 @@ registerNationTree(AIRCRAFT, "japan", {
   { id: "jpn_prem_f86f40_jas", name: "F-86F-40 Blue Impulse ★", tier: 5, roleClass: "fighter",   shape: "jet_early", colorBase: "#f8fafc", colorAccent: "#2563eb", agiM: 1.12, weaponName: "6x 12.7mm M3" },
   { id: "jpn_prem_t2_early",   name: "T-2 CCV Prototype ★",   tier: 6, roleClass: "interceptor", shape: "jet_swept", agiM: 1.12, irPool: ["aim9b"], irSlots: 2, flares: 14, weaponName: "20mm JM61 + AIM-9B" },
   { id: "jpn_prem_f4ej_adtw",  name: "F-4EJ ADTW Test ★",     tier: 7, roleClass: "fighter",     shape: "jet_supersonic", irPool: ["aim9j"], irSlots: 4, radPool: ["aim7e"], radSlots: 4, flares: 34, weaponName: "20mm Vulcan + AIM-9J/7E" },
-  { id: "jpn_prem_f2a_adtw",   name: "F-2A ADTW Special ★",   tier: 8, roleClass: "bomber",      shape: "jet_modern", hasFrontGuns: true, forceFrontGuns: true, bombCount: 14, bombDamage: 410, irPool: ["aam3"], irSlots: 2, flares: 48, weaponName: "20mm + Bombs + AAM-3" },
+  { id: "jpn_prem_f2a_adtw",   name: "F-2A ADTW Special ★",   tier: 8, roleClass: "bomber",      shape: "jet_modern", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 3800, irPool: ["aam3"], irSlots: 2, flares: 48, weaponName: "20mm + Bombs + AAM-3" },
   { id: "jpn_prem_f15j_aggr",  name: "F-15DJ Aggressor ★",    tier: 9, roleClass: "fighter",     shape: "jet_modern", colorBase: "#1e293b", colorAccent: "#ef4444", agiM: 1.14, irPool: ["aam3"], irSlots: 4, radPool: ["aam4"], radSlots: 6, flares: 60, weaponName: "20mm + AAM-3 / AAM-4" },
   { id: "jpn_prem_f35b_izumo", name: "F-35B JS Izumo ★",      tier: 10, roleClass: "fighter",    shape: "jet_modern", colorBase: "#334155", agiM: 1.15, irPool: ["aim9x"], irSlots: 4, radPool: ["aam4"], radSlots: 6, flares: 70, weaponName: "25mm + Naval Stealth" }
 ]);
@@ -1997,18 +2214,18 @@ registerNationTree(AIRCRAFT, "china", {
     { id: "chn_j35a_gyrfalcon", name: "Shenyang J-35A Stealth", shape: "jet_modern", colorBase: "#334155", spdM: 1.08, agiM: 1.16, irPool: ["pl10"], irSlots: 4, radPool: ["pl15"], radSlots: 6, flares: 68, weaponName: "30mm + Naval/Air 5th-Gen Stealth" }
   ],
   bomber: [
-    { id: "chn_v11_vultee",     name: "V-11G Vultee", shape: "monoplane", hasFrontGuns: true, bombCount: 4, bombDamage: 120, weaponName: "4x 7.62mm + Rear Gunner" },
-    { id: "chn_martin_b10",     name: "Martin 139WC", shape: "twin_bomber", hasFrontGuns: false, bombCount: 6, bombDamage: 120, weaponName: "2x Defensive Turrets" },
-    { id: "chn_sb2m_103",       name: "SB 2M-103U (ROC)", shape: "twin_bomber", hasFrontGuns: false, bombCount: 6, bombDamage: 175, weaponName: "2x ShKAS Turrets" },
-    { id: "chn_b25j_roc",       name: "B-25J-30 (ROC)", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 185, weaponName: "5x 12.7mm + 2 Turrets" },
-    { id: "chn_mosquito_fb",    name: "Mosquito FB.26", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.08, bombCount: 8, bombDamage: 230, weaponName: "4x 20mm + 4x 7.7mm" },
-    { id: "chn_tu2s_44",        name: "Tu-2S-44 (PLAAF)", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 12, bombDamage: 285, weaponName: "2x 20mm + 3 Turrets" },
-    { id: "chn_h5_harbin",      name: "Harbin H-5", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 270, weaponName: "2x 23mm + Tail 23mm Turret" },
-    { id: "chn_q5_early",       name: "Nanchang Q-5 Early", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCount: 8, bombDamage: 305, weaponName: "2x 23mm Type 23 + Bombs" },
-    { id: "chn_q5l",            name: "Nanchang Q-5L", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCount: 12, bombDamage: 365, irPool: ["pl5b"], irSlots: 2, flares: 32, weaponName: "2x 23mm + Heavy Bombs + PL-5B" },
-    { id: "chn_jh7_early",      name: "Xian JH-7 Leopard", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.04, bombCount: 14, bombDamage: 400, irPool: ["pl5b", "pl10"], irSlots: 2, flares: 44, weaponName: "23mm Twin + 14x Bombs" },
-    { id: "chn_jh7a",           name: "Xian JH-7A Flounder", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCount: 18, bombDamage: 440, irPool: ["pl10"], irSlots: 2, radPool: ["pl15"], radSlots: 2, flares: 58, weaponName: "23mm Twin + 18x Heavy Bombs" },
-    { id: "chn_h6k_badger",     name: "Xian H-6K Strategic", shape: "jet_bomber", colorBase: "#475569", hasFrontGuns: false, hpM: 1.38, bombCount: 24, bombDamage: 480, flares: 72, weaponName: "24x Heavy Strategic Bombs" }
+    { id: "chn_v11_vultee",     name: "V-11G Vultee", shape: "monoplane", hasFrontGuns: true, bombCapacityKg: 540, weaponName: "4x 7.62mm + Rear Gunner" },
+    { id: "chn_martin_b10",     name: "Martin 139WC", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 750, weaponName: "2x Defensive Turrets" },
+    { id: "chn_sb2m_103",       name: "SB 2M-103U (ROC)", shape: "twin_bomber", hasFrontGuns: false, bombCapacityKg: 1100, weaponName: "2x ShKAS Turrets" },
+    { id: "chn_b25j_roc",       name: "B-25J-30 (ROC)", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 1550, weaponName: "5x 12.7mm + 2 Turrets" },
+    { id: "chn_mosquito_fb",    name: "Mosquito FB.26", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.08, bombCapacityKg: 1650, weaponName: "4x 20mm + 4x 7.7mm" },
+    { id: "chn_tu2s_44",        name: "Tu-2S-44 (PLAAF)", shape: "twin_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 2500, weaponName: "2x 20mm + 3 Turrets" },
+    { id: "chn_h5_harbin",      name: "Harbin H-5", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2600, weaponName: "2x 23mm + Tail 23mm Turret" },
+    { id: "chn_q5_early",       name: "Nanchang Q-5 Early", shape: "jet_swept", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2000, weaponName: "2x 23mm Type 23 + Bombs" },
+    { id: "chn_q5l",            name: "Nanchang Q-5L", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, bombCapacityKg: 2800, irPool: ["pl5b"], irSlots: 2, flares: 32, weaponName: "2x 23mm + Bombs + PL-5B" },
+    { id: "chn_jh7_early",      name: "Xian JH-7 Leopard", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.04, bombCapacityKg: 3800, irPool: ["pl5b", "pl10"], irSlots: 2, flares: 44, weaponName: "23mm Twin + Heavy Bombs" },
+    { id: "chn_jh7a",           name: "Xian JH-7A Flounder", shape: "jet_bomber", hasFrontGuns: true, forceFrontGuns: true, spdM: 1.06, bombCapacityKg: 5000, irPool: ["pl10"], irSlots: 2, radPool: ["pl15"], radSlots: 2, flares: 58, weaponName: "23mm Twin + Heavy Strike Bombs" },
+    { id: "chn_h6k_badger",     name: "Xian H-6K Strategic", shape: "jet_bomber", colorBase: "#475569", hasFrontGuns: false, hpM: 1.38, bombCapacityKg: 7200, flares: 72, weaponName: "Heavy Strategic Bomb Bays" }
   ]
 }, [
   { id: "chn_prem_h81a2",      name: "H-81A-2 Flying Tiger ★", tier: 1, roleClass: "fighter",     shape: "monoplane_angular", spdM: 1.06, weaponName: "2x 12.7mm + 4x 7.62mm" },
