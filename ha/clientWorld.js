@@ -871,6 +871,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     retractableGear: !(isBiplane || isTriplane)
   };
 }
+
 // ==================== BLOCKY EJECTION PARACHUTE BUILDER ====================
 function buildParachuteMesh() {
   const g = new THREE.Group();
@@ -1013,7 +1014,10 @@ export function createHeavyAirWorld(canvas) {
     particlePool.push({ mesh, mat, active: false, vx: 0, vy: 0, vz: 0, size: 1, grow: 1.5, grav: 0, age: 0, life: 1 });
   }
 
-  const INTERP_DELAY_MS = 105; // Smooth 105ms snapshot interpolation buffer for remote planes
+  // Server-clock synchronized interpolation (immune to TCP burst bunching!)
+  const INTERP_DELAY_MS = 120;
+  let srvClockInit = false;
+  let srvClockOffset = 0; // localPerfMs - serverStMs
 
   const planeEnts  = new Map();
   const parachutes = [];
@@ -1038,6 +1042,8 @@ export function createHeavyAirWorld(canvas) {
     for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
     planeEnts.clear();
     camDirInit = false;
+    srvClockInit = false;
+    srvClockOffset = 0;
 
     for (let i = 0; i < MAX_TRACERS; i++) {
       tracerPool[i].active = false;
@@ -1184,12 +1190,23 @@ export function createHeavyAirWorld(canvas) {
     if (!frame || !Array.isArray(frame.planes)) return;
     const rxNow = performance.now();
 
+    // Synchronize local clock to monotonic server match clock (frame.st)
+    const snapTime = Number.isFinite(frame.st) ? frame.st : rxNow;
+    const measuredOffset = rxNow - snapTime;
+    if (!srvClockInit || Math.abs(measuredOffset - srvClockOffset) > 650) {
+      srvClockOffset = measuredOffset;
+      srvClockInit = true;
+    } else {
+      // Gently track clock drift without jumping on TCP jitter spikes
+      srvClockOffset += (measuredOffset - srvClockOffset) * 0.06;
+    }
+
     const seen = new Set();
     for (const p of frame.planes) {
       seen.add(p.id);
       const qLen = Math.hypot(p.qx, p.qy, p.qz, p.qw) || 1;
       const snap = {
-        t: rxNow,
+        t: snapTime,
         x: p.x, y: p.y, z: p.z,
         qx: p.qx / qLen, qy: p.qy / qLen, qz: p.qz / qLen, qw: p.qw / qLen,
         vx: p.vx, vy: p.vy, vz: p.vz
@@ -1229,9 +1246,9 @@ export function createHeavyAirWorld(canvas) {
           ent.curPos.set(p.x, p.y, p.z);
           ent.curQuat.set(snap.qx, snap.qy, snap.qz, snap.qw);
           ent.gearAnim = p.gd ? 1 : 0;
-        } else {
+        } else if (!prevSnap || snap.t > prevSnap.t) {
           ent.snaps.push(snap);
-          while (ent.snaps.length > 12 || (ent.snaps.length > 2 && rxNow - ent.snaps[0].t > 750)) {
+          while (ent.snaps.length > 14 || (ent.snaps.length > 2 && snapTime - ent.snaps[0].t > 900)) {
             ent.snaps.shift();
           }
         }
@@ -1299,21 +1316,21 @@ export function createHeavyAirWorld(canvas) {
     }
 
     if (renderTime >= last.t) {
-      // Packet arrived slightly late: smooth capped velocity glide (max 140ms) with zero pop
-      const extraSec = Math.min((renderTime - last.t) / 1000, 0.14);
+      // Packet delayed in transit: smooth velocity glide up to 220ms (no freeze, no snap)
+      const extraSec = Math.min((renderTime - last.t) / 1000, 0.22);
       tmpV0.set(
         last.x + last.vx * extraSec,
         last.y + last.vy * extraSec,
         last.z + last.vz * extraSec
       );
       tmpQ0.set(last.qx, last.qy, last.qz, last.qw);
-      const blend = 1 - Math.exp(-16 * dt);
+      const blend = 1 - Math.exp(-15 * dt);
       ent.curPos.lerp(tmpV0, blend);
       ent.curQuat.slerp(tmpQ0, blend);
       return;
     }
 
-    // Find bracketing snapshots [s0, s1] around renderTime for jitter-free interpolation
+    // Interpolate smoothly between exact server-timestamped snapshots [s0, s1]
     for (let i = len - 2; i >= 0; i--) {
       const s0 = snaps[i];
       const s1 = snaps[i + 1];
@@ -1334,10 +1351,10 @@ export function createHeavyAirWorld(canvas) {
 
   function render(dt, myId, aimDir, camControl = {}, localPred = null) {
     const mapId = currentMapId || "kursk_fields";
-    const renderTime = performance.now() - INTERP_DELAY_MS;
+    const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - INTERP_DELAY_MS;
     buffetClock += dt;
 
-    // 1. Update all planes: 0ms local prediction for own aircraft + 105ms snapshot interpolation for remote planes
+    // 1. Update all planes: 0ms local prediction for own aircraft + server-clock interpolation for remote planes
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
@@ -1355,7 +1372,6 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.root.position.copy(ent.curPos);
       ent.meshObj.root.quaternion.copy(ent.curQuat);
 
-      // Localized visual breakage: pt = [wingL, wingR, tail, engine]
       const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
       const wingLHp  = pt[0];
       const wingRHp  = pt[1];
@@ -1392,7 +1408,6 @@ export function createHeavyAirWorld(canvas) {
         ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
       }
 
-      // Localized Onboard Fires (bitmask p.fm: 1=wingL, 2=wingR, 4=tail, 8=engine)
       const fm = p.fm || 0;
       if (fm > 0) {
         ent.fireCd -= dt;
@@ -1496,7 +1511,7 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 5. Rigidly-Anchored Smooth Chase / Cockpit Camera (Zero High-Speed Jitter!)
+    // 5. Rigidly-Anchored Smooth Chase / Cockpit Camera
     const myEnt = planeEnts.get(myId);
     if (myEnt) {
       const pPos = myEnt.curPos;
@@ -1533,7 +1548,6 @@ export function createHeavyAirWorld(canvas) {
         const gY = sampleSurfaceHeight(camX, camZ, mapId) + 2.2;
         if (camY < gY) camY = gY;
 
-        // Smooth aerodynamic stall buffet (low-frequency sine, never jerky random snaps)
         const stlVal = isAlive ? (localPred ? (localPred.stalling || 0) : (myEnt.data.stl || 0)) : 0;
         if (stlVal > 0.30) {
           const amp = (stlVal - 0.30) * 0.24;
