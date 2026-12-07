@@ -2,7 +2,7 @@
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
 // 10 Historical WWII Maps (512x512 Procedural Biome Textures + Instanced Props)
 // 17 Visually Distinct WWI/WWII Prop Aircraft • Zero Z-Fighting Geometry
-// Manual Landing Gear ([G]) • Localized Fire & Part Damage • Water Splash
+// Zero-GC Particle/Tracer Pools • 0ms Local Prediction • Angular Extrapolation
 // =========================================================================
 
 import * as THREE from "three";
@@ -128,7 +128,6 @@ function lerpRgb(out, r1, g1, b1, r2, g2, b2, t) {
   out[2] = b1 + (b2 - b1) * c;
 }
 
-// Deterministic farmland plot hash for realistic patchwork fields & crop rows
 function plotHash(ix, iz, seed) {
   const n = Math.sin(ix * 73.17 + iz * 191.31 + seed * 13.7) * 43758.5453;
   return n - Math.floor(n);
@@ -153,8 +152,6 @@ function generateMapSurfaceTexture(mapId) {
   const wl = hasWater ? m.waterLevel : -99;
 
   for (let py = 0; py < res; py++) {
-    // PlaneGeometry rotated -PI/2 around X maps UV.y=1 -> -half, UV.y=0 -> +half;
-    // Canvas row py=0 is top (UV.y=1 -> z = -half), py=res-1 is bottom (UV.y=0 -> z = +half)
     const wz = -half + ((py + 0.5) / res) * full;
 
     for (let px = 0; px < res; px++) {
@@ -165,7 +162,6 @@ function generateMapSurfaceTexture(mapId) {
       const road = sampleRoadMask(wx, wz, mapId);
 
       if (m.biome === "fields") {
-        // Multi-tone grasslands + angled agricultural crop fields + hedgerow borders + mountain rock
         const rx = wx * 0.92 + wz * 0.39;
         const rz = -wx * 0.39 + wz * 0.92;
         const cellX = Math.floor(rx / 270);
@@ -175,32 +171,24 @@ function generateMapSurfaceTexture(mapId) {
         const border = (fx < 9 || fx > 261 || fz < 9 || fz > 201);
         const pVal = plotHash(cellX, cellZ, seed);
 
-        // Is this zone low/flat enough for agriculture?
         const farmable = h < (m.mountainous ? 56 : 44) && !getRunwayAt(wx, wz, 45, 55);
         if (farmable && pVal < 0.72) {
           const furrow = (Math.sin((pVal < 0.36 ? fx : fz) * 0.42) * 0.5 + 0.5) * 14 - 7;
           if (pVal < 0.17) {
-            // Golden wheat field
             rgb[0] = 178 + furrow; rgb[1] = 154 + furrow * 0.8; rgb[2] = 74;
           } else if (pVal < 0.31) {
-            // Rich plowed brown earth
             rgb[0] = 112 + furrow * 0.7; rgb[1] = 86 + furrow * 0.6; rgb[2] = 58;
           } else if (pVal < 0.48) {
-            // Bright spring pasture / clover
             rgb[0] = 104 + furrow * 0.6; rgb[1] = 146 + furrow * 0.7; rgb[2] = 66;
           } else if (pVal < 0.62) {
-            // Deep green cultivated crop
             rgb[0] = 66 + furrow * 0.5; rgb[1] = 114 + furrow * 0.7; rgb[2] = 56;
           } else {
-            // Sun-dried olive/hay meadow
             rgb[0] = 142 + furrow * 0.6; rgb[1] = 138 + furrow * 0.6; rgb[2] = 76;
           }
           if (border) {
-            // Dark hedgerows / field tree lines
             rgb[0] *= 0.68; rgb[1] *= 0.76; rgb[2] *= 0.68;
           }
         } else {
-          // Natural varied grasses & woodland hillsides
           lerpRgb(rgb, 62, 102, 54, 110, 134, 68, nPatch);
           if (h > 62) {
             lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 102, 108, 102, (h - 62) / 55);
@@ -210,7 +198,6 @@ function generateMapSurfaceTexture(mapId) {
           }
         }
 
-        // Winding countryside roads (dirt/macadam with tan shoulders)
         if (road > 0.05 && h < 95) {
           lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 144, 134, 112, road * 0.92);
           if (road > 0.75) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 108, 104, 96, 0.55);
@@ -218,16 +205,13 @@ function generateMapSurfaceTexture(mapId) {
       }
       else if (m.biome === "coast") {
         if (h <= wl + 0.15) {
-          // Seabed fading from bright coastal shallows to deep ocean blue
           const depthT = Math.min(1, (wl - h) / 4.5);
           lerpRgb(rgb, 48, 138, 162, 14, 52, 88, depthT);
         } else if (h < wl + (m.mountainous ? 4.2 : 6.2)) {
-          // Sandy Normandy landing beach or wet Norwegian fjord shore rock
           if (m.mountainous) lerpRgb(rgb, 98, 102, 106, 128, 122, 110, nMicro);
           else lerpRgb(rgb, 198, 182, 134, 168, 152, 108, nMicro);
         } else {
           if (!m.mountainous && h < 42) {
-            // Normandy bocage patchwork behind beaches
             const cellX = Math.floor(wx / 250);
             const cellZ = Math.floor(wz / 220);
             const pVal = plotHash(cellX, cellZ, seed);
@@ -236,7 +220,6 @@ function generateMapSurfaceTexture(mapId) {
             else if (pVal < 0.72) { rgb[0] = 114; rgb[1] = 94; rgb[2] = 64; }
             else { rgb[0] = 66; rgb[1] = 104; rgb[2] = 56; }
           } else {
-            // Norway mossy hills, grey granite fjord cliffs & snowy high peaks
             lerpRgb(rgb, 56, 86, 58, 92, 106, 76, nPatch);
             if (h > 55) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 104, 110, 118, (h - 55) / 55);
             if (h > 145) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 215, 224, 232, (h - 145) / 55);
@@ -248,65 +231,51 @@ function generateMapSurfaceTexture(mapId) {
       }
       else if (m.biome === "ocean") {
         if (h <= wl + 0.15) {
-          // Tropical turquoise reef shallows around islands transitioning to deep Pacific blue
           const depthT = Math.min(1, (wl - h) / 4.8);
           lerpRgb(rgb, 36, 162, 178, 10, 48, 86, depthT);
         } else if (h < wl + 4.4) {
-          // Bright coral island beach sand
           lerpRgb(rgb, 218, 204, 152, 194, 178, 128, nMicro);
         } else {
-          // Lush Pacific jungle canopy + volcanic basalt peaks on Guadalcanal
           lerpRgb(rgb, 44, 106, 48, 86, 134, 58, nPatch);
           if (h > 92) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 92, 88, 82, (h - 92) / 68);
           if (h > 165) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 128, 122, 116, (h - 165) / 55);
         }
       }
       else if (m.biome === "desert") {
-        // Warm sand dunes, pale salt flats, ochre wadis & terracotta canyon mesas
         const duneStripe = Math.sin(wx * 0.011 + wz * 0.006 + nPatch * 5.0) * 10;
         lerpRgb(rgb, 198, 166, 112, 222, 196, 142, nPatch);
         rgb[0] += duneStripe; rgb[1] += duneStripe * 0.8; rgb[2] += duneStripe * 0.5;
 
-        // Dry alkali flats / scrub patches in flat basins
         if (!m.mountainous && nPatch > 0.72) {
           lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 216, 206, 176, (nPatch - 0.72) * 2.4);
         }
-        // Canyon cliffs & sandstone mesas
         if (h > 46) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 164, 116, 78, (h - 46) / 42);
         if (h > 105) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 132, 92, 68, (h - 105) / 60);
 
-        // Desert supply convoy tracks
         if (road > 0.05 && h < 85) {
           lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 138, 112, 78, road * 0.88);
         }
       }
       else {
-        // ARCTIC (karelia_tundra / narvik_arctic)
         if (h <= wl + 0.15) {
           const depthT = Math.min(1, (wl - h) / 4.2);
           lerpRgb(rgb, 72, 118, 146, 18, 44, 68, depthT);
         } else if (h < wl + 3.0) {
-          // Icy slushy shore & blue pack-ice edge
           lerpRgb(rgb, 176, 204, 222, 212, 228, 238, nMicro);
         } else {
-          // Crisp winter snowfields with wind-blown blue shadows + exposed pine/tundra patches
           lerpRgb(rgb, 212, 224, 236, 238, 244, 250, nPatch);
           if (!m.mountainous && nPatch < 0.34 && h < 42) {
-            // Dark frozen moss / pine tundra showing through snow
             lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 74, 92, 78, (0.34 - nPatch) * 2.2);
           }
           if (h > 72 && h < 148) {
-            // Exposed dark glacial slate rock faces on mountain slopes
             lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 94, 104, 116, Math.min(0.85, (h - 72) / 55));
           }
           if (road > 0.05 && h > wl + 3.0 && h < 90) {
-            // Plowed winter convoy road
             lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 108, 114, 118, road * 0.82);
           }
         }
       }
 
-      // Subtle micro-grain so terrain looks rich and textured from cockpit altitude
       const grain = (nMicro - 0.5) * 16;
       const idx = (py * res + px) * 4;
       data[idx]     = clamp255(rgb[0] + grain);
@@ -323,7 +292,7 @@ function generateMapSurfaceTexture(mapId) {
   return tex;
 }
 
-// ==================== MULTI-BIOME MAP BUILDER (ZERO LAG • 4 DRAW CALLS TOTAL) ====================
+// ==================== MULTI-BIOME MAP BUILDER (ZERO LAG • INSTANCED PROPS) ====================
 function buildAirspaceMap(mapId) {
   const m = getMapDef(mapId);
   const group = new THREE.Group();
@@ -393,7 +362,7 @@ function buildAirspaceMap(mapId) {
     }
   }
 
-  // 4. Lightweight Instanced Biome Props (Blocky Trees, Palms, Desert Rocks, Icebergs — 2 draw calls!)
+  // 4. Lightweight Instanced Biome Props (Blocky Trees, Palms, Desert Rocks, Icebergs)
   const trunkMats = [];
   const crownMats = [];
   const dummy = new THREE.Object3D();
@@ -417,7 +386,6 @@ function buildAirspaceMap(mapId) {
     const inWater = isWaterAt(px, pz, mapId);
 
     if (m.biome === "arctic" && inWater) {
-      // Floating blocky Arctic icebergs!
       if (r3 < 0.35) {
         dummy.position.set(px, m.waterLevel + 4 + r3 * 12, pz);
         dummy.rotation.set(0, r1 * 6.28, 0);
@@ -431,7 +399,6 @@ function buildAirspaceMap(mapId) {
     if (inWater || py > 135) continue;
 
     if (m.biome === "desert") {
-      // Blocky desert sandstone boulders & outcrops
       const sc = 8 + r3 * 14;
       dummy.position.set(px, py + sc * 0.35, pz);
       dummy.rotation.set(0, r1 * 6.28, 0);
@@ -439,7 +406,6 @@ function buildAirspaceMap(mapId) {
       dummy.updateMatrix();
       crownMats.push(dummy.matrix.clone());
     } else {
-      // Blocky trees / pines / Pacific island jungle canopy
       const treeH = m.biome === "ocean" ? (12 + r3 * 10) : (10 + r3 * 9);
       const canopyW = m.biome === "arctic" ? (7 + r2 * 4) : (10 + r2 * 8);
 
@@ -462,6 +428,7 @@ function buildAirspaceMap(mapId) {
     trunkMats.forEach((mat, idx) => tInst.setMatrixAt(idx, mat));
     tInst.instanceMatrix.needsUpdate = true;
     group.add(tInst);
+    disposables.push(tInst);
   }
   if (crownMats.length > 0) {
     const crownHex =
@@ -472,9 +439,10 @@ function buildAirspaceMap(mapId) {
     crownMats.forEach((mat, idx) => cInst.setMatrixAt(idx, mat));
     cInst.instanceMatrix.needsUpdate = true;
     group.add(cInst);
+    disposables.push(cInst);
   }
 
-  // 5. Lightweight Instanced Blocky Clouds (zero overlapping coplanar faces)
+  // 5. Lightweight Instanced Blocky Clouds
   const cloudMats = [];
   const cloudCount = m.biome === "desert" ? 32 : 65;
   for (let i = 0; i < cloudCount; i++) {
@@ -508,6 +476,7 @@ function buildAirspaceMap(mapId) {
   cloudMats.forEach((mat, idx) => cloudInst.setMatrixAt(idx, mat));
   cloudInst.instanceMatrix.needsUpdate = true;
   group.add(cloudInst);
+  disposables.push(cloudInst);
 
   return {
     group,
@@ -611,7 +580,6 @@ function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
 }
 
 // ==================== 17 VISUALLY UNIQUE BLOCKY WWI & WWII AIRCRAFT MODELS ====================
-// Frame convention: +Z = Nose, -Z = Tail, +Y = Cockpit Up, +X = Left Wing, -X = Right Wing
 function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
   const id = def.id;
@@ -670,7 +638,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const tailFin  = new THREE.Group();
   root.add(wingLTip, wingRTip, tailFin);
 
-  // 1. Fuselage (non-overlapping segments)
+  // 1. Fuselage
   addBox(root, baseMat,  fuseW,        fuseH * 0.78, mainL, 0,  fuseH * 0.11, mainCenterZ);
   addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.22, mainL, 0, -fuseH * 0.39, mainCenterZ);
 
@@ -897,7 +865,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   }
   root.add(gearGroup);
 
-  // Exact local anchor points for localized burning fire trails (wingL, wingR, tail, engine)
   const fireOffsets = {
     wingL: new THREE.Vector3(innerHalf + 0.35, wingY + 0.12, wingZ),
     wingR: new THREE.Vector3(-(innerHalf + 0.35), wingY + 0.12, wingZ),
@@ -953,7 +920,7 @@ export function createHeavyAirWorld(canvas) {
   sun.position.set(800, 1400, 600);
   scene.add(hemi, sun);
 
-  // Dynamic WWII Map Management (swaps cleanly with GPU memory disposal)
+  // Dynamic WWII Map Management
   let currentMapId = null;
   let currentMapObj = null;
 
@@ -982,7 +949,6 @@ export function createHeavyAirWorld(canvas) {
     scene.add(currentMapObj.group);
   }
 
-  // Initialize default map immediately
   setMap("kursk_fields");
 
   // Offscreen Hangar Preview Renderer
@@ -1032,69 +998,106 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
-  // Live Match Entities
-  const planeEnts  = new Map();
-  const tracers    = [];
-  const particles  = [];
-  const parachutes = [];
-
-  const camPosSmooth = new THREE.Vector3(0, 30, 2190);
-  const tmpVec  = new THREE.Vector3();
-  const tmpFwd  = new THREE.Vector3();
-  const tmpUp   = new THREE.Vector3();
-  const tmpAim  = new THREE.Vector3();
-  const tmpLook = new THREE.Vector3();
-  const tmpFxPos = new THREE.Vector3();
-
+  // ==================== ZERO-GC REUSABLE TRACER & PARTICLE POOLS ====================
   const MAT_TRACER_BLUE   = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   const MAT_TRACER_RED    = new THREE.MeshBasicMaterial({ color: 0xfb923c });
   const MAT_TRACER_CANNON = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  const MAX_TRACERS = 150;
+  const tracerPool = [];
+  let tracerCursor = 0;
+  for (let i = 0; i < MAX_TRACERS; i++) {
+    const mesh = new THREE.Mesh(GEO_BOX, MAT_TRACER_BLUE);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    tracerPool.push({ mesh, active: false, vx: 0, vy: 0, vz: 0, age: 0, life: 1.85 });
+  }
+
+  const MAX_PARTICLES = 220;
+  const particlePool = [];
+  let particleCursor = 0;
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.90 });
+    const mesh = new THREE.Mesh(GEO_BOX, mat);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    particlePool.push({ mesh, mat, active: false, vx: 0, vy: 0, vz: 0, size: 1, grow: 1.5, grav: 0, age: 0, life: 1 });
+  }
+
+  const planeEnts  = new Map();
+  const parachutes = [];
+
+  const camPosSmooth = new THREE.Vector3(0, 30, 2190);
+  const tmpVec   = new THREE.Vector3();
+  const tmpFwd   = new THREE.Vector3();
+  const tmpUp    = new THREE.Vector3();
+  const tmpAim   = new THREE.Vector3();
+  const tmpLook  = new THREE.Vector3();
+  const tmpFxPos = new THREE.Vector3();
+
+  const AXIS_X = new THREE.Vector3(1, 0, 0);
+  const AXIS_Y = new THREE.Vector3(0, 1, 0);
+  const AXIS_Z = new THREE.Vector3(0, 0, 1);
+  const tmpDqX = new THREE.Quaternion();
+  const tmpDqY = new THREE.Quaternion();
+  const tmpDqZ = new THREE.Quaternion();
 
   function resetMatch() {
     for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
     planeEnts.clear();
 
-    for (const tr of tracers) scene.remove(tr.mesh);
-    tracers.length = 0;
-
-    for (const pt of particles) {
-      scene.remove(pt.mesh);
-      pt.mat.dispose();
+    for (let i = 0; i < MAX_TRACERS; i++) {
+      tracerPool[i].active = false;
+      tracerPool[i].mesh.visible = false;
     }
-    particles.length = 0;
-
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      particlePool[i].active = false;
+      particlePool[i].mesh.visible = false;
+    }
     for (const ch of parachutes) scene.remove(ch.mesh);
     parachutes.length = 0;
   }
 
-  function spawnTracer(ev) {
-    if (tracers.length > 140) {
-      const old = tracers.shift();
-      scene.remove(old.mesh);
-    }
-    const isHeavy = ev.h === 1;
-    const mat = isHeavy ? MAT_TRACER_CANNON : (ev.t === 0 ? MAT_TRACER_BLUE : MAT_TRACER_RED);
-    const mesh = new THREE.Mesh(GEO_BOX, mat);
-    mesh.scale.set(isHeavy ? 0.28 : 0.16, isHeavy ? 0.28 : 0.16, isHeavy ? 5.6 : 4.2);
-    mesh.position.set(ev.x, ev.y, ev.z);
-    mesh.lookAt(ev.x + ev.vx, ev.y + ev.vy, ev.z + ev.vz);
-    scene.add(mesh);
+  function spawnTracer(teamIdx, isHeavy, x, y, z, vx, vy, vz) {
+    const slot = tracerPool[tracerCursor];
+    tracerCursor = (tracerCursor + 1) % MAX_TRACERS;
 
-    tracers.push({ mesh, vx: ev.vx, vy: ev.vy, vz: ev.vz, age: 0, life: 1.85 });
+    const m = slot.mesh;
+    m.material = isHeavy ? MAT_TRACER_CANNON : (teamIdx === 0 ? MAT_TRACER_BLUE : MAT_TRACER_RED);
+    m.scale.set(isHeavy ? 0.28 : 0.16, isHeavy ? 0.28 : 0.16, isHeavy ? 5.6 : 4.2);
+    m.position.set(x, y, z);
+    m.lookAt(x + vx, y + vy, z + vz);
+    m.visible = true;
+
+    slot.active = true;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.age = 0;
+    slot.life = 1.85;
   }
 
   function spawnParticle(x, y, z, vx, vy, vz, size, hex, life, grow = 1.6, grav = 0) {
-    if (particles.length > 220) {
-      const old = particles.shift();
-      scene.remove(old.mesh);
-      old.mat.dispose();
-    }
-    const mat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.90 });
-    const mesh = new THREE.Mesh(GEO_BOX, mat);
-    mesh.position.set(x, y, z);
-    mesh.scale.setScalar(size);
-    scene.add(mesh);
-    particles.push({ mesh, mat, vx, vy, vz, size, grow, grav, age: 0, life });
+    const slot = particlePool[particleCursor];
+    particleCursor = (particleCursor + 1) % MAX_PARTICLES;
+
+    slot.mat.color.setHex(hex);
+    slot.mat.opacity = 0.90;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.scale.setScalar(size);
+    slot.mesh.visible = true;
+
+    slot.active = true;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.size = size;
+    slot.grow = grow;
+    slot.grav = grav;
+    slot.age = 0;
+    slot.life = life;
   }
 
   function spawnParachute(x, y, z) {
@@ -1208,6 +1211,8 @@ export function createHeavyAirWorld(canvas) {
           curQuat: q.clone(),
           tgtQuat: q.clone(),
           vel: new THREE.Vector3(p.vx, p.vy, p.vz),
+          angVel: { p: p.avp || 0, r: p.avr || 0, y: p.avy || 0 },
+          extrapAge: 0,
           smokeCd: 0,
           fireCd: 0,
           gearAnim: p.gd ? 1 : 0
@@ -1219,6 +1224,10 @@ export function createHeavyAirWorld(canvas) {
         ent.tgtPos.set(p.x, p.y, p.z);
         ent.tgtQuat.set(p.qx, p.qy, p.qz, p.qw).normalize();
         ent.vel.set(p.vx, p.vy, p.vz);
+        ent.angVel.p = p.avp || 0;
+        ent.angVel.r = p.avr || 0;
+        ent.angVel.y = p.avy || 0;
+        ent.extrapAge = 0;
         if (respawned) {
           ent.curPos.copy(ent.tgtPos);
           ent.curQuat.copy(ent.tgtQuat);
@@ -1235,36 +1244,73 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
+    // Compact numeric events: [0=shot, t, h, x, y, z, vx, vy, vz] | [1=hit, x, y, z] | [2=eject, x, y, z]
     for (const ev of (frame.events || [])) {
-      if (ev.k === "shot") {
-        spawnTracer(ev);
-      } else if (ev.k === "eject") {
-        spawnParachute(ev.x, ev.y, ev.z);
-      } else if (ev.k === "hit") {
-        for (let i = 0; i < 4; i++) {
-          spawnParticle(
-            ev.x, ev.y, ev.z,
-            (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18,
-            0.55, i % 2 === 0 ? 0xfef08a : 0xf97316, 0.35, 1.4, 0
-          );
+      if (Array.isArray(ev)) {
+        const kind = ev[0];
+        if (kind === 0) {
+          spawnTracer(ev[1], ev[2] === 1, ev[3], ev[4], ev[5], ev[6], ev[7], ev[8]);
+        } else if (kind === 1) {
+          for (let i = 0; i < 4; i++) {
+            spawnParticle(
+              ev[1], ev[2], ev[3],
+              (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18,
+              0.55, i % 2 === 0 ? 0xfef08a : 0xf97316, 0.35, 1.4, 0
+            );
+          }
+        } else if (kind === 2) {
+          spawnParachute(ev[1], ev[2], ev[3]);
+        }
+      } else if (ev && ev.k) {
+        if (ev.k === "shot") spawnTracer(ev.t, ev.h === 1, ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz);
+        else if (ev.k === "eject") spawnParachute(ev.x, ev.y, ev.z);
+        else if (ev.k === "hit") {
+          for (let i = 0; i < 4; i++) {
+            spawnParticle(
+              ev.x, ev.y, ev.z,
+              (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18,
+              0.55, i % 2 === 0 ? 0xfef08a : 0xf97316, 0.35, 1.4, 0
+            );
+          }
         }
       }
     }
   }
 
-  function render(dt, myId, aimDir, camControl = {}) {
-    const posLerp = 1 - Math.exp(-13.5 * dt);
-    const rotLerp = 1 - Math.exp(-15.0 * dt);
+  function render(dt, myId, aimDir, camControl = {}, localPred = null) {
+    const posLerp = 1 - Math.exp(-15.0 * dt);
+    const rotLerp = 1 - Math.exp(-16.5 * dt);
     const mapId = currentMapId || "kursk_fields";
 
-    // 1. Interpolate all planes + spin propellers + manual gear + localized fire & damage FX
+    // 1. Update planes: 0ms local prediction for own aircraft + angular-extrapolated slerp for others
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
 
-      ent.tgtPos.addScaledVector(ent.vel, dt);
-      ent.curPos.lerp(ent.tgtPos, posLerp);
-      ent.curQuat.slerp(ent.tgtQuat, rotLerp);
+      const isLocalPred = Boolean(localPred && ent.id === myId && localPred.alive);
+
+      if (isLocalPred) {
+        ent.curPos.set(localPred.x, localPred.y, localPred.z);
+        ent.curQuat.set(localPred.q.x, localPred.q.y, localPred.q.z, localPred.q.w).normalize();
+        ent.vel.set(localPred.vx, localPred.vy, localPred.vz);
+      } else {
+        // Extrapolate remote aircraft smoothly up to 160ms between 15Hz snapshots (both linear & angular!)
+        if (ent.extrapAge < 0.16) {
+          const stepDt = Math.min(dt, 0.16 - ent.extrapAge);
+          ent.extrapAge += stepDt;
+          ent.tgtPos.addScaledVector(ent.vel, stepDt);
+
+          const av = ent.angVel;
+          if (Math.abs(av.p) + Math.abs(av.r) + Math.abs(av.y) > 0.005) {
+            tmpDqY.setFromAxisAngle(AXIS_Y, -av.y * stepDt);
+            tmpDqX.setFromAxisAngle(AXIS_X, -av.p * stepDt);
+            tmpDqZ.setFromAxisAngle(AXIS_Z,  av.r * stepDt);
+            ent.tgtQuat.multiply(tmpDqY).multiply(tmpDqX).multiply(tmpDqZ).normalize();
+          }
+        }
+        ent.curPos.lerp(ent.tgtPos, posLerp);
+        ent.curQuat.slerp(ent.tgtQuat, rotLerp);
+      }
 
       ent.meshObj.root.position.copy(ent.curPos);
       ent.meshObj.root.quaternion.copy(ent.curQuat);
@@ -1280,13 +1326,15 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.wingRTip.visible = wingRHp > 0;
       ent.meshObj.tailFin.visible  = tailHp > 0;
 
-      // Spin propellers (dead engine windmills slowly)
-      const rpm = engineHp <= 0 ? 2.2 : (8 + (p.thr || 0) * 44 * (0.4 + 0.6 * (engineHp / 100)));
+      // Spin propellers (use predicted throttle on own plane for instant response)
+      const thrVal = isLocalPred ? localPred.throttle : (p.thr || 0);
+      const rpm = engineHp <= 0 ? 2.2 : (8 + thrVal * 44 * (0.4 + 0.6 * (engineHp / 100)));
       for (const pv of ent.meshObj.propPivots) {
         pv.rotation.z += rpm * dt;
       }
 
-      // Manual Landing Gear animation driven exclusively by server p.gd ([G] key)
+      // Manual Landing Gear animation driven by server p.gd ([G] key)
+      const gearDownVal = isLocalPred ? localPred.gearDown : Boolean(p.gd);
       if (p.gb) {
         ent.gearAnim = 0;
         ent.meshObj.gearGroup.visible = false;
@@ -1296,7 +1344,7 @@ export function createHeavyAirWorld(canvas) {
         ent.meshObj.gearGroup.scale.y = 1;
         ent.meshObj.gearGroup.position.y = 0;
       } else {
-        const tgtG = p.gd ? 1 : 0;
+        const tgtG = gearDownVal ? 1 : 0;
         const stepG = 1.65 * dt;
         if (ent.gearAnim < tgtG) ent.gearAnim = Math.min(tgtG, ent.gearAnim + stepG);
         else if (ent.gearAnim > tgtG) ent.gearAnim = Math.max(tgtG, ent.gearAnim - stepG);
@@ -1322,7 +1370,6 @@ export function createHeavyAirWorld(canvas) {
           }
         }
       } else {
-        // Non-burning engine/airframe damage smoke trail
         const hpRatio = p.hp / Math.max(1, p.mhp);
         const engineBad = engineHp < 65;
         if (hpRatio < 0.58 || engineBad) {
@@ -1351,39 +1398,42 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 2. Step Bullet Tracers at 60 FPS (stops on terrain or water surface)
-    for (let i = tracers.length - 1; i >= 0; i--) {
-      const tr = tracers[i];
+    // 2. Step Pooled Bullet Tracers (zero GC)
+    for (let i = 0; i < MAX_TRACERS; i++) {
+      const tr = tracerPool[i];
+      if (!tr.active) continue;
       tr.age += dt;
       if (tr.age >= tr.life) {
-        scene.remove(tr.mesh);
-        tracers.splice(i, 1);
+        tr.active = false;
+        tr.mesh.visible = false;
       } else {
         tr.vy -= 9.81 * dt;
-        tr.mesh.position.x += tr.vx * dt;
-        tr.mesh.position.y += tr.vy * dt;
-        tr.mesh.position.z += tr.vz * dt;
-        if (tr.mesh.position.y <= sampleSurfaceHeight(tr.mesh.position.x, tr.mesh.position.z, mapId)) {
-          scene.remove(tr.mesh);
-          tracers.splice(i, 1);
+        const pos = tr.mesh.position;
+        pos.x += tr.vx * dt;
+        pos.y += tr.vy * dt;
+        pos.z += tr.vz * dt;
+        if (pos.y <= sampleSurfaceHeight(pos.x, pos.z, mapId)) {
+          tr.active = false;
+          tr.mesh.visible = false;
         }
       }
     }
 
-    // 3. Step Smoke / Fire / Water Splash / Explosion Particles
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const pt = particles[i];
+    // 3. Step Pooled Smoke / Fire / Water Splash / Explosion Particles (zero GC)
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const pt = particlePool[i];
+      if (!pt.active) continue;
       pt.age += dt;
       if (pt.age >= pt.life) {
-        scene.remove(pt.mesh);
-        pt.mat.dispose();
-        particles.splice(i, 1);
+        pt.active = false;
+        pt.mesh.visible = false;
       } else {
         const frac = pt.age / pt.life;
         if (pt.grav) pt.vy -= pt.grav * dt;
-        pt.mesh.position.x += pt.vx * dt;
-        pt.mesh.position.y += pt.vy * dt;
-        pt.mesh.position.z += pt.vz * dt;
+        const pos = pt.mesh.position;
+        pos.x += pt.vx * dt;
+        pos.y += pt.vy * dt;
+        pos.z += pt.vz * dt;
         pt.mesh.scale.setScalar(pt.size * (1 + frac * pt.grow));
         pt.mat.opacity = Math.max(0, 0.90 * (1 - frac));
       }
@@ -1413,8 +1463,9 @@ export function createHeavyAirWorld(canvas) {
     if (myEnt) {
       const pPos = myEnt.curPos;
       const pQuat = myEnt.curQuat;
-      const isCockpit = Boolean(camControl.cockpit) && myEnt.data.alive;
-      myEnt.meshObj.root.visible = Boolean(myEnt.data.alive) && !isCockpit;
+      const isAlive = Boolean(myEnt.data.alive);
+      const isCockpit = Boolean(camControl.cockpit) && isAlive;
+      myEnt.meshObj.root.visible = isAlive && !isCockpit;
 
       tmpFwd.set(0, 0, 1).applyQuaternion(pQuat).normalize();
       tmpUp.set(0, 1, 0).applyQuaternion(pQuat).normalize();
@@ -1428,7 +1479,7 @@ export function createHeavyAirWorld(canvas) {
         const lookVec = camControl.freeLookDir || aimDir || { x: tmpFwd.x, y: tmpFwd.y, z: tmpFwd.z };
         tmpAim.set(lookVec.x, lookVec.y, lookVec.z).normalize();
 
-        const chaseDist = myEnt.data.alive ? 16.5 : 28.0;
+        const chaseDist = isAlive ? 16.5 : 28.0;
         const targetCamX = pPos.x - tmpAim.x * chaseDist;
         const targetCamY = pPos.y - tmpAim.y * chaseDist + 3.6;
         const targetCamZ = pPos.z - tmpAim.z * chaseDist;
@@ -1436,9 +1487,9 @@ export function createHeavyAirWorld(canvas) {
         const gY = sampleSurfaceHeight(targetCamX, targetCamZ, mapId) + 2.2;
         tmpVec.set(targetCamX, Math.max(gY, targetCamY), targetCamZ);
 
-        const stl = myEnt.data.alive ? (myEnt.data.stl || 0) : 0;
-        if (stl > 0.25) {
-          const amp = (stl - 0.25) * 0.48;
+        const stlVal = isAlive ? (localPred ? (localPred.stalling || 0) : (myEnt.data.stl || 0)) : 0;
+        if (stlVal > 0.25) {
+          const amp = (stlVal - 0.25) * 0.48;
           tmpVec.x += (Math.random() - 0.5) * amp;
           tmpVec.y += (Math.random() - 0.5) * amp;
         }
@@ -1446,7 +1497,7 @@ export function createHeavyAirWorld(canvas) {
         if (camPosSmooth.distanceTo(tmpVec) > 120) {
           camPosSmooth.copy(tmpVec);
         } else {
-          camPosSmooth.lerp(tmpVec, 1 - Math.exp(-16 * dt));
+          camPosSmooth.lerp(tmpVec, 1 - Math.exp(-22 * dt));
         }
 
         camera.position.copy(camPosSmooth);
@@ -1498,6 +1549,7 @@ export function createHeavyAirWorld(canvas) {
     setMap,
     resetMatch,
     syncFrame,
+    spawnTracer,
     spawnExplosion,
     spawnWaterSplash,
     spawnParachute,
