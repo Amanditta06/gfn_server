@@ -1,6 +1,6 @@
 // =========================================================================
 // ha/catalog.js — HEAVY AIR Shared Flight Math, 17 WWI/WWII Aircraft,
-// Nations, Tiers (I–IV), Taildragger Ground Pitch & Twin Opposite Runways
+// 10 Historical WWII Maps (5 Biomes x Flat/Mountainous), Terrain & Water
 // =========================================================================
 
 export const HA_CONFIG = {
@@ -15,8 +15,8 @@ export const HA_CONFIG = {
   ejectHoldSec: 2.0,         // Hold J for 2s to eject
   botModeRewardMult: 0.30,   // Instant Solo vs Bots pays 30% Silver
   runways: {
-    blue: { team: "blue", x: 0, z:  2150, heading: Math.PI, length: 480, width: 64, y: 12 }, // Faces North (-Z)
-    red:  { team: "red",  x: 0, z: -2150, heading: 0,       length: 480, width: 64, y: 12 }  // Faces South (+Z)
+    blue: { team: "blue", x: 0, z:  2150, heading: Math.PI, length: 480, width: 64, y: 14 }, // Faces North (-Z)
+    red:  { team: "red",  x: 0, z: -2150, heading: 0,       length: 480, width: 64, y: 14 }  // Faces South (+Z)
   }
 };
 
@@ -31,13 +31,102 @@ export const NATIONS = [
 
 export const TIER_ROMAN = { 1: "I", 2: "II", 3: "III", 4: "IV" };
 
-// ==================== SIMPLE DETERMINISTIC TERRAIN & TWIN RUNWAYS ====================
+// ==================== 10 HISTORICAL WWII MAPS (5 BIOMES x FLAT / MOUNTAINOUS) ====================
+export const MAPS = {
+  // 1. FIELDS & FARMLANDS (Flat & Mountainous)
+  kursk_fields: {
+    id: "kursk_fields", name: "Kursk Farmlands", region: "Eastern Front",
+    biome: "fields", mountainous: false, waterLevel: null, seed: 11.3,
+    skyColor: 0x7cb8e4, fogColor: 0x9ec8e6, fogDensity: 0.00022, sunColor: 0xfffbeb,
+    waterColor: 0x2563eb, radarBg: "#122216",
+    desc: "Flat steppe patchwork of wheat fields, plowed earth, meadows & dirt roads."
+  },
+  ardennes_hills: {
+    id: "ardennes_hills", name: "Ardennes Highlands", region: "Western Front",
+    biome: "fields", mountainous: true, waterLevel: null, seed: 27.9,
+    skyColor: 0x75a6cf, fogColor: 0x9cb9cf, fogDensity: 0.00024, sunColor: 0xfff5d6,
+    waterColor: 0x1d4ed8, radarBg: "#122218",
+    desc: "Rolling forest ridges, deep valleys, winding supply roads & highland farms."
+  },
+
+  // 2. COASTAL FRONTS (Flat & Mountainous)
+  normandy_coast: {
+    id: "normandy_coast", name: "Normandy Coast", region: "English Channel",
+    biome: "coast", mountainous: false, waterLevel: 7.5, seed: 41.7,
+    skyColor: 0x79b2dc, fogColor: 0xa2c6e0, fogDensity: 0.00023, sunColor: 0xfff7e2,
+    waterColor: 0x1c5d8c, radarBg: "#0d1f2a",
+    desc: "Bocage farmlands, coastal roads, sandy landing beaches & Channel sea."
+  },
+  norway_fjords: {
+    id: "norway_fjords", name: "Norway Fjords", region: "North Sea",
+    biome: "coast", mountainous: true, waterLevel: 7.5, seed: 58.2,
+    skyColor: 0x6f9ec4, fogColor: 0x9bb7cf, fogDensity: 0.00025, sunColor: 0xeef6ff,
+    waterColor: 0x14456b, radarBg: "#0b1b28",
+    desc: "Steep rocky fjord cliffs plunging into icy coastal waters & offshore islands."
+  },
+
+  // 3. OCEAN & ISLANDS (Flat & Mountainous)
+  midway_atoll: {
+    id: "midway_atoll", name: "Midway Atoll", region: "Central Pacific",
+    biome: "ocean", mountainous: false, waterLevel: 8.0, seed: 73.4,
+    skyColor: 0x5caee8, fogColor: 0x8cc9f0, fogDensity: 0.00019, sunColor: 0xfffdf0,
+    waterColor: 0x0e5c8a, radarBg: "#071a2b",
+    desc: "Vast blue Pacific ocean with flat coral atolls & opposing airbase islands."
+  },
+  guadalcanal_peaks: {
+    id: "guadalcanal_peaks", name: "Guadalcanal Peaks", region: "Solomon Islands",
+    biome: "ocean", mountainous: true, waterLevel: 8.0, seed: 89.6,
+    skyColor: 0x66b3e3, fogColor: 0x94c7e6, fogDensity: 0.00022, sunColor: 0xfff7db,
+    waterColor: 0x0f547d, radarBg: "#081c29",
+    desc: "Jungle volcanic islands rising sharply from the Pacific between opposing airbases."
+  },
+
+  // 4. DESERT THEATERS (Flat & Mountainous)
+  el_alamein: {
+    id: "el_alamein", name: "El Alamein", region: "North Africa",
+    biome: "desert", mountainous: false, waterLevel: null, seed: 104.5,
+    skyColor: 0x8ec5e8, fogColor: 0xd9c6a3, fogDensity: 0.00023, sunColor: 0xfff1c4,
+    waterColor: 0x1d4ed8, radarBg: "#241d11",
+    desc: "Sun-baked Egyptian desert flats, sweeping dunes, convoy tracks & dry salt pans."
+  },
+  kasserine_pass: {
+    id: "kasserine_pass", name: "Kasserine Pass", region: "Tunisia",
+    biome: "desert", mountainous: true, waterLevel: null, seed: 121.8,
+    skyColor: 0x89bee0, fogColor: 0xd4be9b, fogDensity: 0.00024, sunColor: 0xffecc2,
+    waterColor: 0x1d4ed8, radarBg: "#261b12",
+    desc: "Towering desert mesas, rocky canyons, sand corridors & mountain supply roads."
+  },
+
+  // 5. ARCTIC FRONTS (Flat & Mountainous)
+  karelia_tundra: {
+    id: "karelia_tundra", name: "Karelia Tundra", region: "Arctic Front",
+    biome: "arctic", mountainous: false, waterLevel: 7.5, seed: 139.2,
+    skyColor: 0x9cb8d1, fogColor: 0xc2d4e3, fogDensity: 0.00024, sunColor: 0xf0f7ff,
+    waterColor: 0x1b435e, radarBg: "#13202b",
+    desc: "Snow-covered plains, dark pine tundra, icy frozen sea inlets & cleared winter roads."
+  },
+  narvik_arctic: {
+    id: "narvik_arctic", name: "Narvik Alps", region: "Arctic Norway",
+    biome: "arctic", mountainous: true, waterLevel: 7.5, seed: 157.1,
+    skyColor: 0x92b0cc, fogColor: 0xbdcfe0, fogDensity: 0.00025, sunColor: 0xedf6ff,
+    waterColor: 0x153952, radarBg: "#101d29",
+    desc: "Jagged glacial peaks, deep snow valleys & frigid Arctic channels."
+  }
+};
+
+export const MAP_LIST = Object.values(MAPS);
+
+export function getMapDef(mapId) {
+  return MAPS[mapId] || MAPS.kursk_fields;
+}
+
+// ==================== DETERMINISTIC MULTI-BIOME TERRAIN, ROADS & WATER ====================
 function hash2(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
   return n - Math.floor(n);
 }
 
-function noise2D(x, z) {
+export function noise2D(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z);
   const fx = x - ix, fz = z - iz;
   const ux = fx * fx * (3 - 2 * fx);
@@ -48,6 +137,29 @@ function noise2D(x, z) {
   const d = hash2(ix + 1, iz + 1);
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
 }
+
+function fbm2D(x, z, seed = 0) {
+  return (
+    noise2D(x + seed, z - seed * 0.7) * 0.56 +
+    noise2D(x * 2.13 - seed * 0.4, z * 2.13 + seed * 1.1) * 0.29 +
+    noise2D(x * 4.41 + seed * 1.3, z * 4.41 - seed * 0.5) * 0.15
+  );
+}
+
+function smoothstep01(t) {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+// Combat islands for Ocean maps (central islands outside the 2 airbase islands)
+export const OCEAN_ISLANDS = [
+  { x: -1150, z:  -520, r: 440, hFlat: 24, hPeak: 215 },
+  { x:  1180, z:   460, r: 470, hFlat: 26, hPeak: 235 },
+  { x:   -80, z:    80, r: 390, hFlat: 22, hPeak: 190 },
+  { x: -1250, z:  1020, r: 350, hFlat: 20, hPeak: 155 },
+  { x:  1240, z: -1080, r: 360, hFlat: 20, hPeak: 165 },
+  { x:   720, z:  -120, r: 240, hFlat: 17, hPeak: 115 }
+];
 
 export function getRunwayAt(x, z, padX = 0, padZ = 0) {
   for (const key of ["blue", "red"]) {
@@ -62,29 +174,175 @@ export function getRunwayAt(x, z, padX = 0, padZ = 0) {
   return null;
 }
 
-export function sampleTerrainHeight(x, z) {
-  let h = 10 + (noise2D(x * 0.0009 + 4.1, z * 0.0009 - 2.7) - 0.35) * 44
-             + (noise2D(x * 0.0024 - 1.3, z * 0.0024 + 5.2) - 0.5) * 16;
+// Deterministic winding road network (used visually on Fields, Coast, Desert & Arctic maps)
+export function sampleRoadMask(x, z, mapId = "kursk_fields") {
+  const m = getMapDef(mapId);
+  if (m.biome === "ocean") return 0;
 
-  const edge = Math.max(Math.abs(x), Math.abs(z));
-  if (edge > 2300) {
-    const t = Math.min(1, (edge - 2300) / 900);
-    h += t * t * 145;
+  // Main North-South highway connecting airfields via a gentle western curve
+  const nsCenter = -420 + Math.sin(z * 0.0014 + m.seed * 0.1) * 190 + Math.cos(z * 0.0006) * 90;
+  const dNS = Math.abs(x - nsCenter);
+
+  // Secondary East-West supply road crossing the center valley
+  const ewCenter = 120 + Math.sin(x * 0.0013 - m.seed * 0.2) * 210;
+  const dEW = Math.abs(z - ewCenter);
+
+  // Access spur roads leading into both Blue & Red airfields
+  const dSpurB = (x < 40 && x > nsCenter - 40) ? Math.abs(z - 2150) : 9999;
+  const dSpurR = (x < 40 && x > nsCenter - 40) ? Math.abs(z + 2150) : 9999;
+
+  // Diagonal country lane
+  const diagCenter = -x * 0.52 + 480 + Math.sin(x * 0.0018) * 140;
+  const dDiag = Math.abs(z - diagCenter);
+
+  const dMin = Math.min(dNS, dEW, dSpurB, dSpurR, dDiag * 1.15);
+  if (dMin < 18) return 1.0;
+  if (dMin < 32) return 1.0 - (dMin - 18) / 14;
+  return 0;
+}
+
+export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
+  const m = getMapDef(mapId);
+  const s = m.seed || 11.3;
+  const nLow = fbm2D(x * 0.00055, z * 0.00055, s);
+  const nMid = noise2D(x * 0.0018 + s, z * 0.0018 - s);
+  const ridgeRaw = 1 - Math.abs(noise2D(x * 0.00085 - s * 0.5, z * 0.00085 + s * 0.3) * 2 - 1);
+  const ridge = ridgeRaw * ridgeRaw;
+
+  let h = 14;
+
+  if (m.biome === "ocean") {
+    // Deep Pacific ocean floor around y = 1..4, islands rise cleanly above waterLevel (8.0)
+    h = 2.0 + nLow * 3.0;
+
+    // Central combat islands / volcanic peaks
+    for (const isl of OCEAN_ISLANDS) {
+      const dist = Math.hypot(x - isl.x, z - isl.z);
+      const jitter = (nMid - 0.5) * isl.r * 0.36;
+      const effR = isl.r + jitter;
+      if (dist < effR) {
+        const t = 1 - dist / effR;
+        const sm = smoothstep01(t);
+        const peakH = m.mountainous
+          ? (11 + Math.pow(sm, 1.35) * isl.hPeak * (0.78 + 0.35 * ridge))
+          : (11 + sm * isl.hFlat);
+        h = Math.max(h, peakH);
+      }
+    }
+
+    // Solid airbase islands under Blue & Red runways
+    for (const key of ["blue", "red"]) {
+      const rw = HA_CONFIG.runways[key];
+      const dx = Math.max(0, Math.abs(x - rw.x) - 140);
+      const dz = Math.max(0, Math.abs(z - rw.z) - 340);
+      const dist = Math.hypot(dx, dz) + (nMid - 0.5) * 85;
+      if (dist < 320) {
+        const sm = smoothstep01(1 - dist / 320);
+        h = Math.max(h, 2 + sm * 15);
+      }
+    }
+  }
+  else if (m.biome === "coast") {
+    // Mainland on West (x < coastX), Ocean on East (x > coastX) + offshore islands
+    const coastX = 560 + Math.sin(z * 0.0011 + s) * 280 + (nLow - 0.5) * 440;
+    const inland = coastX - x; // >0 land, <0 sea
+
+    if (inland > 0) {
+      const landFactor = smoothstep01(inland / 360);
+      if (m.mountainous) {
+        // Dramatic Norway Fjord cliffs & coastal peaks
+        h = 7.5 + landFactor * (22 + nLow * 58 + ridge * 175);
+      } else {
+        // Normandy gentle cliffs & rolling coastal bocage
+        h = 7.5 + landFactor * (14 + nLow * 26 + nMid * 9);
+      }
+    } else {
+      const seaDepth = smoothstep01((-inland) / 280);
+      h = 7.5 - seaDepth * 5.8;
+      // Two offshore coastal islands out in the sea
+      for (const [ix, iz, ir] of [[1750, -680, 380], [1620, 820, 340]]) {
+        const d = Math.hypot(x - ix, z - iz) + (nMid - 0.5) * 90;
+        if (d < ir) {
+          const sm = smoothstep01(1 - d / ir);
+          h = Math.max(h, 6 + sm * (m.mountainous ? 128 : 22));
+        }
+      }
+    }
+  }
+  else if (m.biome === "desert") {
+    if (m.mountainous) {
+      // Kasserine Pass: stepped flat-top desert mesas & canyon ridges
+      const rawH = 12 + nLow * 52 + ridge * 185;
+      h = rawH > 72 ? 72 + Math.floor((rawH - 72) / 26) * 24 + (rawH - 72) % 26 * 0.35 : rawH;
+    } else {
+      // El Alamein: sweeping sand dunes & flat desert basins
+      const dune = Math.sin(x * 0.0055 + z * 0.0032 + nLow * 4.0) * 5.5;
+      h = 13 + nLow * 18 + dune;
+    }
+  }
+  else if (m.biome === "arctic") {
+    // Frozen sea channel slicing through the eastern flank + icy lakes
+    const fjordX = 940 + Math.sin(z * 0.0014 + s) * 340 + (nLow - 0.5) * 380;
+    const inland = fjordX - x;
+    if (inland > 0) {
+      const lf = smoothstep01(inland / 290);
+      if (m.mountainous) {
+        h = 7.5 + lf * (18 + nLow * 52 + Math.pow(ridge, 1.15) * 215);
+      } else {
+        h = 7.5 + lf * (10 + nLow * 24 + nMid * 8);
+      }
+    } else {
+      h = 7.5 - smoothstep01((-inland) / 220) * 5.2;
+    }
+  }
+  else {
+    // FIELDS & COUNTRYSIDE (kursk_fields flat / ardennes_hills mountainous)
+    if (m.mountainous) {
+      h = 14 + nLow * 54 + ridge * 170 + nMid * 12;
+    } else {
+      h = 12 + nLow * 22 + nMid * 7;
+    }
   }
 
+  // Gentle outer map border mountains on non-ocean maps
+  if (m.biome !== "ocean") {
+    const edge = Math.max(Math.abs(x), Math.abs(z));
+    if (edge > 2500) {
+      const t = smoothstep01((edge - 2500) / 700);
+      const isSeaSide = (m.biome === "coast" || m.biome === "arctic") && x > 700;
+      if (!isSeaSide) h += t * (m.mountainous ? 135 : 68);
+    }
+  }
+
+  // Flatten both opposing runways cleanly at y = 14 so takeoff & landing always work smoothly
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
-    const dx = Math.max(0, Math.abs(x - rw.x) - (rw.width * 0.5 + 80));
-    const dz = Math.max(0, Math.abs(z - rw.z) - (rw.length * 0.5 + 90));
+    const dx = Math.max(0, Math.abs(x - rw.x) - (rw.width * 0.5 + 85));
+    const dz = Math.max(0, Math.abs(z - rw.z) - (rw.length * 0.5 + 95));
     const dist = Math.hypot(dx, dz);
-    if (dist < 260) {
-      const blend = 1 - dist / 260;
-      const smooth = blend * blend * (3 - 2 * blend);
+    if (dist < 280) {
+      const smooth = smoothstep01(1 - dist / 280);
       h = h * (1 - smooth) + rw.y * smooth;
     }
   }
 
-  return Math.max(2, h);
+  return Math.max(1.5, h);
+}
+
+export function isWaterAt(x, z, mapId = "kursk_fields") {
+  const m = getMapDef(mapId);
+  if (m.waterLevel === null || m.waterLevel === undefined) return false;
+  if (getRunwayAt(x, z, 12, 18)) return false;
+  return sampleTerrainHeight(x, z, mapId) <= m.waterLevel + 0.15;
+}
+
+export function sampleSurfaceHeight(x, z, mapId = "kursk_fields") {
+  const m = getMapDef(mapId);
+  const h = sampleTerrainHeight(x, z, mapId);
+  if (m.waterLevel !== null && m.waterLevel !== undefined) {
+    return Math.max(h, m.waterLevel);
+  }
+  return h;
 }
 
 // ==================== PURE-JS QUATERNION & 3D FLIGHT MATH ====================
@@ -142,8 +400,6 @@ export function dot3(a, b) {
 }
 
 // ==================== 17 WWI & WWII AIRCRAFT (5 NATIONS • TIERS I–IV) ====================
-// groundPitch: Taildragger nose-up angle in radians at low ground speed (~0.18–0.23 rad = 10°–13°)
-// Twin-engine / tricycle planes sit lower or level on the runway.
 export const AIRCRAFT = {
   // ---------------- TIER I (WWI STARTERS — FREE) ----------------
   sopwith_camel: {
@@ -256,7 +512,7 @@ export const AIRCRAFT = {
     gunOffsets: [[-1.6, -0.05, 1.4], [1.6, -0.05, 1.4]],
     damage: 32, fireRate: 6.8, muzzleSpeed: 425, spread: 0.013, ammo: 320,
     pros: "Out-turns every WWII monoplane • Very low stall speed • Punchy 20mm",
-    cons: "Paper-thin 135 HP frame • Slow dive speed • Low cannon velocity"
+    cons: "Paper-thin 135 HP frame • Flammable wing fuel tanks • Low dive speed"
   },
 
   bf109_e: {
@@ -304,7 +560,7 @@ export const AIRCRAFT = {
     maxHp: 360, weaponName: "2x 23mm VYa Heavy Cannons",
     gunOffsets: [[-1.65, -0.1, 1.5], [1.65, -0.1, 1.5]],
     damage: 54, fireRate: 5.5, muzzleSpeed: 465, spread: 0.012, ammo: 260,
-    pros: "Armored 360 HP bathtub • Shreds airframes with 23mm • Survives rough forced landings",
+    pros: "Armored 360 HP bathtub • Shreds airframes with 23mm • Self-sealing tanks",
     cons: "Slow roll & heavy inertia • Bleeds energy fast in climbs"
   },
 
@@ -328,7 +584,7 @@ export const AIRCRAFT = {
     id: "xp50", name: "XP-50 Skyrocket", nation: "usa", tier: 3,
     era: "WWII Twin-Engine", role: "High-Climb Twin Interceptor", price: 3100,
     shape: "twin_engine", colorBase: "#64748b", colorAccent: "#f59e0b",
-    groundPitch: 0.02, // Tricycle nose gear -> sits level on runway!
+    groundPitch: 0.02,
     mass: 4700, maxThrust: 28800, maxSpeed: 124, diveMaxSpeed: 180,
     stallSpeed: 43, takeoffSpeed: 46,
     pitchRate: 1.30, rollRate: 1.92, yawRate: 0.66,
