@@ -1,722 +1,833 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>HEAVY AIR — 5v5 Prop Combat Simulator</title>
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
-  }
-}
-</script>
-<style>
-  * { box-sizing: border-box; user-select: none; }
-  html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: #090d14; color: #e2e8f0;
-    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-  }
-  .hidden { display: none !important; }
-  .mono { font-family: "Consolas", "Courier New", monospace; }
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HEAVY AIR — WWII Aerial Combat & Tech Trees</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0b111b; color: #f1f5f9;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .muted { color: #94a3b8; }
 
-  #gameCanvas {
-    position: fixed; inset: 0; width: 100vw; height: 100vh;
-    display: block; z-index: 4; cursor: none;
-  }
+    /* Fullscreen 3D Canvas (Used for both 3D Hangar & Flight World!) */
+    #gameCanvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: block; z-index: 1;
+    }
 
-  .scroll-y {
-    overflow-y: auto; overflow-x: hidden; min-height: 0;
-    scrollbar-width: thin;
-    scrollbar-color: #d97706 rgba(15, 23, 42, 0.75);
-  }
-  .scroll-y::-webkit-scrollbar { width: 6px; }
-  .scroll-y::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.7); }
-  .scroll-y::-webkit-scrollbar-thumb { background: #d97706; border-radius: 999px; }
+    /* Buttons & Badges */
+    .btn {
+      background: rgba(30, 41, 59, 0.92); color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px; padding: 7px 13px;
+      font-size: 0.78rem; font-weight: 800; letter-spacing: 0.03em;
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .btn:hover:not(:disabled) { background: rgba(51, 65, 85, 0.98); border-color: #cbd5e1; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-sm { padding: 4px 9px; font-size: 0.70rem; }
+    .btn-lg { padding: 10px 20px; font-size: 0.88rem; }
+    .btn-amber {
+      background: linear-gradient(180deg, #f59e0b, #d97706); color: #0f172a;
+      border-color: #fbbf24;
+    }
+    .btn-amber:hover:not(:disabled) { background: linear-gradient(180deg, #fbbf24, #f59e0b); }
+    .btn-blue {
+      background: linear-gradient(180deg, #2563eb, #1d4ed8); color: #f8fafc;
+      border-color: #60a5fa;
+    }
+    .btn-blue:hover:not(:disabled) { background: linear-gradient(180deg, #3b82f6, #2563eb); }
+    .btn-green {
+      background: linear-gradient(180deg, #16a34a, #15803d); color: #f8fafc;
+      border-color: #4ade80;
+    }
+    .btn-green:hover:not(:disabled) { background: linear-gradient(180deg, #22c55e, #16a34a); }
+    .btn-red {
+      background: linear-gradient(180deg, #dc2626, #b91c1c); color: #f8fafc;
+      border-color: #f87171;
+    }
+    .btn-red:hover:not(:disabled) { background: linear-gradient(180deg, #ef4444, #dc2626); }
 
-  /* AVIATION MILITARY BUTTONS, INPUTS & SELECTS */
-  .btn {
-    padding: 7px 12px;
-    border: 1px solid rgba(148, 163, 184, 0.36);
-    border-radius: 3px;
-    background: linear-gradient(180deg, #1e293b, #0f172a);
-    color: #f1f5f9; font-weight: 800; font-size: 0.73rem;
-    letter-spacing: 0.8px; text-transform: uppercase; cursor: pointer;
-    transition: border-color 0.14s, background 0.14s, transform 0.08s;
-    white-space: nowrap;
-  }
-  .btn:hover:not(:disabled) {
-    border-color: #f59e0b;
-    background: linear-gradient(180deg, #334155, #1e293b);
-    transform: translateY(-1px);
-  }
-  .btn:disabled { opacity: 0.40; cursor: not-allowed; }
-  .btn-amber {
-    background: linear-gradient(180deg, #d97706, #92400e);
-    border-color: #fbbf24; color: #fffbeb;
-  }
-  .btn-amber:hover:not(:disabled) { background: linear-gradient(180deg, #f59e0b, #b45309); }
-  .btn-green {
-    background: linear-gradient(180deg, #15803d, #14532d);
-    border-color: #4ade80; color: #f0fdf4;
-  }
-  .btn-red {
-    background: linear-gradient(180deg, #b91c1c, #7f1d1d);
-    border-color: #f87171; color: #fef2f2;
-  }
-  .btn-blue {
-    background: linear-gradient(180deg, #1d4ed8, #1e3a8a);
-    border-color: #60a5fa; color: #eff6ff;
-  }
-  .btn-sm { padding: 4px 8px; font-size: 0.66rem; }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 4px;
+      font-size: 0.64rem; font-weight: 900; letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .badge-amber { background: rgba(245, 158, 11, 0.22); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.45); }
+    .badge-blue  { background: rgba(59, 130, 246, 0.22); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.45); }
+    .badge-green { background: rgba(34, 197, 94, 0.22);  color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.45); }
+    .badge-red   { background: rgba(239, 68, 68, 0.22);  color: #f87171; border: 1px solid rgba(248, 113, 113, 0.45); }
+    .badge-slate { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+    .badge-gold  { background: linear-gradient(90deg, rgba(245,158,11,0.32), rgba(234,179,8,0.22)); color: #fde68a; border: 1px solid #f59e0b; }
 
-  input[type="text"], input[type="password"] {
-    width: 100%; padding: 9px 11px; margin: 4px 0 11px;
-    background: rgba(10, 15, 24, 0.92); color: #f8fafc;
-    border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 3px;
-    font-size: 0.88rem; user-select: text; outline: none;
-  }
-  input:focus { border-color: #f59e0b; box-shadow: 0 0 10px rgba(245, 158, 11, 0.25); }
+    .glass {
+      background: rgba(11, 18, 30, 0.84);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      backdrop-filter: blur(7px);
+      border-radius: 10px;
+    }
 
-  select.map-select {
-    padding: 8px 10px;
-    background: #0f172a; color: #f8fafc;
-    border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 3px;
-    font-size: 0.74rem; font-weight: 800; outline: none; cursor: pointer;
-    max-width: 260px;
-  }
-  select.map-select:focus { border-color: #fbbf24; }
-  select.map-select option { background: #0f172a; color: #f8fafc; }
+    /* ==================== LOGIN SCREEN ==================== */
+    #loginScreen {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #17253a, #090e17 75%);
+    }
+    .login-card {
+      width: 390px; max-width: 92vw; padding: 26px 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .login-card h1 {
+      font-size: 1.75rem; font-weight: 900; letter-spacing: 0.12em;
+      color: #f8fafc; text-align: center;
+    }
+    .login-sub {
+      text-align: center; font-size: 0.74rem; color: #f59e0b;
+      font-weight: 700; letter-spacing: 0.08em; margin: 4px 0 18px;
+    }
+    .input-field {
+      width: 100%; padding: 10px 12px; border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(15, 23, 42, 0.92); color: #f8fafc;
+      font-size: 0.88rem; margin-bottom: 10px; outline: none;
+    }
+    .input-field:focus { border-color: #f59e0b; }
+    .auth-err {
+      background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(248, 113, 113, 0.45);
+      color: #fca5a5; padding: 7px 10px; border-radius: 6px;
+      font-size: 0.74rem; margin-bottom: 10px;
+    }
 
-  .panel {
-    background: rgba(11, 17, 27, 0.90);
-    backdrop-filter: blur(8px);
-    border: 1px solid rgba(148, 163, 184, 0.26);
-    border-radius: 4px; padding: 9px 11px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.62);
-  }
-  .muted { color: #94a3b8; font-size: 0.72rem; }
-  .badge {
-    font-size: 0.62rem; font-weight: 800; padding: 2px 6px; border-radius: 3px;
-    text-transform: uppercase; letter-spacing: 0.5px; display: inline-block;
-    white-space: nowrap;
-  }
-  .badge-amber { background: rgba(245, 158, 11, 0.16); border: 1px solid #f59e0b; color: #fde68a; }
-  .badge-blue  { background: rgba(59, 130, 246, 0.20); border: 1px solid #60a5fa; color: #bfdbfe; }
-  .badge-red   { background: rgba(239, 68, 68, 0.20);  border: 1px solid #f87171; color: #fecaca; }
-  .badge-green { background: rgba(34, 197, 94, 0.18);  border: 1px solid #4ade80; color: #bbf7d0; }
-  .badge-slate { background: rgba(148, 163, 184, 0.16); border: 1px solid #94a3b8; color: #e2e8f0; }
+    /* ==================== FULL 3D HANGAR OVERLAY ==================== */
+    #hangarScreen {
+      position: fixed; inset: 0; z-index: 15;
+      pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 12px 16px;
+    }
+    #hangarScreen .interactive { pointer-events: auto; }
 
-  /* ==================== LOGIN SCREEN ==================== */
-  #loginScreen {
-    position: fixed; inset: 0; z-index: 50;
-    display: flex; justify-content: center; align-items: center; padding: 20px;
-    background:
-      radial-gradient(ellipse at 50% 22%, rgba(245, 158, 11, 0.16), transparent 56%),
-      radial-gradient(ellipse at 18% 82%, rgba(59, 130, 246, 0.14), transparent 52%),
-      linear-gradient(180deg, #101927 0%, #070b12 100%);
-  }
-  .login-card {
-    width: 100%; max-width: 450px;
-    background: rgba(11, 17, 27, 0.95);
-    border: 1px solid rgba(245, 158, 11, 0.42);
-    border-top: 3px solid #f59e0b;
-    border-radius: 4px; padding: 24px 24px 20px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85);
-  }
-  .title-main {
-    text-align: center; font-size: 2.05rem; font-weight: 900; letter-spacing: 5px;
-    color: #f8fafc; text-shadow: 0 2px 20px rgba(245, 158, 11, 0.35);
-  }
-  .title-sub {
-    text-align: center; font-size: 0.70rem; font-weight: 800; letter-spacing: 2.5px;
-    color: #f59e0b; text-transform: uppercase; margin: 4px 0 12px;
-  }
-  .tab-row { display: flex; gap: 6px; margin-bottom: 10px; }
-  .tab-row .btn { flex: 1; }
-  .auth-err {
-    background: rgba(185, 28, 28, 0.28); border: 1px solid #f87171;
-    color: #fecaca; padding: 8px 10px; border-radius: 3px;
-    font-size: 0.74rem; font-weight: 700; margin-bottom: 10px;
-  }
+    .hangar-top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 10px 14px; flex-wrap: wrap;
+    }
+    .hangar-brand {
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .hangar-logo {
+      font-size: 1.15rem; font-weight: 900; letter-spacing: 0.1em; color: #fbbf24;
+    }
+    .hangar-controls {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    select.map-select {
+      background: rgba(15, 23, 42, 0.95); color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.38); border-radius: 6px;
+      padding: 7px 10px; font-size: 0.76rem; font-weight: 700; outline: none;
+    }
 
-  /* ==================== HANGAR LOBBY SCREEN (ZERO OVERLAP LAYOUT) ==================== */
-  #hangarScreen {
-    position: fixed; inset: 0; z-index: 40;
-    display: flex; flex-direction: column; gap: 10px; padding: 12px;
-    overflow: hidden;
-    background:
-      radial-gradient(ellipse at 70% 30%, rgba(245, 158, 11, 0.10), transparent 55%),
-      linear-gradient(180deg, #0f172a 0%, #070b12 100%);
-  }
-  .hangar-top {
-    flex-shrink: 0; z-index: 2;
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    border-top: 2px solid #f59e0b;
-  }
-  .hangar-body {
-    flex: 1; min-height: 0; overflow: hidden;
-    display: grid; grid-template-columns: minmax(320px, 390px) 1fr; gap: 10px;
-  }
-  .roster-panel {
-    display: flex; flex-direction: column; min-height: 0; overflow: hidden; gap: 8px;
-  }
-  .nation-tabs {
-    display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0;
-  }
-  .tier-tabs {
-    display: flex; gap: 4px; align-items: center; flex-shrink: 0;
-    padding-bottom: 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-  }
-  .plane-card {
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    border-left: 4px solid #64748b;
-    border-radius: 4px; padding: 8px 10px; margin-bottom: 7px;
-    cursor: pointer; transition: border-color 0.14s, background 0.14s;
-  }
-  .plane-card:hover { background: rgba(30, 41, 59, 0.92); border-color: #94a3b8; }
-  .plane-card.selected {
-    border-color: #f59e0b; border-left-color: #f59e0b;
-    background: rgba(38, 34, 24, 0.90);
-  }
-  .plane-card.equipped { border-left-color: #4ade80; }
+    .hangar-middle {
+      flex: 1; display: flex; justify-content: space-between; align-items: flex-start;
+      padding: 12px 0; min-height: 0; pointer-events: none;
+    }
+    .selected-card {
+      width: 315px; max-width: 90vw; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .stat-mini-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px;
+      font-size: 0.71rem;
+    }
+    .stat-mini-item {
+      display: flex; justify-content: space-between;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14); padding-bottom: 2px;
+    }
+    .orbit-hint {
+      align-self: flex-end; padding: 6px 12px; font-size: 0.70rem;
+      color: #cbd5e1; background: rgba(11, 18, 30, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 999px;
+    }
 
-  .inspector-panel {
-    display: flex; flex-direction: column; min-height: 0; overflow: hidden; gap: 8px;
-  }
-  .inspector-head {
-    flex-shrink: 0;
-    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    padding-bottom: 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-  }
-  .inspector-grid {
-    flex: 1; min-height: 0; overflow: hidden;
-    display: grid; grid-template-columns: minmax(240px, 280px) 1fr; gap: 12px;
-  }
-  .inspector-left {
-    display: flex; flex-direction: column; gap: 7px;
-    min-height: 0; overflow-y: auto; padding-right: 4px;
-  }
-  #hangarPreviewCanvas {
-    width: 100%; height: 185px; flex-shrink: 0; display: block;
-    background: radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.14), rgba(9, 13, 20, 0.96));
-    border: 1px solid rgba(148, 163, 184, 0.30); border-radius: 4px;
-  }
-  .stat-row { margin-bottom: 7px; }
-  .stat-row-head { display: flex; justify-content: space-between; font-size: 0.71rem; font-weight: 800; margin-bottom: 3px; }
-  .stat-track { height: 7px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; }
-  .stat-fill { height: 100%; border-radius: 999px; transition: width 0.2s; }
+    /* Bottom Owned Aircraft Dock */
+    .hangar-dock {
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .dock-filters {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap;
+    }
+    .dock-filter-group {
+      display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    }
+    #ownedAircraftStrip {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px;
+      scrollbar-width: thin; scrollbar-color: #475569 transparent;
+    }
+    .owned-card {
+      flex: 0 0 186px; padding: 8px 10px; border-radius: 8px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      cursor: pointer; transition: all 0.14s ease;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .owned-card:hover { border-color: #93c5fd; background: rgba(30, 41, 59, 0.94); }
+    .owned-card.equipped {
+      border-color: #fbbf24; background: rgba(245, 158, 11, 0.16);
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.55) inset;
+    }
+    .owned-card.broken {
+      border-color: #ef4444; background: rgba(127, 29, 29, 0.35);
+    }
 
-  .hangar-bottom {
-    flex-shrink: 0; z-index: 2;
-    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-    border-bottom: 2px solid #f59e0b;
-  }
+    /* Progress Bar helper */
+    .bar-track {
+      width: 100%; height: 6px; background: rgba(15, 23, 42, 0.9);
+      border-radius: 99px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .bar-fill { height: 100%; transition: width 0.2s ease; }
 
-  /* ==================== IN-FLIGHT WAR THUNDER HUD (ZERO OVERLAP ZONES) ==================== */
-  #flightHud {
-    position: fixed; inset: 0; z-index: 20; pointer-events: none;
-  }
-  #flightHud .panel, #flightHud button { pointer-events: auto; }
+    /* ==================== LARGE DEDICATED TECH TREE WINDOW ==================== */
+    #techTreeModal {
+      position: fixed; inset: 0; z-index: 40;
+      background: rgba(5, 9, 17, 0.82); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .tt-window {
+      width: 1360px; max-width: 97vw; height: 90vh;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
+    }
+    .tt-header {
+      padding: 12px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.92);
+    }
+    .tt-nation-tabs {
+      display: flex; gap: 6px; flex-wrap: wrap;
+    }
+    .tt-subbar {
+      padding: 7px 16px; font-size: 0.73rem;
+      background: rgba(15, 23, 42, 0.65);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .tt-body {
+      flex: 1; overflow-y: auto; padding: 14px 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 18px 280px;
+      gap: 12px; align-items: start;
+    }
+    @media (max-width: 1050px) {
+      .tt-body { grid-template-columns: 1fr 1fr; }
+      .tt-divider { display: none; }
+    }
+    .tt-col {
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .tt-col-head {
+      text-align: center; padding: 8px; border-radius: 7px;
+      font-size: 0.78rem; font-weight: 900; letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+    }
+    .tt-col-head.prem {
+      background: linear-gradient(135deg, rgba(180, 83, 9, 0.45), rgba(113, 63, 18, 0.55));
+      border-color: rgba(245, 158, 11, 0.65); color: #fde68a;
+    }
+    .tt-divider {
+      width: 2px; height: 100%; min-height: 520px; justify-self: center;
+      background: linear-gradient(180deg, transparent, rgba(245, 158, 11, 0.55), transparent);
+    }
+    .tt-arrow {
+      text-align: center; font-size: 0.78rem; color: #64748b;
+      line-height: 0.85; margin: -4px 0;
+    }
+    .tt-node {
+      padding: 9px 10px; border-radius: 8px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+      display: flex; flex-direction: column; gap: 5px;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .tt-node:hover { transform: translateY(-1px); border-color: #93c5fd; }
+    .tt-node.owned { border-color: rgba(74, 222, 128, 0.52); background: rgba(20, 46, 34, 0.55); }
+    .tt-node.equipped { border-color: #fbbf24; box-shadow: 0 0 0 1px #fbbf24 inset; }
+    .tt-node.broken { border-color: #ef4444; background: rgba(100, 22, 22, 0.50); }
+    .tt-node.researching { border-color: #38bdf8; background: rgba(14, 48, 74, 0.62); }
+    .tt-node.researched { border-color: #f59e0b; background: rgba(66, 42, 14, 0.58); }
+    .tt-node.locked { opacity: 0.66; }
+    .tt-node.premium {
+      border-color: rgba(245, 158, 11, 0.65);
+      background: linear-gradient(160deg, rgba(66, 38, 10, 0.72), rgba(20, 25, 38, 0.94));
+    }
 
-  /* PROGRESSIVE G-FORCE BLACKOUT & REDOUT SCREEN OVERLAYS */
-  #gBlackOverlay, #gRedOverlay {
-    position: fixed; inset: 0; pointer-events: none; z-index: 29;
-    opacity: 0; will-change: opacity, background;
-  }
-  #gBlackOverlay {
-    background: radial-gradient(circle at 50% 50%, rgba(2, 4, 8, 0.78) 18%, rgba(0, 0, 0, 0.98) 78%);
-  }
-  #gRedOverlay {
-    background: radial-gradient(circle at 50% 50%, rgba(185, 28, 28, 0.32) 15%, rgba(153, 27, 27, 0.88) 82%);
-  }
+    /* Non-intrusive Corner 3D Hover Preview Tooltip */
+    #ttHoverPreview {
+      position: fixed; right: 20px; bottom: 20px; z-index: 60;
+      width: 262px; padding: 10px; pointer-events: none;
+      background: rgba(9, 14, 24, 0.96);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+    }
+    #ttHoverCanvas {
+      width: 240px; height: 135px; display: block; border-radius: 6px;
+      background: radial-gradient(circle at 50% 45%, #1e293b, #090e17);
+      margin-bottom: 7px;
+    }
 
-  /* DUAL CROSSHAIR: MOUSE-AIM TARGET CIRCLE + ACTUAL AIRCRAFT NOSE/GUN BORESIGHT */
-  #aimCircle {
-    position: fixed; width: 42px; height: 42px;
-    transform: translate(-50%, -50%);
-    border: 2px dashed rgba(248, 250, 252, 0.78);
-    border-radius: 50%;
-    box-shadow: 0 0 8px rgba(0, 0, 0, 0.75);
-    pointer-events: none; z-index: 26;
-  }
-  #aimCircle::after {
-    content: ""; position: absolute; top: 50%; left: 50%;
-    width: 4px; height: 4px; transform: translate(-50%, -50%);
-    background: rgba(248, 250, 252, 0.9); border-radius: 50%;
-  }
+    /* ==================== IN-FLIGHT HUD ==================== */
+    #flightHud {
+      position: fixed; inset: 0; z-index: 10; pointer-events: none;
+    }
+    #flightHud .interactive { pointer-events: auto; }
 
-  #noseReticle {
-    position: fixed; width: 32px; height: 32px;
-    transform: translate(-50%, -50%);
-    pointer-events: none; z-index: 27;
-  }
-  #noseReticle::before, #noseReticle::after {
-    content: ""; position: absolute; background: #4ade80;
-    box-shadow: 0 0 5px rgba(0, 0, 0, 0.95);
-  }
-  #noseReticle::before { top: 15px; left: 0; right: 0; height: 2px; }
-  #noseReticle::after  { left: 15px; top: 0; bottom: 0; width: 2px; }
-  #noseReticle .dot {
-    position: absolute; top: 13px; left: 13px; width: 6px; height: 6px;
-    border: 1.5px solid #fef08a; border-radius: 50%;
-  }
+    #gBlackOverlay, #gRedOverlay {
+      position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 2;
+    }
+    #enemyMarkersLayer, #baseMarkersLayer {
+      position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    }
+    .plane-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      font-size: 0.66rem; font-weight: 800; text-align: center;
+      text-shadow: 0 1px 3px #000; white-space: nowrap;
+    }
+    .plane-tag .box {
+      width: 14px; height: 14px; border: 1.5px solid currentColor;
+      margin: 2px auto 0; opacity: 0.75;
+    }
+    .base-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      font-size: 0.66rem; font-weight: 900; text-align: center;
+      text-shadow: 0 1px 3px #000; white-space: nowrap;
+      padding: 2px 6px; border-radius: 5px;
+      background: rgba(9, 14, 24, 0.68); border: 1px solid currentColor;
+    }
+    .base-hp-mini {
+      width: 54px; height: 4px; background: rgba(0,0,0,0.65);
+      margin: 2px auto 0; border-radius: 3px; overflow: hidden;
+    }
+    .base-hp-mini > div { height: 100%; background: currentColor; }
 
-  #hitMarker {
-    position: fixed; width: 28px; height: 28px;
-    transform: translate(-50%, -50%) rotate(45deg);
-    pointer-events: none; z-index: 28; opacity: 0; transition: opacity 0.12s;
-  }
-  #hitMarker::before, #hitMarker::after {
-    content: ""; position: absolute; background: #ef4444;
-  }
-  #hitMarker::before { top: 13px; left: 0; right: 0; height: 2px; }
-  #hitMarker::after  { left: 13px; top: 0; bottom: 0; width: 2px; }
+    /* Reticles */
+    #aimCircle {
+      position: fixed; width: 34px; height: 34px;
+      border: 2px solid rgba(255, 255, 255, 0.85); border-radius: 50%;
+      transform: translate(-50%, -50%); z-index: 6;
+      box-shadow: 0 0 6px rgba(0,0,0,0.65);
+    }
+    #noseReticle {
+      position: fixed; width: 22px; height: 22px;
+      transform: translate(-50%, -50%); z-index: 6;
+    }
+    #noseReticle::before, #noseReticle::after {
+      content: ""; position: absolute; background: #4ade80;
+      box-shadow: 0 0 4px #000;
+    }
+    #noseReticle::before { left: 10px; top: 0; width: 2px; height: 22px; }
+    #noseReticle::after  { top: 10px; left: 0; height: 2px; width: 22px; }
+    #noseReticle.gunner-mode::before, #noseReticle.gunner-mode::after { background: #f59e0b; }
 
-  #enemyMarkersLayer {
-    position: fixed; inset: 0; pointer-events: none; z-index: 21; overflow: hidden;
-  }
-  .plane-tag {
-    position: fixed; transform: translate(-50%, -100%);
-    font-size: 0.64rem; font-weight: 800; text-align: center; white-space: nowrap;
-    text-shadow: 0 1px 4px #000;
-  }
-  .plane-tag .box {
-    width: 13px; height: 13px; margin: 2px auto 0;
-    border: 1.5px solid currentColor;
-  }
+    #hitMarker {
+      position: fixed; width: 26px; height: 26px;
+      transform: translate(-50%, -50%) rotate(45deg);
+      opacity: 0; transition: opacity 0.08s linear; z-index: 7;
+    }
+    #hitMarker::before, #hitMarker::after {
+      content: ""; position: absolute; background: #ef4444;
+    }
+    #hitMarker::before { left: 12px; top: 0; width: 2.5px; height: 26px; }
+    #hitMarker::after  { top: 12px; left: 0; height: 2.5px; width: 26px; }
 
-  /* ZONE 1 — TOP-CENTER SCOREBAR (Never overlaps left/right panels) */
-  #battleTopBar {
-    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 10px;
-    width: min(500px, calc(100vw - 424px)); min-width: 300px;
-    justify-content: space-between; padding: 6px 12px; z-index: 23;
-  }
-  .ticket-col { width: 112px; flex-shrink: 1; }
-  .ticket-track { height: 6px; background: rgba(255, 255, 255, 0.10); border-radius: 999px; overflow: hidden; margin-top: 3px; }
+    /* Top Match Scoreboard Bar */
+    .hud-top-bar {
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; padding: 7px 14px; z-index: 12;
+    }
+    .team-col { width: 175px; display: flex; flex-direction: column; gap: 3px; }
+    .team-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.72rem; font-weight: 800; }
+    .base-dots { display: flex; gap: 4px; align-items: center; }
+    .base-dot {
+      width: 11px; height: 11px; border-radius: 2px; transform: rotate(45deg);
+      border: 1px solid rgba(255,255,255,0.4);
+    }
+    .base-dot.dead { opacity: 0.22; background: #475569 !important; }
 
-  /* ZONE 2 — TOP-LEFT FLIGHT TELEMETRY */
-  #flightInstruments {
-    position: fixed; top: 10px; left: 10px; width: 202px;
-    font-size: 0.76rem; font-weight: 800; z-index: 23;
-  }
-  .inst-row {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 2px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.12);
-  }
-  .inst-lbl { color: #94a3b8; font-size: 0.66rem; letter-spacing: 0.7px; }
-  .inst-val { color: #f8fafc; font-size: 0.80rem; }
+    .hud-top-right {
+      position: fixed; top: 10px; right: 12px; z-index: 14;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+    }
+    #killFeed {
+      display: flex; flex-direction: column; gap: 4px; align-items: flex-end; max-width: 310px;
+    }
+    .kf-item {
+      background: rgba(11, 18, 30, 0.80); border-right: 3px solid #f59e0b;
+      padding: 4px 9px; border-radius: 4px; font-size: 0.70rem; font-weight: 700;
+    }
 
-  /* ZONE 3 — BOTTOM-LEFT WAR THUNDER PART DAMAGE & FIRE SCHEMATIC */
-  #partDamageBox {
-    position: fixed; bottom: 10px; left: 10px; width: 202px;
-    z-index: 23; padding: 8px 10px;
-  }
-  .part-grid {
-    display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: center;
-  }
-  .part-list { display: flex; flex-direction: column; gap: 3px; font-size: 0.66rem; font-weight: 800; }
-  .part-list-row { display: flex; justify-content: space-between; gap: 4px; }
+    /* Warnings & Progress Popups */
+    .hud-warnings {
+      position: fixed; top: 96px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 14;
+    }
+    .warn-pill {
+      padding: 5px 14px; border-radius: 6px; font-weight: 900; font-size: 0.80rem;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      background: rgba(153, 27, 27, 0.88); color: #fef2f2;
+      border: 1px solid #f87171; animation: pulseWarn 0.85s infinite alternate;
+    }
+    @keyframes pulseWarn { from { opacity: 0.75; } to { opacity: 1; } }
 
-  .part-burning {
-    animation: burnPulse 0.34s infinite alternate;
-  }
-  @keyframes burnPulse {
-    from { fill: #f97316; stroke: #fef08a; }
-    to   { fill: #dc2626; stroke: #f97316; }
-  }
+    .progress-popup {
+      width: 280px; padding: 8px 12px; text-align: center; font-size: 0.76rem; font-weight: 800;
+    }
 
-  /* ZONE 4 — TOP-RIGHT AIR RADAR */
-  #radarWrap {
-    position: fixed; top: 10px; right: 10px; width: 174px; padding: 7px; z-index: 23;
-  }
-  #radarCanvas {
-    display: block; width: 158px; height: 158px; border-radius: 50%;
-    background: radial-gradient(circle, #0d1b2a, #060b12);
-    border: 1.5px solid rgba(74, 222, 128, 0.45);
-  }
+    #toastFeed {
+      position: fixed; bottom: 185px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; gap: 4px; align-items: center; z-index: 55;
+      pointer-events: none;
+    }
+    .toast-item {
+      background: rgba(11, 18, 30, 0.92); border-left: 3px solid #f59e0b;
+      padding: 6px 13px; border-radius: 5px; font-size: 0.76rem; font-weight: 800;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    }
 
-  /* ZONE 5 — MID-RIGHT KILL FEED (Cleanly below radar, above controls) */
-  #killFeed {
-    position: fixed; top: 204px; right: 10px; width: 236px; max-height: 150px;
-    overflow: hidden;
-    display: flex; flex-direction: column; gap: 4px; pointer-events: none; z-index: 22;
-  }
-  .kf-item {
-    background: rgba(11, 17, 27, 0.84); border-right: 3px solid #f59e0b;
-    padding: 4px 8px; border-radius: 2px; font-size: 0.66rem; font-weight: 700; text-align: right;
-  }
+    /* Bottom Left Flight Instruments */
+    .hud-bottom-left {
+      position: fixed; bottom: 12px; left: 12px; z-index: 12;
+      width: 270px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .inst-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 0.76rem; font-weight: 800;
+    }
 
-  /* ZONE 6 — BOTTOM-RIGHT CONTROLS GUIDE */
-  #controlsHint {
-    position: fixed; bottom: 10px; right: 10px; width: 244px;
-    font-size: 0.64rem; line-height: 1.44; z-index: 23; padding: 7px 10px;
-  }
+    /* Bottom Center Controls Bar */
+    .hud-controls-bar {
+      position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+      padding: 5px 12px; font-size: 0.67rem; color: #cbd5e1;
+      background: rgba(11, 18, 30, 0.72); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 999px; white-space: nowrap; z-index: 12;
+    }
 
-  /* ZONE 7 — UPPER-CENTER WARNINGS, FIRE, G-LOC, 10s REPAIR & J-EJECT BARS */
-  #warningStack {
-    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center; gap: 6px;
-    pointer-events: none; z-index: 35; width: min(410px, 74vw);
-  }
-  .warn-banner {
-    padding: 5px 14px; border-radius: 3px; font-weight: 900;
-    font-size: 0.78rem; letter-spacing: 1.2px; text-transform: uppercase;
-    background: rgba(153, 27, 27, 0.90); border: 1.5px solid #f87171; color: #fef2f2;
-    animation: pulseWarn 0.55s infinite alternate; text-align: center;
-  }
-  .warn-banner.gloc {
-    background: rgba(15, 23, 42, 0.95); border-color: #facc15; color: #fef08a;
-  }
-  .warn-banner.fire {
-    background: rgba(154, 52, 18, 0.94); border-color: #fb923c; color: #ffedd5;
-    box-shadow: 0 0 18px rgba(249, 115, 22, 0.55);
-  }
-  .progress-banner {
-    width: 100%; max-width: 310px;
-    background: rgba(11, 17, 27, 0.92); border: 1.5px solid #38bdf8;
-    border-radius: 4px; padding: 7px 10px; text-align: center;
-  }
-  .progress-banner.eject { border-color: #f97316; }
-  @keyframes pulseWarn { from { opacity: 0.65; } to { opacity: 1; } }
+    /* Bottom Right Radar + Part Damage Schematic */
+    .hud-bottom-right {
+      position: fixed; bottom: 12px; right: 12px; z-index: 12;
+      display: flex; align-items: flex-end; gap: 10px;
+    }
+    .damage-box {
+      padding: 8px 10px; width: 138px; text-align: center;
+    }
+    .part-burning {
+      fill: #f97316 !important; stroke: #fef08a !important;
+      animation: pulseWarn 0.45s infinite alternate;
+    }
+    .radar-box {
+      padding: 8px; text-align: center;
+    }
+    #radarCanvas {
+      border-radius: 50%; display: block;
+      border: 1.5px solid rgba(74, 222, 128, 0.45);
+      background: radial-gradient(circle, #122216, #060b12);
+    }
 
-  #respawnBanner {
-    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    padding: 13px 24px; font-size: 0.98rem; font-weight: 900; letter-spacing: 1.6px;
-    text-align: center; background: rgba(11, 17, 27, 0.94);
-    border: 2px solid #f59e0b; border-radius: 4px; color: #fde68a; z-index: 36;
-  }
+    /* ==================== MATCH END OVERLAY ==================== */
+    #matchEndOverlay {
+      position: fixed; inset: 0; z-index: 45;
+      background: rgba(5, 9, 17, 0.85); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .end-card {
+      width: 780px; max-width: 96vw; max-height: 90vh; overflow-y: auto;
+      padding: 20px 22px; display: flex; flex-direction: column; gap: 12px;
+    }
+    table.score-table {
+      width: 100%; border-collapse: collapse; font-size: 0.76rem;
+    }
+    table.score-table th, table.score-table td {
+      padding: 6px 8px; text-align: left;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    table.score-table th { color: #94a3b8; font-size: 0.68rem; text-transform: uppercase; }
+  </style>
 
-  /* ZONE 8 — BOTTOM-CENTER TOAST FEED (Clear of left damage box & right controls!) */
-  #toastFeed {
-    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-    width: min(380px, calc(100vw - 480px)); min-width: 240px;
-    display: flex; flex-direction: column-reverse; gap: 4px;
-    pointer-events: none; z-index: 70;
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+    }
   }
-  .toast-item {
-    background: rgba(11, 17, 27, 0.94);
-    border: 1px solid rgba(148, 163, 184, 0.30);
-    border-left: 3px solid #f59e0b; padding: 6px 10px; border-radius: 3px;
-    font-size: 0.72rem; font-weight: 700; text-align: center;
-  }
-
-  /* MATCH END MODAL */
-  .overlay {
-    position: fixed; inset: 0; z-index: 60;
-    background: rgba(5, 8, 14, 0.84); backdrop-filter: blur(6px);
-    display: flex; justify-content: center; align-items: center; padding: 16px;
-  }
-  .modal-box {
-    width: 100%; max-width: 720px; max-height: 88vh;
-    display: flex; flex-direction: column;
-    background: #0c1320; border: 1px solid rgba(245, 158, 11, 0.45);
-    border-top: 3px solid #f59e0b; border-radius: 4px; padding: 18px 20px;
-  }
-  table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
-  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(148, 163, 184, 0.16); }
-  th { color: #f59e0b; font-size: 0.67rem; text-transform: uppercase; letter-spacing: 0.8px; }
-
-  @media (max-width: 980px) {
-    .hangar-body { grid-template-columns: 1fr; overflow-y: auto; }
-    .inspector-grid { grid-template-columns: 1fr; }
-    #controlsHint { display: none; }
-    #battleTopBar { width: min(360px, 60vw); }
-    #toastFeed { width: min(320px, 75vw); }
-  }
-</style>
+  </script>
 </head>
 <body>
 
-<canvas id="gameCanvas" class="hidden"></canvas>
+  <!-- Shared 3D Canvas (3D Airfield Hangar in Lobby + 3D Combat Sky in Match) -->
+  <canvas id="gameCanvas"></canvas>
 
-<!-- ==================== PILOT SIGN-IN SCREEN ==================== -->
-<div id="loginScreen">
-  <div class="login-card">
-    <div class="title-main">HEAVY AIR</div>
-    <div class="title-sub">WWI &amp; WWII 5v5 Realistic Prop Combat</div>
-    <div class="muted" style="text-align:center; margin-bottom:14px; line-height:1.45;">
-      17 WWI/WWII aircraft, 10 historical WWII maps (Fields, Coasts, Pacific Islands, Desert &amp; Arctic),
-      localized fires &amp; part damage, G-Force Blackout/Redout, manual gear [G] &amp; instant Bot Mode.
-    </div>
+  <!-- Global Floating Toast Feed -->
+  <div id="toastFeed"></div>
 
-    <div id="connStatus" class="muted" style="text-align:center; margin-bottom:12px;">Connecting to Airfield Server...</div>
+  <!-- ==================== 1. PILOT LOGIN / ENLIST SCREEN ==================== -->
+  <div id="loginScreen">
+    <div class="glass login-card">
+      <h1>HEAVY AIR</h1>
+      <div class="login-sub">WWII AERIAL COMBAT • 6 NATIONS • TECH TREES</div>
 
-    <div class="tab-row">
-      <button id="tabLoginBtn" class="btn btn-amber">Pilot Sign-In</button>
-      <button id="tabRegBtn" class="btn">Enlist New Pilot</button>
-    </div>
-
-    <div id="authError" class="auth-err hidden"></div>
-
-    <label class="muted" for="nickInput">PILOT CALLSIGN</label>
-    <input type="text" id="nickInput" maxlength="18" placeholder="e.g. RedBaron_07" autocomplete="username" />
-
-    <label class="muted" for="passInput">PASSWORD</label>
-    <input type="password" id="passInput" maxlength="32" placeholder="Minimum 4 characters" autocomplete="current-password" />
-
-    <button id="authSubmitBtn" class="btn btn-amber" style="width:100%; padding:11px; font-size:0.86rem;" disabled>
-      Enter Airfield Hangar
-    </button>
-  </div>
-</div>
-
-<!-- ==================== AIRFIELD HANGAR, NATIONS SHOP & MAP SELECTOR ==================== -->
-<div id="hangarScreen" class="hidden">
-  <div class="panel hangar-top">
-    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-      <span style="font-size:1.2rem; font-weight:900; letter-spacing:3px; color:#f8fafc;">HEAVY AIR</span>
-      <span id="hangarPilotName" class="badge badge-blue">PILOT</span>
-      <span id="hangarCredits" class="badge badge-amber">0 SILVER</span>
-      <span id="hangarStats" class="muted">0 Kills • 0 Wins • 0 Landings</span>
-    </div>
-    <div style="display:flex; align-items:center; gap:8px;">
-      <span id="hangarOnline" class="badge badge-green">1 ONLINE</span>
-      <button id="hangarMuteBtn" class="btn btn-sm">SFX On</button>
-    </div>
-  </div>
-
-  <div class="hangar-body">
-    <!-- Left: Nations & Tier Filtered Aircraft Shop -->
-    <div class="panel roster-panel">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-size:0.72rem; font-weight:900; color:#f59e0b; letter-spacing:1.1px;">AIRCRAFT HANGAR BY NATION</span>
-        <span id="rosterCountTxt" class="muted" style="font-size:0.66rem;">17 Aircraft</span>
+      <div style="display:flex; gap:8px; margin-bottom:14px;">
+        <button id="tabLoginBtn" class="btn btn-amber" style="flex:1;">Pilot Sign-In</button>
+        <button id="tabRegBtn" class="btn" style="flex:1;">Enlist New Pilot</button>
       </div>
-      <div id="nationTabs" class="nation-tabs"></div>
-      <div id="tierFilterBar" class="tier-tabs"></div>
-      <div id="aircraftList" class="scroll-y" style="flex:1; padding-right:4px;"></div>
-    </div>
 
-    <!-- Right: 3D Preview + Detailed Flight Characteristics -->
-    <div class="panel inspector-panel">
-      <div class="inspector-head">
-        <div>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <span id="planeDetailName" style="font-size:1.15rem; font-weight:900; letter-spacing:1.2px;">CAMEL F.1</span>
-            <span id="planeDetailTier" class="badge badge-blue">TIER I</span>
-            <span id="planeDetailNation" class="badge badge-slate">BRITAIN</span>
-            <span id="planeDetailEra" class="badge badge-amber">WWI BIPLANE</span>
-          </div>
-          <div id="planeDetailRole" class="muted" style="margin-top:2px;">Ultra-Light Dogfighter</div>
+      <input id="nickInput" class="input-field" type="text" maxlength="18" placeholder="Pilot Callsign (3–18 chars)" autocomplete="username" />
+      <input id="passInput" class="input-field" type="password" maxlength="32" placeholder="Password (4–32 chars)" autocomplete="current-password" />
+
+      <div id="authError" class="auth-err hidden"></div>
+
+      <button id="authSubmitBtn" class="btn btn-amber btn-lg" style="width:100%;" disabled>Enter Airfield Hangar</button>
+      <div id="connStatus" class="muted" style="font-size:0.72rem; text-align:center; margin-top:10px;">Connecting to Heavy Air server...</div>
+    </div>
+  </div>
+
+  <!-- ==================== 2. FULL 3D AIRFIELD HANGAR SCREEN ==================== -->
+  <div id="hangarScreen" class="hidden">
+    <!-- Top Header Bar -->
+    <div class="glass hangar-top interactive">
+      <div class="hangar-brand">
+        <span class="hangar-logo">✈ HEAVY AIR</span>
+        <span id="hangarPilotName" style="font-weight:900; font-size:0.86rem;">PILOT</span>
+        <span id="hangarCredits" class="badge badge-amber mono">0 SILVER</span>
+        <span id="hangarOnline" class="badge badge-green">1 ONLINE</span>
+        <span id="hangarStats" class="muted" style="font-size:0.72rem;">0 Kills • 0 Assists • 0 Wins</span>
+      </div>
+
+      <div class="hangar-controls">
+        <button id="openTechTreeBtn" class="btn btn-amber">🌳 TECH TREE</button>
+        <select id="mapSelect" class="map-select" title="Select WWII Theater"></select>
+        <button id="queueBtn" class="btn btn-blue">⚔ PvP Battle</button>
+        <button id="botModeBtn" class="btn btn-green">🤖 Solo vs Bots (30%)</button>
+        <button id="hangarMuteBtn" class="btn btn-sm">SFX On</button>
+      </div>
+
+      <div id="queueStatusBox" class="hidden" style="width:100%; display:flex; align-items:center; justify-content:space-between; padding-top:8px; border-top:1px solid rgba(148,163,184,0.2); gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="badge badge-blue">SEARCHING PVP</span>
+          <span id="queueTierTxt" class="badge badge-slate">TIER I–II</span>
+          <span id="queuePlayersTxt" class="mono" style="font-size:0.78rem; font-weight:800;">PILOTS: 1 / 10</span>
+          <span id="queueTimerTxt" class="mono" style="font-size:0.78rem; color:#facc15; font-weight:800;">BOT FILL IN 02:00</span>
         </div>
-        <button id="planeActionBtn" class="btn btn-green">Selected for Sortie</button>
-      </div>
-
-      <div class="inspector-grid">
-        <div class="inspector-left scroll-y">
-          <canvas id="hangarPreviewCanvas" width="280" height="185"></canvas>
-          <div class="panel" style="padding:7px 9px; background:rgba(15,23,42,0.75);">
-            <div class="muted" style="font-size:0.63rem; text-transform:uppercase; font-weight:800; color:#f59e0b;">Armament</div>
-            <div id="planeDetailWeapon" style="font-size:0.76rem; font-weight:800; margin-top:2px;">-</div>
-          </div>
-          <div class="panel" style="padding:7px 9px; background:rgba(20,83,45,0.22); border-color:rgba(74,222,128,0.32);">
-            <div style="font-size:0.63rem; font-weight:800; color:#4ade80; text-transform:uppercase;">Strengths</div>
-            <div id="planeDetailPros" style="font-size:0.70rem; margin-top:2px; line-height:1.32;">-</div>
-          </div>
-          <div class="panel" style="padding:7px 9px; background:rgba(127,29,29,0.22); border-color:rgba(248,113,113,0.32);">
-            <div style="font-size:0.63rem; font-weight:800; color:#f87171; text-transform:uppercase;">Weaknesses</div>
-            <div id="planeDetailCons" style="font-size:0.70rem; margin-top:2px; line-height:1.32;">-</div>
-          </div>
-        </div>
-
-        <div class="scroll-y" style="padding-right:4px;" id="planeStatsBox"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Bottom Sortie Bar: WWII Map Selector + PvP Tier Queue (±1 Tier) + Solo vs Bots -->
-  <div class="panel hangar-bottom">
-    <div style="min-width:220px; flex:1;">
-      <div style="font-size:0.80rem; font-weight:900; letter-spacing:1.1px;">
-        5v5 AIRFIELD BATTLE — BALANCED ±1 TIER MATCHMAKING
-      </div>
-      <div id="hangarTierBracketTxt" class="muted">
-        Selected Tier I matches against Tier I–II • PvP Queue waits up to 2 min • Bot Mode instant (30% Silver).
-      </div>
-      <div id="hangarMapDescTxt" class="muted" style="color:#cbd5e1; margin-top:2px;">
-        Random WWII Theater — Fields, Coasts, Pacific Islands, Desert &amp; Arctic.
-      </div>
-    </div>
-
-    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-      <div style="display:flex; align-items:center; gap:6px;">
-        <span class="muted" style="font-size:0.65rem; font-weight:800; letter-spacing:0.6px;">MAP:</span>
-        <select id="mapSelect" class="map-select"></select>
-      </div>
-
-      <div id="queueStatusBox" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <span id="queueTierTxt" class="badge badge-slate">TIER I–II</span>
-        <span id="queuePlayersTxt" class="badge badge-blue">PILOTS: 1 / 10</span>
-        <span id="queueTimerTxt" class="badge badge-amber mono">BOT FILL IN 02:00</span>
         <button id="queueCancelBtn" class="btn btn-red btn-sm">Cancel Queue</button>
       </div>
-      <button id="botModeBtn" class="btn btn-blue" style="padding:10px 15px;">
-        Solo vs Bots (Instant • 30%)
-      </button>
-      <button id="queueBtn" class="btn btn-amber" style="padding:10px 18px; font-size:0.82rem;">
-        Launch 5v5 PvP Queue
-      </button>
     </div>
-  </div>
-</div>
 
-<!-- ==================== IN-FLIGHT WAR THUNDER HUD ==================== -->
-<div id="flightHud" class="hidden">
-  <div id="gBlackOverlay"></div>
-  <div id="gRedOverlay"></div>
-  <div id="enemyMarkersLayer"></div>
-  <div id="aimCircle"></div>
-  <div id="noseReticle"><div class="dot"></div></div>
-  <div id="hitMarker"></div>
+    <!-- Middle Overlay: Selected Aircraft Info (Left) + Open 3D Hangar Center -->
+    <div class="hangar-middle">
+      <div class="glass selected-card interactive">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+          <div>
+            <div id="selPlaneName" style="font-size:1.02rem; font-weight:900; color:#f8fafc;">CAMEL F.1</div>
+            <div id="selPlaneRole" class="muted" style="font-size:0.70rem;">Starter WWI Dogfighter</div>
+          </div>
+          <div style="display:flex; flex-direction:column; align-items:flex-end; gap:3px;">
+            <span id="selPlaneTier" class="badge badge-amber">TIER I</span>
+            <span id="selPlaneClass" class="badge badge-blue">FIGHTER</span>
+          </div>
+        </div>
 
-  <!-- ZONE 1: Top-Center 5v5 Tickets, Timer & Active WWII Map -->
-  <div id="battleTopBar" class="panel">
-    <div class="ticket-col">
-      <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:900;">
-        <span style="color:#60a5fa;">BLUE</span><span id="blueTicketsTxt" class="mono">15</span>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <span id="selPlaneNation" class="badge badge-slate">🇬🇧 BRITAIN</span>
+          <span id="selPlaneMults" class="badge badge-green">1.0x XP • 1.0x SILVER</span>
+        </div>
+
+        <div id="selBrokenBox" class="hidden" style="background:rgba(153,27,27,0.45); border:1px solid #ef4444; border-radius:6px; padding:7px 9px; display:flex; flex-direction:column; gap:5px;">
+          <div style="font-size:0.73rem; font-weight:900; color:#fca5a5;">⚠ AIRCRAFT BROKEN — CANNOT FLY</div>
+          <div id="selBrokenCostTxt" class="muted" style="font-size:0.69rem; color:#fecaca;">Repair required: 0 Silver</div>
+          <button id="repairSelectedBtn" class="btn btn-red btn-sm">🔧 Pay Repair</button>
+        </div>
+
+        <div id="selPlaneArmament" style="font-size:0.72rem; color:#fde68a; font-weight:700;"></div>
+
+        <div id="selPlaneQuickStats" class="stat-mini-grid"></div>
+
+        <!-- Active Nation Research Bar -->
+        <div id="selResearchBox" style="background:rgba(15,23,42,0.75); border:1px solid rgba(56,189,248,0.32); border-radius:6px; padding:7px 9px;">
+          <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:800; margin-bottom:4px;">
+            <span style="color:#38bdf8;">ACTIVE RESEARCH</span>
+            <span id="selResearchTxt" class="mono" style="color:#cbd5e1;">0 / 0 XP</span>
+          </div>
+          <div id="selResearchName" style="font-size:0.76rem; font-weight:900; margin-bottom:4px;">—</div>
+          <div class="bar-track"><div id="selResearchBar" class="bar-fill" style="width:0%; background:#38bdf8;"></div></div>
+        </div>
+
+        <div id="hangarTierBracketTxt" class="muted" style="font-size:0.66rem; line-height:1.3;"></div>
+        <div id="hangarMapDescTxt" class="muted" style="font-size:0.66rem; line-height:1.3;"></div>
       </div>
-      <div class="ticket-track"><div id="blueTicketsBar" style="height:100%; width:100%; background:#3b82f6;"></div></div>
+
+      <div class="orbit-hint">Drag background to orbit 3D Hangar</div>
     </div>
 
-    <div style="text-align:center;">
-      <div id="matchTimerTxt" class="mono" style="font-size:0.98rem; font-weight:900; color:#fde68a; line-height:1.1;">10:00</div>
-      <div style="display:flex; gap:4px; justify-content:center; align-items:center; margin-top:3px; flex-wrap:wrap;">
-        <span id="myTeamBadge" class="badge badge-blue">BLUE</span>
-        <span id="matchModeBadge" class="badge badge-slate">TIER I–II</span>
-        <span id="myScoreTxt" class="muted mono" style="font-size:0.65rem;">K:0 D:0</span>
+    <!-- Bottom Owned Aircraft List (Filter by All / Nation / Tier / Class) -->
+    <div class="glass hangar-dock interactive">
+      <div class="dock-filters">
+        <div class="dock-filter-group">
+          <span style="font-size:0.72rem; font-weight:900; color:#fbbf24; margin-right:4px;">MY HANGAR</span>
+          <span id="ownedCountTxt" class="badge badge-slate">0 Owned</span>
+          <div id="hangarNationFilter" class="dock-filter-group" style="margin-left:6px;"></div>
+        </div>
+        <div class="dock-filter-group">
+          <div id="hangarTierFilter" class="dock-filter-group"></div>
+          <div id="hangarClassFilter" class="dock-filter-group" style="margin-left:6px;"></div>
+        </div>
+      </div>
+      <div id="ownedAircraftStrip"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 3. LARGE DEDICATED TECH TREE WINDOW ==================== -->
+  <div id="techTreeModal" class="hidden">
+    <div class="glass tt-window">
+      <div class="tt-header">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span style="font-size:1.05rem; font-weight:900; letter-spacing:0.06em; color:#fbbf24;">🌳 NATIONAL TECH TREE</span>
+          <div id="ttNationTabs" class="tt-nation-tabs"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span id="ttCreditsTxt" class="badge badge-amber mono">0 SILVER</span>
+          <button id="closeTechTreeBtn" class="btn btn-red btn-sm">✕ Close</button>
+        </div>
+      </div>
+
+      <div class="tt-subbar">
+        <div id="ttActiveResearchTxt" style="font-weight:800; color:#38bdf8;">Select an aircraft to research. XP earned only counts for the nation you fly!</div>
+        <div class="muted">Hover any aircraft for 3D Preview • Same class & tier gives best XP efficiency</div>
+      </div>
+
+      <div class="tt-body">
+        <div class="tt-col">
+          <div class="tt-col-head">✈ Fighters</div>
+          <div id="ttColFighter" class="tt-col"></div>
+        </div>
+
+        <div class="tt-col">
+          <div class="tt-col-head">⚡ Interceptors</div>
+          <div id="ttColInterceptor" class="tt-col"></div>
+        </div>
+
+        <div class="tt-col">
+          <div class="tt-col-head">💣 Attack / Bombers</div>
+          <div id="ttColBomber" class="tt-col"></div>
+        </div>
+
+        <div class="tt-divider"></div>
+
+        <div class="tt-col">
+          <div class="tt-col-head prem">★ Premium Aircraft</div>
+          <div id="ttColPremium" class="tt-col"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Corner 3D Miniature Hover Tooltip (Appears on Tech Tree Hover without blocking) -->
+  <div id="ttHoverPreview" class="hidden">
+    <canvas id="ttHoverCanvas" width="240" height="135"></canvas>
+    <div id="ttPrevName" style="font-weight:900; font-size:0.86rem; color:#f8fafc;"></div>
+    <div id="ttPrevBadges" style="display:flex; gap:4px; flex-wrap:wrap; margin:4px 0 6px;"></div>
+    <div id="ttPrevStats" style="font-size:0.69rem; color:#cbd5e1; line-height:1.42;"></div>
+  </div>
+
+  <!-- ==================== 4. IN-FLIGHT COMBAT HUD ==================== -->
+  <div id="flightHud" class="hidden">
+    <div id="gBlackOverlay"></div>
+    <div id="gRedOverlay"></div>
+    <div id="baseMarkersLayer"></div>
+    <div id="enemyMarkersLayer"></div>
+
+    <div id="aimCircle" class="hidden"></div>
+    <div id="noseReticle" class="hidden"></div>
+    <div id="hitMarker"></div>
+
+    <!-- Top Scoreboard: 4 Bases + Tickets + Points -->
+    <div class="glass hud-top-bar">
+      <div class="team-col">
+        <div class="team-row">
+          <span style="color:#60a5fa;">BLUE</span>
+          <span id="blueScoreTxt" class="mono" style="color:#93c5fd;">0 PTS</span>
+          <span class="mono">✈ <span id="blueTicketsTxt">15</span></span>
+        </div>
+        <div class="bar-track"><div id="blueTicketsBar" class="bar-fill" style="width:100%; background:#3b82f6;"></div></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
+          <span class="muted" style="font-size:0.60rem; font-weight:800;">BASES</span>
+          <div id="blueBasesIcons" class="base-dots"></div>
+        </div>
+      </div>
+
+      <div style="text-align:center; min-width:110px;">
+        <div id="matchTimerTxt" class="mono" style="font-size:1.05rem; font-weight:900;">10:00</div>
+        <div style="display:flex; justify-content:center; gap:4px; margin:2px 0;">
+          <span id="myTeamBadge" class="badge badge-blue">BLUE</span>
+          <span id="matchModeBadge" class="badge badge-slate">PVP</span>
+        </div>
+        <div id="myScoreTxt" class="mono muted" style="font-size:0.66rem; font-weight:800;">K:0 A:0 D:0</div>
+      </div>
+
+      <div class="team-col">
+        <div class="team-row">
+          <span class="mono"><span id="redTicketsTxt">15</span> ✈</span>
+          <span id="redScoreTxt" class="mono" style="color:#fca5a5;">0 PTS</span>
+          <span style="color:#f87171;">RED</span>
+        </div>
+        <div class="bar-track"><div id="redTicketsBar" class="bar-fill" style="width:100%; background:#ef4444;"></div></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
+          <div id="redBasesIcons" class="base-dots"></div>
+          <span class="muted" style="font-size:0.60rem; font-weight:800;">BASES</span>
+        </div>
       </div>
     </div>
 
-    <div class="ticket-col">
-      <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:900;">
-        <span id="redTicketsTxt" class="mono">15</span><span style="color:#f87171;">RED</span>
+    <div class="hud-top-right">
+      <div class="interactive" style="display:flex; gap:6px;">
+        <button id="hudMuteBtn" class="btn btn-sm">SFX</button>
+        <button id="leaveMatchBtn" class="btn btn-red btn-sm">Return to Hangar</button>
       </div>
-      <div class="ticket-track"><div id="redTicketsBar" style="height:100%; width:100%; background:#ef4444;"></div></div>
+      <div id="killFeed"></div>
     </div>
-  </div>
 
-  <!-- ZONE 2: Top-Left Flight Telemetry -->
-  <div id="flightInstruments" class="panel mono">
-    <div class="inst-row"><span class="inst-lbl">THROTTLE</span><span id="hudThrTxt" class="inst-val" style="color:#fbbf24;">25%</span></div>
-    <div class="stat-track" style="margin:3px 0 5px;"><div id="hudThrBar" class="stat-fill" style="width:25%; background:#f59e0b;"></div></div>
+    <!-- Center Warnings -->
+    <div class="hud-warnings">
+      <div id="fireWarning" class="warn-pill hidden" style="background:rgba(194,65,12,0.92); border-color:#fb923c;">🔥 FIRE 🔥</div>
+      <div id="glocWarning" class="warn-pill hidden">⚠ G-LOC ⚠</div>
+      <div id="redoutWarning" class="warn-pill hidden">⚠ NEGATIVE -G REDOUT ⚠</div>
+      <div id="stallWarning" class="warn-pill hidden">⚠ STALLING — NOSE DOWN & THROTTLE UP ⚠</div>
+      <div id="pullUpWarning" class="warn-pill hidden">⚠ PULL UP — TERRAIN ⚠</div>
+      <div id="respawnBanner" class="glass progress-popup hidden" style="color:#facc15; border-color:#f59e0b;"></div>
 
-    <div class="inst-row"><span class="inst-lbl">IAS SPEED</span><span id="hudSpdTxt" class="inst-val">0 km/h</span></div>
-    <div class="inst-row"><span class="inst-lbl">STALL SPD</span><span id="hudStallRefTxt" class="inst-val" style="color:#94a3b8; font-size:0.72rem;">79 km/h</span></div>
-    <div class="inst-row"><span class="inst-lbl">ALTITUDE</span><span id="hudAltTxt" class="inst-val">14 m</span></div>
-    <div class="inst-row"><span class="inst-lbl">G-LOAD</span><span id="hudGTxt" class="inst-val">1.0 G</span></div>
-    <div class="inst-row"><span class="inst-lbl">AMMO</span><span id="hudAmmoTxt" class="inst-val" style="color:#fde68a;">600</span></div>
-    <div class="inst-row"><span class="inst-lbl">GEAR [G]</span><span id="hudGearTxt" class="inst-val" style="color:#4ade80;">DOWN</span></div>
+      <div id="repairBox" class="glass progress-popup hidden" style="border-color:#38bdf8;">
+        <div id="repairSecTxt" style="color:#38bdf8; margin-bottom:5px;">REPAIRING: 10.0s</div>
+        <div class="bar-track"><div id="repairBarFill" class="bar-fill" style="width:0%; background:#38bdf8;"></div></div>
+      </div>
 
-    <div class="inst-row" style="margin-top:3px;"><span class="inst-lbl">AIRFRAME</span><span id="hudHpTxt" class="inst-val">100%</span></div>
-    <div class="stat-track" style="margin:3px 0 5px;"><div id="hudHpBar" class="stat-fill" style="width:100%; background:#4ade80;"></div></div>
-
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-top:4px;">
-      <span id="hudLandStatus" class="badge badge-green">ON RUNWAY</span>
-      <button id="hudMuteBtn" class="btn btn-sm">SFX</button>
-    </div>
-    <button id="leaveMatchBtn" class="btn btn-red btn-sm" style="width:100%; margin-top:5px;">Return to Hangar</button>
-  </div>
-
-  <!-- ZONE 3: Bottom-Left Localized Part Damage & Fire Schematic -->
-  <div id="partDamageBox" class="panel">
-    <div style="font-size:0.64rem; font-weight:900; color:#f59e0b; letter-spacing:0.8px; margin-bottom:5px;">
-      AIRFRAME MODULES
-    </div>
-    <div class="part-grid">
-      <svg viewBox="0 0 80 80" width="72" height="72" style="display:block; margin:0 auto;">
-        <rect id="partEngine" x="33" y="5" width="14" height="17" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <rect id="partFuselage" x="34" y="22" width="12" height="36" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <rect id="partWingL" x="4" y="27" width="30" height="13" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <rect id="partWingR" x="46" y="27" width="30" height="13" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-        <rect id="partTail" x="24" y="58" width="32" height="14" rx="2" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
-      </svg>
-      <div class="part-list mono">
-        <div class="part-list-row"><span class="muted">ENG</span><span id="partEngineTxt" style="color:#4ade80;">100%</span></div>
-        <div class="part-list-row"><span class="muted">L-WING</span><span id="partWingLTxt" style="color:#4ade80;">100%</span></div>
-        <div class="part-list-row"><span class="muted">R-WING</span><span id="partWingRTxt" style="color:#4ade80;">100%</span></div>
-        <div class="part-list-row"><span class="muted">TAIL</span><span id="partTailTxt" style="color:#4ade80;">100%</span></div>
+      <div id="ejectBox" class="glass progress-popup hidden" style="border-color:#ef4444;">
+        <div id="ejectSecTxt" style="color:#f87171; margin-bottom:5px;">HOLD [J] TO EJECT: 2.0s</div>
+        <div class="bar-track"><div id="ejectBarFill" class="bar-fill" style="width:0%; background:#ef4444;"></div></div>
       </div>
     </div>
-  </div>
 
-  <!-- ZONE 4: Top-Right 360 Air Radar + Active Map Label -->
-  <div id="radarWrap" class="panel">
-    <canvas id="radarCanvas" width="158" height="158"></canvas>
-    <div id="radarMapTxt" class="muted" style="text-align:center; font-size:0.60rem; margin-top:3px; color:#cbd5e1; font-weight:800;">
-      AIR RADAR • RUNWAYS
-    </div>
-  </div>
-
-  <!-- ZONE 5: Mid-Right Kill Feed -->
-  <div id="killFeed"></div>
-
-  <!-- ZONE 6: Bottom-Right Controls Guide -->
-  <div id="controlsHint" class="panel">
-    <div style="color:#f59e0b; font-weight:800; margin-bottom:2px; letter-spacing:0.8px;">FLIGHT CONTROLS</div>
-    <div><b>Mouse</b> — Aim &amp; Pitch (Auto-Bank Turn Assist)</div>
-    <div><b>A / D</b> — Manual Roll • <b>W / S</b> — Throttle</div>
-    <div><b>LMB / Space</b> — Fire Guns (Along Nose)</div>
-    <div><b>G</b> — Landing Gear • <b>Hold J (2s)</b> — Eject</div>
-    <div><b>Hold C</b> — Free-Look • <b>V</b> — Cockpit / 3rd</div>
-    <div class="muted" style="font-size:0.60rem; margin-top:2px;">Cut throttle (S) &amp; dive to extinguish fires!</div>
-  </div>
-
-  <!-- ZONE 7: Upper-Center Flight Warnings, Fire, G-LOC, 10s Repair & 2s Eject Bars -->
-  <div id="warningStack">
-    <div id="fireWarning" class="warn-banner fire hidden">🔥 FIRE DETECTED — CUT THROTTLE (S) &amp; DIVE 🔥</div>
-    <div id="glocWarning" class="warn-banner gloc hidden">⚠ G-LOC — PILOT UNCONSCIOUS (NO CONTROLS) ⚠</div>
-    <div id="redoutWarning" class="warn-banner hidden">⚠ NEGATIVE G — REDOUT (-50% CONTROLS) ⚠</div>
-    <div id="stallWarning" class="warn-banner hidden">⚠ STALL — POINT NOSE DOWN &amp; FULL THROTTLE ⚠</div>
-    <div id="pullUpWarning" class="warn-banner hidden">⚠ PULL UP — LOW ALTITUDE ⚠</div>
-
-    <div id="repairBox" class="progress-banner hidden">
-      <div id="repairSecTxt" class="mono" style="font-size:0.74rem; font-weight:900; color:#7dd3fc; margin-bottom:4px;">
-        REPAIRING &amp; REARMING: 10.0s
+    <!-- Bottom Left Telemetry, Bombs & Gunners -->
+    <div class="glass hud-bottom-left">
+      <div class="inst-row">
+        <span class="muted">STATUS</span>
+        <span id="hudLandStatus" class="badge badge-green">ON RUNWAY</span>
       </div>
-      <div class="stat-track"><div id="repairBarFill" class="stat-fill" style="width:0%; background:#38bdf8;"></div></div>
+      <div>
+        <div class="inst-row" style="margin-bottom:3px;">
+          <span class="muted">THROTTLE</span>
+          <span id="hudThrTxt" class="mono" style="color:#fbbf24;">25%</span>
+        </div>
+        <div class="bar-track"><div id="hudThrBar" class="bar-fill" style="width:25%; background:#f59e0b;"></div></div>
+      </div>
+      <div class="inst-row">
+        <span class="muted">AIRSPEED (Stall <span id="hudStallRefTxt">80 km/h</span>)</span>
+        <span id="hudSpdTxt" class="mono">0 km/h</span>
+      </div>
+      <div class="inst-row">
+        <span class="muted">ALTITUDE / G-LOAD</span>
+        <span class="mono"><span id="hudAltTxt">16 m</span> • <span id="hudGTxt">+1.0 G</span></span>
+      </div>
+      <div class="inst-row">
+        <span class="muted">GEAR [G] / AMMO</span>
+        <span class="mono"><span id="hudGearTxt" style="color:#4ade80;">DOWN</span> • <span id="hudAmmoTxt">600 / 600</span></span>
+      </div>
+      <div id="hudBombsRow" class="inst-row hidden">
+        <span style="color:#facc15;">BOMBS [X / HOLD X]</span>
+        <span id="hudBombsTxt" class="mono" style="color:#fde68a;">0 / 0</span>
+      </div>
+      <div id="hudGunnerRow" class="inst-row hidden">
+        <span style="color:#38bdf8;">TURRETS [T]</span>
+        <span id="hudGunnerTxt" class="badge badge-blue">AUTO GUNNERS</span>
+      </div>
     </div>
 
-    <div id="ejectBox" class="progress-banner eject hidden">
-      <div id="ejectSecTxt" class="mono" style="font-size:0.74rem; font-weight:900; color:#fdba74; margin-bottom:4px;">
-        HOLD [J] TO EJECT: 2.0s
+    <!-- Bottom Center Controls Reminder -->
+    <div class="hud-controls-bar">
+      <b>Mouse</b> Aim • <b>W/S</b> Throttle • <b>A/D</b> Roll • <b>LMB/Space</b> Fire • <b>X / Hold X</b> Bombs • <b>T</b> Gunners • <b>G</b> Gear • <b>C</b> Look • <b>V</b> View • <b>Hold J</b> Eject
+    </div>
+
+    <!-- Bottom Right Damage Schematic + Air Radar -->
+    <div class="hud-bottom-right">
+      <div class="glass damage-box">
+        <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:800; margin-bottom:3px;">
+          <span class="muted">AIRFRAME</span>
+          <span id="hudHpTxt" class="mono" style="color:#4ade80;">100%</span>
+        </div>
+        <div class="bar-track" style="margin-bottom:6px;"><div id="hudHpBar" class="bar-fill" style="width:100%; background:#4ade80;"></div></div>
+        <svg viewBox="0 0 100 92" width="84" height="76" style="display:block; margin:0 auto;">
+          <rect id="partEngine" x="43" y="6" width="14" height="16" rx="3" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
+          <rect id="partFuselage" x="44" y="22" width="12" height="44" rx="3" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
+          <polygon id="partWingL" points="44,30 6,38 6,48 44,46" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
+          <polygon id="partWingR" points="56,30 94,38 94,48 56,46" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
+          <polygon id="partTail" points="44,66 28,78 28,84 72,84 72,78 56,66" fill="#4ade80" stroke="#0f172a" stroke-width="2" />
+        </svg>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:2px; font-size:0.62rem; font-weight:800; margin-top:4px;">
+          <div>ENG <span id="partEngineTxt">100%</span></div>
+          <div>TAIL <span id="partTailTxt">100%</span></div>
+          <div>L-W <span id="partWingLTxt">100%</span></div>
+          <div>R-W <span id="partWingRTxt">100%</span></div>
+        </div>
       </div>
-      <div class="stat-track"><div id="ejectBarFill" class="stat-fill" style="width:0%; background:#f97316;"></div></div>
+
+      <div class="glass radar-box">
+        <div id="radarMapTxt" class="muted" style="font-size:0.60rem; font-weight:900; margin-bottom:4px; letter-spacing:0.05em;">RADAR</div>
+        <canvas id="radarCanvas" width="154" height="154"></canvas>
+      </div>
     </div>
   </div>
 
-  <div id="respawnBanner" class="hidden">AIRCRAFT DESTROYED — RESPAWNING ON RUNWAY...</div>
-</div>
+  <!-- ==================== 5. MATCH END & RESEARCH / REPAIR SUMMARY ==================== -->
+  <div id="matchEndOverlay" class="hidden">
+    <div class="glass end-card">
+      <div style="text-align:center;">
+        <div id="endWinnerTxt" style="font-size:1.85rem; font-weight:900; letter-spacing:0.08em;">VICTORY!</div>
+        <div id="endReasonTxt" class="muted" style="font-size:0.82rem; margin-top:3px;"></div>
+        <div id="endRewardTxt" class="badge badge-amber mono" style="margin-top:8px; font-size:0.80rem; padding:4px 12px;">+0 SILVER</div>
+      </div>
 
-<!-- ==================== MATCH END SCOREBOARD MODAL ==================== -->
-<div id="matchEndOverlay" class="overlay hidden">
-  <div class="modal-box">
-    <div style="text-align:center; margin-bottom:12px;">
-      <div id="endWinnerTxt" style="font-size:1.7rem; font-weight:900; letter-spacing:3px; color:#f59e0b;">VICTORY</div>
-      <div id="endReasonTxt" class="muted" style="margin-top:2px;">-</div>
-      <div id="endRewardTxt" class="badge badge-amber" style="margin-top:8px; font-size:0.78rem;">+220 SILVER</div>
-    </div>
-    <div class="scroll-y" style="flex:1; margin-bottom:12px;">
-      <table>
+      <!-- Research XP + Repair Settlement Box -->
+      <div id="endResearchBox" style="background:rgba(15,23,42,0.85); border:1px solid rgba(56,189,248,0.35); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:5px; font-size:0.78rem;">
+        <div id="endXpSummaryTxt" style="font-weight:800; color:#38bdf8;"></div>
+        <div id="endFfPenaltyTxt" class="hidden" style="font-weight:800; color:#f87171;"></div>
+        <div id="endRepairTxt" style="font-weight:800; color:#cbd5e1;"></div>
+      </div>
+
+      <table class="score-table">
         <thead>
-          <tr><th>Pilot</th><th>Team</th><th>Aircraft</th><th>Kills</th><th>Deaths</th></tr>
+          <tr>
+            <th>Pilot</th>
+            <th>Team</th>
+            <th>Aircraft</th>
+            <th>Kills</th>
+            <th>Assists</th>
+            <th>Base Dmg</th>
+            <th>Deaths</th>
+          </tr>
         </thead>
         <tbody id="endScoreboardBody"></tbody>
       </table>
+
+      <div style="text-align:center; margin-top:6px;">
+        <button id="returnHangarBtn" class="btn btn-amber btn-lg">Return to 3D Hangar</button>
+      </div>
     </div>
-    <button id="returnHangarBtn" class="btn btn-amber" style="width:100%; padding:10px;">
-      Return to Hangar
-    </button>
   </div>
-</div>
 
-<!-- ZONE 8: Bottom-Center Toast Feed -->
-<div id="toastFeed"></div>
-
-<script type="module" src="/ha/clientMain.js"></script>
+  <script type="module" src="/ha/clientMain.js"></script>
 </body>
 </html>
