@@ -583,11 +583,11 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
 
   const tierStep = clamp((def.tier || 1) - 1, 0, 7); // 0 (Tier I) -> 7 (Tier VIII)
-  const gOnset = 4.2 + tierStep * 0.42;            // 4.2 G (T-I) up to 7.14 G (T-VIII)
-  const negOnset = -(1.6 + tierStep * 0.24);        // -1.6 G (T-I) up to -3.28 G (T-VIII)
-  const gRateScale = clamp(1.0 - tierStep * 0.085, 0.36, 1.0);
-  const gRecScale = 1.0 + tierStep * 0.14;
-  const glocDurScale = clamp(1.0 - tierStep * 0.075, 0.45, 1.0);
+  const gOnset = 4.2 + tierStep * 0.45;            // 4.2 G (T-I) up to 7.35 G (T-VIII)
+  const negOnset = -(1.6 + tierStep * 0.25);        // -1.6 G (T-I) up to -3.35 G (T-VIII)
+  const gRateScale = clamp(1.0 - tierStep * 0.09, 0.34, 1.0);
+  const gRecScale = 1.0 + tierStep * 0.16;
+  const glocDurScale = clamp(1.0 - tierStep * 0.08, 0.44, 1.0);
 
   if (plane.onGround || plane.isBot) {
     plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * gRecScale * dt);
@@ -628,6 +628,10 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
       plane.gRed = Math.max(0, (plane.gRed || 0) - redRec * dt);
     }
   }
+
+  const gCtrlMult = (plane.glocTimer || 0) > 0
+    ? 0.0
+    : Math.min(1.0 - (plane.gBlack || 0) * 0.75, 1.0 - (plane.gRed || 0) * 0.50);
 
   // 2. PROGRESSIVE STALL & DIVE RECOVERY
   if (plane.onGround) {
