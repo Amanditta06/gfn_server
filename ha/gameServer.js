@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/gameServer.js — HEAVY AIR Authoritative Flight Combat Server (ESM)
-// Isolated Routes (/ha, /ha/ws) • PostgreSQL • 10 Historical WWII Maps
-// Instant Water Destruction • Localized Fire (Extinguish, Spread, Explode)
-// Tier (±1) Matchmaking • Instant Solo vs Bots (30%) • G-Force & Part Damage
+// Zero-Lag 15Hz Compact Array Protocol • perMessageDeflate: false
+// Client-Prediction Ack Sync • O(1) Terrain Cache • 10 Historical WWII Maps
+// Instant Water Destruction • Localized Fire • G-Force • Part Damage • Gear (G)
 // =========================================================================
 
 import path from "path";
@@ -16,10 +16,9 @@ import {
   MAP_LIST,
   getMapDef,
   getAircraftForTierBand,
-  getRunwayAt,
   sampleTerrainHeight,
   sampleSurfaceHeight,
-  isWaterAt,
+  stepFlightKinematics,
   quatNormalize,
   quatMultiply,
   quatFromAxisAngle,
@@ -35,7 +34,7 @@ const __dirname = path.dirname(__filename);
 const DB_KEY = "HA_DATA_V1";
 const TICK_RATE = 30;
 const TICK_MS = 1000 / TICK_RATE;
-const BROADCAST_EVERY_TICKS = 3; // 10 Hz compact snapshot (zero lag)
+const BROADCAST_EVERY_TICKS = 2; // 15 Hz compact numeric snapshot (zero lag)
 
 const ALLOWED_CLIENT_FILES = new Set([
   "index.html",
@@ -73,11 +72,6 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function smoothstep(edge0, edge1, x) {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
 function normalize3(x, y, z) {
   const l = Math.hypot(x, y, z);
   if (l < 1e-6) return { x: 0, y: 0, z: 1 };
@@ -111,7 +105,6 @@ function getFireBitmask(fires) {
   );
 }
 
-// Historical fuel-tank & structural flammability per aircraft
 function getAircraftFireProfile(def) {
   const id = def.id;
   if (id === "a6m2_zero") return { igniteMult: 1.55, selfSeal: 0.15, explodeMult: 1.35 };
@@ -194,7 +187,7 @@ export function attachHeavyAir(app, server, db = null) {
 
   if (db) setTimeout(() => loadAllFromDb(), 3600);
 
-  // ==================== ISOLATED HTTP ROUTES (/ha) & WS (/ha/ws) ====================
+  // ==================== ISOLATED HTTP ROUTES (/ha) & LOW-LATENCY WS (/ha/ws) ====================
   app.get("/ha", (req, res) => {
     res.set("Cache-Control", "no-store");
     res.sendFile(path.join(__dirname, "index.html"));
@@ -219,7 +212,8 @@ export function attachHeavyAir(app, server, db = null) {
     res.sendFile(path.join(__dirname, file));
   });
 
-  const wss = new WebSocketServer({ noServer: true });
+  // perMessageDeflate: false eliminates zlib CPU pauses & WebSocket latency jitter
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   setImmediate(() => {
     const existing = server.listeners("upgrade").slice();
     server.removeAllListeners("upgrade");
@@ -301,12 +295,12 @@ export function attachHeavyAir(app, server, db = null) {
     plane.hp = def.maxHp;
     plane.maxHp = def.maxHp;
     plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
-    plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 }; // 0 = off, >0 = burn age (sec)
+    plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
     plane.ammo = def.ammo;
     plane.maxAmmo = def.ammo;
     plane.alive = true;
     plane.onGround = true;
-    plane.landStatus = "runway"; // "air" | "runway" | "forced"
+    plane.landStatus = "runway";
     plane.gearBroken = false;
     plane.gearRetractable = !(def.shape === "biplane" || def.shape === "triplane");
     plane.gearDown = true;
@@ -314,7 +308,6 @@ export function attachHeavyAir(app, server, db = null) {
     plane.stallDropSign = Math.random() < 0.5 ? -1 : 1;
     plane.manualRollBlend = 0;
 
-    // Pilot G-Force & Consciousness Physiology
     plane.gForce = 1.0;
     plane.gBlack = 0;
     plane.gRed = 0;
@@ -330,6 +323,8 @@ export function attachHeavyAir(app, server, db = null) {
     plane.respawnAt = 0;
     plane.gunToggle = 0;
     plane.lastFfWarnAt = 0;
+    plane.lastInputSeq = 0;
+    plane.ackSeq = 0;
     plane.spawnAt = Date.now();
 
     if (plane.isBot && plane.aiState) {
@@ -388,6 +383,7 @@ export function attachHeavyAir(app, server, db = null) {
 
     let blueCount = 0;
     let redCount = 0;
+    let netIdxCounter = 0;
 
     humanIds.forEach((sid, idx) => {
       const s = sessions.get(sid);
@@ -398,6 +394,7 @@ export function attachHeavyAir(app, server, db = null) {
 
       const plane = {
         id: sid,
+        netIdx: netIdxCounter++,
         sessionId: sid,
         name: s.acc.name,
         isBot: false,
@@ -425,6 +422,7 @@ export function attachHeavyAir(app, server, db = null) {
         const acId = botPoolIds[pickIdx];
         const plane = {
           id: botId,
+          netIdx: netIdxCounter++,
           sessionId: null,
           name: `${pickBotName()} [BOT]`,
           isBot: true,
@@ -451,6 +449,19 @@ export function attachHeavyAir(app, server, db = null) {
 
     matches.set(matchId, match);
 
+    // Static match roster sent ONCE (eliminates repeating strings/keys in every 15Hz frame!)
+    const roster = Array.from(match.planes.values()).map((p) => ({
+      idx: p.netIdx,
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      ac: p.aircraftId,
+      bot: p.isBot ? 1 : 0,
+      mhp: p.maxHp,
+      mammo: p.maxAmmo,
+      gr: p.gearRetractable ? 1 : 0
+    }));
+
     for (const p of match.planes.values()) {
       if (p.isBot) continue;
       const s = sessions.get(p.sessionId);
@@ -461,13 +472,15 @@ export function attachHeavyAir(app, server, db = null) {
         mapId,
         mapName: mapDef.name,
         myId: p.id,
+        myIdx: p.netIdx,
         team: p.team,
         aircraftId: p.aircraftId,
         isBotMode: match.isBotMode,
         tierMin: match.tierMin,
         tierMax: match.tierMax,
         tickets: match.tickets,
-        durationSec: HA_CONFIG.matchDurationSec
+        durationSec: HA_CONFIG.matchDurationSec,
+        roster
       });
     }
   }
@@ -511,7 +524,7 @@ export function attachHeavyAir(app, server, db = null) {
   function ignitePart(plane, partKey, fromSpread = false) {
     if (!plane.fires) plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
     if (plane.fires[partKey] > 0) return false;
-    plane.fires[partKey] = 0.05; // Start burning
+    plane.fires[partKey] = 0.05;
     if (!plane.isBot) {
       const label = PART_LABELS[partKey] || partKey;
       const tip = partKey === "engine"
@@ -566,7 +579,6 @@ export function attachHeavyAir(app, server, db = null) {
       }
     }
 
-    // Realistic Fire Ignition Check (higher chance on Engine & Wing Fuel Tanks + heavy cannon rounds)
     if (hitPartKey && plane.hp > 0 && (!plane.fires || plane.fires[hitPartKey] <= 0)) {
       const baseChance =
         hitPartKey === "engine" ? 0.14 :
@@ -607,7 +619,6 @@ export function attachHeavyAir(app, server, db = null) {
       fires[k] += dt;
       const age = fires[k];
 
-      // 1. Gradual deterioration of the burning component + airframe HP
       const prevPart = plane.parts[k];
       const partBurnRate =
         k === "engine" ? 8.2 :
@@ -615,7 +626,6 @@ export function attachHeavyAir(app, server, db = null) {
       plane.parts[k] = Math.max(0, plane.parts[k] - partBurnRate * dt);
       plane.hp = Math.max(0, plane.hp - (k === "tail" ? 3.2 : 5.2) * dt);
 
-      // Alert pilot when fire burns a part all the way through
       if (prevPart > 0 && plane.parts[k] <= 0 && !plane.isBot) {
         if (k === "wingL") notifyPilot(plane, "FIRE BURNED OFF Left Wing!", "#ef4444");
         else if (k === "wingR") notifyPilot(plane, "FIRE BURNED OFF Right Wing!", "#ef4444");
@@ -623,17 +633,13 @@ export function attachHeavyAir(app, server, db = null) {
         else if (k === "engine") notifyPilot(plane, "FIRE KILLED the Engine!", "#ef4444");
       }
 
-      // 2. Probability to extinguish (depends heavily on WHERE the fire is & pilot technique!)
       let extPerSec = 0;
       if (k === "engine") {
-        // Engine fires respond strongly to cutting throttle + fast dive airflow
         extPerSec = 0.045 + (throttleCut ? 0.22 : 0) + (fastDive ? 0.14 : 0) + (plane.parts.engine <= 0 ? 0.10 : 0);
       } else if (k === "wingL" || k === "wingR") {
-        // Wing fuel-tank fires are stubborn; self-sealing tanks or very fast dives can snuff them out
         extPerSec = (0.032 + (fastDive ? 0.11 : 0)) * fireProf.selfSeal;
-        if (plane.parts[k] <= 0) extPerSec += 0.12; // Wing snapped -> fuel line torn off
+        if (plane.parts[k] <= 0) extPerSec += 0.12;
       } else {
-        // Tail structural fire burns out faster than fuel tanks
         extPerSec = 0.095 + (fastDive ? 0.12 : 0);
       }
 
@@ -643,7 +649,6 @@ export function attachHeavyAir(app, server, db = null) {
         continue;
       }
 
-      // 3. Gradual Fire Spread to adjacent aircraft zones if left burning
       if (age > 3.2) {
         const spreadProbPerSec = (k === "tail" ? 0.03 : 0.075) * (throttleCut && k === "engine" ? 0.35 : 1.0);
         if (Math.random() < spreadProbPerSec * dt) {
@@ -659,7 +664,6 @@ export function attachHeavyAir(app, server, db = null) {
         }
       }
 
-      // 4. Catastrophic Fuel-Tank / Engine Explosion risk if fire burns unchecked!
       const isFuelZone = (k === "wingL" || k === "wingR" || k === "engine");
       if (isFuelZone && age > 5.5) {
         const multiFireBonus = activeKeys.length >= 2 ? 1.8 : 1.0;
@@ -741,12 +745,7 @@ export function attachHeavyAir(app, server, db = null) {
     }
 
     if (isEject) {
-      match.events.push({
-        k: "eject",
-        x: Math.round(victim.x),
-        y: Math.round(victim.y + 3),
-        z: Math.round(victim.z)
-      });
+      match.events.push([2, Math.round(victim.x), Math.round(victim.y + 3), Math.round(victim.z)]);
     }
 
     broadcastMatch(match, {
@@ -765,7 +764,7 @@ export function attachHeavyAir(app, server, db = null) {
     });
   }
 
-  // ==================== REALISTIC FLIGHT PHYSICS, FIRES, WATER CRASH, G-FORCE & MANUAL GEAR ====================
+  // ==================== AUTHORITATIVE FLIGHT STEP (SHARED WITH 0MS CLIENT PREDICTION) ====================
   function stepPlanePhysics(match, plane, dt, now) {
     const mapId = match.mapId || "kursk_fields";
 
@@ -777,496 +776,145 @@ export function attachHeavyAir(app, server, db = null) {
       return;
     }
 
-    // Step onboard fires first (may damage parts, spread, extinguish, or detonate!)
     if (!stepPlaneFires(match, plane, dt, now)) return;
 
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
-    const inp = plane.input || {};
-    const basis = getPlaneBasis(plane.q);
     const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
 
-    const engineRatio = clamp(parts.engine / 100, 0, 1);
-    const engineDead = parts.engine <= 0;
-    const isUnconscious = (plane.glocTimer || 0) > 0;
+    const res = stepFlightKinematics(plane, def, plane.input || {}, dt, mapId, false);
+    plane.ackSeq = plane.lastInputSeq || 0;
 
-    const targetThrottle = engineDead
-      ? 0
-      : isUnconscious
-        ? plane.throttle
-        : clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
-    const spoolRate = targetThrottle > plane.throttle ? 0.68 : 0.92;
-    plane.throttle += clamp(targetThrottle - plane.throttle, -spoolRate * dt, spoolRate * dt);
-
-    const speed = Math.hypot(plane.vx, plane.vy, plane.vz);
-    const fwdSpeed = Math.max(0, dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.fwd));
-    const vertLocalVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.up);
-    const aoa = Math.atan2(-vertLocalVel, Math.max(3, fwdSpeed));
-
-    const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
-
-    const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
-    const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
-
-    // 1. REALISTIC G-FORCE PHYSIOLOGY (SPEED x PITCH -> PROGRESSIVE BLACKOUT, 1–2s G-LOC & REDOUT)
-    const rawG = plane.onGround
-      ? 1.0
-      : clamp(basis.up.y + (fwdSpeed * plane.angVel.p) / 9.81, -6.8, 12.0);
-    plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
-
-    if (plane.onGround || plane.isBot) {
-      plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * dt);
-      plane.gRed   = Math.max(0, (plane.gRed || 0) - 0.55 * dt);
-      plane.glocTimer = 0;
-      plane.peakG = 1.0;
-    } else if (plane.glocTimer > 0) {
-      plane.glocTimer = Math.max(0, plane.glocTimer - dt);
-      plane.gBlack = 1.0;
-      plane.gRed = Math.max(0, (plane.gRed || 0) - 0.35 * dt);
-      if (plane.glocTimer <= 0) {
-        plane.gBlack = 0.92;
-        plane.peakG = 1.0;
-      }
-    } else {
-      if (plane.gForce > 4.2) {
-        const excessG = plane.gForce - 4.2;
-        plane.peakG = Math.max(plane.peakG || 4.2, plane.gForce);
-        const blackRate = 0.085 + excessG * 0.088 + Math.max(0, excessG - 3.0) * 0.045;
-        plane.gBlack = clamp((plane.gBlack || 0) + blackRate * dt, 0, 1);
-
-        if (plane.gBlack >= 1.0) {
-          plane.glocTimer = clamp(1.0 + Math.max(0, plane.peakG - 5.2) * 0.22, 1.0, 2.0);
-        }
-      } else if (plane.gForce < 3.6) {
-        const recRate = 0.20 + clamp((3.6 - plane.gForce) * 0.055, 0, 0.22);
-        plane.gBlack = Math.max(0, (plane.gBlack || 0) - recRate * dt);
-        if (plane.gBlack < 0.08) plane.peakG = 1.0;
-      }
-
-      if (plane.gForce < -1.6) {
-        const negExcess = -1.6 - plane.gForce;
-        const redRate = 0.11 + negExcess * 0.145;
-        plane.gRed = clamp((plane.gRed || 0) + redRate * dt, 0, 1);
-      } else if (plane.gForce > -1.0) {
-        const redRec = 0.20 + clamp((plane.gForce + 1.0) * 0.055, 0, 0.20);
-        plane.gRed = Math.max(0, (plane.gRed || 0) - redRec * dt);
-      }
-    }
-
-    const gCtrlMult = (plane.glocTimer || 0) > 0
-      ? 0.0
-      : Math.min(1.0 - (plane.gBlack || 0) * 0.75, 1.0 - (plane.gRed || 0) * 0.50);
-
-    // 2. PROGRESSIVE REALISTIC STALL & DIVE-TECHNIQUE RECOVERY
-    if (plane.onGround) {
-      plane.stalling = 0;
-      plane.manualRollBlend = 0;
-    } else {
-      const noseDown = basis.fwd.y < -0.10;
-      const speedStallTarget = clamp((effStallSpeed * 1.12 - fwdSpeed) / (effStallSpeed * 0.62), 0, 1);
-      const aoaStallTarget = (Math.abs(aoa) > 0.64 && fwdSpeed < effStallSpeed * 1.32)
-        ? clamp((Math.abs(aoa) - 0.64) / 0.36, 0, 0.75)
-        : 0;
-      let targetStall = Math.max(speedStallTarget, aoaStallTarget);
-
-      if (noseDown && fwdSpeed >= effStallSpeed * 0.82 && Math.abs(aoa) < 0.56) {
-        targetStall *= 0.22;
-      }
-
-      if (targetStall > plane.stalling) {
-        const onsetRate = (noseDown ? 0.35 : 0.72) * dt;
-        plane.stalling = clamp(plane.stalling + Math.min(targetStall - plane.stalling, onsetRate), 0, 1);
-      } else {
-        const excess = Math.max(0, (fwdSpeed - effStallSpeed * 0.85) / Math.max(10, effStallSpeed));
-        const recRate = (1.30 + excess * 2.1 + (noseDown ? 0.65 : 0)) * dt;
-        plane.stalling = clamp(plane.stalling - Math.min(plane.stalling - targetStall, recRate), 0, 1);
-      }
-    }
-
-    // 3. WAR THUNDER MOUSE-AIM: STRONGER TURN BANK + GENTLE RETURN + ORGANIC A/D ROLL PRIORITY
-    const aimDir = normalize3(
-      Number.isFinite(inp.aimX) ? inp.aimX : basis.fwd.x,
-      Number.isFinite(inp.aimY) ? inp.aimY : basis.fwd.y,
-      Number.isFinite(inp.aimZ) ? inp.aimZ : basis.fwd.z
-    );
-
-    const localAimX = dot3(aimDir, basis.left);
-    const localAimY = dot3(aimDir, basis.up);
-    const localAimZ = dot3(aimDir, basis.fwd);
-
-    const manualRoll = clamp(Number.isFinite(inp.rollInput) ? inp.rollInput : 0, -1, 1);
-
-    let pitchCmd = 0; // + = Nose UP
-    let yawCmd   = 0; // + = Yaw RIGHT
-    let rollCmd  = 0; // + = Roll RIGHT
-
-    if ((plane.glocTimer || 0) <= 0) {
-      if (Math.abs(manualRoll) > 0.05) {
-        rollCmd = manualRoll;
-        plane.manualRollBlend = clamp((plane.manualRollBlend || 0) + 5.5 * dt, 0, 1);
-      }
-
-      if (!inp.freeLook) {
-        pitchCmd = clamp(localAimY * 2.55, -1, 1);
-        yawCmd   = clamp(-localAimX * 1.45, -1, 1);
-
-        if (localAimZ < 0) {
-          const bankPull = clamp(0.42 + Math.abs(localAimY) * 0.58, 0.45, 0.88);
-          pitchCmd = localAimY >= -0.25 ? bankPull : -0.68;
-        }
-
-        if (Math.abs(manualRoll) <= 0.05 && !plane.onGround) {
-          const tx = aimDir.x - basis.fwd.x * localAimZ;
-          const ty = aimDir.y - basis.fwd.y * localAimZ;
-          const tz = aimDir.z - basis.fwd.z * localAimZ;
-          const tMag = Math.hypot(tx, ty, tz);
-
-          const manualDecay = 0.28 + smoothstep(0.42, 0.90, tMag) * 0.48;
-          plane.manualRollBlend = Math.max(0, (plane.manualRollBlend || 0) - manualDecay * dt);
-
-          const turnFactor = smoothstep(0.11, 0.44, tMag);
-          const turnAssistScale = 1 - plane.manualRollBlend * 0.86;
-
-          let turnRollCmd = 0;
-          if (turnFactor > 0.001 && tMag > 1e-4) {
-            const tnx = tx / tMag;
-            const tny = ty / tMag;
-            const tnz = tz / tMag;
-            const turnUp = normalize3(tnx * 2.15, 0.26 + tny * 1.65, tnz * 2.15);
-            const rollErr = Math.atan2(-dot3(turnUp, basis.left), dot3(turnUp, basis.up));
-            turnRollCmd = clamp(rollErr * 2.35, -1.0, 1.0) * turnFactor * turnAssistScale;
-          }
-
-          const levelErr = Math.atan2(-basis.left.y, basis.up.y);
-          const levelScale = (1 - turnFactor) * (1 - plane.manualRollBlend * 0.92);
-          const levelRollCmd = clamp(levelErr * 0.095, -0.095, 0.095) * levelScale;
-
-          rollCmd = clamp(turnRollCmd + levelRollCmd, -1.0, 1.0);
-        }
-      } else if (Math.abs(manualRoll) <= 0.05) {
-        plane.manualRollBlend = Math.max(0, (plane.manualRollBlend || 0) - 0.25 * dt);
-      }
-    }
-
-    // 4. PART DAMAGE AUTHORITY, REALISTIC TURN CEILING & G-LOAD CONTROL RESPONSE
-    const tailRatio = clamp(parts.tail / 100, 0, 1);
-    const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
-    const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);
-    const rollPartMult  = 0.35 + 0.65 * wingIntegrity;
-
-    const speedRatio = fwdSpeed / effStallSpeed;
-    const ctrlAuth = plane.onGround
-      ? clamp(fwdSpeed / def.takeoffSpeed, 0.18, 0.90)
-      : clamp(Math.pow(Math.max(0.18, speedRatio), 1.10), 0.18, 1.08) * (1 - plane.stalling * 0.52);
-
-    const highSpeedStiff = speed > def.maxSpeed * 0.82
-      ? clamp(1 - (speed - def.maxSpeed * 0.82) / (def.diveMaxSpeed * 1.25), 0.54, 1.0)
-      : 1.0;
-
-    const maxAeroPitch = plane.onGround
-      ? def.pitchRate
-      : Math.max(0.46, (9.8 * 9.81) / Math.max(24, fwdSpeed));
-
-    let targetP = clamp(
-      pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult,
-      -maxAeroPitch * 0.65,
-      maxAeroPitch
-    );
-    let targetR = rollCmd * (def.rollRate * 1.08) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult;
-    let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult;
-
-    if (!plane.onGround) {
-      const wingImbalance = (parts.wingL - parts.wingR) / 100;
-      if (Math.abs(wingImbalance) > 0.05) {
-        const flowScale = clamp(fwdSpeed / def.stallSpeed, 0.35, 1.6);
-        targetR += wingImbalance * 1.55 * flowScale;
-        targetY += wingImbalance * 0.22 * flowScale;
-      }
-    }
-
-    if (plane.onGround) {
-      targetR = clamp(-basis.left.y * 3.5, -1, 1);
-      if (fwdSpeed < def.takeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
-      targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0) * Math.max(0.25, yawPartMult);
-    } else if (plane.stalling > 0.05) {
-      const sCurve = Math.pow(plane.stalling, 1.85);
-      const diveAlign = clamp(1 + basis.fwd.y * 1.25, 0.15, 1.25);
-      targetP -= sCurve * 0.95 * diveAlign;
-      if (plane.stalling > 0.38) {
-        const deepStall = (plane.stalling - 0.38) / 0.62;
-        const biasSign = parts.wingL < parts.wingR - 15 ? -1 : parts.wingR < parts.wingL - 15 ? 1 : plane.stallDropSign;
-        targetR += biasSign * (deepStall * deepStall) * 1.35 * diveAlign;
-        targetY += biasSign * (deepStall * deepStall) * 0.35 * diveAlign;
-      }
-    }
-
-    const gRespScale = (plane.glocTimer || 0) > 0 ? 0.32 : (0.45 + 0.55 * gCtrlMult);
-    const rotResp = clamp(6.0 - (def.mass / 3000), 3.4, 5.4) * gRespScale;
-    const rotBlend = 1 - Math.exp(-rotResp * dt);
-    plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
-    plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
-    plane.angVel.y += (targetY - plane.angVel.y) * rotBlend;
-
-    const dqPitch = quatFromAxisAngle(1, 0, 0, -plane.angVel.p * dt);
-    const dqYaw   = quatFromAxisAngle(0, 1, 0, -plane.angVel.y * dt);
-    const dqRoll  = quatFromAxisAngle(0, 0, 1,  plane.angVel.r * dt);
-    plane.q = quatNormalize(quatMultiply(plane.q, quatMultiply(dqYaw, quatMultiply(dqPitch, dqRoll))));
-
-    const nb = getPlaneBasis(plane.q);
-
-    // 5. REALISTIC PROGRESSIVE LIFT, THRUST, TURN ENERGY BLEED & INERTIA
-    const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
-    const airDensity = Math.max(0.28, 1 - altRatio * 0.62);
-
-    const staticPropBoost = 1.0 + 0.42 * clamp(1 - fwdSpeed / (def.takeoffSpeed * 1.25), 0, 1);
-    const thrustAcc = (def.maxThrust / def.mass) * plane.throttle * engineMult * staticPropBoost * (0.45 + 0.55 * airDensity);
-    let ax = nb.fwd.x * thrustAcc;
-    let ay = nb.fwd.y * thrustAcc - 9.81;
-    let az = nb.fwd.z * thrustAcc;
-
-    const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
-    const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
-    const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
-
-    const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.15), 2);
-    const aoaCl = Math.abs(aoa) <= 0.48
-      ? (aoa * 3.05)
-      : Math.sign(aoa) * Math.max(0.24, 1.46 - (Math.abs(aoa) - 0.48) * 2.2);
-    const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl;
-    const liftAcc = clamp(baseLift + maneuverLift, -24, 42);
-
-    if (!plane.onGround || fwdSpeed > def.takeoffSpeed * 0.85) {
-      ax += nb.up.x * liftAcc;
-      ay += nb.up.y * liftAcc;
-      az += nb.up.z * liftAcc;
-    }
-
-    const gearDrag = (!plane.onGround && plane.gearRetractable && plane.gearDown && !plane.gearBroken) ? 0.00028 : 0;
-    const damageDrag = 1 + (1 - wingIntegrity) * 0.45 + (1 - tailRatio) * 0.15;
-    const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.45;
-    const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.086);
-    if (speed > 0.2) {
-      ax -= (plane.vx / speed) * dragAcc;
-      ay -= (plane.vy / speed) * dragAcc;
-      az -= (plane.vz / speed) * dragAcc;
-    }
-
-    plane.vx += ax * dt;
-    plane.vy += ay * dt;
-    plane.vz += az * dt;
-
-    if (!plane.onGround && speed > 4) {
-      const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.25);
-      const alignBlend = clamp(alignRate * dt, 0, 0.44);
-      const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
-      plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
-      plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
-      plane.vz += (nb.fwd.z * curSpd - plane.vz) * alignBlend;
-    }
-
-    const finalSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
-    if (finalSpd > def.diveMaxSpeed) {
-      const s = def.diveMaxSpeed / finalSpd;
-      plane.vx *= s; plane.vy *= s; plane.vz *= s;
-    }
-
-    plane.x += plane.vx * dt;
-    plane.y += plane.vy * dt;
-    plane.z += plane.vz * dt;
-
-    const lim = HA_CONFIG.mapHalfSize - 120;
-    if (Math.abs(plane.x) > lim) { plane.x = clamp(plane.x, -lim, lim); plane.vx *= -0.4; }
-    if (Math.abs(plane.z) > lim) { plane.z = clamp(plane.z, -lim, lim); plane.vz *= -0.4; }
-    if (plane.y > HA_CONFIG.maxCeiling) {
-      plane.y = HA_CONFIG.maxCeiling;
-      if (plane.vy > 0) plane.vy *= 0.3;
-    }
-
-    // 6. WATER IMPACT (INSTANT DESTRUCTION!) & GROUND CONTACT
-    const surfaceY = sampleSurfaceHeight(plane.x, plane.z, mapId);
-    const overWater = isWaterAt(plane.x, plane.z, mapId);
-
-    if (overWater && plane.y <= surfaceY + 1.55) {
-      plane.y = surfaceY;
+    if (res.hitWater) {
       destroyPlane(match, plane, "Crashed into the water!", null, now, false, true);
       return;
     }
 
-    const groundY = sampleTerrainHeight(plane.x, plane.z, mapId);
-    const bellyY = groundY + 1.85;
+    if (res.touchedDown) {
+      const { bellyY, rw, sinkRate, upright, nosePitch, finalSpd } = res;
+      const crashSinkLimit = def.maxHp >= 260 ? 18.0 : def.maxHp >= 170 ? 15.5 : 13.0;
+      const fatalCrash =
+        sinkRate > crashSinkLimit ||
+        upright < 0.62 ||
+        nosePitch < -0.42 ||
+        (!rw && finalSpd > def.takeoffSpeed * 1.75 && sinkRate > 8.5);
 
-    if (plane.y <= bellyY) {
-      const sinkRate = -plane.vy;
-      const rw = getRunwayAt(plane.x, plane.z, 8, 16);
-      const upright = nb.up.y;
-      const nosePitch = nb.fwd.y;
+      if (fatalCrash) {
+        plane.y = bellyY;
+        destroyPlane(match, plane, "Crashed into terrain!", null, now);
+        return;
+      }
 
-      if (!plane.onGround) {
-        const crashSinkLimit = def.maxHp >= 260 ? 18.0 : def.maxHp >= 170 ? 15.5 : 13.0;
-        const fatalCrash =
-          sinkRate > crashSinkLimit ||
-          upright < 0.62 ||
-          nosePitch < -0.42 ||
-          (!rw && finalSpd > def.takeoffSpeed * 1.75 && sinkRate > 8.5);
-
-        if (fatalCrash) {
-          plane.y = bellyY;
-          destroyPlane(match, plane, "Crashed into terrain!", null, now);
+      const gearReady = plane.gearDown && !plane.gearBroken;
+      if (rw && gearReady && sinkRate <= 7.8 && upright >= 0.80) {
+        plane.onGround = true;
+        plane.landStatus = "runway";
+        plane.repairTimer = 0;
+        plane.repairNotified = false;
+        plane.y = bellyY;
+        plane.vy = 0;
+        if (rw.team === plane.team && !plane.isBot) {
+          const s = sessions.get(plane.sessionId);
+          if (s) {
+            if (!match.isBotMode) s.acc.profile.landings = (s.acc.profile.landings || 0) + 1;
+            sendJson(s.ws, { type: "sfx", k: "land_clean" });
+            notifyPilot(plane, "Clean Runway Touchdown! Come to a full stop (S) for 10s to repair & rearm.", "#4ade80");
+          }
+        }
+      } else {
+        const forgotGear = rw && !gearReady;
+        plane.onGround = true;
+        plane.landStatus = "forced";
+        plane.gearBroken = true;
+        plane.repairTimer = 0;
+        plane.repairNotified = false;
+        plane.y = bellyY;
+        plane.vy = 0;
+        const impactDmg = Math.round(
+          Math.max(12, sinkRate * 3.8 + (rw ? (forgotGear ? 16 : 0) : 18) + (1 - upright) * 35)
+        );
+        plane.hp = Math.max(0, plane.hp - impactDmg);
+        if (!plane.isBot) {
+          const s = sessions.get(plane.sessionId);
+          if (s) sendJson(s.ws, { type: "sfx", k: "land_forced" });
+        }
+        if (plane.hp <= 0) {
+          destroyPlane(match, plane, forgotGear ? "Destroyed in gear-up belly landing!" : "Destroyed during forced landing!", null, now);
           return;
         }
+        notifyPilot(
+          plane,
+          forgotGear
+            ? `BELLY LANDING — GEAR WAS UP [G]! (-${impactDmg} HP) Stop 10s on runway to repair!`
+            : `FORCED LANDING! (-${impactDmg} HP) ${rw ? "Stop completely for 10s to repair!" : "Hold S to stop for base recovery!"}`,
+          "#f97316"
+        );
+      }
+      return;
+    }
 
-        const gearReady = plane.gearDown && !plane.gearBroken;
-        if (rw && gearReady && sinkRate <= 7.8 && upright >= 0.80) {
-          plane.onGround = true;
+    if (res.onGroundRoll) {
+      if (res.liftedOff) {
+        plane.repairTimer = 0;
+        plane.repairNotified = false;
+        plane.stoppedForcedTimer = 0;
+        return;
+      }
+
+      const { rw, postHoriz } = res;
+      const hasFire = getFireBitmask(plane.fires) > 0;
+      const needsFix =
+        plane.hp < plane.maxHp ||
+        plane.ammo < plane.maxAmmo ||
+        plane.gearBroken ||
+        hasFire ||
+        parts.wingL < 100 || parts.wingR < 100 || parts.tail < 100 || parts.engine < 100;
+
+      if (rw && rw.team === plane.team && postHoriz < 4.5 && needsFix) {
+        if (hasFire) {
+          plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
+          notifyPilot(plane, "Airfield fire crew extinguished onboard fires!", "#4ade80");
+        }
+        if (!plane.repairNotified) {
+          plane.repairNotified = true;
+          notifyPilot(plane, "Stopped on friendly runway — repairing & rearming (10s)...", "#38bdf8");
+        }
+        plane.repairTimer = (plane.repairTimer || 0) + dt;
+        if (plane.repairTimer >= HA_CONFIG.repairDurationSec) {
+          plane.hp = plane.maxHp;
+          plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
+          plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
+          plane.ammo = plane.maxAmmo;
+          plane.gearBroken = false;
+          plane.gearDown = true;
           plane.landStatus = "runway";
           plane.repairTimer = 0;
           plane.repairNotified = false;
-          plane.y = bellyY;
-          plane.vy = 0;
-          if (rw.team === plane.team && !plane.isBot) {
-            const s = sessions.get(plane.sessionId);
-            if (s) {
-              if (!match.isBotMode) s.acc.profile.landings = (s.acc.profile.landings || 0) + 1;
-              sendJson(s.ws, { type: "sfx", k: "land_clean" });
-              notifyPilot(plane, "Clean Runway Touchdown! Come to a full stop (S) for 10s to repair & rearm.", "#4ade80");
-            }
-          }
-        } else {
-          const forgotGear = rw && !gearReady;
-          plane.onGround = true;
-          plane.landStatus = "forced";
-          plane.gearBroken = true;
-          plane.repairTimer = 0;
-          plane.repairNotified = false;
-          plane.y = bellyY;
-          plane.vy = 0;
-          const impactDmg = Math.round(
-            Math.max(12, sinkRate * 3.8 + (rw ? (forgotGear ? 16 : 0) : 18) + (1 - upright) * 35)
-          );
-          plane.hp = Math.max(0, plane.hp - impactDmg);
-          if (!plane.isBot) {
-            const s = sessions.get(plane.sessionId);
-            if (s) sendJson(s.ws, { type: "sfx", k: "land_forced" });
-          }
-          if (plane.hp <= 0) {
-            destroyPlane(match, plane, forgotGear ? "Destroyed in gear-up belly landing!" : "Destroyed during forced landing!", null, now);
-            return;
-          }
-          notifyPilot(
-            plane,
-            forgotGear
-              ? `BELLY LANDING — GEAR WAS UP [G]! (-${impactDmg} HP) Stop 10s on runway to repair!`
-              : `FORCED LANDING! (-${impactDmg} HP) ${rw ? "Stop completely for 10s to repair!" : "Hold S to stop for base recovery!"}`,
-            "#f97316"
-          );
+          notifyPilot(plane, "Aircraft Fully Repaired & Rearmed! Hold W for takeoff!", "#4ade80");
         }
       } else {
-        plane.y = bellyY;
-        if (plane.vy < 0) plane.vy = 0;
-
-        const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
-        const restPitch = (plane.gearBroken || !plane.gearDown) ? 0.0 : (def.groundPitch || 0);
-        const tailLiftFrac = clamp((fwdSpeed - def.takeoffSpeed * 0.32) / Math.max(8, def.takeoffSpeed * 0.45), 0, 1);
-        const minGroundPitch = restPitch * (1 - tailLiftFrac);
-        const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
-
-        const curPitch = Math.asin(clamp(nosePitch, -0.95, 0.95));
-        const desiredGroundPitch = tailLiftFrac < 0.25
-          ? restPitch
-          : clamp(curPitch, minGroundPitch - 0.02, maxGroundPitch);
-        const smoothPitch = curPitch + (desiredGroundPitch - curPitch) * Math.min(1, 7.5 * dt);
-
-        plane.q = quatNormalize(
-          quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -smoothPitch))
-        );
-
-        const horizSpd = Math.hypot(plane.vx, plane.vz);
-        const braking = plane.throttle < 0.14;
-        const decel = (plane.gearBroken || !plane.gearDown)
-          ? 11.5
-          : rw
-            ? (braking ? 8.2 : 0.22)
-            : (braking ? 10.5 : 1.35);
-
-        if (horizSpd > 0.05) {
-          const newSpd = Math.max(0, horizSpd - decel * dt);
-          const ratio = newSpd / horizSpd;
-          plane.vx *= ratio;
-          plane.vz *= ratio;
-        } else if (braking || engineDead) {
-          plane.vx = 0;
-          plane.vz = 0;
-        }
-
-        const postHoriz = Math.hypot(plane.vx, plane.vz);
-        if (postHoriz > 0.5 && !plane.gearBroken && plane.gearDown) {
-          const hx = Math.sin(flatHeading);
-          const hz = Math.cos(flatHeading);
-          const steerBlend = Math.min(1, 5.5 * dt);
-          plane.vx += (hx * postHoriz - plane.vx) * steerBlend;
-          plane.vz += (hz * postHoriz - plane.vz) * steerBlend;
-        }
-
-        const hasFire = getFireBitmask(plane.fires) > 0;
-        const needsFix =
-          plane.hp < plane.maxHp ||
-          plane.ammo < plane.maxAmmo ||
-          plane.gearBroken ||
-          hasFire ||
-          parts.wingL < 100 || parts.wingR < 100 || parts.tail < 100 || parts.engine < 100;
-
-        if (rw && rw.team === plane.team && postHoriz < 4.5 && needsFix) {
-          // Runway ground crew immediately foams out fires once you stop on friendly runway!
-          if (hasFire) {
-            plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
-            notifyPilot(plane, "Airfield fire crew extinguished onboard fires!", "#4ade80");
-          }
-          if (!plane.repairNotified) {
-            plane.repairNotified = true;
-            notifyPilot(plane, "Stopped on friendly runway — repairing & rearming (10s)...", "#38bdf8");
-          }
-          plane.repairTimer = (plane.repairTimer || 0) + dt;
-          if (plane.repairTimer >= HA_CONFIG.repairDurationSec) {
-            plane.hp = plane.maxHp;
-            plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
-            plane.fires = { wingL: 0, wingR: 0, tail: 0, engine: 0 };
-            plane.ammo = plane.maxAmmo;
-            plane.gearBroken = false;
-            plane.gearDown = true;
-            plane.landStatus = "runway";
-            plane.repairTimer = 0;
-            plane.repairNotified = false;
-            notifyPilot(plane, "Aircraft Fully Repaired & Rearmed! Hold W for takeoff!", "#4ade80");
-          }
-        } else {
-          plane.repairTimer = 0;
-          plane.repairNotified = false;
-        }
-
-        if (!rw && plane.landStatus === "forced" && postHoriz < 4.0) {
-          plane.stoppedForcedTimer = (plane.stoppedForcedTimer || 0) + dt;
-          if (plane.stoppedForcedTimer >= 4.0) {
-            spawnPlaneOnRunway(plane, plane.slot, mapId);
-            notifyPilot(plane, "Pilot rescued from forced landing! Returned to airfield (no ticket lost).", "#38bdf8");
-            return;
-          }
-        } else {
-          plane.stoppedForcedTimer = 0;
-        }
-
-        if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= def.takeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= def.takeoffSpeed * 1.10)) {
-          plane.onGround = false;
-          plane.landStatus = "air";
-          plane.repairTimer = 0;
-          plane.vy = Math.max(plane.vy, 4.4);
-          plane.y = bellyY + 0.65;
-        }
+        plane.repairTimer = 0;
+        plane.repairNotified = false;
       }
-    } else if (plane.onGround && plane.y > bellyY + 1.2) {
-      plane.onGround = false;
-      plane.landStatus = "air";
+
+      if (!rw && plane.landStatus === "forced" && postHoriz < 4.0) {
+        plane.stoppedForcedTimer = (plane.stoppedForcedTimer || 0) + dt;
+        if (plane.stoppedForcedTimer >= 4.0) {
+          spawnPlaneOnRunway(plane, plane.slot, mapId);
+          notifyPilot(plane, "Pilot rescued from forced landing! Returned to airfield (no ticket lost).", "#38bdf8");
+          return;
+        }
+      } else {
+        plane.stoppedForcedTimer = 0;
+      }
+      return;
+    }
+
+    if (res.liftedOff) {
       plane.repairTimer = 0;
+      plane.repairNotified = false;
     }
   }
+
   // ==================== SMARTER ANTI-STALL BOT AI (MAP TERRAIN, WATER & GEAR AWARE) ====================
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot) return;
@@ -1441,7 +1089,6 @@ export function attachHeavyAir(app, server, db = null) {
       }
     }
 
-    // Bots with engine fire briefly throttle back if high & fast enough to help extinguish
     if (plane.fires?.engine > 0 && !plane.onGround && agl > 220 && speed > minSafeSpeed * 1.12) {
       desiredThrottle = 0.08;
     }
@@ -1503,17 +1150,18 @@ export function attachHeavyAir(app, server, db = null) {
       maxLifeMs: 2200
     });
 
-    match.events.push({
-      k: "shot",
-      t: plane.team === "blue" ? 0 : 1,
-      h: def.damage >= 28 ? 1 : 0,
-      x: Math.round(sx * 10) / 10,
-      y: Math.round(sy * 10) / 10,
-      z: Math.round(sz * 10) / 10,
-      vx: Math.round(bvx),
-      vy: Math.round(bvy),
-      vz: Math.round(bvz)
-    });
+    // Compact numeric shot event: [0, team(0/1), heavy(0/1), x, y, z, vx, vy, vz]
+    match.events.push([
+      0,
+      plane.team === "blue" ? 0 : 1,
+      def.damage >= 28 ? 1 : 0,
+      Math.round(sx * 10) / 10,
+      Math.round(sy * 10) / 10,
+      Math.round(sz * 10) / 10,
+      Math.round(bvx),
+      Math.round(bvy),
+      Math.round(bvz)
+    ]);
   }
 
   // ==================== AUTHORITATIVE BALLISTICS (FRIENDLY FIRE + PART & FIRE IGNITION) ====================
@@ -1590,12 +1238,7 @@ export function attachHeavyAir(app, server, db = null) {
           if (vs) sendJson(vs.ws, { type: "sfx", k: "hit_self" });
         }
 
-        match.events.push({
-          k: "hit",
-          x: Math.round(hitPt.x),
-          y: Math.round(hitPt.y),
-          z: Math.round(hitPt.z)
-        });
+        match.events.push([1, Math.round(hitPt.x), Math.round(hitPt.y), Math.round(hitPt.z)]);
 
         if (hitVictim.hp <= 0) {
           destroyPlane(
@@ -1679,7 +1322,7 @@ export function attachHeavyAir(app, server, db = null) {
         applyLocalizedPartDamage(a, midX, midY, midZ, dmgA);
         applyLocalizedPartDamage(b, midX, midY, midZ, dmgB);
 
-        match.events.push({ k: "hit", x: Math.round(midX), y: Math.round(midY), z: Math.round(midZ) });
+        match.events.push([1, Math.round(midX), Math.round(midY), Math.round(midZ)]);
 
         const sameTeam = a.team === b.team;
         const colCause = sameTeam ? "Mid-air collision with teammate!" : "Mid-air collision!";
@@ -1703,7 +1346,7 @@ export function attachHeavyAir(app, server, db = null) {
     }
   }
 
-  // ==================== MATCH COMPLETION & ZERO-LAG 10 HZ BROADCAST ====================
+  // ==================== MATCH COMPLETION & ULTRA-COMPACT 15 HZ BROADCAST ====================
   function finishMatch(match, winnerTeam, reason) {
     if (match.ended) return;
     match.ended = true;
@@ -1751,64 +1394,76 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   function broadcastMatchFrame(match, now) {
+    // Compact numeric tuple per plane (~75% smaller than verbose JSON objects!):
+    // [0:idx, 1:x, 2:y, 3:z, 4:qx, 5:qy, 6:qz, 7:qw, 8:vx, 9:vy, 10:vz,
+    //  11:avp, 12:avr, 13:avy, 14:thr, 15:hp, 16:wL, 17:wR, 18:tl, 19:eng,
+    //  20:flags, 21:ammo, 22:stl, 23:rep, 24:k, 25:d, 26:resp]
     const planesOut = [];
     for (const p of match.planes.values()) {
       const pt = p.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
-      planesOut.push({
-        id: p.id,
-        name: p.name,
-        team: p.team,
-        bot: p.isBot ? 1 : 0,
-        ac: p.aircraftId,
-        x: Math.round(p.x * 10) / 10,
-        y: Math.round(p.y * 10) / 10,
-        z: Math.round(p.z * 10) / 10,
-        qx: Math.round(p.q.x * 1000) / 1000,
-        qy: Math.round(p.q.y * 1000) / 1000,
-        qz: Math.round(p.q.z * 1000) / 1000,
-        qw: Math.round(p.q.w * 1000) / 1000,
-        vx: Math.round(p.vx * 10) / 10,
-        vy: Math.round(p.vy * 10) / 10,
-        vz: Math.round(p.vz * 10) / 10,
-        thr: Math.round(p.throttle * 100) / 100,
-        hp: Math.round(p.hp),
-        mhp: p.maxHp,
-        pt: [Math.round(pt.wingL), Math.round(pt.wingR), Math.round(pt.tail), Math.round(pt.engine)],
-        fm: getFireBitmask(p.fires), // Compact 4-bit fire bitmask: 1=wingL, 2=wingR, 4=tail, 8=engine
-        rep: Math.round((p.repairTimer || 0) * 10) / 10,
-        ammo: p.ammo,
-        mammo: p.maxAmmo,
-        alive: p.alive ? 1 : 0,
-        onG: p.onGround ? 1 : 0,
-        ls: p.landStatus,
-        stl: Math.round(p.stalling * 100) / 100,
-        gf: Math.round((p.gForce ?? 1.0) * 10) / 10,
-        gbk: Math.round((p.gBlack || 0) * 100) / 100,
-        grd: Math.round((p.gRed || 0) * 100) / 100,
-        gloc: Math.round((p.glocTimer || 0) * 10) / 10,
-        gb: p.gearBroken ? 1 : 0,
-        gd: p.gearDown ? 1 : 0,
-        gr: p.gearRetractable ? 1 : 0,
-        resp: p.alive ? 0 : Math.max(0, Math.ceil((p.respawnAt - now) / 1000)),
-        k: p.kills,
-        d: p.deaths
-      });
+      const fm = getFireBitmask(p.fires);
+      const flags =
+        (p.alive ? 1 : 0) |
+        (p.onGround ? 2 : 0) |
+        (p.gearBroken ? 4 : 0) |
+        (p.gearDown ? 8 : 0) |
+        (p.landStatus === "forced" ? 16 : 0) |
+        (fm << 5);
+
+      planesOut.push([
+        p.netIdx,
+        Math.round(p.x * 10) / 10,
+        Math.round(p.y * 10) / 10,
+        Math.round(p.z * 10) / 10,
+        Math.round(p.q.x * 1000) / 1000,
+        Math.round(p.q.y * 1000) / 1000,
+        Math.round(p.q.z * 1000) / 1000,
+        Math.round(p.q.w * 1000) / 1000,
+        Math.round(p.vx * 10) / 10,
+        Math.round(p.vy * 10) / 10,
+        Math.round(p.vz * 10) / 10,
+        Math.round((p.angVel?.p || 0) * 100) / 100,
+        Math.round((p.angVel?.r || 0) * 100) / 100,
+        Math.round((p.angVel?.y || 0) * 100) / 100,
+        Math.round(p.throttle * 100) / 100,
+        Math.round(p.hp),
+        Math.round(pt.wingL),
+        Math.round(pt.wingR),
+        Math.round(pt.tail),
+        Math.round(pt.engine),
+        flags,
+        p.ammo,
+        Math.round(p.stalling * 100) / 100,
+        Math.round((p.repairTimer || 0) * 10) / 10,
+        p.kills,
+        p.deaths,
+        p.alive ? 0 : Math.max(0, Math.ceil((p.respawnAt - now) / 1000))
+      ]);
     }
 
-    const frame = {
-      type: "match_frame",
-      remSec: Math.max(0, Math.ceil((match.endsAt - now) / 1000)),
-      tickets: match.tickets,
-      planes: planesOut,
-      events: match.events.splice(0, 60)
-    };
+    const sharedPrefix = JSON.stringify({
+      type: "f",
+      r: Math.max(0, Math.ceil((match.endsAt - now) / 1000)),
+      t: [match.tickets.blue, match.tickets.red],
+      p: planesOut,
+      e: match.events.splice(0, 60)
+    }).slice(0, -1);
 
-    const raw = JSON.stringify(frame);
     for (const p of match.planes.values()) {
       if (p.isBot) continue;
       const s = sessions.get(p.sessionId);
-      if (s && s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < 64000) {
-        s.ws.send(raw);
+      if (s && s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < 48000) {
+        // Private pilot state for 0ms client reconciliation & G-force UI:
+        // m: [ackSeq, gForce, gBlack, gRed, glocTimer, manualRollBlend]
+        const meData = [
+          p.ackSeq || 0,
+          Math.round((p.gForce ?? 1.0) * 10) / 10,
+          Math.round((p.gBlack || 0) * 100) / 100,
+          Math.round((p.gRed || 0) * 100) / 100,
+          Math.round((p.glocTimer || 0) * 10) / 10,
+          Math.round((p.manualRollBlend || 0) * 100) / 100
+        ];
+        s.ws.send(`${sharedPrefix},"m":${JSON.stringify(meData)}}`);
       }
     }
   }
@@ -1905,6 +1560,7 @@ export function attachHeavyAir(app, server, db = null) {
       wobbleSeed: Math.random() * 100,
       patrolAngle: Math.random() * Math.PI * 2
     };
+    broadcastMatch(match, { type: "roster_update", idx: plane.netIdx, name: plane.name, bot: 1 });
   }
 
   function spawnSession(ws, acc) {
@@ -1982,6 +1638,42 @@ export function attachHeavyAir(app, server, db = null) {
         const prof = s.acc.profile;
         const now = Date.now();
 
+        // --- FAST COMPACT FLIGHT INPUT ("fi" or legacy "flight_input") ---
+        if (msg.type === "fi" || msg.type === "flight_input") {
+          if (!s.matchId) return;
+          const match = matches.get(s.matchId);
+          const plane = match?.planes?.get(s.id);
+          if (!plane || !plane.alive) return;
+
+          const ax = msg.type === "fi" ? msg.ax : msg.aimX;
+          const ay = msg.type === "fi" ? msg.ay : msg.aimY;
+          const az = msg.type === "fi" ? msg.az : msg.aimZ;
+          const roll = msg.type === "fi" ? msg.r : msg.rollInput;
+          const thr  = msg.type === "fi" ? msg.t : msg.throttle;
+          const fire = msg.type === "fi" ? msg.f : msg.firing;
+          const fl   = msg.type === "fi" ? msg.fl : msg.freeLook;
+          const seq  = msg.type === "fi" ? msg.s : msg.seq;
+
+          const aim = normalize3(
+            Number.isFinite(ax) ? ax : 0,
+            Number.isFinite(ay) ? ay : 0,
+            Number.isFinite(az) ? az : 1
+          );
+          plane.input = {
+            aimX: aim.x,
+            aimY: aim.y,
+            aimZ: aim.z,
+            rollInput: Number.isFinite(roll) ? clamp(roll, -1, 1) : 0,
+            throttle: Number.isFinite(thr) ? clamp(thr, 0, 1) : plane.throttle,
+            firing: Boolean(fire),
+            freeLook: Boolean(fl)
+          };
+          if (Number.isInteger(seq) && seq > (plane.lastInputSeq || 0)) {
+            plane.lastInputSeq = seq;
+          }
+          return;
+        }
+
         if (msg.type === "select_plane") {
           const acId = String(msg.aircraftId || "");
           if (!AIRCRAFT[acId] || !prof.unlocked.includes(acId)) return;
@@ -2009,7 +1701,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // --- PvP TIER-MATCHED QUEUE (±1 TIER, 2-MIN WAIT + PREFERRED MAP) ---
         if (msg.type === "queue_join") {
           if (s.matchId || isSessionInQueue(s.id)) return;
           const acDef = AIRCRAFT[prof.selectedPlane] || AIRCRAFT.sopwith_camel;
@@ -2033,7 +1724,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // --- INSTANT SOLO vs BOTS MODE (30% SILVER, TIER ±1 + CHOSEN MAP) ---
         if (msg.type === "start_bot_mode") {
           if (s.matchId) return;
           removeFromQueue(s.id);
@@ -2043,7 +1733,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // --- EMERGENCY EJECT (HOLD J FOR 2 SECONDS) ---
         if (msg.type === "eject_pilot") {
           if (!s.matchId) return;
           const match = matches.get(s.matchId);
@@ -2054,7 +1743,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // --- MANUAL LANDING GEAR TOGGLE (G) ---
         if (msg.type === "toggle_gear") {
           if (!s.matchId) return;
           const match = matches.get(s.matchId);
@@ -2083,30 +1771,6 @@ export function attachHeavyAir(app, server, db = null) {
           return;
         }
 
-        // --- IN-FLIGHT CONTROLS ---
-        if (msg.type === "flight_input") {
-          if (!s.matchId) return;
-          const match = matches.get(s.matchId);
-          const plane = match?.planes?.get(s.id);
-          if (!plane || !plane.alive) return;
-
-          const aim = normalize3(
-            Number.isFinite(msg.aimX) ? msg.aimX : 0,
-            Number.isFinite(msg.aimY) ? msg.aimY : 0,
-            Number.isFinite(msg.aimZ) ? msg.aimZ : 1
-          );
-          plane.input = {
-            aimX: aim.x,
-            aimY: aim.y,
-            aimZ: aim.z,
-            rollInput: Number.isFinite(msg.rollInput) ? clamp(msg.rollInput, -1, 1) : 0,
-            throttle: Number.isFinite(msg.throttle) ? clamp(msg.throttle, 0, 1) : plane.throttle,
-            firing: Boolean(msg.firing),
-            freeLook: Boolean(msg.freeLook)
-          };
-          return;
-        }
-
         if (msg.type === "leave_match") {
           convertPlayerToBotInMatch(s);
           sendJson(ws, { type: "returned_hangar" });
@@ -2123,7 +1787,7 @@ export function attachHeavyAir(app, server, db = null) {
       if (s) {
         removeFromQueue(s.id);
         convertPlayerToBotInMatch(s);
-        sessions.delete(s.id);
+        sessions.delete(ws._haId);
         markDirty();
         if (sessions.size === 0) saveAllToDb();
       }
