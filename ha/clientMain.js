@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module • Part 1/2)
-// Props to 5th-Gen Jets (Tiers I–X) • Custom Missile Payloads & Silver Skins
-// Squad / Party (up to 3 • Streamer Hide/Copy • Regen • Kick)
-// Realistic Radar Spotting & Distance Opacity • Mach-Cone External Sonic Boom
+// Props to 5th-Gen Jets (Tiers I–X) • Pre-Match Briefing (Map, Payload, Skins, READY)
+// Custom Bombs (Live Weight Physics) & Missiles • Squads • Realistic Radar
+// Airfield AAA Domes • Base Destruction Assists • Mach-Cone Sonic Boom
 // =========================================================================
 
 import {
@@ -13,11 +13,14 @@ import {
   MAPS,
   MAP_LIST,
   getMapDef,
+  getAirfieldAaRange,
   MISSILE_TYPES,
+  BOMB_TYPES,
   AIRCRAFT_SKINS,
   AIRCRAFT,
   AIRCRAFT_LIST,
   getNationTreeColumns,
+  resolveBombLoadoutSpec,
   calcResearchEfficiency,
   sampleSurfaceHeight,
   hasTerrainLineOfSight,
@@ -26,7 +29,7 @@ import {
   quatMultiply
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
-import { createHeavyAirWorld } from "./clientWorld.js";
+import { createHeavyAirWorld, renderBriefingTacticalMap } from "./clientWorld.js";
 
 const canvas = document.getElementById("gameCanvas");
 const radarCanvas = document.getElementById("radarCanvas");
@@ -105,6 +108,23 @@ function getEquippedSkinForPlane(profile, acId) {
   return "default";
 }
 
+function getEquippedBombIdForPlane(profile, acDef) {
+  if (!acDef) return "none";
+  const pool = acDef.bombPool || [];
+  if (pool.length === 0) return "none";
+  const isDev = Boolean(profile?.isDev);
+  const owned = profile?.ownedBombs?.[acDef.id] || [];
+  const req = profile?.equippedLoadout?.[acDef.id]?.bomb;
+
+  if (req === "none" && acDef.allowCleanBombs) return "none";
+  if (req && pool.includes(req)) {
+    const b = BOMB_TYPES[req];
+    const isStarter = req === pool[0] || (b && b.price === 0);
+    if (isDev || isStarter || owned.includes(req)) return req;
+  }
+  return acDef.defaultBombType || (acDef.allowCleanBombs ? "none" : pool[0]);
+}
+
 function addToast(text, color = "#f59e0b") {
   const feed = $("toastFeed");
   if (!feed) return;
@@ -160,10 +180,13 @@ let techTreeNation     = "usa";
 let hoveredTreePlaneId = null;
 let hoverPreviewYaw    = 0.65;
 
-// Match State
+// Match & Pre-Match Briefing State
 let inQueue            = false;
 let inMatch            = false;
+let waitingDeploy      = false;
 let matchIsBotMode     = false;
+let matchTierMin       = 1;
+let matchTierMax       = 2;
 let currentMapId       = "kursk_fields";
 let myTeam             = "blue";
 let myAircraftId       = "sopwith_camel";
@@ -268,7 +291,7 @@ function updateMapDescText() {
   const el = $("hangarMapDescTxt");
   if (!el) return;
   if (selectedMapId === "random" || !MAPS[selectedMapId]) {
-    el.textContent = "Theater: Random Map — 4 Strategic Bases per Team.";
+    el.textContent = "Theater: Random Map — Inspect map, payload & camo in Briefing before deploying.";
     return;
   }
   const m = MAPS[selectedMapId];
@@ -308,7 +331,7 @@ function resetAimForSpawn(team, isAirspawn = false) {
   freeYaw = aimYaw;
   freePitch = aimPitch;
   throttleCmd = isAirspawn ? 0.86 : 0.25;
-  gunnerMode = false; // ALWAYS spawn in Pilot Control Mode so all bombers steer cleanly!
+  gunnerMode = false;
   ejectHoldSec = 0;
   ejectSent = false;
   localPred = null;
@@ -340,11 +363,11 @@ function getCurrentFlightInput() {
   };
 }
 
-// ==================== 0MS CLIENT PREDICTION & EXACT ackElapsedMs RECONCILIATION ====================
+// ==================== 0MS CLIENT PREDICTION (WITH LIVE BOMB WEIGHT) & RECONCILIATION ====================
 function createPredFromServer(p) {
   const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
   return {
-    alive: Boolean(p.alive),
+    alive: Boolean(p.alive && !p.wd),
     isBot: false,
     aircraftId: p.ac,
     x: p.x,
@@ -356,6 +379,9 @@ function createPredFromServer(p) {
     q: quatNormalize({ x: p.qx, y: p.qy, z: p.qz, w: p.qw }),
     angVel: { p: p.avp || 0, r: p.avr || 0, y: p.avy || 0 },
     throttle: p.thr || 0,
+    bombs: p.bombs || 0,
+    bombUnitMass: p.bmass || 0,
+    bombUnitDrag: p.bdrag || 0,
     parts: { wingL: pt[0], wingR: pt[1], tail: pt[2], engine: pt[3] },
     onGround: Boolean(p.onG),
     landStatus: p.ls || "air",
@@ -409,7 +435,7 @@ function samplePredHistoryAtTime(targetTs, startIdx) {
 }
 
 function reconcileLocalPrediction(serverMe, ackSeq, ackElapsedMs = 0) {
-  if (!serverMe || !serverMe.alive) {
+  if (!serverMe || !serverMe.alive || serverMe.wd) {
     localPred = null;
     predHistory.length = 0;
     resetCorrectionState();
@@ -431,6 +457,9 @@ function reconcileLocalPrediction(serverMe, ackSeq, ackElapsedMs = 0) {
   localPred.parts.wingR  = pt[1];
   localPred.parts.tail   = pt[2];
   localPred.parts.engine = pt[3];
+  localPred.bombs        = serverMe.bombs || 0;
+  localPred.bombUnitMass = serverMe.bmass || 0;
+  localPred.bombUnitDrag = serverMe.bdrag || 0;
   localPred.gearBroken = Boolean(serverMe.gb);
   localPred.gearRetractable = Boolean(serverMe.gr);
   localPred.gearDown = Boolean(serverMe.gd);
@@ -563,7 +592,7 @@ function applySmoothReconciliation(dt) {
   }
 }
 
-// ==================== COMPACT 15 HZ FRAME DECODER (PLANES + SKINS + MISSILES + EARLY RWR) ====================
+// ==================== COMPACT 15 HZ FRAME DECODER (INCLUDES BRIEFING FLAG & BOMB WEIGHT) ====================
 function decodeCompactFrame(msg) {
   const m = Array.isArray(msg.m) ? msg.m : [0, 1.0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0];
   const ackSeq = m[0] || 0;
@@ -621,6 +650,7 @@ function decodeCompactFrame(msg) {
       ls: (flags & 16) ? "forced" : ((flags & 2) ? "runway" : "air"),
       fm: (flags >> 5) & 15,
       gm: (flags & 512) ? 1 : 0,
+      wd: (flags & 1024) ? 1 : 0,
       gr: meta.gr,
       hfg: meta.hfg,
       gc: meta.gc,
@@ -633,6 +663,9 @@ function decodeCompactFrame(msg) {
       resp: row[26],
       bombs: row[27] || 0,
       mbombs: meta.mbombs || 0,
+      bmass: meta.bmass || 0,
+      bdrag: meta.bdrag || 0,
+      bt: meta.bt || "none",
       assists: row[28] || 0,
       ir: row[29] || 0,
       mir: meta.mir || 0,
@@ -767,7 +800,6 @@ function renderSquadPanel() {
   countBadge.textContent = `${members.length} / ${maxSz} PILOTS`;
   countBadge.className = members.length >= maxSz ? "badge badge-amber" : "badge badge-cyan";
 
-  // Streamer Privacy Mode: shows •••••• when hidden, while Copy button ALWAYS copies the real code!
   $("squadCodeTxt").textContent = squadCodeHidden ? "••••••" : (currentSquad.code || "------");
   $("toggleSquadHideBtn").textContent = squadCodeHidden ? "👁 Show" : "🙈 Hide";
   $("regenSquadCodeBtn").classList.toggle("hidden", !currentSquad.isLeader);
@@ -826,8 +858,82 @@ $("copySquadCodeBtn").onclick = () => {
 $("regenSquadCodeBtn").onclick = () => net.send({ type: "squad_regen_code" });
 $("leaveSquadBtn").onclick = () => net.send({ type: "squad_leave" });
 
-// ==================== HANGAR PAYLOAD (MISSILES) & ICONIC SILVER SKINS PANEL ====================
-function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, isDev, credits) {
+// ==================== REUSABLE PAYLOAD (BOMBS + MISSILES) & SKINS RENDERERS ====================
+function renderBombSlotList(containerEl, acDef, bombPool, equippedBombId, ownedBombs, isDev, credits, disabled) {
+  containerEl.innerHTML = "";
+
+  // Fighters / Multi-role strike craft can fly CLEAN (0 kg bomb weight = 100% speed & agility!)
+  if (acDef.allowCleanBombs) {
+    const isClean = equippedBombId === "none";
+    const cleanCard = document.createElement("div");
+    cleanCard.className = "loadout-item" + (isClean ? " equipped" : "");
+    cleanCard.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
+        <span style="font-weight:900; font-size:0.72rem; color:#f8fafc;">Clean Airframe (No Bombs)</span>
+        <span class="badge ${isClean ? "badge-green" : "badge-slate"}">${isClean ? "EQUIPPED" : "FREE"}</span>
+      </div>
+      <div class="mono muted" style="font-size:0.61rem;">0 kg extra weight • 100% Speed, Climb &amp; Turn Rate</div>
+    `;
+    if (!isClean) {
+      const btn = document.createElement("button");
+      btn.style.width = "100%";
+      btn.style.marginTop = "2px";
+      btn.className = "btn btn-blue btn-xs";
+      btn.textContent = "Equip Clean Airframe";
+      btn.disabled = disabled;
+      btn.onclick = () => net.send({ type: "equip_bomb", aircraftId: acDef.id, bombId: "none" });
+      cleanCard.appendChild(btn);
+    }
+    containerEl.appendChild(cleanCard);
+  }
+
+  bombPool.forEach((bId, idx) => {
+    const b = BOMB_TYPES[bId];
+    if (!b) return;
+    const spec = resolveBombLoadoutSpec(acDef, bId);
+    const isEq = equippedBombId === bId;
+    const isOwned = isDev || idx === 0 || b.price === 0 || ownedBombs.includes(bId);
+    const weightRatio = clamp((acDef.mass + spec.totalMass) / Math.max(1, acDef.mass), 1.0, 1.48);
+    const agiPct = Math.round((1 / Math.pow(weightRatio, 0.72)) * 100);
+
+    const card = document.createElement("div");
+    card.className = "loadout-item" + (isEq ? " equipped" : "");
+    card.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
+        <span style="font-weight:900; font-size:0.72rem; color:#f8fafc;">${spec.count}x ${escapeHtml(b.name)}</span>
+        <span class="badge ${isEq ? "badge-green" : isOwned ? "badge-slate" : "badge-amber"}">${isEq ? "EQUIPPED" : isOwned ? "OWNED" : `${b.price} S`}</span>
+      </div>
+      <div class="mono muted" style="font-size:0.61rem;">
+        ${b.tierClass} • ${b.damage} dmg/bomb • ${spec.totalMass} kg total • Agility ${agiPct}%
+      </div>
+      <div style="font-size:0.61rem; color:#86efac; line-height:1.25;">+ ${escapeHtml(b.pros || "")}</div>
+      <div style="font-size:0.61rem; color:#fca5a5; line-height:1.25;">- ${escapeHtml(b.cons || "")}</div>
+    `;
+
+    if (!isEq) {
+      const btn = document.createElement("button");
+      btn.style.width = "100%";
+      btn.style.marginTop = "2px";
+      if (isOwned) {
+        btn.className = "btn btn-blue btn-xs";
+        btn.textContent = "Equip Bomb Loadout";
+        btn.disabled = disabled;
+        btn.onclick = () => net.send({ type: "equip_bomb", aircraftId: acDef.id, bombId: bId });
+      } else {
+        const canAfford = credits >= b.price;
+        btn.className = canAfford ? "btn btn-amber btn-xs" : "btn btn-xs";
+        btn.textContent = `Unlock & Equip (${b.price} Silver)`;
+        btn.disabled = !canAfford || disabled;
+        btn.onclick = () => net.send({ type: "buy_bomb", aircraftId: acDef.id, bombId: bId });
+      }
+      card.appendChild(btn);
+    }
+
+    containerEl.appendChild(card);
+  });
+}
+
+function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, isDev, credits, disabled) {
   containerEl.innerHTML = "";
   pool.forEach((mId, idx) => {
     const m = MISSILE_TYPES[mId];
@@ -861,13 +967,13 @@ function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, 
       if (isOwned) {
         btn.className = "btn btn-blue btn-xs";
         btn.textContent = "Equip Loadout";
-        btn.disabled = inQueue;
+        btn.disabled = disabled;
         btn.onclick = () => net.send({ type: "equip_missile", aircraftId: acDef.id, missileId: mId });
       } else {
         const canAfford = credits >= m.price;
         btn.className = canAfford ? "btn btn-amber btn-xs" : "btn btn-xs";
         btn.textContent = `Unlock & Equip (${m.price} Silver)`;
-        btn.disabled = !canAfford || inQueue;
+        btn.disabled = !canAfford || disabled;
         btn.onclick = () => net.send({ type: "buy_missile", aircraftId: acDef.id, missileId: mId });
       }
       card.appendChild(btn);
@@ -877,86 +983,188 @@ function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, 
   });
 }
 
+function renderSkinsListInto(sectionEl, listEl, acDef, isDev, credits, disabled) {
+  const skins = AIRCRAFT_SKINS[acDef.id] || [];
+  if (skins.length === 0) {
+    sectionEl.classList.add("hidden");
+    return;
+  }
+  sectionEl.classList.remove("hidden");
+  listEl.innerHTML = "";
+
+  const ownedSkins = myProfile?.ownedSkins?.[acDef.id] || [];
+  const activeSkin = getEquippedSkinForPlane(myProfile, acDef.id);
+
+  const allOptions = [
+    { id: "default", name: "Factory Standard", price: 0, colorBase: acDef.colorBase, colorAccent: acDef.colorAccent },
+    ...skins
+  ];
+
+  for (const sk of allOptions) {
+    const isEq = activeSkin === sk.id;
+    const isOwned = isDev || sk.id === "default" || ownedSkins.includes(sk.id);
+    const item = document.createElement("div");
+    item.className = "loadout-item" + (isEq ? " equipped" : "");
+    item.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
+        <span style="display:flex; align-items:center; font-weight:800; font-size:0.71rem; color:#f8fafc;">
+          <span class="skin-swatch"><span style="background:${sk.colorBase};"></span><span style="background:${sk.colorAccent};"></span></span>
+          ${escapeHtml(sk.name)}
+        </span>
+        <span class="badge ${isEq ? "badge-green" : isOwned ? "badge-slate" : "badge-amber"}">${isEq ? "APPLIED" : isOwned ? "OWNED" : `${sk.price} S`}</span>
+      </div>
+    `;
+
+    if (!isEq) {
+      const btn = document.createElement("button");
+      btn.style.width = "100%";
+      if (isOwned) {
+        btn.className = "btn btn-blue btn-xs";
+        btn.textContent = "Apply Camouflage";
+        btn.disabled = disabled;
+        btn.onclick = () => net.send({ type: "equip_skin", aircraftId: acDef.id, skinId: sk.id });
+      } else {
+        const canAfford = credits >= sk.price;
+        btn.className = canAfford ? "btn btn-amber btn-xs" : "btn btn-xs";
+        btn.textContent = `Buy Skin (${sk.price} Silver)`;
+        btn.disabled = !canAfford || disabled;
+        btn.onclick = () => net.send({ type: "buy_skin", aircraftId: acDef.id, skinId: sk.id });
+      }
+      item.appendChild(btn);
+    }
+
+    listEl.appendChild(item);
+  }
+}
+
 function renderLoadoutAndSkinsPanel(eqDef) {
   if (!myProfile || !eqDef) return;
   const isDev = Boolean(myProfile.isDev);
   const credits = myProfile.credits || 0;
   $("loadoutPlaneShort").textContent = eqDef.name.slice(0, 18).toUpperCase();
 
+  const bombPool = eqDef.bombPool || [];
   const irPool = eqDef.irPool || [];
   const radPool = eqDef.radPool || [];
+  const ownedB = myProfile.ownedBombs?.[eqDef.id] || [];
   const ownedM = myProfile.ownedMissiles?.[eqDef.id] || [];
   const eqLoad = myProfile.equippedLoadout?.[eqDef.id] || {};
 
-  const eqIr  = (eqLoad.ir && irPool.includes(eqLoad.ir)) ? eqLoad.ir : (irPool[0] || null);
-  const eqRad = (eqLoad.radar && radPool.includes(eqLoad.radar)) ? eqLoad.radar : (radPool[0] || null);
+  const eqBomb = getEquippedBombIdForPlane(myProfile, eqDef);
+  const eqIr   = (eqLoad.ir && irPool.includes(eqLoad.ir)) ? eqLoad.ir : (irPool[0] || null);
+  const eqRad  = (eqLoad.radar && radPool.includes(eqLoad.radar)) ? eqLoad.radar : (radPool[0] || null);
 
-  $("payloadEmptyMsg").classList.toggle("hidden", irPool.length > 0 || radPool.length > 0);
+  const hasAny = bombPool.length > 0 || irPool.length > 0 || radPool.length > 0;
+  $("payloadEmptyMsg").classList.toggle("hidden", hasAny);
+  $("payloadBombBox").classList.toggle("hidden", bombPool.length === 0);
   $("payloadIrBox").classList.toggle("hidden", irPool.length === 0);
   $("payloadRadBox").classList.toggle("hidden", radPool.length === 0);
 
+  if (bombPool.length > 0) {
+    renderBombSlotList($("payloadBombList"), eqDef, bombPool, eqBomb, ownedB, isDev, credits, inQueue);
+  }
   if (irPool.length > 0) {
-    renderMissileSlotList($("payloadIrList"), eqDef, irPool, eqIr, ownedM, isDev, credits);
+    renderMissileSlotList($("payloadIrList"), eqDef, irPool, eqIr, ownedM, isDev, credits, inQueue);
   }
   if (radPool.length > 0) {
-    renderMissileSlotList($("payloadRadList"), eqDef, radPool, eqRad, ownedM, isDev, credits);
+    renderMissileSlotList($("payloadRadList"), eqDef, radPool, eqRad, ownedM, isDev, credits, inQueue);
   }
 
-  // Iconic Purchasable Skins (Silver) — only displayed on iconic aircraft that have skins!
-  const skins = AIRCRAFT_SKINS[eqDef.id] || [];
-  const skinsSec = $("skinsSection");
-  if (skins.length === 0) {
-    skinsSec.classList.add("hidden");
-  } else {
-    skinsSec.classList.remove("hidden");
-    const sList = $("skinsList");
-    sList.innerHTML = "";
-
-    const ownedSkins = myProfile.ownedSkins?.[eqDef.id] || [];
-    const activeSkin = getEquippedSkinForPlane(myProfile, eqDef.id);
-
-    const allOptions = [
-      { id: "default", name: "Factory Standard", price: 0, colorBase: eqDef.colorBase, colorAccent: eqDef.colorAccent },
-      ...skins
-    ];
-
-    for (const sk of allOptions) {
-      const isEq = activeSkin === sk.id;
-      const isOwned = isDev || sk.id === "default" || ownedSkins.includes(sk.id);
-      const item = document.createElement("div");
-      item.className = "loadout-item" + (isEq ? " equipped" : "");
-      item.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
-          <span style="display:flex; align-items:center; font-weight:800; font-size:0.71rem; color:#f8fafc;">
-            <span class="skin-swatch"><span style="background:${sk.colorBase};"></span><span style="background:${sk.colorAccent};"></span></span>
-            ${escapeHtml(sk.name)}
-          </span>
-          <span class="badge ${isEq ? "badge-green" : isOwned ? "badge-slate" : "badge-amber"}">${isEq ? "APPLIED" : isOwned ? "OWNED" : `${sk.price} S`}</span>
-        </div>
-      `;
-
-      if (!isEq) {
-        const btn = document.createElement("button");
-        btn.style.width = "100%";
-        if (isOwned) {
-          btn.className = "btn btn-blue btn-xs";
-          btn.textContent = "Apply Camouflage";
-          btn.disabled = inQueue;
-          btn.onclick = () => net.send({ type: "equip_skin", aircraftId: eqDef.id, skinId: sk.id });
-        } else {
-          const canAfford = credits >= sk.price;
-          btn.className = canAfford ? "btn btn-amber btn-xs" : "btn btn-xs";
-          btn.textContent = `Buy Skin (${sk.price} Silver)`;
-          btn.disabled = !canAfford || inQueue;
-          btn.onclick = () => net.send({ type: "buy_skin", aircraftId: eqDef.id, skinId: sk.id });
-        }
-        item.appendChild(btn);
-      }
-
-      sList.appendChild(item);
-    }
-  }
+  renderSkinsListInto($("skinsSection"), $("skinsList"), eqDef, isDev, credits, inQueue);
 }
+
+// ==================== PRE-MATCH BRIEFING SCREEN (MAP + PAYLOAD + CAMO + READY BUTTON) ====================
+function renderBriefingScreen() {
+  if (!inMatch || !waitingDeploy) return;
+  const mapDef = getMapDef(currentMapId);
+  const acDef = AIRCRAFT[myAircraftId] || AIRCRAFT.sopwith_camel;
+  const isDev = Boolean(myProfile?.isDev);
+  const credits = myProfile?.credits || 0;
+
+  $("briefMapTitle").textContent = mapDef.name.toUpperCase();
+  const teamBadge = $("briefTeamBadge");
+  teamBadge.textContent = myTeam === "blue" ? "BLUE SQUADRON" : "RED SQUADRON";
+  teamBadge.className = myTeam === "blue" ? "badge badge-blue" : "badge badge-red";
+
+  const modeBadge = $("briefModeBadge");
+  const tierStr = formatTierRange(matchTierMin, matchTierMax);
+  modeBadge.textContent = matchIsBotMode ? `BOTS 30% • ${tierStr}` : `PVP • ${tierStr}`;
+  modeBadge.className = matchIsBotMode ? "badge badge-amber" : "badge badge-slate";
+
+  const styleTxt = mapDef.mountainous ? "Mountainous" : "Flat";
+  const waterTxt = mapDef.waterLevel !== null && mapDef.waterLevel !== undefined ? " • Water Hazard" : "";
+  $("briefMapMeta").textContent = `${mapDef.region} (${mapDef.biome.toUpperCase()} • ${styleTxt}${waterTxt}) — ${mapDef.desc}`;
+  $("briefCreditsTxt").textContent = `${credits} SILVER`;
+  $("briefAircraftTxt").textContent = `${acDef.name.toUpperCase()} (T-${TIER_ROMAN[acDef.tier]})`;
+
+  // Render real 2D tactical map showing terrain, water, snow/desert, runways, AAA domes & 4 bases
+  renderBriefingTacticalMap($("briefMapCanvas"), currentMapId, myTeam, matchTierMax);
+
+  // Explain spawn point (deep speed-scaled jet airspawn vs runway)
+  let spawnTxt = "Runway Takeoff — Protected by 4 friendly Airfield AAA batteries.";
+  if (acDef.roleClass === "bomber") {
+    spawnTxt = acDef.isJet && acDef.tier >= 7
+      ? `Deep High-Speed Jet Bomber Airspawn — Starts far behind friendly runway at high altitude (scales with speed).`
+      : `High-Altitude Bomber Airspawn — Starts airborne heading toward the 4 enemy strategic bases.`;
+  } else if (acDef.roleClass === "interceptor") {
+    spawnTxt = acDef.isJet && acDef.tier >= 7
+      ? `Deep Supersonic Interceptor Airspawn — Starts behind friendly jet bombers based on top speed.`
+      : `Interceptor Airspawn — Starts airborne to climb and intercept enemy aircraft.`;
+  }
+  $("briefSpawnInfoTxt").textContent = `📍 Deployment: ${spawnTxt}`;
+
+  const bombPool = acDef.bombPool || [];
+  const irPool = acDef.irPool || [];
+  const radPool = acDef.radPool || [];
+  const ownedB = myProfile?.ownedBombs?.[acDef.id] || [];
+  const ownedM = myProfile?.ownedMissiles?.[acDef.id] || [];
+  const eqLoad = myProfile?.equippedLoadout?.[acDef.id] || {};
+
+  const eqBomb = getEquippedBombIdForPlane(myProfile, acDef);
+  const bSpec  = resolveBombLoadoutSpec(acDef, eqBomb);
+  const eqIr   = (eqLoad.ir && irPool.includes(eqLoad.ir)) ? eqLoad.ir : (irPool[0] || null);
+  const eqRad  = (eqLoad.radar && radPool.includes(eqLoad.radar)) ? eqLoad.radar : (radPool[0] || null);
+
+  const wRatio = clamp((acDef.mass + bSpec.totalMass) / Math.max(1, acDef.mass), 1.0, 1.48);
+  const agiPct = Math.round((1 / Math.pow(wRatio, 0.72)) * 100);
+  const wEl = $("briefWeightImpactTxt");
+  if (bSpec.count > 0 && bSpec.bombDef) {
+    wEl.textContent = `⚖ Ordnance Load: ${bSpec.count}x ${bSpec.bombDef.name} (+${bSpec.totalMass} kg) • Agility ${agiPct}% until dropped (Takeoff protected)`;
+    wEl.style.color = agiPct < 84 ? "#fb923c" : "#fde68a";
+  } else {
+    wEl.textContent = "⚖ Ordnance Load: Clean Airframe (0 kg extra bomb weight • 100% Speed & Agility)";
+    wEl.style.color = "#4ade80";
+  }
+
+  const hasAny = bombPool.length > 0 || irPool.length > 0 || radPool.length > 0;
+  $("briefPayloadEmptyMsg").classList.toggle("hidden", hasAny);
+  $("briefBombBox").classList.toggle("hidden", bombPool.length === 0);
+  $("briefIrBox").classList.toggle("hidden", irPool.length === 0);
+  $("briefRadBox").classList.toggle("hidden", radPool.length === 0);
+
+  if (bombPool.length > 0) {
+    renderBombSlotList($("briefBombList"), acDef, bombPool, eqBomb, ownedB, isDev, credits, false);
+  }
+  if (irPool.length > 0) {
+    renderMissileSlotList($("briefIrList"), acDef, irPool, eqIr, ownedM, isDev, credits, false);
+  }
+  if (radPool.length > 0) {
+    renderMissileSlotList($("briefRadList"), acDef, radPool, eqRad, ownedM, isDev, credits, false);
+  }
+
+  renderSkinsListInto($("briefSkinsBox"), $("briefSkinsList"), acDef, isDev, credits, false);
+}
+
+$("briefReadyBtn").onclick = () => {
+  if (!inMatch || !waitingDeploy) return;
+  SFX.unlock();
+  $("briefReadyBtn").disabled = true;
+  net.send({ type: "deploy_plane" });
+};
+
+$("briefLeaveBtn").onclick = () => {
+  net.send({ type: "leave_match" });
+};
 
 // ==================== FULL 3D HANGAR & OWNED AIRCRAFT BOTTOM DOCK (TIERS I–X) ====================
 function renderHangarDockFilters() {
@@ -1018,14 +1226,17 @@ function renderHangar() {
   $("selPlaneMults").textContent  = `${eqDef.xpMult}x XP • ${eqDef.silverMult}x SILVER`;
 
   const eqLoad = myProfile.equippedLoadout?.[eqDef.id] || {};
-  const irId  = (eqLoad.ir && (eqDef.irPool || []).includes(eqLoad.ir)) ? eqLoad.ir : eqDef.irMissileType;
-  const radId = (eqLoad.radar && (eqDef.radPool || []).includes(eqLoad.radar)) ? eqLoad.radar : eqDef.radarMissileType;
+  const irId   = (eqLoad.ir && (eqDef.irPool || []).includes(eqLoad.ir)) ? eqLoad.ir : eqDef.irMissileType;
+  const radId  = (eqLoad.radar && (eqDef.radPool || []).includes(eqLoad.radar)) ? eqLoad.radar : eqDef.radarMissileType;
+  const eqBomb = getEquippedBombIdForPlane(myProfile, eqDef);
+  const bSpec  = resolveBombLoadoutSpec(eqDef, eqBomb);
+
   const mslParts = [];
   if (eqDef.irMissileCount > 0 && irId) mslParts.push(`${eqDef.irMissileCount}x ${MISSILE_TYPES[irId]?.name || "IR"}`);
   if (eqDef.radarMissileCount > 0 && radId) mslParts.push(`${eqDef.radarMissileCount}x ${MISSILE_TYPES[radId]?.name || "Radar"}`);
   if (eqDef.flares > 0) mslParts.push(`${eqDef.flares} Flares`);
   const mslStr  = mslParts.length ? ` • 🚀 ${mslParts.join(" / ")}` : "";
-  const bombStr = eqDef.bombCount > 0 ? ` • 💣 ${eqDef.bombCount}x (${eqDef.bombDamage})` : "";
+  const bombStr = bSpec.count > 0 && bSpec.bombDef ? ` • 💣 ${bSpec.count}x ${bSpec.bombDef.name} (${bSpec.totalMass}kg)` : "";
   const gunStr  = (eqDef.gunners?.length || 0) > 0 ? ` • 🎯 ${eqDef.gunners.length} Turret(s)` : "";
   $("selPlaneArmament").textContent = `Armament: ${eqDef.weaponName}${mslStr}${bombStr}${gunStr}`;
 
@@ -1062,7 +1273,7 @@ function renderHangar() {
   const resTargetId = myProfile.researchTargets?.[eqDef.nation] || null;
   const resTarget = resTargetId ? AIRCRAFT[resTargetId] : null;
   if (isDev) {
-    $("selResearchName").textContent = "DEV ACCOUNT — All Props, Jets, Missiles & Skins Unlocked!";
+    $("selResearchName").textContent = "DEV ACCOUNT — All Aircraft, Bombs, Missiles & Skins Unlocked!";
     $("selResearchTxt").textContent  = "100%";
     $("selResearchBar").style.width  = "100%";
   } else if (resTarget && !myProfile.researched?.includes(resTarget.id)) {
@@ -1084,7 +1295,7 @@ function renderHangar() {
   const tMin = Math.max(1, squadMaxTier - 1);
   const tMax = Math.min(HA_CONFIG.maxTier, squadMaxTier + 1);
   $("hangarTierBracketTxt").textContent =
-    `Matchmaking: ${formatTierRange(tMin, tMax)} (${squadMaxTier >= 5 ? "Jet Era" : "Prop Era"}) • 4 Bases per team.`;
+    `Matchmaking: ${formatTierRange(tMin, tMax)} (${squadMaxTier >= 5 ? "Jet Era" : "Prop Era"}) • 4 Bases + Airfield AAA.`;
 
   const isSquadMemberNotLeader = Boolean(currentSquad && !currentSquad.isLeader);
   const squadHasBlocker = Boolean(currentSquad && (currentSquad.members || []).some((m) => m.broken || m.inMatch));
@@ -1169,7 +1380,7 @@ function showTreeHoverPreview(ac) {
   if (ac.radarMissileCount > 0) mslArr.push(`${ac.radarMissileCount}x Radar`);
   if (ac.flares > 0) mslArr.push(`${ac.flares} Flares`);
   const mslLine  = mslArr.length ? `<br><b>Missiles:</b> <span style="color:#38bdf8;">${mslArr.join(" • ")}</span>` : "";
-  const bombLine = ac.bombCount > 0 ? `<br><b>Bombs:</b> ${ac.bombCount}x (${ac.bombDamage} dmg)` : "";
+  const bombLine = (ac.bombPool?.length || 0) > 0 ? `<br><b>Bomb Capacity:</b> up to ${ac.bombCapacityKg} kg (${ac.bombPool.length} types)` : "";
   const gunLine  = (ac.gunners?.length || 0) > 0 ? `<br><b>Gunners:</b> ${ac.gunners.length} Turret(s)` : "";
   const repLine  = ac.starter ? "FREE" : `${ac.repairCost} Silver max`;
   const machMax  = (ac.maxSpeed / HA_CONFIG.machSpeed).toFixed(2);
@@ -1219,10 +1430,11 @@ function buildTechTreeNode(ac, unlockedSet, researchedSet, researchXpMap, broken
   else statusBadge = `<span class="badge badge-slate">🔒 LOCKED</span>`;
 
   const mslTag = (ac.irMissileCount || ac.radarMissileCount) ? ` • 🚀${(ac.irMissileCount || 0) + (ac.radarMissileCount || 0)}` : "";
+  const bombTag = (ac.bombPool?.length || 0) > 0 ? ` • 💣` : "";
   const skinTag = (AIRCRAFT_SKINS[ac.id] || []).length > 0 ? " • 🎨" : "";
   const extraInfo = ac.premium
-    ? `<div style="font-size:0.65rem; color:#fde68a;">${ac.xpMult}x XP • ${ac.silverMult}x Silver • ${escapeHtml(getClassLabel(ac.roleClass))}${mslTag}${skinTag}</div>`
-    : `<div class="muted" style="font-size:0.64rem;">${Math.round(ac.maxSpeed * 3.6)} km/h • ${ac.maxHp} HP${ac.bombCount > 0 ? ` • 💣${ac.bombCount}` : ""}${mslTag}${skinTag}</div>`;
+    ? `<div style="font-size:0.65rem; color:#fde68a;">${ac.xpMult}x XP • ${ac.silverMult}x Silver • ${escapeHtml(getClassLabel(ac.roleClass))}${bombTag}${mslTag}${skinTag}</div>`
+    : `<div class="muted" style="font-size:0.64rem;">${Math.round(ac.maxSpeed * 3.6)} km/h • ${ac.maxHp} HP${bombTag}${mslTag}${skinTag}</div>`;
 
   let progressHtml = "";
   if (!isDev && !ac.premium && !ac.starter && !isOwned) {
@@ -1329,7 +1541,7 @@ function renderTechTree() {
 
   if (isDev) {
     $("ttActiveResearchTxt").textContent =
-      `★ DEV ACCOUNT — All ${AIRCRAFT_LIST.length} Props, Supersonic Jets, Missiles & Skins Unlocked across all 6 Nations!`;
+      `★ DEV ACCOUNT — All ${AIRCRAFT_LIST.length} Props, Supersonic Jets, Bombs, Missiles & Skins Unlocked across all 6 Nations!`;
   } else if (activeDef && !researchedSet.has(activeDef.id)) {
     const cur = researchXpMap[activeDef.id] || 0;
     $("ttActiveResearchTxt").textContent =
@@ -1434,6 +1646,7 @@ function clearAllWorldMarkers() {
 
 function enterHangarView() {
   inMatch = false;
+  waitingDeploy = false;
   latestFrame = null;
   localPred = null;
   predHistory.length = 0;
@@ -1452,9 +1665,16 @@ function enterHangarView() {
     try { document.exitPointerLock(); } catch (e) {}
   }
   SFX.silenceEngine();
+  SFX.updateSeekerTone(null, 0, 0);
+  SFX.updateRwrWarning(false, 0.016);
+  SFX.updateNearbyEngines(0, 1, 0, 1);
   world.resetMatch();
   clearAllWorldMarkers();
 
+  const readyBtn = $("briefReadyBtn");
+  if (readyBtn) readyBtn.disabled = false;
+
+  hideEl("briefingOverlay");
   hideEl("flightHud");
   hideEl("matchEndOverlay");
   hideEl("ejectBox");
@@ -1484,9 +1704,13 @@ const net = createNetClient({
       if (!inMatch) return;
       const decoded = decodeCompactFrame(msg);
       latestFrame = decoded;
-      reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq, decoded.ackElapsedMs);
-      world.syncFrame(decoded, localPred, myId);
-      updateMatchHud(decoded);
+      if (!waitingDeploy) {
+        reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq, decoded.ackElapsedMs);
+      }
+      world.syncFrame(decoded, waitingDeploy ? null : localPred, myId);
+      if (!waitingDeploy) {
+        updateMatchHud(decoded);
+      }
       return;
     }
 
@@ -1519,7 +1743,10 @@ const net = createNetClient({
       myProfile = msg.profile;
       inQueue = Boolean(msg.inQueue);
       $("hangarOnline").textContent = `${msg.onlineCount || 1} ONLINE`;
-      if (!inMatch) {
+
+      if (inMatch && waitingDeploy) {
+        renderBriefingScreen();
+      } else if (!inMatch) {
         const eqTier = (AIRCRAFT[myProfile.selectedPlane]?.tier) || 1;
         updateQueueUI({
           inQueue,
@@ -1537,23 +1764,35 @@ const net = createNetClient({
     else if (msg.type === "roster_update") {
       const m = matchRoster.get(msg.idx);
       if (m) {
-        if (msg.name) m.name = msg.name;
-        if (msg.bot !== undefined) m.bot = msg.bot;
+        if (msg.name !== undefined)   m.name   = msg.name;
+        if (msg.bot !== undefined)    m.bot    = msg.bot;
+        if (msg.sk !== undefined)     m.sk     = msg.sk;
+        if (msg.mbombs !== undefined) m.mbombs = msg.mbombs;
+        if (msg.bmass !== undefined)  m.bmass  = msg.bmass;
+        if (msg.bdrag !== undefined)  m.bdrag  = msg.bdrag;
+        if (msg.bt !== undefined)     m.bt     = msg.bt;
+        if (msg.mir !== undefined)    m.mir    = msg.mir;
+        if (msg.mrad !== undefined)   m.mrad   = msg.mrad;
+        if (msg.irt !== undefined)    m.irt    = msg.irt;
+        if (msg.radt !== undefined)   m.radt   = msg.radt;
       }
     }
     else if (msg.type === "match_start") {
       inQueue = false;
       inMatch = true;
+      waitingDeploy = Boolean(msg.waitingDeploy);
       techTreeOpen = false;
       hideTreeHoverPreview();
       hideEl("techTreeModal");
 
       matchIsBotMode = Boolean(msg.isBotMode);
+      matchTierMin = msg.tierMin || 1;
+      matchTierMax = msg.tierMax || 2;
       currentMapId = msg.mapId || "kursk_fields";
       myId = msg.myId;
       myTeam = msg.team;
       myAircraftId = msg.aircraftId || "sopwith_camel";
-      wasAlive = true;
+      wasAlive = !waitingDeploy;
       cockpitView = false;
       firing = false;
       latestFrame = null;
@@ -1579,14 +1818,13 @@ const net = createNetClient({
       hideEl("matchEndOverlay");
       hideEl("ejectBox");
       hideEl("repairBox");
-      showEl("flightHud");
 
       const badge = $("myTeamBadge");
       badge.textContent = myTeam === "blue" ? "BLUE" : "RED";
       badge.className = myTeam === "blue" ? "badge badge-blue" : "badge badge-red";
 
       const modeEl = $("matchModeBadge");
-      const tierStr = formatTierRange(msg.tierMin || 1, msg.tierMax || 2);
+      const tierStr = formatTierRange(matchTierMin, matchTierMax);
       modeEl.textContent = matchIsBotMode ? `BOTS 30% • ${tierStr}` : `PVP • ${tierStr}`;
       modeEl.className = matchIsBotMode ? "badge badge-amber" : "badge badge-slate";
 
@@ -1597,20 +1835,58 @@ const net = createNetClient({
       }
 
       $("hudStallRefTxt").textContent = `${Math.round(def.stallSpeed * 3.6)} km/h`;
-      $("hudBombsRow").classList.toggle("hidden", !(def.bombCount > 0));
       $("hudGunnerRow").classList.toggle("hidden", !(def.gunners && def.gunners.length > 0));
       $("hudMissileRow").classList.toggle("hidden", !(def.irMissileCount > 0 || def.radarMissileCount > 0));
       $("hudFlaresRow").classList.toggle("hidden", !(def.flares > 0));
 
+      if (waitingDeploy) {
+        hideEl("flightHud");
+        const readyBtn = $("briefReadyBtn");
+        if (readyBtn) readyBtn.disabled = false;
+        showEl("briefingOverlay");
+        renderBriefingScreen();
+        addToast(`Theater: ${mapDef.name} — Review map, choose payload & skin, then click READY!`, "#38bdf8");
+      } else {
+        hideEl("briefingOverlay");
+        showEl("flightHud");
+      }
+    }
+    else if (msg.type === "deploy_ok") {
+      waitingDeploy = false;
+      wasAlive = true;
+
+      const myMeta = matchRoster.get(msg.myIdx);
+      if (myMeta) {
+        if (msg.skinId !== undefined)       myMeta.sk     = msg.skinId;
+        if (msg.maxBombs !== undefined)     myMeta.mbombs = msg.maxBombs;
+        if (msg.bombId !== undefined)       myMeta.bt     = msg.bombId;
+        if (msg.bombUnitMass !== undefined) myMeta.bmass  = msg.bombUnitMass;
+        if (msg.bombUnitDrag !== undefined) myMeta.bdrag  = msg.bombUnitDrag;
+      }
+
+      const isAirspawn = !msg.onGround;
+      resetAimForSpawn(msg.team || myTeam, isAirspawn);
+
+      hideEl("briefingOverlay");
+      showEl("flightHud");
+
+      const def = AIRCRAFT[myAircraftId] || AIRCRAFT.sopwith_camel;
+      const deployedBombs = msg.maxBombs || 0;
+      $("hudBombsRow").classList.toggle("hidden", deployedBombs <= 0);
+      $("hudGunnerRow").classList.toggle("hidden", !(def.gunners && def.gunners.length > 0));
+      $("hudMissileRow").classList.toggle("hidden", !(def.irMissileCount > 0 || def.radarMissileCount > 0));
+      $("hudFlaresRow").classList.toggle("hidden", !(def.flares > 0));
+
+      const mapDef = getMapDef(currentMapId);
       const hasMissiles = (def.irMissileCount || 0) > 0 || (def.radarMissileCount || 0) > 0;
       const tip = hasMissiles
-        ? "Jet Combat Ready! [Q] Switch IR/Radar • [F] Fire Locked Missile • [E] Flares/Chaff."
-        : def.roleClass === "bomber"
-          ? "High-altitude Bomber Spawn! Mouse steers normally. Hold X to bomb & press T for Manual Gunners."
-          : def.roleClass === "interceptor"
-            ? "Interceptor Airspawn! Hunt enemy threats before they destroy your 4 bases!"
-            : "Runway Takeoff! Hold W for full throttle, press G after liftoff to raise gear.";
-      addToast(`${mapDef.name} (${def.name}) — ${tip}`, "#38bdf8");
+        ? "Deployed! [Q] Switch IR/Radar • [F] Fire Locked Missile • [E] Flares • Click sky to lock mouse."
+        : deployedBombs > 0
+          ? "Deployed with bombs! Hold [X] to drop bombs • [T] Manual Gunners • Click sky to lock mouse."
+          : isAirspawn
+            ? "Interceptor Airspawn! Hunt enemy threats • Click sky to lock mouse."
+            : "Runway Takeoff (Protected by Airfield AAA)! Hold [W] for throttle, [G] to raise gear.";
+      addToast(`${mapDef.name} (${def.name}) — ${tip}`, "#4ade80");
     }
     else if (msg.type === "runway_reset") {
       resetAimForSpawn(msg.team || myTeam, false);
@@ -1619,7 +1895,8 @@ const net = createNetClient({
       world.spawnBombExplosion(msg.x, msg.y, msg.z, false);
       SFX.play("explode", 0.9);
       const borderCol = msg.baseTeam === "blue" ? "#60a5fa" : "#f87171";
-      addKillFeed(`${msg.attackerName} DESTROYED ${msg.baseTeam.toUpperCase()} ${msg.baseName}!`, borderCol);
+      const astStr = msg.assistsCount > 0 ? ` (+${msg.assistsCount} ast)` : "";
+      addKillFeed(`${msg.attackerName} DESTROYED ${msg.baseTeam.toUpperCase()} ${msg.baseName}${astStr}!`, borderCol);
     }
     else if (msg.type === "plane_destroyed") {
       if (msg.victimId === myId) {
@@ -1664,6 +1941,7 @@ net.connect();
 // ==================== MATCH END MODAL (RESEARCH XP, FF PENALTY & REPAIR REPORT) ====================
 function showMatchEndModal(msg) {
   inMatch = false;
+  waitingDeploy = false;
   firing = false;
   gunnerMode = false;
   localPred = null;
@@ -1673,6 +1951,11 @@ function showMatchEndModal(msg) {
   resetCorrectionState();
   resetGVisuals();
   SFX.silenceEngine();
+  SFX.updateSeekerTone(null, 0, 0);
+  SFX.updateRwrWarning(false, 0.016);
+  SFX.updateNearbyEngines(0, 1, 0, 1);
+
+  hideEl("briefingOverlay");
 
   if (document.pointerLockElement === canvas) {
     try { document.exitPointerLock(); } catch (e) {}
@@ -1744,14 +2027,12 @@ function showMatchEndModal(msg) {
 function getSpotRangeForAircraft(acId) {
   const def = AIRCRAFT[acId];
   const tier = def?.tier || 1;
-  if (tier >= 9) return 4400;
-  if (tier >= 7) return 3300;
-  if (tier >= 5) return 2450;
-  return def?.roleClass === "interceptor" ? 1950 : 1750;
+  if (tier >= 9) return 4600;
+  if (tier >= 7) return 3500;
+  if (tier >= 5) return 2550;
+  return def?.roleClass === "interceptor" ? 2000 : 1800;
 }
 
-// Returns Map<enemyId, { alpha, distFromMe, allySpotted }>
-// Enemies appear ONLY when inside your detection range OR shared by an alive teammate's radar/sight!
 function computeSpottedEnemies(frame, mySt) {
   const result = new Map();
   if (!frame || !Array.isArray(frame.planes) || !mySt) return result;
@@ -1759,7 +2040,7 @@ function computeSpottedEnemies(frame, mySt) {
   const allies = [];
   const enemies = [];
   for (const p of frame.planes) {
-    if (!p.alive) continue;
+    if (!p.alive || p.wd) continue;
     const st = world.getPlaneRenderState(p.id);
     const pos = st ? { x: st.x, y: st.y, z: st.z } : { x: p.x, y: p.y, z: p.z };
     const entry = { p, x: pos.x, y: pos.y, z: pos.z, spotRange: getSpotRangeForAircraft(p.ac) };
@@ -1768,7 +2049,7 @@ function computeSpottedEnemies(frame, mySt) {
   }
 
   const myRange = getSpotRangeForAircraft(myAircraftId);
-  const fadeFar = Math.max(myRange * 1.15, 3600);
+  const fadeFar = Math.max(myRange * 1.15, 3800);
 
   for (const e of enemies) {
     const dMe = Math.hypot(e.x - mySt.x, e.y - mySt.y, e.z - mySt.z);
@@ -1788,9 +2069,8 @@ function computeSpottedEnemies(frame, mySt) {
 
     if (!spottedDirect && !spottedByAlly) continue;
 
-    // Fade smoothly with distance from player (closer = 100%, farther = more transparent)
     const distFrac = clamp((dMe - 520) / Math.max(400, fadeFar - 520), 0, 1);
-    const baseAlpha = 1.0 - distFrac * 0.74; // 1.00 close -> 0.26 far
+    const baseAlpha = 1.0 - distFrac * 0.74;
     const alpha = clamp(spottedDirect ? baseAlpha : Math.min(baseAlpha, 0.72), 0.22, 1.0);
     result.set(e.p.id, { alpha, distFromMe: dMe, allySpotted: spottedByAlly && !spottedDirect });
   }
@@ -1798,14 +2078,13 @@ function computeSpottedEnemies(frame, mySt) {
   return result;
 }
 
-// Allied bases: ALWAYS 100% opacity! Enemy bases: smoothly fade transparent with distance.
 function computeBaseMarkerOpacity(isAllyBase, dist) {
   if (isAllyBase) return 1.0;
-  const frac = clamp((dist - 850) / 3650, 0, 1);
+  const frac = clamp((dist - 850) / 3850, 0, 1);
   return clamp(1.0 - frac * 0.80, 0.20, 1.0);
 }
 
-// ==================== IN-FLIGHT HUD, MACH, MISSILES, FLARES, 4 BASES & RADAR ====================
+// ==================== IN-FLIGHT HUD, MACH, MISSILES, FLARES, LIVE BOMB WEIGHT & RADAR ====================
 function updatePartSchematic(me, hpPct) {
   const pt = Array.isArray(me.pt) ? me.pt : [100, 100, 100, 100];
   const [wingL, wingR, tail, engine] = pt;
@@ -1903,7 +2182,7 @@ function updateMatchHud(frame) {
   renderBaseStatusDots(frame.bases);
 
   const me = frame.myDecoded || (frame.planes || []).find((p) => p.id === myId);
-  if (!me) return;
+  if (!me || me.wd) return;
 
   if (!wasAlive && me.alive) {
     resetAimForSpawn(me.team, !me.onG);
@@ -1971,7 +2250,7 @@ function updateMatchHud(frame) {
 
   $("hudAmmoTxt").textContent = me.mammo > 0 ? `${me.ammo} / ${me.mammo}` : "UNARMED / BOMBS";
 
-  // Missiles HUD row (shows active equipped real-world missile short label)
+  // Missiles HUD row
   if (me.mir > 0 || me.mrad > 0) {
     $("hudMissileRow").classList.remove("hidden");
     const mBadge = $("hudMissileModeBadge");
@@ -2001,11 +2280,16 @@ function updateMatchHud(frame) {
     $("hudFlaresRow").classList.add("hidden");
   }
 
-  // Bombs HUD row
+  // Bombs HUD row (with live remaining bomb weight!)
   if (me.mbombs > 0) {
     $("hudBombsRow").classList.remove("hidden");
     $("hudBombsTxt").textContent = `${me.bombs} / ${me.mbombs}`;
     $("hudBombsTxt").style.color = me.bombs > 0 ? "#fde68a" : "#94a3b8";
+    const wEl = $("hudWeightTxt");
+    if (wEl) {
+      const remKg = Math.round((me.bombs || 0) * (me.bmass || 0));
+      wEl.textContent = remKg > 0 ? `(+${remKg}kg)` : "(CLEAN)";
+    }
   } else {
     $("hudBombsRow").classList.add("hidden");
   }
@@ -2142,7 +2426,7 @@ function updateDualReticlesAndMarkers() {
   const lockLblEl    = $("missileLockLabel");
   const myState = world.getPlaneRenderState(myId);
 
-  if (!myState || !myState.data.alive) {
+  if (waitingDeploy || !myState || !myState.data.alive || myState.data.wd) {
     aimEl.classList.add("hidden");
     noseEl.classList.add("hidden");
     seekerRingEl.classList.add("hidden");
@@ -2251,7 +2535,7 @@ function updateDualReticlesAndMarkers() {
   const layer = $("enemyMarkersLayer");
   const seen = new Set();
   for (const p of (latestFrame?.planes || [])) {
-    if (p.id === myId || !p.alive) continue;
+    if (p.id === myId || !p.alive || p.wd) continue;
     const isAlly = p.team === myTeam;
     const spotInfo = isAlly ? null : cachedSpottedEnemies.get(p.id);
     if (!isAlly && !spotInfo) continue;
@@ -2333,7 +2617,7 @@ function drawAirRadar() {
   const cy = size * 0.5;
   const rad = cx - 5;
   const mySpotRange = getSpotRangeForAircraft(myAircraftId);
-  const range = Math.max(2600, mySpotRange);
+  const range = Math.max(2800, mySpotRange);
   const ctx = radarCtx;
 
   ctx.clearRect(0, 0, size, size);
@@ -2354,7 +2638,7 @@ function drawAirRadar() {
   const cosH = Math.cos(myHeading);
   const sinH = Math.sin(myHeading);
 
-  const toRadar = (wx, wz) => {
+  const toRadar = (wx, wz, clampEdge = true) => {
     const dx = wx - mySt.x;
     const dz = wz - mySt.z;
     const fwd   = dx * sinH + dz * cosH;
@@ -2362,21 +2646,43 @@ function drawAirRadar() {
     const rx = (right / range) * rad;
     const ry = (-fwd / range) * rad;
     const m = Math.hypot(rx, ry);
-    if (m > rad - 4) {
+    if (clampEdge && m > rad - 4) {
       return { x: cx + (rx / m) * (rad - 4), y: cy + (ry / m) * (rad - 4) };
     }
     return { x: cx + rx, y: cy + ry };
   };
 
+  // Clip radar dome overlays inside circular scope
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Draw Airfield AAA Protection Domes & Runways
+  const aaRadPx = (getAirfieldAaRange(matchTierMax) / range) * rad;
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
+    const centerPt = toRadar(rw.x, rw.z, false);
+    const isAlly = key === myTeam;
+
+    ctx.strokeStyle = isAlly ? "rgba(96, 165, 250, 0.45)" : "rgba(248, 113, 113, 0.55)";
+    ctx.fillStyle   = isAlly ? "rgba(59, 130, 246, 0.10)" : "rgba(239, 68, 68, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.arc(centerPt.x, centerPt.y, aaRadPx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
     const p1 = toRadar(rw.x, rw.z - rw.length * 0.5);
     const p2 = toRadar(rw.x, rw.z + rw.length * 0.5);
-    ctx.globalAlpha = key === myTeam ? 1.0 : 0.72;
+    ctx.globalAlpha = isAlly ? 1.0 : 0.78;
     ctx.strokeStyle = key === "blue" ? "#60a5fa" : "#f87171";
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
   }
+  ctx.restore();
 
   for (const b of (latestFrame?.bases || [])) {
     if (b.hp <= 0) continue;
@@ -2392,7 +2698,6 @@ function drawAirRadar() {
     ctx.restore();
   }
 
-  // Active missiles on radar within RWR / visual awareness range
   ctx.globalAlpha = 0.95;
   for (const m of (latestFrame?.missiles || [])) {
     const md = Math.hypot(m[2] - mySt.x, m[4] - mySt.z);
@@ -2402,9 +2707,8 @@ function drawAirRadar() {
     ctx.beginPath(); ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2); ctx.fill();
   }
 
-  // Realistic Radar Planes: Allies always shown; Enemies ONLY if spotted & faded by distance!
   for (const p of (latestFrame?.planes || [])) {
-    if (p.id === myId || !p.alive) continue;
+    if (p.id === myId || !p.alive || p.wd) continue;
     const isAlly = p.team === myTeam;
     const spotInfo = isAlly ? null : cachedSpottedEnemies.get(p.id);
     if (!isAlly && !spotInfo) continue;
@@ -2427,8 +2731,6 @@ function drawAirRadar() {
 }
 
 // ==================== EXTERNAL MACH-CONE SONIC BOOM & NEARBY PROP/JET ENGINE AUDIO ====================
-// Triggers whenever ANOTHER supersonic jet's Mach cone sweeps over you (even if already supersonic!),
-// with expanded hearing radius (up to 2.1 km) — and NEVER plays for your own aircraft!
 function updateSpatialAudioAndSonicBooms(nowMs) {
   const mySt = world.getPlaneRenderState(myId);
   if (!mySt) {
@@ -2453,7 +2755,6 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     const acDef = AIRCRAFT[st.data.ac];
     const isJet = Boolean(acDef?.isJet || st.data.jet);
 
-    // 1. Subtle Nearby External Prop & Jet Engine Audio (with Doppler pitch shift!)
     const maxHearDist = isJet ? 1050 : 580;
     if (dist < maxHearDist) {
       const atten = Math.pow(1 - dist / maxHearDist, 1.55);
@@ -2473,17 +2774,14 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
       }
     }
 
-    // 2. Real Mach-Cone Shockwave Crossing for Already-Supersonic & Accelerating Jets
+    // Real Mach-Cone Shockwave Crossing for Already-Supersonic & Accelerating Jets
     const spd = Math.max(1, st.speed);
     const vux = st.vx / spd, vuy = st.vy / spd, vuz = st.vz / spd;
-    // Vector from jet to me = (-dx, -dy, -dz)
-    // Axial distance BEHIND jet's nose along its velocity vector:
     const alongBehind = dx * vux + dy * vuy + dz * vuz;
     const perpDist = Math.sqrt(Math.max(0, dist * dist - alongBehind * alongBehind));
 
     const isSupersonic = st.mach >= 0.99 && !st.data.onG;
     const machSq = Math.max(1.02, st.mach * st.mach);
-    // Shock cone sits behind the jet at: alongBehind == perpDist * sqrt(M^2 - 1)
     const conePhase = alongBehind - perpDist * Math.sqrt(machSq - 1.0);
 
     let sb = sonicBoomState.get(st.id);
@@ -2515,7 +2813,7 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
   SFX.updateNearbyEngines(bestPropLvl, bestPropDoppler, bestJetLvl, bestJetDoppler);
 }
 
-// ==================== INPUT CONTROLS (3D HANGAR ORBIT + FLIGHT + MISSILES [Q/F] + FLARES [E] + BOMBS [X]) ====================
+// ==================== INPUT CONTROLS (3D HANGAR ORBIT + BRIEFING SAFE + FLIGHT) ====================
 let bombTapQueued = false;
 
 window.addEventListener("resize", () => world.resize());
@@ -2538,6 +2836,7 @@ canvas.addEventListener("mousedown", (e) => {
     }
     return;
   }
+  if (waitingDeploy) return;
 
   SFX.unlock();
 
@@ -2576,6 +2875,7 @@ window.addEventListener("mousemove", (e) => {
     }
     return;
   }
+  if (waitingDeploy) return;
 
   let dx = 0, dy = 0;
   if (document.pointerLockElement === canvas) {
@@ -2601,7 +2901,7 @@ window.addEventListener("mousemove", (e) => {
 });
 
 window.addEventListener("wheel", (e) => {
-  if (!inMatch || currentGlocSec > 0) return;
+  if (!inMatch || waitingDeploy || currentGlocSec > 0) return;
   throttleCmd = clamp(throttleCmd - Math.sign(e.deltaY) * 0.06, 0, 1);
 }, { passive: true });
 
@@ -2613,7 +2913,7 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (!inMatch) return;
+  if (!inMatch || waitingDeploy) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
 
   const k = e.key.toLowerCase();
@@ -2672,7 +2972,7 @@ window.addEventListener("keyup", (e) => {
 
 // Send Compact Flight Control Inputs ("fi") at 25 Hz
 setInterval(() => {
-  if (!inMatch) return;
+  if (!inMatch || waitingDeploy) return;
   const inp = getCurrentFlightInput();
   const wantsBomb = inp.bombing || bombTapQueued;
   bombTapQueued = false;
@@ -2707,7 +3007,7 @@ setInterval(() => {
   });
 }, 40);
 
-// ==================== MAIN 60 FPS HANGAR / FLIGHT PREDICTION & AUDIO LOOP ====================
+// ==================== MAIN 60 FPS HANGAR / BRIEFING / FLIGHT LOOP ====================
 function animate(nowMs) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -2725,6 +3025,16 @@ function animate(nowMs) {
       const hoverSkin = getEquippedSkinForPlane(myProfile, hoveredTreePlaneId);
       world.renderHoverMiniPreview($("ttHoverCanvas"), hoveredTreePlaneId, hoverPreviewYaw, hoverSkin);
     }
+    return;
+  }
+
+  // Pre-Match Briefing Overview Camera while player selects payload & camouflage
+  if (waitingDeploy) {
+    SFX.updateEngine(false);
+    SFX.updateSeekerTone(null, 0, 0);
+    SFX.updateRwrWarning(false, dt);
+    SFX.updateNearbyEngines(0, 1, 0, 1);
+    world.render(dt, myId, null, { briefing: true, team: myTeam }, null);
     return;
   }
 
@@ -2763,7 +3073,7 @@ function animate(nowMs) {
   const mySt = world.getPlaneRenderState(myId);
   const ejectBox = $("ejectBox");
 
-  if (mySt && mySt.data.alive) {
+  if (mySt && mySt.data.alive && !mySt.data.wd) {
     const p = mySt.data;
     const def = AIRCRAFT[p.ac] || AIRCRAFT.sopwith_camel;
     const src = (localPred && localPred.alive) ? localPred : p;
