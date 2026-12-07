@@ -1,6 +1,7 @@
 // =========================================================================
 // ha/catalog.js — HEAVY AIR Shared Flight Math, 17 WWI/WWII Aircraft,
-// 10 Historical WWII Maps (5 Biomes x Flat/Mountainous), Terrain & Water
+// 10 Historical WWII Maps (5 Biomes x Flat/Mountainous), O(1) Height Cache
+// & Shared Authoritative/Client-Predicted Flight Kinematics
 // =========================================================================
 
 export const HA_CONFIG = {
@@ -120,7 +121,7 @@ export function getMapDef(mapId) {
   return MAPS[mapId] || MAPS.kursk_fields;
 }
 
-// ==================== DETERMINISTIC MULTI-BIOME TERRAIN, ROADS & WATER ====================
+// ==================== DETERMINISTIC MULTI-BIOME TERRAIN + O(1) HEIGHT CACHE ====================
 function hash2(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -151,7 +152,21 @@ function smoothstep01(t) {
   return c * c * (3 - 2 * c);
 }
 
-// Combat islands for Ocean maps (central islands outside the 2 airbase islands)
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function normalize3(x, y, z) {
+  const l = Math.hypot(x, y, z);
+  if (l < 1e-6) return { x: 0, y: 0, z: 1 };
+  return { x: x / l, y: y / l, z: z / l };
+}
+
 export const OCEAN_ISLANDS = [
   { x: -1150, z:  -520, r: 440, hFlat: 24, hPeak: 215 },
   { x:  1180, z:   460, r: 470, hFlat: 26, hPeak: 235 },
@@ -174,24 +189,19 @@ export function getRunwayAt(x, z, padX = 0, padZ = 0) {
   return null;
 }
 
-// Deterministic winding road network (used visually on Fields, Coast, Desert & Arctic maps)
 export function sampleRoadMask(x, z, mapId = "kursk_fields") {
   const m = getMapDef(mapId);
   if (m.biome === "ocean") return 0;
 
-  // Main North-South highway connecting airfields via a gentle western curve
   const nsCenter = -420 + Math.sin(z * 0.0014 + m.seed * 0.1) * 190 + Math.cos(z * 0.0006) * 90;
   const dNS = Math.abs(x - nsCenter);
 
-  // Secondary East-West supply road crossing the center valley
   const ewCenter = 120 + Math.sin(x * 0.0013 - m.seed * 0.2) * 210;
   const dEW = Math.abs(z - ewCenter);
 
-  // Access spur roads leading into both Blue & Red airfields
   const dSpurB = (x < 40 && x > nsCenter - 40) ? Math.abs(z - 2150) : 9999;
   const dSpurR = (x < 40 && x > nsCenter - 40) ? Math.abs(z + 2150) : 9999;
 
-  // Diagonal country lane
   const diagCenter = -x * 0.52 + 480 + Math.sin(x * 0.0018) * 140;
   const dDiag = Math.abs(z - diagCenter);
 
@@ -201,7 +211,7 @@ export function sampleRoadMask(x, z, mapId = "kursk_fields") {
   return 0;
 }
 
-export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
+function computeRawTerrainHeight(x, z, mapId) {
   const m = getMapDef(mapId);
   const s = m.seed || 11.3;
   const nLow = fbm2D(x * 0.00055, z * 0.00055, s);
@@ -212,10 +222,7 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
   let h = 14;
 
   if (m.biome === "ocean") {
-    // Deep Pacific ocean floor around y = 1..4, islands rise cleanly above waterLevel (8.0)
     h = 2.0 + nLow * 3.0;
-
-    // Central combat islands / volcanic peaks
     for (const isl of OCEAN_ISLANDS) {
       const dist = Math.hypot(x - isl.x, z - isl.z);
       const jitter = (nMid - 0.5) * isl.r * 0.36;
@@ -229,8 +236,6 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
         h = Math.max(h, peakH);
       }
     }
-
-    // Solid airbase islands under Blue & Red runways
     for (const key of ["blue", "red"]) {
       const rw = HA_CONFIG.runways[key];
       const dx = Math.max(0, Math.abs(x - rw.x) - 140);
@@ -243,23 +248,16 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
     }
   }
   else if (m.biome === "coast") {
-    // Mainland on West (x < coastX), Ocean on East (x > coastX) + offshore islands
     const coastX = 560 + Math.sin(z * 0.0011 + s) * 280 + (nLow - 0.5) * 440;
-    const inland = coastX - x; // >0 land, <0 sea
-
+    const inland = coastX - x;
     if (inland > 0) {
       const landFactor = smoothstep01(inland / 360);
-      if (m.mountainous) {
-        // Dramatic Norway Fjord cliffs & coastal peaks
-        h = 7.5 + landFactor * (22 + nLow * 58 + ridge * 175);
-      } else {
-        // Normandy gentle cliffs & rolling coastal bocage
-        h = 7.5 + landFactor * (14 + nLow * 26 + nMid * 9);
-      }
+      h = m.mountainous
+        ? (7.5 + landFactor * (22 + nLow * 58 + ridge * 175))
+        : (7.5 + landFactor * (14 + nLow * 26 + nMid * 9));
     } else {
       const seaDepth = smoothstep01((-inland) / 280);
       h = 7.5 - seaDepth * 5.8;
-      // Two offshore coastal islands out in the sea
       for (const [ix, iz, ir] of [[1750, -680, 380], [1620, 820, 340]]) {
         const d = Math.hypot(x - ix, z - iz) + (nMid - 0.5) * 90;
         if (d < ir) {
@@ -271,40 +269,31 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
   }
   else if (m.biome === "desert") {
     if (m.mountainous) {
-      // Kasserine Pass: stepped flat-top desert mesas & canyon ridges
       const rawH = 12 + nLow * 52 + ridge * 185;
       h = rawH > 72 ? 72 + Math.floor((rawH - 72) / 26) * 24 + (rawH - 72) % 26 * 0.35 : rawH;
     } else {
-      // El Alamein: sweeping sand dunes & flat desert basins
       const dune = Math.sin(x * 0.0055 + z * 0.0032 + nLow * 4.0) * 5.5;
       h = 13 + nLow * 18 + dune;
     }
   }
   else if (m.biome === "arctic") {
-    // Frozen sea channel slicing through the eastern flank + icy lakes
     const fjordX = 940 + Math.sin(z * 0.0014 + s) * 340 + (nLow - 0.5) * 380;
     const inland = fjordX - x;
     if (inland > 0) {
       const lf = smoothstep01(inland / 290);
-      if (m.mountainous) {
-        h = 7.5 + lf * (18 + nLow * 52 + Math.pow(ridge, 1.15) * 215);
-      } else {
-        h = 7.5 + lf * (10 + nLow * 24 + nMid * 8);
-      }
+      h = m.mountainous
+        ? (7.5 + lf * (18 + nLow * 52 + Math.pow(ridge, 1.15) * 215))
+        : (7.5 + lf * (10 + nLow * 24 + nMid * 8));
     } else {
       h = 7.5 - smoothstep01((-inland) / 220) * 5.2;
     }
   }
   else {
-    // FIELDS & COUNTRYSIDE (kursk_fields flat / ardennes_hills mountainous)
-    if (m.mountainous) {
-      h = 14 + nLow * 54 + ridge * 170 + nMid * 12;
-    } else {
-      h = 12 + nLow * 22 + nMid * 7;
-    }
+    h = m.mountainous
+      ? (14 + nLow * 54 + ridge * 170 + nMid * 12)
+      : (12 + nLow * 22 + nMid * 7);
   }
 
-  // Gentle outer map border mountains on non-ocean maps
   if (m.biome !== "ocean") {
     const edge = Math.max(Math.abs(x), Math.abs(z));
     if (edge > 2500) {
@@ -314,7 +303,6 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
     }
   }
 
-  // Flatten both opposing runways cleanly at y = 14 so takeoff & landing always work smoothly
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
     const dx = Math.max(0, Math.abs(x - rw.x) - (rw.width * 0.5 + 85));
@@ -327,6 +315,57 @@ export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
   }
 
   return Math.max(1.5, h);
+}
+
+// O(1) Bilinear Height Grid Cache (129x129 = exact match to 128-seg 3D terrain mesh, ~100x faster!)
+const GRID_SEGS = 128;
+const GRID_DIM  = GRID_SEGS + 1;
+const HEIGHT_GRIDS = new Map();
+
+function getHeightGrid(mapId) {
+  const id = MAPS[mapId] ? mapId : "kursk_fields";
+  let grid = HEIGHT_GRIDS.get(id);
+  if (grid) return grid;
+
+  grid = new Float32Array(GRID_DIM * GRID_DIM);
+  const half = HA_CONFIG.mapHalfSize;
+  const step = (half * 2) / GRID_SEGS;
+
+  for (let gz = 0; gz < GRID_DIM; gz++) {
+    const wz = -half + gz * step;
+    const rowOff = gz * GRID_DIM;
+    for (let gx = 0; gx < GRID_DIM; gx++) {
+      const wx = -half + gx * step;
+      grid[rowOff + gx] = computeRawTerrainHeight(wx, wz, id);
+    }
+  }
+  HEIGHT_GRIDS.set(id, grid);
+  return grid;
+}
+
+export function sampleTerrainHeight(x, z, mapId = "kursk_fields") {
+  const grid = getHeightGrid(mapId);
+  const half = HA_CONFIG.mapHalfSize;
+  const invFull = GRID_SEGS / (half * 2);
+
+  const fx = clamp((x + half) * invFull, 0, GRID_SEGS - 0.0001);
+  const fz = clamp((z + half) * invFull, 0, GRID_SEGS - 0.0001);
+
+  const ix = fx | 0;
+  const iz = fz | 0;
+  const tx = fx - ix;
+  const tz = fz - iz;
+
+  const r0 = iz * GRID_DIM + ix;
+  const r1 = r0 + GRID_DIM;
+  const h00 = grid[r0];
+  const h10 = grid[r0 + 1];
+  const h01 = grid[r1];
+  const h11 = grid[r1 + 1];
+
+  const a = h00 + (h10 - h00) * tx;
+  const b = h01 + (h11 - h01) * tx;
+  return a + (b - a) * tz;
 }
 
 export function isWaterAt(x, z, mapId = "kursk_fields") {
@@ -397,6 +436,402 @@ export function getPlaneBasis(q) {
 
 export function dot3(a, b) {
   return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// ==================== SHARED FLIGHT KINEMATICS (SERVER AUTHORITATIVE + 0MS CLIENT PREDICTION) ====================
+export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict = false) {
+  const basis = getPlaneBasis(plane.q);
+  const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
+
+  const engineRatio = clamp(parts.engine / 100, 0, 1);
+  const engineDead = parts.engine <= 0;
+  const isUnconscious = (plane.glocTimer || 0) > 0;
+
+  const targetThrottle = engineDead
+    ? 0
+    : isUnconscious
+      ? plane.throttle
+      : clamp(Number.isFinite(inp.throttle) ? inp.throttle : plane.throttle, 0, 1);
+  const spoolRate = targetThrottle > plane.throttle ? 0.68 : 0.92;
+  plane.throttle += clamp(targetThrottle - plane.throttle, -spoolRate * dt, spoolRate * dt);
+
+  const speed = Math.hypot(plane.vx, plane.vy, plane.vz);
+  const fwdSpeed = Math.max(0, dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.fwd));
+  const vertLocalVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.up);
+  const aoa = Math.atan2(-vertLocalVel, Math.max(3, fwdSpeed));
+
+  const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
+
+  const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
+  const effStallSpeed = def.stallSpeed / Math.sqrt(Math.max(0.45, wingIntegrity));
+
+  // 1. REALISTIC G-FORCE PHYSIOLOGY
+  const rawG = plane.onGround
+    ? 1.0
+    : clamp(basis.up.y + (fwdSpeed * plane.angVel.p) / 9.81, -6.8, 12.0);
+  plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
+
+  if (plane.onGround || plane.isBot) {
+    plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * dt);
+    plane.gRed   = Math.max(0, (plane.gRed || 0) - 0.55 * dt);
+    plane.glocTimer = 0;
+    plane.peakG = 1.0;
+  } else if (plane.glocTimer > 0) {
+    plane.glocTimer = Math.max(0, plane.glocTimer - dt);
+    plane.gBlack = 1.0;
+    plane.gRed = Math.max(0, (plane.gRed || 0) - 0.35 * dt);
+    if (plane.glocTimer <= 0) {
+      plane.gBlack = 0.92;
+      plane.peakG = 1.0;
+    }
+  } else {
+    if (plane.gForce > 4.2) {
+      const excessG = plane.gForce - 4.2;
+      plane.peakG = Math.max(plane.peakG || 4.2, plane.gForce);
+      const blackRate = 0.085 + excessG * 0.088 + Math.max(0, excessG - 3.0) * 0.045;
+      plane.gBlack = clamp((plane.gBlack || 0) + blackRate * dt, 0, 1);
+
+      if (plane.gBlack >= 1.0) {
+        plane.glocTimer = clamp(1.0 + Math.max(0, plane.peakG - 5.2) * 0.22, 1.0, 2.0);
+      }
+    } else if (plane.gForce < 3.6) {
+      const recRate = 0.20 + clamp((3.6 - plane.gForce) * 0.055, 0, 0.22);
+      plane.gBlack = Math.max(0, (plane.gBlack || 0) - recRate * dt);
+      if (plane.gBlack < 0.08) plane.peakG = 1.0;
+    }
+
+    if (plane.gForce < -1.6) {
+      const negExcess = -1.6 - plane.gForce;
+      const redRate = 0.11 + negExcess * 0.145;
+      plane.gRed = clamp((plane.gRed || 0) + redRate * dt, 0, 1);
+    } else if (plane.gForce > -1.0) {
+      const redRec = 0.20 + clamp((plane.gForce + 1.0) * 0.055, 0, 0.20);
+      plane.gRed = Math.max(0, (plane.gRed || 0) - redRec * dt);
+    }
+  }
+
+  const gCtrlMult = (plane.glocTimer || 0) > 0
+    ? 0.0
+    : Math.min(1.0 - (plane.gBlack || 0) * 0.75, 1.0 - (plane.gRed || 0) * 0.50);
+
+  // 2. PROGRESSIVE REALISTIC STALL & DIVE RECOVERY
+  if (plane.onGround) {
+    plane.stalling = 0;
+    plane.manualRollBlend = 0;
+  } else {
+    const noseDown = basis.fwd.y < -0.10;
+    const speedStallTarget = clamp((effStallSpeed * 1.12 - fwdSpeed) / (effStallSpeed * 0.62), 0, 1);
+    const aoaStallTarget = (Math.abs(aoa) > 0.64 && fwdSpeed < effStallSpeed * 1.32)
+      ? clamp((Math.abs(aoa) - 0.64) / 0.36, 0, 0.75)
+      : 0;
+    let targetStall = Math.max(speedStallTarget, aoaStallTarget);
+
+    if (noseDown && fwdSpeed >= effStallSpeed * 0.82 && Math.abs(aoa) < 0.56) {
+      targetStall *= 0.22;
+    }
+
+    if (targetStall > plane.stalling) {
+      const onsetRate = (noseDown ? 0.35 : 0.72) * dt;
+      plane.stalling = clamp(plane.stalling + Math.min(targetStall - plane.stalling, onsetRate), 0, 1);
+    } else {
+      const excess = Math.max(0, (fwdSpeed - effStallSpeed * 0.85) / Math.max(10, effStallSpeed));
+      const recRate = (1.30 + excess * 2.1 + (noseDown ? 0.65 : 0)) * dt;
+      plane.stalling = clamp(plane.stalling - Math.min(plane.stalling - targetStall, recRate), 0, 1);
+    }
+  }
+
+  // 3. WAR THUNDER MOUSE-AIM: STRONGER TURN BANK + GENTLE RETURN + ORGANIC A/D ROLL PRIORITY
+  const aimDir = normalize3(
+    Number.isFinite(inp.aimX) ? inp.aimX : basis.fwd.x,
+    Number.isFinite(inp.aimY) ? inp.aimY : basis.fwd.y,
+    Number.isFinite(inp.aimZ) ? inp.aimZ : basis.fwd.z
+  );
+
+  const localAimX = dot3(aimDir, basis.left);
+  const localAimY = dot3(aimDir, basis.up);
+  const localAimZ = dot3(aimDir, basis.fwd);
+
+  const manualRoll = clamp(Number.isFinite(inp.rollInput) ? inp.rollInput : 0, -1, 1);
+
+  let pitchCmd = 0; // + = Nose UP
+  let yawCmd   = 0; // + = Yaw RIGHT
+  let rollCmd  = 0; // + = Roll RIGHT
+
+  if ((plane.glocTimer || 0) <= 0) {
+    if (Math.abs(manualRoll) > 0.05) {
+      rollCmd = manualRoll;
+      plane.manualRollBlend = clamp((plane.manualRollBlend || 0) + 5.5 * dt, 0, 1);
+    }
+
+    if (!inp.freeLook) {
+      pitchCmd = clamp(localAimY * 2.55, -1, 1);
+      yawCmd   = clamp(-localAimX * 1.45, -1, 1);
+
+      if (localAimZ < 0) {
+        const bankPull = clamp(0.42 + Math.abs(localAimY) * 0.58, 0.45, 0.88);
+        pitchCmd = localAimY >= -0.25 ? bankPull : -0.68;
+      }
+
+      if (Math.abs(manualRoll) <= 0.05 && !plane.onGround) {
+        const tx = aimDir.x - basis.fwd.x * localAimZ;
+        const ty = aimDir.y - basis.fwd.y * localAimZ;
+        const tz = aimDir.z - basis.fwd.z * localAimZ;
+        const tMag = Math.hypot(tx, ty, tz);
+
+        const manualDecay = 0.28 + smoothstep(0.42, 0.90, tMag) * 0.48;
+        plane.manualRollBlend = Math.max(0, (plane.manualRollBlend || 0) - manualDecay * dt);
+
+        const turnFactor = smoothstep(0.11, 0.44, tMag);
+        const turnAssistScale = 1 - plane.manualRollBlend * 0.86;
+
+        let turnRollCmd = 0;
+        if (turnFactor > 0.001 && tMag > 1e-4) {
+          const tnx = tx / tMag;
+          const tny = ty / tMag;
+          const tnz = tz / tMag;
+          const turnUp = normalize3(tnx * 2.15, 0.26 + tny * 1.65, tnz * 2.15);
+          const rollErr = Math.atan2(-dot3(turnUp, basis.left), dot3(turnUp, basis.up));
+          turnRollCmd = clamp(rollErr * 2.35, -1.0, 1.0) * turnFactor * turnAssistScale;
+        }
+
+        const levelErr = Math.atan2(-basis.left.y, basis.up.y);
+        const levelScale = (1 - turnFactor) * (1 - plane.manualRollBlend * 0.92);
+        const levelRollCmd = clamp(levelErr * 0.095, -0.095, 0.095) * levelScale;
+
+        rollCmd = clamp(turnRollCmd + levelRollCmd, -1.0, 1.0);
+      }
+    } else if (Math.abs(manualRoll) <= 0.05) {
+      plane.manualRollBlend = Math.max(0, (plane.manualRollBlend || 0) - 0.25 * dt);
+    }
+  }
+
+  // 4. PART DAMAGE AUTHORITY, REALISTIC TURN CEILING & G-LOAD CONTROL RESPONSE
+  const tailRatio = clamp(parts.tail / 100, 0, 1);
+  const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
+  const pitchPartMult = parts.tail <= 0 ? 0.28 : (0.45 + 0.55 * tailRatio);
+  const rollPartMult  = 0.35 + 0.65 * wingIntegrity;
+
+  const speedRatio = fwdSpeed / effStallSpeed;
+  const ctrlAuth = plane.onGround
+    ? clamp(fwdSpeed / def.takeoffSpeed, 0.18, 0.90)
+    : clamp(Math.pow(Math.max(0.18, speedRatio), 1.10), 0.18, 1.08) * (1 - plane.stalling * 0.52);
+
+  const highSpeedStiff = speed > def.maxSpeed * 0.82
+    ? clamp(1 - (speed - def.maxSpeed * 0.82) / (def.diveMaxSpeed * 1.25), 0.54, 1.0)
+    : 1.0;
+
+  const maxAeroPitch = plane.onGround
+    ? def.pitchRate
+    : Math.max(0.46, (9.8 * 9.81) / Math.max(24, fwdSpeed));
+
+  let targetP = clamp(
+    pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult,
+    -maxAeroPitch * 0.65,
+    maxAeroPitch
+  );
+  let targetR = rollCmd * (def.rollRate * 1.08) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult;
+  let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult;
+
+  if (!plane.onGround) {
+    const wingImbalance = (parts.wingL - parts.wingR) / 100;
+    if (Math.abs(wingImbalance) > 0.05) {
+      const flowScale = clamp(fwdSpeed / def.stallSpeed, 0.35, 1.6);
+      targetR += wingImbalance * 1.55 * flowScale;
+      targetY += wingImbalance * 0.22 * flowScale;
+    }
+  }
+
+  if (plane.onGround) {
+    targetR = clamp(-basis.left.y * 3.5, -1, 1);
+    if (fwdSpeed < def.takeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
+    targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0) * Math.max(0.25, yawPartMult);
+  } else if (plane.stalling > 0.05) {
+    const sCurve = Math.pow(plane.stalling, 1.85);
+    const diveAlign = clamp(1 + basis.fwd.y * 1.25, 0.15, 1.25);
+    targetP -= sCurve * 0.95 * diveAlign;
+    if (plane.stalling > 0.38) {
+      const deepStall = (plane.stalling - 0.38) / 0.62;
+      const biasSign = parts.wingL < parts.wingR - 15 ? -1 : parts.wingR < parts.wingL - 15 ? 1 : (plane.stallDropSign || 1);
+      targetR += biasSign * (deepStall * deepStall) * 1.35 * diveAlign;
+      targetY += biasSign * (deepStall * deepStall) * 0.35 * diveAlign;
+    }
+  }
+
+  const gRespScale = (plane.glocTimer || 0) > 0 ? 0.32 : (0.45 + 0.55 * gCtrlMult);
+  const rotResp = clamp(6.0 - (def.mass / 3000), 3.4, 5.4) * gRespScale;
+  const rotBlend = 1 - Math.exp(-rotResp * dt);
+  plane.angVel.p += (targetP - plane.angVel.p) * rotBlend;
+  plane.angVel.r += (targetR - plane.angVel.r) * rotBlend;
+  plane.angVel.y += (targetY - plane.angVel.y) * rotBlend;
+
+  const dqPitch = quatFromAxisAngle(1, 0, 0, -plane.angVel.p * dt);
+  const dqYaw   = quatFromAxisAngle(0, 1, 0, -plane.angVel.y * dt);
+  const dqRoll  = quatFromAxisAngle(0, 0, 1,  plane.angVel.r * dt);
+  plane.q = quatNormalize(quatMultiply(plane.q, quatMultiply(dqYaw, quatMultiply(dqPitch, dqRoll))));
+
+  const nb = getPlaneBasis(plane.q);
+
+  // 5. REALISTIC PROGRESSIVE LIFT, THRUST, TURN ENERGY BLEED & INERTIA
+  const altRatio = clamp(plane.y / HA_CONFIG.maxCeiling, 0, 1.2);
+  const airDensity = Math.max(0.28, 1 - altRatio * 0.62);
+
+  const staticPropBoost = 1.0 + 0.42 * clamp(1 - fwdSpeed / (def.takeoffSpeed * 1.25), 0, 1);
+  const thrustAcc = (def.maxThrust / def.mass) * plane.throttle * engineMult * staticPropBoost * (0.45 + 0.55 * airDensity);
+  let ax = nb.fwd.x * thrustAcc;
+  let ay = nb.fwd.y * thrustAcc - 9.81;
+  let az = nb.fwd.z * thrustAcc;
+
+  const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
+  const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
+  const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
+
+  const dynQ = Math.pow(fwdSpeed / (def.stallSpeed * 1.15), 2);
+  const aoaCl = Math.abs(aoa) <= 0.48
+    ? (aoa * 3.05)
+    : Math.sign(aoa) * Math.max(0.24, 1.46 - (Math.abs(aoa) - 0.48) * 2.2);
+  const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl;
+  const liftAcc = clamp(baseLift + maneuverLift, -24, 42);
+
+  if (!plane.onGround || fwdSpeed > def.takeoffSpeed * 0.85) {
+    ax += nb.up.x * liftAcc;
+    ay += nb.up.y * liftAcc;
+    az += nb.up.z * liftAcc;
+  }
+
+  const gearDrag = (!plane.onGround && plane.gearRetractable && plane.gearDown && !plane.gearBroken) ? 0.00028 : 0;
+  const damageDrag = 1 + (1 - wingIntegrity) * 0.45 + (1 - tailRatio) * 0.15;
+  const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.45;
+  const dragAcc = ((def.dragCoeff + gearDrag) * speed * speed * airDensity * damageDrag) + (turnLoad * speed * 0.086);
+  if (speed > 0.2) {
+    ax -= (plane.vx / speed) * dragAcc;
+    ay -= (plane.vy / speed) * dragAcc;
+    az -= (plane.vz / speed) * dragAcc;
+  }
+
+  plane.vx += ax * dt;
+  plane.vy += ay * dt;
+  plane.vz += az * dt;
+
+  if (!plane.onGround && speed > 4) {
+    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / def.stallSpeed, 0.35, 1.25);
+    const alignBlend = clamp(alignRate * dt, 0, 0.44);
+    const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
+    plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
+    plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
+    plane.vz += (nb.fwd.z * curSpd - plane.vz) * alignBlend;
+  }
+
+  const finalSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
+  if (finalSpd > def.diveMaxSpeed) {
+    const s = def.diveMaxSpeed / finalSpd;
+    plane.vx *= s; plane.vy *= s; plane.vz *= s;
+  }
+
+  plane.x += plane.vx * dt;
+  plane.y += plane.vy * dt;
+  plane.z += plane.vz * dt;
+
+  const lim = HA_CONFIG.mapHalfSize - 120;
+  if (Math.abs(plane.x) > lim) { plane.x = clamp(plane.x, -lim, lim); plane.vx *= -0.4; }
+  if (Math.abs(plane.z) > lim) { plane.z = clamp(plane.z, -lim, lim); plane.vz *= -0.4; }
+  if (plane.y > HA_CONFIG.maxCeiling) {
+    plane.y = HA_CONFIG.maxCeiling;
+    if (plane.vy > 0) plane.vy *= 0.3;
+  }
+
+  // 6. SURFACE / WATER / RUNWAY ROLL & LIFTOFF
+  const surfaceY = sampleSurfaceHeight(plane.x, plane.z, mapId);
+  const overWater = isWaterAt(plane.x, plane.z, mapId);
+  if (overWater && plane.y <= surfaceY + 1.55) {
+    plane.y = surfaceY;
+    if (clientPredict) { plane.vy = 0; }
+    return { hitWater: true, surfaceY };
+  }
+
+  const groundY = sampleTerrainHeight(plane.x, plane.z, mapId);
+  const bellyY = groundY + 1.85;
+  const rw = getRunwayAt(plane.x, plane.z, 8, 16);
+
+  if (plane.y <= bellyY) {
+    const sinkRate = -plane.vy;
+    const upright = nb.up.y;
+    const nosePitch = nb.fwd.y;
+
+    if (!plane.onGround) {
+      if (clientPredict) {
+        plane.y = bellyY;
+        if (plane.vy < 0) plane.vy = 0;
+        return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd };
+      }
+      return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd };
+    }
+
+    // Already rolling on ground (shared identical taildragger pitch, braking & liftoff!)
+    plane.y = bellyY;
+    if (plane.vy < 0) plane.vy = 0;
+
+    const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
+    const restPitch = (plane.gearBroken || !plane.gearDown) ? 0.0 : (def.groundPitch || 0);
+    const tailLiftFrac = clamp((fwdSpeed - def.takeoffSpeed * 0.32) / Math.max(8, def.takeoffSpeed * 0.45), 0, 1);
+    const minGroundPitch = restPitch * (1 - tailLiftFrac);
+    const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
+
+    const curPitch = Math.asin(clamp(nosePitch, -0.95, 0.95));
+    const desiredGroundPitch = tailLiftFrac < 0.25
+      ? restPitch
+      : clamp(curPitch, minGroundPitch - 0.02, maxGroundPitch);
+    const smoothPitch = curPitch + (desiredGroundPitch - curPitch) * Math.min(1, 7.5 * dt);
+
+    plane.q = quatNormalize(
+      quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -smoothPitch))
+    );
+
+    const horizSpd = Math.hypot(plane.vx, plane.vz);
+    const braking = plane.throttle < 0.14;
+    const decel = (plane.gearBroken || !plane.gearDown)
+      ? 11.5
+      : rw
+        ? (braking ? 8.2 : 0.22)
+        : (braking ? 10.5 : 1.35);
+
+    if (horizSpd > 0.05) {
+      const newSpd = Math.max(0, horizSpd - decel * dt);
+      const ratio = newSpd / horizSpd;
+      plane.vx *= ratio;
+      plane.vz *= ratio;
+    } else if (braking || engineDead) {
+      plane.vx = 0;
+      plane.vz = 0;
+    }
+
+    const postHoriz = Math.hypot(plane.vx, plane.vz);
+    if (postHoriz > 0.5 && !plane.gearBroken && plane.gearDown) {
+      const hx = Math.sin(flatHeading);
+      const hz = Math.cos(flatHeading);
+      const steerBlend = Math.min(1, 5.5 * dt);
+      plane.vx += (hx * postHoriz - plane.vx) * steerBlend;
+      plane.vz += (hz * postHoriz - plane.vz) * steerBlend;
+    }
+
+    let liftedOff = false;
+    if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= def.takeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= def.takeoffSpeed * 1.10)) {
+      plane.onGround = false;
+      plane.landStatus = "air";
+      plane.vy = Math.max(plane.vy, 4.4);
+      plane.y = bellyY + 0.65;
+      liftedOff = true;
+    }
+
+    return { onGroundRoll: true, rw, postHoriz, liftedOff, bellyY };
+  }
+
+  if (plane.onGround && plane.y > bellyY + 1.2) {
+    plane.onGround = false;
+    plane.landStatus = "air";
+    return { liftedOff: true };
+  }
+
+  return {};
 }
 
 // ==================== 17 WWI & WWII AIRCRAFT (5 NATIONS • TIERS I–IV) ====================
