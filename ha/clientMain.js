@@ -1485,7 +1485,7 @@ const net = createNetClient({
       const decoded = decodeCompactFrame(msg);
       latestFrame = decoded;
       reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq, decoded.ackElapsedMs);
-      world.syncFrame(decoded);
+      world.syncFrame(decoded, localPred, myId);
       updateMatchHud(decoded);
       return;
     }
