@@ -2,7 +2,7 @@
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
 // 10 Historical WWII Maps (512x512 Procedural Biome Textures + Instanced Props)
 // 17 Visually Distinct WWI/WWII Prop Aircraft • Zero Z-Fighting Geometry
-// Zero-GC Particle/Tracer Pools • 0ms Local Prediction • Angular Extrapolation
+// Zero-GC Pools • Rigidly-Anchored Smooth Camera • 105ms Remote Interpolation
 // =========================================================================
 
 import * as THREE from "three";
@@ -302,7 +302,6 @@ function buildAirspaceMap(mapId) {
   const full = half * 2;
   const segs = 128;
 
-  // 1. Textured 3D Terrain Mesh
   const geo = new THREE.PlaneGeometry(full, full, segs, segs);
   geo.rotateX(-Math.PI * 0.5);
   const pos = geo.attributes.position;
@@ -316,7 +315,6 @@ function buildAirspaceMap(mapId) {
   group.add(new THREE.Mesh(geo, terrainMat));
   disposables.push(geo, surfaceTex, terrainMat);
 
-  // 2. Reflective Ocean / Sea Surface Plane (if map has water!)
   if (m.waterLevel !== null && m.waterLevel !== undefined) {
     const wGeo = new THREE.PlaneGeometry(full + 1600, full + 1600, 1, 1);
     wGeo.rotateX(-Math.PI * 0.5);
@@ -333,7 +331,6 @@ function buildAirspaceMap(mapId) {
     disposables.push(wGeo, wMat);
   }
 
-  // 3. Opposing Airfields (Blue South at Z=+2150, Red North at Z=-2150)
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
     const isBlue = key === "blue";
@@ -362,7 +359,6 @@ function buildAirspaceMap(mapId) {
     }
   }
 
-  // 4. Lightweight Instanced Biome Props (Blocky Trees, Palms, Desert Rocks, Icebergs)
   const trunkMats = [];
   const crownMats = [];
   const dummy = new THREE.Object3D();
@@ -442,7 +438,6 @@ function buildAirspaceMap(mapId) {
     disposables.push(cInst);
   }
 
-  // 5. Lightweight Instanced Blocky Clouds
   const cloudMats = [];
   const cloudCount = m.biome === "desert" ? 32 : 65;
   for (let i = 0; i < cloudCount; i++) {
@@ -616,7 +611,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const fuseW = isJug ? 1.56 : isIL2 ? 1.44 : isFw190 ? 1.34 : isHurri ? 1.24 : isZero ? 1.08 :
                 (isBiplane || isTriplane) ? 0.94 : is109 ? 1.02 : isSpit ? 1.04 : isYak ? 1.06 : 1.14;
   const fuseH = isJug ? 1.62 : isIL2 ? 1.40 : isP40 ? 1.32 : isFw190 ? 1.32 : isHurri ? 1.28 :
-                (isBiplane || isTriplane) ? 1.00 : is109 ? 1.12 : isSpit ? 1.10 : 1.16;
+                (isBiplane || isTriplane) ? 1.00 : is109 ? 1.12 : isSpit ? 1.10 : isYak ? 1.16 : 1.16;
   const mainL = isJug ? 2.85 : isIL2 ? 3.10 : isTwin ? 2.85 : (isBiplane || isTriplane) ? 2.20 :
                 id === "spitfire_mk9" ? 2.95 : isP51 ? 2.85 : 2.65;
   const noseL = isTwin ? 1.55 : isRadial ? 0.92 : (isBiplane || isTriplane) ? 0.72 :
@@ -638,7 +633,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const tailFin  = new THREE.Group();
   root.add(wingLTip, wingRTip, tailFin);
 
-  // 1. Fuselage
   addBox(root, baseMat,  fuseW,        fuseH * 0.78, mainL, 0,  fuseH * 0.11, mainCenterZ);
   addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.22, mainL, 0, -fuseH * 0.39, mainCenterZ);
 
@@ -671,7 +665,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   addBox(root, baseMat, fuseW * 0.48, fuseH * 0.50, tailL, 0, 0.14, tailCenterZ);
   addBox(root, teamMat, fuseW * 0.78, fuseH * 0.78, 0.42,  0, 0.08, rearCenterZ + 0.12);
 
-  // 2. Signature Details per Aircraft
   if (isP40) {
     addBox(root, MAT_CRIMSON,  fuseW * 0.74, 0.56, noseL * 0.92, 0, -fuseH * 0.48, noseCenterZ - 0.04);
     addBox(root, MAT_RADIATOR, fuseW * 0.56, 0.38, 0.10,         0, -fuseH * 0.48, noseTipZ - 0.04);
@@ -709,7 +702,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     addBox(root, MAT_RADIATOR,   0.70, 0.26, 0.10, 0, -fuseH * 0.58, mainCenterZ + 1.15);
   }
 
-  // 3. Cockpit / Canopy
   const fuseTopY = fuseH * 0.50;
   const canopyStyle =
     (isBiplane || isTriplane) ? "open" :
@@ -719,7 +711,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const canopyZ = isFw190 ? -0.35 : isSpit ? -0.25 : isTwin ? 0.10 : -0.10;
   addCanopy(root, baseMat, canopyStyle, fuseW, fuseTopY, canopyZ);
 
-  // 4. Wings
   const wingSpan = isTwin ? 11.4 : isIL2 ? 11.0 : isJug ? 10.4 : (isBiplane || isTriplane) ? 8.2 :
                    isSpit ? 9.8 : isZero ? 10.2 : isP51 ? 9.6 : is109 ? 9.0 : 9.4;
   const wingChord = isIL2 ? 2.00 : isJug ? 1.92 : isTwin ? 1.82 : isHurri ? 1.75 :
@@ -795,7 +786,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     }
   }
 
-  // 5. Tailplane
   const tailZ = tailCenterZ - 0.05;
   const hStabSpan = isTwin ? 4.4 : isIL2 ? 4.1 : wingSpan * 0.36;
   addBox(root, baseMat, hStabSpan, 0.16, 0.92, 0, 0.22, tailZ);
@@ -813,14 +803,12 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     addBox(tailFin, baseMat, 0.14, 0.42, 0.95, 0, 0.58, tailZ + 0.92);
   }
 
-  // 6. Gun Barrels
   for (const off of (def.gunOffsets || [])) {
     const barrelLen = def.damage >= 36 ? 1.15 : 0.78;
     const barrelW   = def.damage >= 36 ? 0.14 : 0.10;
     addBox(root, MAT_GUN_BARREL, barrelW, barrelW, barrelLen, off[0], off[1], off[2] + barrelLen * 0.25);
   }
 
-  // 7. Propellers & Engine Smoke/Fire Anchors
   const propPivots = [];
   const engineSmokeOffsets = [];
 
@@ -844,7 +832,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     engineSmokeOffsets.push(new THREE.Vector3(0, 0.10, noseCenterZ));
   }
 
-  // 8. Landing Gear
   const gearGroup = new THREE.Group();
   if (isTricycle) {
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.08, 0.16,  0,    -0.96,  2.35);
@@ -1026,27 +1013,31 @@ export function createHeavyAirWorld(canvas) {
     particlePool.push({ mesh, mat, active: false, vx: 0, vy: 0, vz: 0, size: 1, grow: 1.5, grav: 0, age: 0, life: 1 });
   }
 
+  const INTERP_DELAY_MS = 105; // Smooth 105ms snapshot interpolation buffer for remote planes
+
   const planeEnts  = new Map();
   const parachutes = [];
 
-  const camPosSmooth = new THREE.Vector3(0, 30, 2190);
+  // Camera direction smoothing (position is rigidly anchored to plane -> zero high-speed tremor!)
+  const camDirSmooth = new THREE.Vector3(0, 0, -1);
+  let camDirInit = false;
+  let buffetClock = 0;
+
   const tmpVec   = new THREE.Vector3();
   const tmpFwd   = new THREE.Vector3();
   const tmpUp    = new THREE.Vector3();
   const tmpAim   = new THREE.Vector3();
   const tmpLook  = new THREE.Vector3();
   const tmpFxPos = new THREE.Vector3();
-
-  const AXIS_X = new THREE.Vector3(1, 0, 0);
-  const AXIS_Y = new THREE.Vector3(0, 1, 0);
-  const AXIS_Z = new THREE.Vector3(0, 0, 1);
-  const tmpDqX = new THREE.Quaternion();
-  const tmpDqY = new THREE.Quaternion();
-  const tmpDqZ = new THREE.Quaternion();
+  const tmpV0    = new THREE.Vector3();
+  const tmpV1    = new THREE.Vector3();
+  const tmpQ0    = new THREE.Quaternion();
+  const tmpQ1    = new THREE.Quaternion();
 
   function resetMatch() {
     for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
     planeEnts.clear();
+    camDirInit = false;
 
     for (let i = 0; i < MAX_TRACERS; i++) {
       tracerPool[i].active = false;
@@ -1191,15 +1182,24 @@ export function createHeavyAirWorld(canvas) {
 
   function syncFrame(frame) {
     if (!frame || !Array.isArray(frame.planes)) return;
+    const rxNow = performance.now();
 
     const seen = new Set();
     for (const p of frame.planes) {
       seen.add(p.id);
+      const qLen = Math.hypot(p.qx, p.qy, p.qz, p.qw) || 1;
+      const snap = {
+        t: rxNow,
+        x: p.x, y: p.y, z: p.z,
+        qx: p.qx / qLen, qy: p.qy / qLen, qz: p.qz / qLen, qw: p.qw / qLen,
+        vx: p.vx, vy: p.vy, vz: p.vz
+      };
+
       let ent = planeEnts.get(p.id);
       if (!ent) {
         const meshObj = buildBlockyPlaneMesh(p.ac, p.team);
         meshObj.root.position.set(p.x, p.y, p.z);
-        const q = new THREE.Quaternion(p.qx, p.qy, p.qz, p.qw).normalize();
+        const q = new THREE.Quaternion(snap.qx, snap.qy, snap.qz, snap.qw);
         meshObj.root.quaternion.copy(q);
         scene.add(meshObj.root);
         ent = {
@@ -1207,31 +1207,33 @@ export function createHeavyAirWorld(canvas) {
           meshObj,
           data: p,
           curPos: new THREE.Vector3(p.x, p.y, p.z),
-          tgtPos: new THREE.Vector3(p.x, p.y, p.z),
           curQuat: q.clone(),
-          tgtQuat: q.clone(),
           vel: new THREE.Vector3(p.vx, p.vy, p.vz),
-          angVel: { p: p.avp || 0, r: p.avr || 0, y: p.avy || 0 },
-          extrapAge: 0,
+          snaps: [snap],
           smokeCd: 0,
           fireCd: 0,
           gearAnim: p.gd ? 1 : 0
         };
         planeEnts.set(p.id, ent);
       } else {
-        const respawned = (!ent.data.alive && p.alive) || Math.hypot(p.x - ent.curPos.x, p.z - ent.curPos.z) > 220;
+        const prevSnap = ent.snaps[ent.snaps.length - 1];
+        const jumpDist = prevSnap ? Math.hypot(p.x - prevSnap.x, p.z - prevSnap.z) : 0;
+        const respawned = (!ent.data.alive && p.alive) || jumpDist > 220;
+
         ent.data = p;
-        ent.tgtPos.set(p.x, p.y, p.z);
-        ent.tgtQuat.set(p.qx, p.qy, p.qz, p.qw).normalize();
         ent.vel.set(p.vx, p.vy, p.vz);
-        ent.angVel.p = p.avp || 0;
-        ent.angVel.r = p.avr || 0;
-        ent.angVel.y = p.avy || 0;
-        ent.extrapAge = 0;
+
         if (respawned) {
-          ent.curPos.copy(ent.tgtPos);
-          ent.curQuat.copy(ent.tgtQuat);
+          ent.snaps.length = 0;
+          ent.snaps.push(snap);
+          ent.curPos.set(p.x, p.y, p.z);
+          ent.curQuat.set(snap.qx, snap.qy, snap.qz, snap.qw);
           ent.gearAnim = p.gd ? 1 : 0;
+        } else {
+          ent.snaps.push(snap);
+          while (ent.snaps.length > 12 || (ent.snaps.length > 2 && rxNow - ent.snaps[0].t > 750)) {
+            ent.snaps.shift();
+          }
         }
       }
       ent.meshObj.root.visible = Boolean(p.alive);
@@ -1244,7 +1246,6 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // Compact numeric events: [0=shot, t, h, x, y, z, vx, vy, vz] | [1=hit, x, y, z] | [2=eject, x, y, z]
     for (const ev of (frame.events || [])) {
       if (Array.isArray(ev)) {
         const kind = ev[0];
@@ -1277,12 +1278,66 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
-  function render(dt, myId, aimDir, camControl = {}, localPred = null) {
-    const posLerp = 1 - Math.exp(-15.0 * dt);
-    const rotLerp = 1 - Math.exp(-16.5 * dt);
-    const mapId = currentMapId || "kursk_fields";
+  function sampleRemoteEntityPose(ent, renderTime, dt) {
+    const snaps = ent.snaps;
+    const len = snaps.length;
+    if (len === 0) return;
+    if (len === 1) {
+      const s = snaps[0];
+      ent.curPos.set(s.x, s.y, s.z);
+      ent.curQuat.set(s.qx, s.qy, s.qz, s.qw);
+      return;
+    }
 
-    // 1. Update planes: 0ms local prediction for own aircraft + angular-extrapolated slerp for others
+    const first = snaps[0];
+    const last = snaps[len - 1];
+
+    if (renderTime <= first.t) {
+      ent.curPos.set(first.x, first.y, first.z);
+      ent.curQuat.set(first.qx, first.qy, first.qz, first.qw);
+      return;
+    }
+
+    if (renderTime >= last.t) {
+      // Packet arrived slightly late: smooth capped velocity glide (max 140ms) with zero pop
+      const extraSec = Math.min((renderTime - last.t) / 1000, 0.14);
+      tmpV0.set(
+        last.x + last.vx * extraSec,
+        last.y + last.vy * extraSec,
+        last.z + last.vz * extraSec
+      );
+      tmpQ0.set(last.qx, last.qy, last.qz, last.qw);
+      const blend = 1 - Math.exp(-16 * dt);
+      ent.curPos.lerp(tmpV0, blend);
+      ent.curQuat.slerp(tmpQ0, blend);
+      return;
+    }
+
+    // Find bracketing snapshots [s0, s1] around renderTime for jitter-free interpolation
+    for (let i = len - 2; i >= 0; i--) {
+      const s0 = snaps[i];
+      const s1 = snaps[i + 1];
+      if (renderTime >= s0.t && renderTime <= s1.t) {
+        const span = Math.max(1, s1.t - s0.t);
+        const alpha = (renderTime - s0.t) / span;
+        tmpV0.set(s0.x, s0.y, s0.z);
+        tmpV1.set(s1.x, s1.y, s1.z);
+        ent.curPos.lerpVectors(tmpV0, tmpV1, alpha);
+
+        tmpQ0.set(s0.qx, s0.qy, s0.qz, s0.qw);
+        tmpQ1.set(s1.qx, s1.qy, s1.qz, s1.qw);
+        ent.curQuat.slerpQuaternions(tmpQ0, tmpQ1, alpha);
+        return;
+      }
+    }
+  }
+
+  function render(dt, myId, aimDir, camControl = {}, localPred = null) {
+    const mapId = currentMapId || "kursk_fields";
+    const renderTime = performance.now() - INTERP_DELAY_MS;
+    buffetClock += dt;
+
+    // 1. Update all planes: 0ms local prediction for own aircraft + 105ms snapshot interpolation for remote planes
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
@@ -1294,22 +1349,7 @@ export function createHeavyAirWorld(canvas) {
         ent.curQuat.set(localPred.q.x, localPred.q.y, localPred.q.z, localPred.q.w).normalize();
         ent.vel.set(localPred.vx, localPred.vy, localPred.vz);
       } else {
-        // Extrapolate remote aircraft smoothly up to 160ms between 15Hz snapshots (both linear & angular!)
-        if (ent.extrapAge < 0.16) {
-          const stepDt = Math.min(dt, 0.16 - ent.extrapAge);
-          ent.extrapAge += stepDt;
-          ent.tgtPos.addScaledVector(ent.vel, stepDt);
-
-          const av = ent.angVel;
-          if (Math.abs(av.p) + Math.abs(av.r) + Math.abs(av.y) > 0.005) {
-            tmpDqY.setFromAxisAngle(AXIS_Y, -av.y * stepDt);
-            tmpDqX.setFromAxisAngle(AXIS_X, -av.p * stepDt);
-            tmpDqZ.setFromAxisAngle(AXIS_Z,  av.r * stepDt);
-            ent.tgtQuat.multiply(tmpDqY).multiply(tmpDqX).multiply(tmpDqZ).normalize();
-          }
-        }
-        ent.curPos.lerp(ent.tgtPos, posLerp);
-        ent.curQuat.slerp(ent.tgtQuat, rotLerp);
+        sampleRemoteEntityPose(ent, renderTime, dt);
       }
 
       ent.meshObj.root.position.copy(ent.curPos);
@@ -1326,14 +1366,12 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.wingRTip.visible = wingRHp > 0;
       ent.meshObj.tailFin.visible  = tailHp > 0;
 
-      // Spin propellers (use predicted throttle on own plane for instant response)
       const thrVal = isLocalPred ? localPred.throttle : (p.thr || 0);
       const rpm = engineHp <= 0 ? 2.2 : (8 + thrVal * 44 * (0.4 + 0.6 * (engineHp / 100)));
       for (const pv of ent.meshObj.propPivots) {
         pv.rotation.z += rpm * dt;
       }
 
-      // Manual Landing Gear animation driven by server p.gd ([G] key)
       const gearDownVal = isLocalPred ? localPred.gearDown : Boolean(p.gd);
       if (p.gb) {
         ent.gearAnim = 0;
@@ -1458,7 +1496,7 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 5. War Thunder Chase / Cockpit Camera
+    // 5. Rigidly-Anchored Smooth Chase / Cockpit Camera (Zero High-Speed Jitter!)
     const myEnt = planeEnts.get(myId);
     if (myEnt) {
       const pPos = myEnt.curPos;
@@ -1479,30 +1517,33 @@ export function createHeavyAirWorld(canvas) {
         const lookVec = camControl.freeLookDir || aimDir || { x: tmpFwd.x, y: tmpFwd.y, z: tmpFwd.z };
         tmpAim.set(lookVec.x, lookVec.y, lookVec.z).normalize();
 
-        const chaseDist = isAlive ? 16.5 : 28.0;
-        const targetCamX = pPos.x - tmpAim.x * chaseDist;
-        const targetCamY = pPos.y - tmpAim.y * chaseDist + 3.6;
-        const targetCamZ = pPos.z - tmpAim.z * chaseDist;
-
-        const gY = sampleSurfaceHeight(targetCamX, targetCamZ, mapId) + 2.2;
-        tmpVec.set(targetCamX, Math.max(gY, targetCamY), targetCamZ);
-
-        const stlVal = isAlive ? (localPred ? (localPred.stalling || 0) : (myEnt.data.stl || 0)) : 0;
-        if (stlVal > 0.25) {
-          const amp = (stlVal - 0.25) * 0.48;
-          tmpVec.x += (Math.random() - 0.5) * amp;
-          tmpVec.y += (Math.random() - 0.5) * amp;
-        }
-
-        if (camPosSmooth.distanceTo(tmpVec) > 120) {
-          camPosSmooth.copy(tmpVec);
+        if (!camDirInit) {
+          camDirSmooth.copy(tmpAim);
+          camDirInit = true;
         } else {
-          camPosSmooth.lerp(tmpVec, 1 - Math.exp(-22 * dt));
+          const dirBlend = 1 - Math.exp(-26 * dt);
+          camDirSmooth.lerp(tmpAim, dirBlend).normalize();
         }
 
-        camera.position.copy(camPosSmooth);
+        const chaseDist = isAlive ? 16.5 : 28.0;
+        let camX = pPos.x - camDirSmooth.x * chaseDist;
+        let camY = pPos.y - camDirSmooth.y * chaseDist + 3.6;
+        let camZ = pPos.z - camDirSmooth.z * chaseDist;
+
+        const gY = sampleSurfaceHeight(camX, camZ, mapId) + 2.2;
+        if (camY < gY) camY = gY;
+
+        // Smooth aerodynamic stall buffet (low-frequency sine, never jerky random snaps)
+        const stlVal = isAlive ? (localPred ? (localPred.stalling || 0) : (myEnt.data.stl || 0)) : 0;
+        if (stlVal > 0.30) {
+          const amp = (stlVal - 0.30) * 0.24;
+          camX += Math.sin(buffetClock * 23.0) * amp;
+          camY += Math.cos(buffetClock * 29.0) * amp;
+        }
+
+        camera.position.set(camX, camY, camZ);
         camera.up.set(0, 1, 0);
-        tmpLook.copy(pPos).addScaledVector(tmpAim, 95);
+        tmpLook.copy(pPos).addScaledVector(camDirSmooth, 95);
         camera.lookAt(tmpLook);
       }
     }
