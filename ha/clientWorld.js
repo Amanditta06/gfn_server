@@ -1,14 +1,21 @@
 // =========================================================================
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
+// 10 Historical WWII Maps (512x512 Procedural Biome Textures + Instanced Props)
 // 17 Visually Distinct WWI/WWII Prop Aircraft • Zero Z-Fighting Geometry
-// Manual Landing Gear ([G]) • Visual Part Damage • Parachute • Twin Runways
+// Manual Landing Gear ([G]) • Localized Fire & Part Damage • Water Splash
 // =========================================================================
 
 import * as THREE from "three";
 import {
   HA_CONFIG,
   AIRCRAFT,
-  sampleTerrainHeight
+  getMapDef,
+  getRunwayAt,
+  noise2D,
+  sampleRoadMask,
+  sampleTerrainHeight,
+  sampleSurfaceHeight,
+  isWaterAt
 } from "./catalog.js";
 
 const GEO_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -112,56 +119,257 @@ const MAT_CHUTE      = getSolidMat("#f8fafc");
 const MAT_CHUTE_TRIM = getSolidMat("#f97316");
 const MAT_CHUTE_CORD = getSolidMat("#cbd5e1");
 
-// ==================== SIMPLE TERRAIN + TWIN OPPOSING RUNWAYS & HANGARS ====================
-function buildAirspaceTerrain() {
+// ==================== PROCEDURAL 512x512 MULTI-BIOME MAP TEXTURE (LIGHTWEIGHT) ====================
+function clamp255(v) { return v < 0 ? 0 : v > 255 ? 255 : v | 0; }
+function lerpRgb(out, r1, g1, b1, r2, g2, b2, t) {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  out[0] = r1 + (r2 - r1) * c;
+  out[1] = g1 + (g2 - g1) * c;
+  out[2] = b1 + (b2 - b1) * c;
+}
+
+// Deterministic farmland plot hash for realistic patchwork fields & crop rows
+function plotHash(ix, iz, seed) {
+  const n = Math.sin(ix * 73.17 + iz * 191.31 + seed * 13.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function generateMapSurfaceTexture(mapId) {
+  const m = getMapDef(mapId);
+  const res = 512;
+  const half = HA_CONFIG.mapHalfSize;
+  const full = half * 2;
+  const seed = m.seed || 11.3;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = res;
+  canvas.height = res;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(res, res);
+  const data = img.data;
+  const rgb = [0, 0, 0];
+
+  const hasWater = m.waterLevel !== null && m.waterLevel !== undefined;
+  const wl = hasWater ? m.waterLevel : -99;
+
+  for (let py = 0; py < res; py++) {
+    // PlaneGeometry rotated -PI/2 around X maps UV.y=1 -> -half, UV.y=0 -> +half;
+    // Canvas row py=0 is top (UV.y=1 -> z = -half), py=res-1 is bottom (UV.y=0 -> z = +half)
+    const wz = -half + ((py + 0.5) / res) * full;
+
+    for (let px = 0; px < res; px++) {
+      const wx = -half + ((px + 0.5) / res) * full;
+      const h = sampleTerrainHeight(wx, wz, mapId);
+      const nMicro = noise2D(wx * 0.0085 + seed, wz * 0.0085 - seed);
+      const nPatch = noise2D(wx * 0.0022 - seed, wz * 0.0022 + seed);
+      const road = sampleRoadMask(wx, wz, mapId);
+
+      if (m.biome === "fields") {
+        // Multi-tone grasslands + angled agricultural crop fields + hedgerow borders + mountain rock
+        const rx = wx * 0.92 + wz * 0.39;
+        const rz = -wx * 0.39 + wz * 0.92;
+        const cellX = Math.floor(rx / 270);
+        const cellZ = Math.floor(rz / 210);
+        const fx = ((rx % 270) + 270) % 270;
+        const fz = ((rz % 210) + 210) % 210;
+        const border = (fx < 9 || fx > 261 || fz < 9 || fz > 201);
+        const pVal = plotHash(cellX, cellZ, seed);
+
+        // Is this zone low/flat enough for agriculture?
+        const farmable = h < (m.mountainous ? 56 : 44) && !getRunwayAt(wx, wz, 45, 55);
+        if (farmable && pVal < 0.72) {
+          const furrow = (Math.sin((pVal < 0.36 ? fx : fz) * 0.42) * 0.5 + 0.5) * 14 - 7;
+          if (pVal < 0.17) {
+            // Golden wheat field
+            rgb[0] = 178 + furrow; rgb[1] = 154 + furrow * 0.8; rgb[2] = 74;
+          } else if (pVal < 0.31) {
+            // Rich plowed brown earth
+            rgb[0] = 112 + furrow * 0.7; rgb[1] = 86 + furrow * 0.6; rgb[2] = 58;
+          } else if (pVal < 0.48) {
+            // Bright spring pasture / clover
+            rgb[0] = 104 + furrow * 0.6; rgb[1] = 146 + furrow * 0.7; rgb[2] = 66;
+          } else if (pVal < 0.62) {
+            // Deep green cultivated crop
+            rgb[0] = 66 + furrow * 0.5; rgb[1] = 114 + furrow * 0.7; rgb[2] = 56;
+          } else {
+            // Sun-dried olive/hay meadow
+            rgb[0] = 142 + furrow * 0.6; rgb[1] = 138 + furrow * 0.6; rgb[2] = 76;
+          }
+          if (border) {
+            // Dark hedgerows / field tree lines
+            rgb[0] *= 0.68; rgb[1] *= 0.76; rgb[2] *= 0.68;
+          }
+        } else {
+          // Natural varied grasses & woodland hillsides
+          lerpRgb(rgb, 62, 102, 54, 110, 134, 68, nPatch);
+          if (h > 62) {
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 102, 108, 102, (h - 62) / 55);
+          }
+          if (h > 118) {
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 132, 136, 142, (h - 118) / 65);
+          }
+        }
+
+        // Winding countryside roads (dirt/macadam with tan shoulders)
+        if (road > 0.05 && h < 95) {
+          lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 144, 134, 112, road * 0.92);
+          if (road > 0.75) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 108, 104, 96, 0.55);
+        }
+      }
+      else if (m.biome === "coast") {
+        if (h <= wl + 0.15) {
+          // Seabed fading from bright coastal shallows to deep ocean blue
+          const depthT = Math.min(1, (wl - h) / 4.5);
+          lerpRgb(rgb, 48, 138, 162, 14, 52, 88, depthT);
+        } else if (h < wl + (m.mountainous ? 4.2 : 6.2)) {
+          // Sandy Normandy landing beach or wet Norwegian fjord shore rock
+          if (m.mountainous) lerpRgb(rgb, 98, 102, 106, 128, 122, 110, nMicro);
+          else lerpRgb(rgb, 198, 182, 134, 168, 152, 108, nMicro);
+        } else {
+          if (!m.mountainous && h < 42) {
+            // Normandy bocage patchwork behind beaches
+            const cellX = Math.floor(wx / 250);
+            const cellZ = Math.floor(wz / 220);
+            const pVal = plotHash(cellX, cellZ, seed);
+            if (pVal < 0.25) { rgb[0] = 166; rgb[1] = 148; rgb[2] = 78; }
+            else if (pVal < 0.50) { rgb[0] = 88; rgb[1] = 128; rgb[2] = 64; }
+            else if (pVal < 0.72) { rgb[0] = 114; rgb[1] = 94; rgb[2] = 64; }
+            else { rgb[0] = 66; rgb[1] = 104; rgb[2] = 56; }
+          } else {
+            // Norway mossy hills, grey granite fjord cliffs & snowy high peaks
+            lerpRgb(rgb, 56, 86, 58, 92, 106, 76, nPatch);
+            if (h > 55) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 104, 110, 118, (h - 55) / 55);
+            if (h > 145) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 215, 224, 232, (h - 145) / 55);
+          }
+          if (road > 0.05 && h > wl + 3.5 && h < 90) {
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 124, 118, 106, road * 0.90);
+          }
+        }
+      }
+      else if (m.biome === "ocean") {
+        if (h <= wl + 0.15) {
+          // Tropical turquoise reef shallows around islands transitioning to deep Pacific blue
+          const depthT = Math.min(1, (wl - h) / 4.8);
+          lerpRgb(rgb, 36, 162, 178, 10, 48, 86, depthT);
+        } else if (h < wl + 4.4) {
+          // Bright coral island beach sand
+          lerpRgb(rgb, 218, 204, 152, 194, 178, 128, nMicro);
+        } else {
+          // Lush Pacific jungle canopy + volcanic basalt peaks on Guadalcanal
+          lerpRgb(rgb, 44, 106, 48, 86, 134, 58, nPatch);
+          if (h > 92) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 92, 88, 82, (h - 92) / 68);
+          if (h > 165) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 128, 122, 116, (h - 165) / 55);
+        }
+      }
+      else if (m.biome === "desert") {
+        // Warm sand dunes, pale salt flats, ochre wadis & terracotta canyon mesas
+        const duneStripe = Math.sin(wx * 0.011 + wz * 0.006 + nPatch * 5.0) * 10;
+        lerpRgb(rgb, 198, 166, 112, 222, 196, 142, nPatch);
+        rgb[0] += duneStripe; rgb[1] += duneStripe * 0.8; rgb[2] += duneStripe * 0.5;
+
+        // Dry alkali flats / scrub patches in flat basins
+        if (!m.mountainous && nPatch > 0.72) {
+          lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 216, 206, 176, (nPatch - 0.72) * 2.4);
+        }
+        // Canyon cliffs & sandstone mesas
+        if (h > 46) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 164, 116, 78, (h - 46) / 42);
+        if (h > 105) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 132, 92, 68, (h - 105) / 60);
+
+        // Desert supply convoy tracks
+        if (road > 0.05 && h < 85) {
+          lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 138, 112, 78, road * 0.88);
+        }
+      }
+      else {
+        // ARCTIC (karelia_tundra / narvik_arctic)
+        if (h <= wl + 0.15) {
+          const depthT = Math.min(1, (wl - h) / 4.2);
+          lerpRgb(rgb, 72, 118, 146, 18, 44, 68, depthT);
+        } else if (h < wl + 3.0) {
+          // Icy slushy shore & blue pack-ice edge
+          lerpRgb(rgb, 176, 204, 222, 212, 228, 238, nMicro);
+        } else {
+          // Crisp winter snowfields with wind-blown blue shadows + exposed pine/tundra patches
+          lerpRgb(rgb, 212, 224, 236, 238, 244, 250, nPatch);
+          if (!m.mountainous && nPatch < 0.34 && h < 42) {
+            // Dark frozen moss / pine tundra showing through snow
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 74, 92, 78, (0.34 - nPatch) * 2.2);
+          }
+          if (h > 72 && h < 148) {
+            // Exposed dark glacial slate rock faces on mountain slopes
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 94, 104, 116, Math.min(0.85, (h - 72) / 55));
+          }
+          if (road > 0.05 && h > wl + 3.0 && h < 90) {
+            // Plowed winter convoy road
+            lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 108, 114, 118, road * 0.82);
+          }
+        }
+      }
+
+      // Subtle micro-grain so terrain looks rich and textured from cockpit altitude
+      const grain = (nMicro - 0.5) * 16;
+      const idx = (py * res + px) * 4;
+      data[idx]     = clamp255(rgb[0] + grain);
+      data[idx + 1] = clamp255(rgb[1] + grain);
+      data[idx + 2] = clamp255(rgb[2] + grain);
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// ==================== MULTI-BIOME MAP BUILDER (ZERO LAG • 4 DRAW CALLS TOTAL) ====================
+function buildAirspaceMap(mapId) {
+  const m = getMapDef(mapId);
   const group = new THREE.Group();
+  const disposables = [];
+
   const half = HA_CONFIG.mapHalfSize;
   const full = half * 2;
   const segs = 128;
 
+  // 1. Textured 3D Terrain Mesh
   const geo = new THREE.PlaneGeometry(full, full, segs, segs);
   geo.rotateX(-Math.PI * 0.5);
-
   const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-
-  const cGrassA = new THREE.Color("#45733c");
-  const cGrassB = new THREE.Color("#568a47");
-  const cField  = new THREE.Color("#6b8347");
-  const cHill   = new THREE.Color("#5c6b4e");
-  const cRock   = new THREE.Color("#64707d");
-  const cTmp    = new THREE.Color();
-
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const y = sampleTerrainHeight(x, z);
-    pos.setY(i, y);
+    pos.setY(i, sampleTerrainHeight(pos.getX(i), pos.getZ(i), mapId));
+  }
+  geo.computeVertexNormals();
 
-    const patch = ((Math.floor(x / 180) + Math.floor(z / 180)) & 1) === 0;
-    if (y > 85) {
-      cTmp.copy(cRock);
-    } else if (y > 42) {
-      cTmp.copy(cHill).lerp(cRock, (y - 42) / 45);
-    } else {
-      cTmp.copy(patch ? cGrassA : cGrassB).lerp(cField, (Math.sin(x * 0.004) * Math.cos(z * 0.004) + 1) * 0.25);
-    }
+  const surfaceTex = generateMapSurfaceTexture(mapId);
+  const terrainMat = new THREE.MeshLambertMaterial({ map: surfaceTex });
+  group.add(new THREE.Mesh(geo, terrainMat));
+  disposables.push(geo, surfaceTex, terrainMat);
 
-    colors[i * 3]     = cTmp.r;
-    colors[i * 3 + 1] = cTmp.g;
-    colors[i * 3 + 2] = cTmp.b;
+  // 2. Reflective Ocean / Sea Surface Plane (if map has water!)
+  if (m.waterLevel !== null && m.waterLevel !== undefined) {
+    const wGeo = new THREE.PlaneGeometry(full + 1600, full + 1600, 1, 1);
+    wGeo.rotateX(-Math.PI * 0.5);
+    const wMat = new THREE.MeshPhongMaterial({
+      color: m.waterColor || 0x165682,
+      specular: 0xbae6fd,
+      shininess: 70,
+      transparent: true,
+      opacity: 0.84
+    });
+    const wMesh = new THREE.Mesh(wGeo, wMat);
+    wMesh.position.y = m.waterLevel;
+    group.add(wMesh);
+    disposables.push(wGeo, wMat);
   }
 
-  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-  group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
-
+  // 3. Opposing Airfields (Blue South at Z=+2150, Red North at Z=-2150)
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
     const isBlue = key === "blue";
     const teamMat = getSolidMat(isBlue ? "#3b82f6" : "#ef4444");
 
-    // Raised slightly above terrain plateau with polygonOffset -> zero runway flicker at any altitude!
     addBox(group, isBlue ? MAT_RUNWAY_BLUE : MAT_RUNWAY_RED, rw.width, 0.36, rw.length, rw.x, rw.y + 0.08, rw.z);
 
     const sideX = isBlue ? 80 : -80;
@@ -169,7 +377,6 @@ function buildAirspaceTerrain() {
       const hz = rw.z + zOff;
       addBox(group, MAT_HANGAR_WALL, 34, 15, 44, sideX, rw.y + 7.5, hz);
       addBox(group, MAT_HANGAR_ROOF, 38, 3.2, 48, sideX, rw.y + 16.6, hz);
-      // Team roof stripe sits cleanly proud of roof (never coplanar!)
       addBox(group, teamMat, 38.4, 2.0, 6.0, sideX, rw.y + 18.4, hz);
       addBox(group, MAT_DARK_STEEL, 1.4, 11, 28, sideX + (isBlue ? -17.7 : 17.7), rw.y + 5.5, hz);
     }
@@ -186,20 +393,101 @@ function buildAirspaceTerrain() {
     }
   }
 
-  // Lightweight Instanced Blocky Clouds (zero overlapping coplanar faces)
-  const cloudMats = [];
+  // 4. Lightweight Instanced Biome Props (Blocky Trees, Palms, Desert Rocks, Icebergs — 2 draw calls!)
+  const trunkMats = [];
+  const crownMats = [];
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < 65; i++) {
-    const h1 = Math.sin(i * 41.3 + 7.1) * 43758.5453;
+  const s = m.seed || 11.3;
+  const maxProps = 220;
+
+  for (let i = 0; i < 420 && crownMats.length < maxProps; i++) {
+    const h1 = Math.sin(i * 53.7 + s * 2.1) * 43758.5453;
     const r1 = h1 - Math.floor(h1);
-    const h2 = Math.sin(i * 93.7 - 2.3) * 29143.112;
+    const h2 = Math.sin(i * 119.3 - s * 1.7) * 29143.112;
     const r2 = h2 - Math.floor(h2);
-    const h3 = Math.sin(i * 19.9 + 5.5) * 18421.77;
+    const h3 = Math.sin(i * 31.1 + s * 3.3) * 18421.77;
+    const r3 = h3 - Math.floor(h3);
+
+    const px = (r1 - 0.5) * 5200;
+    const pz = (r2 - 0.5) * 5200;
+    if (getRunwayAt(px, pz, 110, 120)) continue;
+    if (sampleRoadMask(px, pz, mapId) > 0.15) continue;
+
+    const py = sampleTerrainHeight(px, pz, mapId);
+    const inWater = isWaterAt(px, pz, mapId);
+
+    if (m.biome === "arctic" && inWater) {
+      // Floating blocky Arctic icebergs!
+      if (r3 < 0.35) {
+        dummy.position.set(px, m.waterLevel + 4 + r3 * 12, pz);
+        dummy.rotation.set(0, r1 * 6.28, 0);
+        dummy.scale.set(22 + r2 * 28, 9 + r3 * 16, 18 + r1 * 24);
+        dummy.updateMatrix();
+        crownMats.push(dummy.matrix.clone());
+      }
+      continue;
+    }
+
+    if (inWater || py > 135) continue;
+
+    if (m.biome === "desert") {
+      // Blocky desert sandstone boulders & outcrops
+      const sc = 8 + r3 * 14;
+      dummy.position.set(px, py + sc * 0.35, pz);
+      dummy.rotation.set(0, r1 * 6.28, 0);
+      dummy.scale.set(sc * 1.4, sc * 0.85, sc * 1.1);
+      dummy.updateMatrix();
+      crownMats.push(dummy.matrix.clone());
+    } else {
+      // Blocky trees / pines / Pacific island jungle canopy
+      const treeH = m.biome === "ocean" ? (12 + r3 * 10) : (10 + r3 * 9);
+      const canopyW = m.biome === "arctic" ? (7 + r2 * 4) : (10 + r2 * 8);
+
+      dummy.position.set(px, py + treeH * 0.35, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(2.4, treeH * 0.72, 2.4);
+      dummy.updateMatrix();
+      trunkMats.push(dummy.matrix.clone());
+
+      dummy.position.set(px, py + treeH * 0.88, pz);
+      dummy.rotation.set(0, r1 * 1.57, 0);
+      dummy.scale.set(canopyW, treeH * 0.65, canopyW);
+      dummy.updateMatrix();
+      crownMats.push(dummy.matrix.clone());
+    }
+  }
+
+  if (trunkMats.length > 0) {
+    const tInst = new THREE.InstancedMesh(GEO_BOX, MAT_WOOD, trunkMats.length);
+    trunkMats.forEach((mat, idx) => tInst.setMatrixAt(idx, mat));
+    tInst.instanceMatrix.needsUpdate = true;
+    group.add(tInst);
+  }
+  if (crownMats.length > 0) {
+    const crownHex =
+      m.biome === "desert" ? "#b88a58" :
+      m.biome === "arctic" ? "#3b5949" :
+      m.biome === "ocean"  ? "#2d7a36" : "#3a6e34";
+    const cInst = new THREE.InstancedMesh(GEO_BOX, getSolidMat(crownHex), crownMats.length);
+    crownMats.forEach((mat, idx) => cInst.setMatrixAt(idx, mat));
+    cInst.instanceMatrix.needsUpdate = true;
+    group.add(cInst);
+  }
+
+  // 5. Lightweight Instanced Blocky Clouds (zero overlapping coplanar faces)
+  const cloudMats = [];
+  const cloudCount = m.biome === "desert" ? 32 : 65;
+  for (let i = 0; i < cloudCount; i++) {
+    const h1 = Math.sin(i * 41.3 + s) * 43758.5453;
+    const r1 = h1 - Math.floor(h1);
+    const h2 = Math.sin(i * 93.7 - s * 0.5) * 29143.112;
+    const r2 = h2 - Math.floor(h2);
+    const h3 = Math.sin(i * 19.9 + s * 0.8) * 18421.77;
     const r3 = h3 - Math.floor(h3);
 
     const cx = (r1 - 0.5) * 5600;
     const cz = (r2 - 0.5) * 5600;
-    const cy = 420 + r3 * 480;
+    const cy = 440 + r3 * 480;
     const cw = 90 + r1 * 130;
     const cd = 70 + r2 * 110;
     const ch = 22 + r3 * 24;
@@ -210,7 +498,6 @@ function buildAirspaceTerrain() {
     dummy.updateMatrix();
     cloudMats.push(dummy.matrix.clone());
 
-    // Top puff rests cleanly on top face of base cloud block
     dummy.position.set(cx + cw * 0.14, cy + ch * 0.875, cz - cd * 0.1);
     dummy.scale.set(cw * 0.62, ch * 0.75, cd * 0.65);
     dummy.updateMatrix();
@@ -218,11 +505,18 @@ function buildAirspaceTerrain() {
   }
 
   const cloudInst = new THREE.InstancedMesh(GEO_BOX, MAT_CLOUD, cloudMats.length);
-  cloudMats.forEach((m, idx) => cloudInst.setMatrixAt(idx, m));
+  cloudMats.forEach((mat, idx) => cloudInst.setMatrixAt(idx, mat));
   cloudInst.instanceMatrix.needsUpdate = true;
   group.add(cloudInst);
 
-  return group;
+  return {
+    group,
+    dispose: () => {
+      for (const d of disposables) {
+        if (d && typeof d.dispose === "function") d.dispose();
+      }
+    }
+  };
 }
 
 // ==================== BLOCKY AIRCRAFT COMPONENT HELPERS (ANTI-CLIPPING) ====================
@@ -230,7 +524,6 @@ function buildPropellerPivot(spinnerMat, x, y, z, blades = 2, scale = 1.0) {
   const piv = new THREE.Group();
   piv.position.set(x, y, z);
 
-  // Tapered blocky spinner (two stepped blocks — no coplanar overlap)
   addBox(piv, spinnerMat, 0.42 * scale, 0.42 * scale, 0.30 * scale, 0, 0, 0.15 * scale);
   addBox(piv, spinnerMat, 0.26 * scale, 0.26 * scale, 0.22 * scale, 0, 0, 0.41 * scale);
 
@@ -245,12 +538,10 @@ function buildPropellerPivot(spinnerMat, x, y, z, blades = 2, scale = 1.0) {
       piv.add(bHolder);
     }
   } else {
-    // 2-blade vertical
     addBox(piv, MAT_PROP_BLADE, 0.19 * scale, 2.02 * scale, 0.06 * scale, 0,  0,            bZ);
     addBox(piv, MAT_PROP_TIP,   0.20 * scale, 0.16 * scale, 0.07 * scale, 0,  1.09 * scale, bZ);
     addBox(piv, MAT_PROP_TIP,   0.20 * scale, 0.16 * scale, 0.07 * scale, 0, -1.09 * scale, bZ);
     if (blades === 4) {
-      // 4-blade horizontal offset by +0.07 on Z so blades never Z-fight at center!
       const bZ2 = bZ + 0.07 * scale;
       addBox(piv, MAT_PROP_BLADE, 2.02 * scale, 0.19 * scale, 0.06 * scale,  0,            0, bZ2);
       addBox(piv, MAT_PROP_TIP,   0.16 * scale, 0.20 * scale, 0.07 * scale,  1.09 * scale, 0, bZ2);
@@ -260,14 +551,12 @@ function buildPropellerPivot(spinnerMat, x, y, z, blades = 2, scale = 1.0) {
   return piv;
 }
 
-// Add nation insignia sitting cleanly proud (+0.03 thick) of the wing surface (zero Z-fighting)
 function addWingInsignia(parent, nation, x, y, z, wingH) {
   const h1 = wingH + 0.03;
   const h2 = wingH + 0.05;
   if (nation === "japan") {
     addBox(parent, MAT_CRIMSON, 0.92, h1, 0.92, x, y, z);
   } else if (nation === "germany") {
-    // Balkenkreuz (white border + black cross proud on top)
     addBox(parent, MAT_WHITE, 0.88, h1, 0.30, x, y, z);
     addBox(parent, MAT_WHITE, 0.30, h1, 0.88, x, y, z);
     addBox(parent, MAT_BLACK, 0.72, h2, 0.18, x, y, z);
@@ -279,13 +568,11 @@ function addWingInsignia(parent, nation, x, y, z, wingH) {
     addBox(parent, MAT_CRIMSON, 0.80, h1, 0.80, x, y, z);
     addBox(parent, MAT_WHITE,   0.32, h2, 0.32, x, y, z);
   } else {
-    // USA bar & star block
     addBox(parent, MAT_RAF_BLUE, 1.15, h1, 0.48, x, y, z);
     addBox(parent, MAT_WHITE,    0.95, h2, 0.22, x, y, z);
   }
 }
 
-// Clean greenhouse or bubble canopy with proud framing (zero glass/frame clipping!)
 function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
   if (style === "open") {
     addBox(parent, MAT_DARK_STEEL, fuseW * 0.64, 0.14, 0.92, 0, fuseTopY + 0.07, zCenter);
@@ -295,7 +582,6 @@ function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
   }
 
   if (style === "bubble") {
-    // Teardrop bubble canopy (P-51D, P-47D, Yak-3, Fw 190)
     const cw = fuseW * 0.60;
     addBox(parent, MAT_GLASS, cw,        0.54, 1.48, 0, fuseTopY + 0.27, zCenter);
     addBox(parent, MAT_GLASS, cw * 0.82, 0.20, 1.04, 0, fuseTopY + 0.64, zCenter - 0.04);
@@ -305,26 +591,22 @@ function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
   }
 
   if (style === "il2_twin") {
-    // Long armored IL-2 greenhouse + rear dorsal gunner station & tail gun!
     const cw = fuseW * 0.58;
     addBox(parent, MAT_GLASS,      cw,        0.52, 1.85, 0, fuseTopY + 0.26, zCenter + 0.15);
     addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter + 0.65);
     addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter - 0.05);
     addBox(parent, frameMat,       cw + 0.05, 0.12, 0.16, 0, fuseTopY + 0.50, zCenter - 0.68);
-    // Rear gunner dorsal hump & 12.7mm defensive barrel
     addBox(parent, frameMat,       cw * 0.90, 0.34, 0.72, 0, fuseTopY + 0.17, zCenter - 1.12);
     addBox(parent, MAT_GUN_BARREL, 0.10,      0.10, 0.88, 0, fuseTopY + 0.44, zCenter - 1.48, -0.22, 0, 0);
     return;
   }
 
-  // Standard WWII framed greenhouse + razorback spine (Spitfire, Bf 109, P-40, Hurricane, Zero, Yak-1, Ki-61, XP-50)
   const cw = fuseW * 0.60;
   const isAngular = style === "angular";
   const cLen = isAngular ? 1.56 : 1.72;
   addBox(parent, MAT_GLASS, cw,        0.52, cLen, 0, fuseTopY + 0.26, zCenter);
   addBox(parent, frameMat,  cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.50, zCenter + cLen * 0.25);
   addBox(parent, frameMat,  cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.50, zCenter - cLen * 0.22);
-  // Razorback fuselage fairing behind canopy (distinctly narrower than fuselage -> zero clipping)
   addBox(parent, frameMat,  cw * 0.78, 0.36, 1.05, 0, fuseTopY + 0.18, zCenter - cLen * 0.5 - 0.52);
 }
 
@@ -346,7 +628,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     10
   );
 
-  // Per-aircraft visual architecture specs
   const isBiplane  = def.shape === "biplane";
   const isTriplane = def.shape === "triplane";
   const isTwin     = id === "xp50";
@@ -364,7 +645,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const isKi61     = id === "ki61_hien";
   const isTricycle = (def.groundPitch || 0) < 0.08;
 
-  // Dimensions tuned individually per aircraft so silhouettes look immediately recognizable!
   const fuseW = isJug ? 1.56 : isIL2 ? 1.44 : isFw190 ? 1.34 : isHurri ? 1.24 : isZero ? 1.08 :
                 (isBiplane || isTriplane) ? 0.94 : is109 ? 1.02 : isSpit ? 1.04 : isYak ? 1.06 : 1.14;
   const fuseH = isJug ? 1.62 : isIL2 ? 1.40 : isP40 ? 1.32 : isFw190 ? 1.32 : isHurri ? 1.28 :
@@ -376,7 +656,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const rearL = (isBiplane || isTriplane) ? 1.55 : isIL2 ? 2.25 : 2.05;
   const tailL = (isBiplane || isTriplane) ? 0.85 : 1.10;
 
-  // Non-overlapping abutting Z coordinates (strictly end-to-end -> ZERO fuselage Z-fighting!)
   const mainCenterZ = 0.25;
   const mainFrontZ  = mainCenterZ + mainL * 0.5;
   const mainBackZ   = mainCenterZ - mainL * 0.5;
@@ -385,107 +664,84 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const rearCenterZ = mainBackZ - rearL * 0.5;
   const rearBackZ   = mainBackZ - rearL;
   const tailCenterZ = rearBackZ - tailL * 0.5;
-  const tailTipZ    = rearBackZ - tailL;
 
   const wingLTip = new THREE.Group();
   const wingRTip = new THREE.Group();
   const tailFin  = new THREE.Group();
   root.add(wingLTip, wingRTip, tailFin);
 
-  // ==================== 1. FUSELAGE (STEPPED NON-OVERLAPPING SEGMENTS) ====================
-  // Center fuselage + slim light underside belly plate (cleanly below -> zero Z-fighting)
+  // 1. Fuselage (non-overlapping segments)
   addBox(root, baseMat,  fuseW,        fuseH * 0.78, mainL, 0,  fuseH * 0.11, mainCenterZ);
   addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.22, mainL, 0, -fuseH * 0.39, mainCenterZ);
 
-  // Nose section tailored to Radial vs Sleek Inline vs Twin-Engine Pointed Nose
   if (isRadial) {
-    // Cylindrical-ish blocky radial cowling + dark intake mouth
     const cowlMat = isZero ? MAT_BLACK : accentMat;
     addBox(root, cowlMat,      fuseW * 0.96, fuseH * 0.96, noseL, 0, 0.04, noseCenterZ);
     addBox(root, MAT_RADIATOR, fuseW * 0.70, fuseH * 0.70, 0.14,  0, 0.04, noseTipZ + 0.02);
     if (isJug) {
-      // P-47D deep chin turbo-supercharger lip!
       addBox(root, accentMat,    fuseW * 0.72, 0.42, noseL + 0.45, 0, -fuseH * 0.48, noseCenterZ - 0.15);
       addBox(root, MAT_RADIATOR, fuseW * 0.56, 0.26, 0.12,         0, -fuseH * 0.48, noseTipZ + 0.08);
     }
     if (isFw190) {
-      // Fw 190 iconic yellow under-chin cowling & sleek side exhaust louvers
       addBox(root, MAT_YELLOW,  fuseW * 0.92, 0.32, noseL * 0.95, 0, -fuseH * 0.44, noseCenterZ);
       addBox(root, MAT_EXHAUST, 0.10, 0.18, 0.65,  fuseW * 0.50, -0.05, mainFrontZ - 0.35);
       addBox(root, MAT_EXHAUST, 0.10, 0.18, 0.65, -fuseW * 0.50, -0.05, mainFrontZ - 0.35);
     }
   } else if (isTwin) {
-    // XP-50 Skyrocket sleek pointed nose cone housing twin 20mm + .50 cal cannons!
     addBox(root, baseMat,   fuseW * 0.88, fuseH * 0.84, noseL * 0.62, 0, 0.02, mainFrontZ + noseL * 0.31);
     addBox(root, accentMat, fuseW * 0.62, fuseH * 0.60, noseL * 0.38, 0, 0.00, mainFrontZ + noseL * 0.81);
   } else {
-    // Inline / WWI noses
     const noseMat = (is109 || isP51 || isP40 || id === "yak3") ? accentMat : baseMat;
     addBox(root, noseMat, fuseW * 0.86, fuseH * 0.82, noseL, 0, 0.02, noseCenterZ);
-    // Inline engine exhaust pipes along nose sides
     if (!isBiplane && !isTriplane) {
       addBox(root, MAT_EXHAUST, 0.09, 0.14, noseL * 0.72,  fuseW * 0.46, 0.14, noseCenterZ);
       addBox(root, MAT_EXHAUST, 0.09, 0.14, noseL * 0.72, -fuseW * 0.46, 0.14, noseCenterZ);
     }
   }
 
-  // Rear fuselage taper + tail cone (strictly stepped smaller so zero coplanar faces!)
   addBox(root, baseMat, fuseW * 0.74, fuseH * 0.74, rearL, 0, 0.08, rearCenterZ);
   addBox(root, baseMat, fuseW * 0.48, fuseH * 0.50, tailL, 0, 0.14, tailCenterZ);
+  addBox(root, teamMat, fuseW * 0.78, fuseH * 0.78, 0.42,  0, 0.08, rearCenterZ + 0.12);
 
-  // Team identification band sitting slightly proud around rear fuselage (zero Z-fighting)
-  addBox(root, teamMat, fuseW * 0.78, fuseH * 0.78, 0.42, 0, 0.08, rearCenterZ + 0.12);
-
-  // ==================== 2. SIGNATURE HISTORICAL DETAILS PER AIRCRAFT ====================
+  // 2. Signature Details per Aircraft
   if (isP40) {
-    // P-40E Warhawk iconic huge chin radiator scoop with shark-mouth white teeth band!
     addBox(root, MAT_CRIMSON,  fuseW * 0.74, 0.56, noseL * 0.92, 0, -fuseH * 0.48, noseCenterZ - 0.04);
     addBox(root, MAT_RADIATOR, fuseW * 0.56, 0.38, 0.10,         0, -fuseH * 0.48, noseTipZ - 0.04);
     addBox(root, MAT_WHITE,    fuseW * 0.78, 0.12, 0.62,         0, -fuseH * 0.46, noseCenterZ + 0.10);
   }
   if (isP51) {
-    // P-51D Mustang iconic deep belly Meredith-effect radiator scoop + black anti-glare top nose!
     addBox(root, MAT_DARK_STEEL, fuseW * 0.62, 0.10, noseL * 0.90, 0, fuseH * 0.46, noseCenterZ);
     addBox(root, bellyMat,       fuseW * 0.68, 0.46, 1.38,         0, -fuseH * 0.62, mainCenterZ - 0.52);
     addBox(root, MAT_RADIATOR,   fuseW * 0.52, 0.30, 0.10,         0, -fuseH * 0.62, mainCenterZ + 0.20);
   }
   if (isHurri) {
-    // Hurricane ventral radiator bath under cockpit
     addBox(root, baseMat,      0.74, 0.42, 1.15, 0, -fuseH * 0.60, mainCenterZ - 0.25);
     addBox(root, MAT_RADIATOR, 0.58, 0.26, 0.10, 0, -fuseH * 0.60, mainCenterZ + 0.36);
   }
   if (isYak || isKi61) {
-    // Yak-1 / Yak-3 / Ki-61 slim ventral oil/coolant radiator scoop
     const rLen = id === "yak3" ? 0.95 : 1.25;
     addBox(root, bellyMat,     0.58, 0.34, rLen, 0, -fuseH * 0.56, mainCenterZ - 0.35);
     addBox(root, MAT_RADIATOR, 0.44, 0.22, 0.10, 0, -fuseH * 0.56, mainCenterZ - 0.35 + rLen * 0.5 + 0.03);
-    if (id === "yak1") {
-      // Yak-1 chin oil cooler
-      addBox(root, MAT_RADIATOR, 0.42, 0.24, 0.45, 0, -fuseH * 0.44, noseCenterZ);
-    }
+    if (id === "yak1") addBox(root, MAT_RADIATOR, 0.42, 0.24, 0.45, 0, -fuseH * 0.44, noseCenterZ);
   }
   if (isZero) {
-    // A6M2 Zero iconic centerline drop fuel tank underneath fuselage
     addBox(root, bellyMat, 0.46, 0.42, 1.95, 0, -fuseH * 0.66, mainCenterZ + 0.15);
   }
   if (id === "bf109_g6") {
-    // Bf 109 G-6 iconic twin MG 131 "Beule" cheek bulges in front of cockpit!
     addBox(root, baseMat, 0.24, 0.28, 0.72,  fuseW * 0.48, 0.26, mainFrontZ + 0.22);
     addBox(root, baseMat, 0.24, 0.28, 0.72, -fuseW * 0.48, 0.26, mainFrontZ + 0.22);
   }
   if (id === "spitfire_mk9") {
-    // Spitfire Mk.IX D-Day invasion stripes cleanly proud on rear fuselage!
     addBox(root, MAT_WHITE, fuseW * 0.78, fuseH * 0.78, 0.24, 0, 0.08, rearCenterZ - 0.28);
     addBox(root, MAT_BLACK, fuseW * 0.79, fuseH * 0.79, 0.22, 0, 0.08, rearCenterZ - 0.52);
     addBox(root, MAT_WHITE, fuseW * 0.78, fuseH * 0.78, 0.24, 0, 0.08, rearCenterZ - 0.76);
   }
   if (isIL2) {
-    // IL-2 armored ventral oil cooler scoop
     addBox(root, MAT_DARK_STEEL, 0.88, 0.40, 1.35, 0, -fuseH * 0.58, mainCenterZ + 0.45);
     addBox(root, MAT_RADIATOR,   0.70, 0.26, 0.10, 0, -fuseH * 0.58, mainCenterZ + 1.15);
   }
 
-  // ==================== 3. COCKPIT / CANOPY ====================
+  // 3. Cockpit / Canopy
   const fuseTopY = fuseH * 0.50;
   const canopyStyle =
     (isBiplane || isTriplane) ? "open" :
@@ -495,7 +751,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const canopyZ = isFw190 ? -0.35 : isSpit ? -0.25 : isTwin ? 0.10 : -0.10;
   addCanopy(root, baseMat, canopyStyle, fuseW, fuseTopY, canopyZ);
 
-  // ==================== 4. WINGS (DISTINCT SHAPES + ZERO SEAM CLIPPING) ====================
+  // 4. Wings
   const wingSpan = isTwin ? 11.4 : isIL2 ? 11.0 : isJug ? 10.4 : (isBiplane || isTriplane) ? 8.2 :
                    isSpit ? 9.8 : isZero ? 10.2 : isP51 ? 9.6 : is109 ? 9.0 : 9.4;
   const wingChord = isIL2 ? 2.00 : isJug ? 1.92 : isTwin ? 1.82 : isHurri ? 1.75 :
@@ -506,34 +762,26 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   const innerSpan = wingSpan * 0.44;
   const innerHalf = innerSpan * 0.5;
   const outerLen  = (wingSpan - innerSpan) * 0.5;
-  const outerMidX = innerHalf + outerLen * 0.5 + 0.01; // +0.01 avoids coplanar seam flicker!
+  const outerMidX = innerHalf + outerLen * 0.5 + 0.01;
 
   if (isBiplane || isTriplane) {
-    // Inner Wing Cores (slightly thicker than outer tips -> zero coplanar face!)
     addBox(root, baseMat, innerSpan, 0.20, wingChord, 0, -0.36, 0.65);
     addBox(root, baseMat, innerSpan, 0.20, wingChord, 0,  1.14, 0.85);
     if (isTriplane) addBox(root, baseMat, innerSpan, 0.20, wingChord * 0.92, 0, 0.39, 0.75);
     for (const sx of [-1.15, 1.15]) addBox(root, MAT_WOOD, 0.11, 1.48, 0.11, sx, 0.39, 0.75);
 
-    // Outer Left (+X) & Outer Right (-X) Detachable Wing Sections
     for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
       addBox(grp, baseMat, outerLen * 0.92, 0.18, wingChord,        sgn * outerMidX, -0.36, 0.65);
       addBox(grp, baseMat, outerLen,        0.18, wingChord,        sgn * outerMidX,  1.14, 0.85);
       addBox(grp, teamMat, 0.86,            0.22, wingChord + 0.04, sgn * (wingSpan * 0.455), 1.14, 0.85);
       addBox(grp, MAT_WOOD, 0.11,           1.48, 0.11,             sgn * 2.85, 0.39, 0.75);
       addWingInsignia(grp, def.nation, sgn * (wingSpan * 0.34), 1.14, 0.85, 0.18);
-      if (isTriplane) {
-        addBox(grp, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, sgn * outerMidX, 0.39, 0.75);
-      }
+      if (isTriplane) addBox(grp, baseMat, outerLen * 0.86, 0.18, wingChord * 0.92, sgn * outerMidX, 0.39, 0.75);
     }
   } else if (isSpit) {
-    // SPITFIRE STEPPED ELLIPTICAL WING (Unmistakable curved blocky silhouette!)
     addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.18, 0, wingY, wingZ);
-    // Asymmetric underwing radiator (Mk.I has 1 right, Mk.IX has 2!)
     addBox(root, MAT_DARK_STEEL, 0.56, 0.28, 0.82, -1.55, wingY - 0.28, wingZ - 0.18);
-    if (id === "spitfire_mk9") {
-      addBox(root, MAT_DARK_STEEL, 0.56, 0.28, 0.82, 1.55, wingY - 0.28, wingZ - 0.18);
-    }
+    if (id === "spitfire_mk9") addBox(root, MAT_DARK_STEEL, 0.56, 0.28, 0.82, 1.55, wingY - 0.28, wingZ - 0.18);
 
     const midLen = outerLen * 0.56;
     const tipLen = outerLen * 0.44;
@@ -546,15 +794,11 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
       addWingInsignia(grp, def.nation, sgn * mx, wingY + 0.04, wingZ - 0.05, 0.24);
     }
   } else {
-    // WWII MONOPLANE WINGS (Tailored per aircraft!)
     addBox(root, baseMat, innerSpan, 0.28, wingChord * 1.12, 0, wingY, wingZ);
-
-    // Underwing radiators on Bf 109
     if (is109) {
       addBox(root, MAT_DARK_STEEL, 0.65, 0.22, 0.72,  1.45, wingY - 0.25, wingZ - 0.22);
       addBox(root, MAT_DARK_STEEL, 0.65, 0.22, 0.72, -1.45, wingY - 0.25, wingZ - 0.22);
     }
-    // Yak-3 flush wing-root oil cooler intake slots
     if (id === "yak3") {
       addBox(root, MAT_RADIATOR, 0.55, 0.22, 0.18,  0.92, wingY, wingZ + wingChord * 0.56 + 0.02);
       addBox(root, MAT_RADIATOR, 0.55, 0.22, 0.18, -0.92, wingY, wingZ + wingChord * 0.56 + 0.02);
@@ -574,51 +818,45 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
       addBox(grp, teamMat, 0.78,   0.23, tipChord * 0.86,  sgn * (tx + tipLen * 0.22), wingY + dihedralY, wingZ - 0.10);
       addWingInsignia(grp, def.nation, sgn * mx, wingY + dihedralY * 0.5, wingZ - 0.04, 0.24);
 
-      // Bf 109 G-6 iconic underwing 20mm cannon gondolas!
       if (id === "bf109_g6") {
         addBox(grp, MAT_DARK_STEEL, 0.32, 0.30, 1.35, sgn * (innerHalf + 0.65), wingY - 0.28, wingZ + 0.12);
       }
-      // IL-2 heavy 23mm underwing cannon fairings!
       if (isIL2) {
         addBox(grp, MAT_DARK_STEEL, 0.34, 0.26, 1.45, sgn * (innerHalf + 0.55), wingY - 0.24, wingZ + 0.25);
       }
     }
   }
 
-  // ==================== 5. TAILPLANE (HORIZONTAL STAB + DISTINCT VERTICAL FIN) ====================
+  // 5. Tailplane
   const tailZ = tailCenterZ - 0.05;
   const hStabSpan = isTwin ? 4.4 : isIL2 ? 4.1 : wingSpan * 0.36;
   addBox(root, baseMat, hStabSpan, 0.16, 0.92, 0, 0.22, tailZ);
 
-  // Bf 109 E-4 iconic braced horizontal tail struts!
   if (id === "bf109_e") {
     addBox(root, MAT_DARK_STEEL, 0.08, 0.65, 0.08,  0.75, -0.05, tailZ, 0, 0,  0.55);
     addBox(root, MAT_DARK_STEEL, 0.08, 0.65, 0.08, -0.75, -0.05, tailZ, 0, 0, -0.55);
   }
 
-  // Vertical Fin / Rudder (detachable when tail HP = 0)
   const finMat = (isP51 || id === "bf109_e" || isTriplane) ? accentMat : baseMat;
   const finH   = isJug ? 1.65 : isP51 ? 1.56 : isTwin ? 1.60 : 1.42;
   addBox(tailFin, finMat,  0.18, finH,       1.12, 0, 0.22 + finH * 0.5, tailZ - 0.06);
   addBox(tailFin, teamMat, 0.22, finH * 0.34, 0.54, 0, 0.22 + finH * 0.72, tailZ - 0.38);
   if (isP51 || isJug) {
-    // Dorsal fin fillet leading into tail
     addBox(tailFin, baseMat, 0.14, 0.42, 0.95, 0, 0.58, tailZ + 0.92);
   }
 
-  // ==================== 6. GUN BARRELS (EXACT CATALOG OFFSETS) ====================
+  // 6. Gun Barrels
   for (const off of (def.gunOffsets || [])) {
     const barrelLen = def.damage >= 36 ? 1.15 : 0.78;
     const barrelW   = def.damage >= 36 ? 0.14 : 0.10;
     addBox(root, MAT_GUN_BARREL, barrelW, barrelW, barrelLen, off[0], off[1], off[2] + barrelLen * 0.25);
   }
 
-  // ==================== 7. PROPELLERS & TWIN NACELLES (XP-50) ====================
+  // 7. Propellers & Engine Smoke/Fire Anchors
   const propPivots = [];
   const engineSmokeOffsets = [];
 
   if (isTwin) {
-    // XP-50 Skyrocket Twin Wing-Mounted Engine Nacelles (protruding forward!)
     for (const sx of [-2.28, 2.28]) {
       addBox(root, baseMat,      1.02, 1.02, 2.60, sx, -0.10, 1.25);
       addBox(root, accentMat,    0.96, 0.96, 0.62, sx, -0.10, 2.86);
@@ -638,7 +876,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     engineSmokeOffsets.push(new THREE.Vector3(0, 0.10, noseCenterZ));
   }
 
-  // ==================== 8. LANDING GEAR (TRICYCLE XP-50 vs WIDE/NARROW TAILDRAGGERS) ====================
+  // 8. Landing Gear
   const gearGroup = new THREE.Group();
   if (isTricycle) {
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.08, 0.16,  0,    -0.96,  2.35);
@@ -648,7 +886,6 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62,  2.28, -1.48,  0.52);
     addBox(gearGroup, MAT_TIRE,       0.28, 0.62, 0.62, -2.28, -1.48,  0.52);
   } else {
-    // Wide-track gear on Fw 190 / P-47 / P-51; classic narrow splayed gear on Bf 109 / Spitfire!
     const gearX = (isFw190 || isJug || isP51 || isIL2) ? 1.62 : is109 ? 0.96 : 1.15;
     const splay = is109 ? 0.18 : 0.0;
     addBox(gearGroup, MAT_DARK_STEEL, 0.16, 1.38, 0.16,  gearX, -1.16, 1.12, 0, 0, -splay);
@@ -660,10 +897,19 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
   }
   root.add(gearGroup);
 
+  // Exact local anchor points for localized burning fire trails (wingL, wingR, tail, engine)
+  const fireOffsets = {
+    wingL: new THREE.Vector3(innerHalf + 0.35, wingY + 0.12, wingZ),
+    wingR: new THREE.Vector3(-(innerHalf + 0.35), wingY + 0.12, wingZ),
+    tail:  new THREE.Vector3(0, 0.32, tailZ + 0.45),
+    engine: engineSmokeOffsets
+  };
+
   return {
     root,
     propPivots,
     engineSmokeOffsets,
+    fireOffsets,
     gearGroup,
     wingLTip,
     wingRTip,
@@ -700,14 +946,44 @@ export function createHeavyAirWorld(canvas) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x7cb8e4);
-  scene.fog = new THREE.FogExp2(0x9bc8e8, 0.00024);
+  scene.fog = new THREE.FogExp2(0x9ec8e6, 0.00022);
 
   const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3b4d38, 1.15);
   const sun  = new THREE.DirectionalLight(0xfffbeb, 1.35);
   sun.position.set(800, 1400, 600);
   scene.add(hemi, sun);
 
-  scene.add(buildAirspaceTerrain());
+  // Dynamic WWII Map Management (swaps cleanly with GPU memory disposal)
+  let currentMapId = null;
+  let currentMapObj = null;
+
+  function setMap(mapId) {
+    const m = getMapDef(mapId);
+    if (currentMapId === m.id && currentMapObj) return;
+
+    if (currentMapObj) {
+      scene.remove(currentMapObj.group);
+      currentMapObj.dispose();
+      currentMapObj = null;
+    }
+
+    currentMapId = m.id;
+    scene.background = new THREE.Color(m.skyColor || 0x7cb8e4);
+    scene.fog = new THREE.FogExp2(m.fogColor || 0x9ec8e6, m.fogDensity || 0.00023);
+    sun.color.setHex(m.sunColor || 0xfffbeb);
+
+    const groundHex =
+      m.biome === "desert" ? 0x8c734b :
+      m.biome === "arctic" ? 0x7b90a6 :
+      m.biome === "ocean"  ? 0x1e4d6b : 0x3b4d38;
+    hemi.groundColor.setHex(groundHex);
+
+    currentMapObj = buildAirspaceMap(m.id);
+    scene.add(currentMapObj.group);
+  }
+
+  // Initialize default map immediately
+  setMap("kursk_fields");
 
   // Offscreen Hangar Preview Renderer
   let previewRenderer = null;
@@ -768,7 +1044,7 @@ export function createHeavyAirWorld(canvas) {
   const tmpUp   = new THREE.Vector3();
   const tmpAim  = new THREE.Vector3();
   const tmpLook = new THREE.Vector3();
-  const tmpSmokePos = new THREE.Vector3();
+  const tmpFxPos = new THREE.Vector3();
 
   const MAT_TRACER_BLUE   = new THREE.MeshBasicMaterial({ color: 0xfef08a });
   const MAT_TRACER_RED    = new THREE.MeshBasicMaterial({ color: 0xfb923c });
@@ -807,8 +1083,8 @@ export function createHeavyAirWorld(canvas) {
     tracers.push({ mesh, vx: ev.vx, vy: ev.vy, vz: ev.vz, age: 0, life: 1.85 });
   }
 
-  function spawnParticle(x, y, z, vx, vy, vz, size, hex, life, grow = 1.6) {
-    if (particles.length > 180) {
+  function spawnParticle(x, y, z, vx, vy, vz, size, hex, life, grow = 1.6, grav = 0) {
+    if (particles.length > 220) {
       const old = particles.shift();
       scene.remove(old.mesh);
       old.mat.dispose();
@@ -818,7 +1094,7 @@ export function createHeavyAirWorld(canvas) {
     mesh.position.set(x, y, z);
     mesh.scale.setScalar(size);
     scene.add(mesh);
-    particles.push({ mesh, mat, vx, vy, vz, size, grow, age: 0, life });
+    particles.push({ mesh, mat, vx, vy, vz, size, grow, grav, age: 0, life });
   }
 
   function spawnParachute(x, y, z) {
@@ -853,7 +1129,59 @@ export function createHeavyAirWorld(canvas) {
         isFire ? (1.8 + Math.random() * 2.4) : (1.1 + Math.random() * 1.6),
         isFire ? (i % 2 === 0 ? 0xf97316 : 0xfef08a) : 0x27272a,
         isFire ? (0.65 + Math.random() * 0.45) : (1.3 + Math.random() * 0.8),
-        isFire ? 2.4 : 1.5
+        isFire ? 2.4 : 1.5,
+        0
+      );
+    }
+  }
+
+  function spawnWaterSplash(x, y, z) {
+    for (let i = 0; i < 20; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const horiz = 4 + Math.random() * 18;
+      const vy = i < 10 ? (22 + Math.random() * 24) : (10 + Math.random() * 16);
+      const col = i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xe0f2fe : 0x7dd3fc;
+      spawnParticle(
+        x + (Math.random() - 0.5) * 3,
+        y + 0.5,
+        z + (Math.random() - 0.5) * 3,
+        Math.cos(a) * horiz,
+        vy,
+        Math.sin(a) * horiz,
+        1.6 + Math.random() * 2.2,
+        col,
+        0.95 + Math.random() * 0.65,
+        1.8,
+        24.0
+      );
+    }
+  }
+
+  function emitPartFireFx(ent, localOffset) {
+    tmpFxPos.copy(localOffset).applyQuaternion(ent.curQuat).add(ent.curPos);
+    const flameHex = Math.random() < 0.45 ? 0xfef08a : 0xf97316;
+    spawnParticle(
+      tmpFxPos.x + (Math.random() - 0.5) * 0.45,
+      tmpFxPos.y + (Math.random() - 0.5) * 0.35,
+      tmpFxPos.z + (Math.random() - 0.5) * 0.45,
+      ent.vel.x * 0.12 + (Math.random() - 0.5) * 3,
+      ent.vel.y * 0.12 + 2.5 + Math.random() * 2,
+      ent.vel.z * 0.12 + (Math.random() - 0.5) * 3,
+      0.92 + Math.random() * 0.45,
+      flameHex,
+      0.26 + Math.random() * 0.14,
+      1.35,
+      0
+    );
+    if (Math.random() < 0.65) {
+      spawnParticle(
+        tmpFxPos.x, tmpFxPos.y + 0.2, tmpFxPos.z,
+        (Math.random() - 0.5) * 4, 3.0 + Math.random() * 2.5, (Math.random() - 0.5) * 4,
+        1.15,
+        0x18181b,
+        1.15 + Math.random() * 0.35,
+        2.3,
+        0
       );
     }
   }
@@ -881,6 +1209,7 @@ export function createHeavyAirWorld(canvas) {
           tgtQuat: q.clone(),
           vel: new THREE.Vector3(p.vx, p.vy, p.vz),
           smokeCd: 0,
+          fireCd: 0,
           gearAnim: p.gd ? 1 : 0
         };
         planeEnts.set(p.id, ent);
@@ -916,7 +1245,7 @@ export function createHeavyAirWorld(canvas) {
           spawnParticle(
             ev.x, ev.y, ev.z,
             (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18,
-            0.55, i % 2 === 0 ? 0xfef08a : 0xf97316, 0.35, 1.4
+            0.55, i % 2 === 0 ? 0xfef08a : 0xf97316, 0.35, 1.4, 0
           );
         }
       }
@@ -926,8 +1255,9 @@ export function createHeavyAirWorld(canvas) {
   function render(dt, myId, aimDir, camControl = {}) {
     const posLerp = 1 - Math.exp(-13.5 * dt);
     const rotLerp = 1 - Math.exp(-15.0 * dt);
+    const mapId = currentMapId || "kursk_fields";
 
-    // 1. Interpolate all planes + spin propellers + manual gear + visual part damage
+    // 1. Interpolate all planes + spin propellers + manual gear + localized fire & damage FX
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
@@ -976,35 +1306,52 @@ export function createHeavyAirWorld(canvas) {
         ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
       }
 
-      // Engine & Airframe damage smoke/fire trails
-      const hpRatio = p.hp / Math.max(1, p.mhp);
-      const engineBad = engineHp < 65;
-      if (hpRatio < 0.58 || engineBad) {
-        ent.smokeCd -= dt;
-        if (ent.smokeCd <= 0) {
-          const critical = hpRatio < 0.30 || engineHp <= 25;
-          ent.smokeCd = critical ? 0.055 : 0.11;
-          const isFire = critical && Math.random() < 0.42;
+      // Localized Onboard Fires (bitmask p.fm: 1=wingL, 2=wingR, 4=tail, 8=engine)
+      const fm = p.fm || 0;
+      if (fm > 0) {
+        ent.fireCd -= dt;
+        if (ent.fireCd <= 0) {
+          ent.fireCd = 0.052;
+          const fo = ent.meshObj.fireOffsets;
+          if (fm & 1) emitPartFireFx(ent, fo.wingL);
+          if (fm & 2) emitPartFireFx(ent, fo.wingR);
+          if (fm & 4) emitPartFireFx(ent, fo.tail);
+          if (fm & 8) {
+            const engArr = fo.engine;
+            emitPartFireFx(ent, engArr[Math.floor(Math.random() * engArr.length)]);
+          }
+        }
+      } else {
+        // Non-burning engine/airframe damage smoke trail
+        const hpRatio = p.hp / Math.max(1, p.mhp);
+        const engineBad = engineHp < 65;
+        if (hpRatio < 0.58 || engineBad) {
+          ent.smokeCd -= dt;
+          if (ent.smokeCd <= 0) {
+            const critical = hpRatio < 0.30 || engineHp <= 25;
+            ent.smokeCd = critical ? 0.065 : 0.12;
 
-          const smokeOffs = ent.meshObj.engineSmokeOffsets;
-          const chosenOff = smokeOffs[Math.floor(Math.random() * smokeOffs.length)];
-          tmpSmokePos.copy(chosenOff).applyQuaternion(ent.curQuat).add(ent.curPos);
+            const smokeOffs = ent.meshObj.engineSmokeOffsets;
+            const chosenOff = smokeOffs[Math.floor(Math.random() * smokeOffs.length)];
+            tmpFxPos.copy(chosenOff).applyQuaternion(ent.curQuat).add(ent.curPos);
 
-          spawnParticle(
-            tmpSmokePos.x + (Math.random() - 0.5) * 0.5,
-            tmpSmokePos.y + (Math.random() - 0.5) * 0.4,
-            tmpSmokePos.z + (Math.random() - 0.5) * 0.5,
-            (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2, (Math.random() - 0.5) * 3,
-            isFire ? 0.85 : 1.05,
-            isFire ? 0xf97316 : (critical ? 0x1f2937 : 0x94a3b8),
-            isFire ? 0.38 : 1.25,
-            isFire ? 1.5 : 2.4
-          );
+            spawnParticle(
+              tmpFxPos.x + (Math.random() - 0.5) * 0.5,
+              tmpFxPos.y + (Math.random() - 0.5) * 0.4,
+              tmpFxPos.z + (Math.random() - 0.5) * 0.5,
+              (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2, (Math.random() - 0.5) * 3,
+              1.05,
+              critical ? 0x1f2937 : 0x94a3b8,
+              1.25,
+              2.4,
+              0
+            );
+          }
         }
       }
     }
 
-    // 2. Step Bullet Tracers at 60 FPS
+    // 2. Step Bullet Tracers at 60 FPS (stops on terrain or water surface)
     for (let i = tracers.length - 1; i >= 0; i--) {
       const tr = tracers[i];
       tr.age += dt;
@@ -1016,14 +1363,14 @@ export function createHeavyAirWorld(canvas) {
         tr.mesh.position.x += tr.vx * dt;
         tr.mesh.position.y += tr.vy * dt;
         tr.mesh.position.z += tr.vz * dt;
-        if (tr.mesh.position.y <= sampleTerrainHeight(tr.mesh.position.x, tr.mesh.position.z)) {
+        if (tr.mesh.position.y <= sampleSurfaceHeight(tr.mesh.position.x, tr.mesh.position.z, mapId)) {
           scene.remove(tr.mesh);
           tracers.splice(i, 1);
         }
       }
     }
 
-    // 3. Step Smoke / Fire / Explosion Particles
+    // 3. Step Smoke / Fire / Water Splash / Explosion Particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
       pt.age += dt;
@@ -1033,6 +1380,7 @@ export function createHeavyAirWorld(canvas) {
         particles.splice(i, 1);
       } else {
         const frac = pt.age / pt.life;
+        if (pt.grav) pt.vy -= pt.grav * dt;
         pt.mesh.position.x += pt.vx * dt;
         pt.mesh.position.y += pt.vy * dt;
         pt.mesh.position.z += pt.vz * dt;
@@ -1045,7 +1393,7 @@ export function createHeavyAirWorld(canvas) {
     for (let i = parachutes.length - 1; i >= 0; i--) {
       const ch = parachutes[i];
       ch.age += dt;
-      const gY = sampleTerrainHeight(ch.mesh.position.x, ch.mesh.position.z) + 1.0;
+      const gY = sampleSurfaceHeight(ch.mesh.position.x, ch.mesh.position.z, mapId) + 1.0;
       if (ch.mesh.position.y > gY) {
         ch.mesh.position.y = Math.max(gY, ch.mesh.position.y - 8.5 * dt);
         ch.mesh.position.x += ch.vx * dt;
@@ -1085,7 +1433,7 @@ export function createHeavyAirWorld(canvas) {
         const targetCamY = pPos.y - tmpAim.y * chaseDist + 3.6;
         const targetCamZ = pPos.z - tmpAim.z * chaseDist;
 
-        const gY = sampleTerrainHeight(targetCamX, targetCamZ) + 2.2;
+        const gY = sampleSurfaceHeight(targetCamX, targetCamZ, mapId) + 2.2;
         tmpVec.set(targetCamX, Math.max(gY, targetCamY), targetCamZ);
 
         const stl = myEnt.data.alive ? (myEnt.data.stl || 0) : 0;
@@ -1147,9 +1495,11 @@ export function createHeavyAirWorld(canvas) {
   }
 
   return {
+    setMap,
     resetMatch,
     syncFrame,
     spawnExplosion,
+    spawnWaterSplash,
     spawnParachute,
     render,
     renderHangarPreview,
