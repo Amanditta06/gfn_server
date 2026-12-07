@@ -1,8 +1,8 @@
 // =========================================================================
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
-// 10 Historical WWII Maps Selector • Nations & Tier Shop • Tier (±1) Queue
-// Instant Solo vs Bots (30%) • Localized Fire & Part Damage Schematic
-// Smooth 60FPS G-Force Blackout / G-LOC / Redout • Manual Gear (G) • Eject (J)
+// Zero-Lag 0ms Client Prediction + Smooth Seq/Ack Reconciliation
+// 15Hz Compact Array Decoder • 25Hz Compact Controls • 10 WWII Maps
+// Localized Fire & Part Damage • 60FPS G-Force Blackout/Redout • Gear (G)
 // =========================================================================
 
 import {
@@ -14,7 +14,9 @@ import {
   getMapDef,
   AIRCRAFT,
   AIRCRAFT_LIST,
-  sampleSurfaceHeight
+  sampleSurfaceHeight,
+  stepFlightKinematics,
+  quatNormalize
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createHeavyAirWorld } from "./clientWorld.js";
@@ -44,6 +46,20 @@ function fmtMMSS(totalSec) {
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function nlerpQuat(a, b, t) {
+  let bx = b.x, by = b.y, bz = b.z, bw = b.w;
+  let dot = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  if (dot < 0) {
+    bx = -bx; by = -by; bz = -bz; bw = -bw;
+  }
+  return quatNormalize({
+    x: a.x + (bx - a.x) * t,
+    y: a.y + (by - a.y) * t,
+    z: a.z + (bz - a.z) * t,
+    w: a.w + (bw - a.w) * t
+  });
 }
 
 function formatTierRange(minT, maxT) {
@@ -99,7 +115,7 @@ let myProfile = null;
 
 // Hangar Nation, Tier & Map Filters
 let selectedNation = "all";
-let selectedTier = 0; // 0 = All Tiers, 1..4 = Specific Tier
+let selectedTier = 0;
 let selectedMapId = "random";
 let inspectedPlaneId = "sopwith_camel";
 let previewYaw = 0.6;
@@ -112,6 +128,14 @@ let myTeam = "blue";
 let myAircraftId = "sopwith_camel";
 let latestFrame = null;
 let wasAlive = true;
+
+// Static Match Roster Cache (sent once in match_start -> saves ~75% bandwidth!)
+const matchRoster = new Map();
+
+// 0ms Local Client Flight Prediction & Reconciliation State
+let localPred = null;
+let inputSeq = 0;
+const pendingInputs = [];
 
 // Flight Control State
 let aimYaw = Math.PI;
@@ -141,6 +165,7 @@ let hitMarkerTimer = 0;
 let lastFireSfxAt = 0;
 let lastFrameMs = performance.now();
 let lastRadarMs = 0;
+let lastHudPredMs = 0;
 
 const markerPool = new Map();
 
@@ -226,6 +251,8 @@ function resetAimToRunway(team) {
   throttleCmd = 0.25;
   ejectHoldSec = 0;
   ejectSent = false;
+  localPred = null;
+  pendingInputs.length = 0;
   resetGVisuals();
 }
 
@@ -235,6 +262,189 @@ function getVecFromAngles(yaw, pitch) {
     x: Math.sin(yaw) * cp,
     y: Math.sin(pitch),
     z: Math.cos(yaw) * cp
+  };
+}
+
+function getCurrentFlightInput() {
+  const aim = getVecFromAngles(aimYaw, aimPitch);
+  return {
+    aimX: aim.x,
+    aimY: aim.y,
+    aimZ: aim.z,
+    rollInput: (keys.d ? 1 : 0) - (keys.a ? 1 : 0),
+    throttle: throttleCmd,
+    firing: Boolean(firing || keys.space),
+    freeLook: Boolean(keys.c)
+  };
+}
+
+// ==================== 0MS CLIENT PREDICTION & RECONCILIATION ====================
+function createPredFromServer(p) {
+  const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
+  return {
+    alive: Boolean(p.alive),
+    isBot: false,
+    aircraftId: p.ac,
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    vx: p.vx,
+    vy: p.vy,
+    vz: p.vz,
+    q: quatNormalize({ x: p.qx, y: p.qy, z: p.qz, w: p.qw }),
+    angVel: { p: p.avp || 0, r: p.avr || 0, y: p.avy || 0 },
+    throttle: p.thr || 0,
+    parts: { wingL: pt[0], wingR: pt[1], tail: pt[2], engine: pt[3] },
+    onGround: Boolean(p.onG),
+    landStatus: p.ls || "air",
+    gearBroken: Boolean(p.gb),
+    gearRetractable: Boolean(p.gr),
+    gearDown: Boolean(p.gd),
+    stalling: p.stl || 0,
+    stallDropSign: 1,
+    manualRollBlend: p.mrb || 0,
+    gForce: Number.isFinite(p.gf) ? p.gf : 1.0,
+    gBlack: p.gbk || 0,
+    gRed: p.grd || 0,
+    glocTimer: p.gloc || 0,
+    peakG: Number.isFinite(p.gf) ? Math.max(1.0, p.gf) : 1.0
+  };
+}
+
+function reconcileLocalPrediction(serverMe, ackSeq) {
+  if (!serverMe || !serverMe.alive) {
+    localPred = null;
+    pendingInputs.length = 0;
+    return;
+  }
+
+  // Drop inputs already processed by the authoritative server
+  while (pendingInputs.length > 0 && pendingInputs[0].seq <= ackSeq) {
+    pendingInputs.shift();
+  }
+
+  const def = AIRCRAFT[serverMe.ac] || AIRCRAFT.sopwith_camel;
+  const recon = createPredFromServer(serverMe);
+
+  // Replay unacknowledged inputs forward from authoritative server snapshot
+  const nowMs = performance.now();
+  for (let i = 0; i < pendingInputs.length; i++) {
+    const entry = pendingInputs[i];
+    const nextTs = i + 1 < pendingInputs.length ? pendingInputs[i + 1].ts : nowMs;
+    const stepDt = clamp((nextTs - entry.ts) / 1000, 0.008, 0.055);
+    stepFlightKinematics(recon, def, entry.inp, stepDt, currentMapId, true);
+  }
+
+  if (!localPred || !localPred.alive) {
+    localPred = recon;
+    return;
+  }
+
+  // Always trust server for damage, gear, fire, ground touchdown & G-LOC timers
+  localPred.parts = recon.parts;
+  localPred.gearBroken = recon.gearBroken;
+  localPred.gearRetractable = recon.gearRetractable;
+  localPred.gearDown = recon.gearDown;
+  localPred.landStatus = recon.landStatus;
+  localPred.gBlack = recon.gBlack;
+  localPred.gRed = recon.gRed;
+  localPred.glocTimer = recon.glocTimer;
+  localPred.stalling = localPred.stalling + (recon.stalling - localPred.stalling) * 0.4;
+
+  const posErr = Math.hypot(recon.x - localPred.x, recon.y - localPred.y, recon.z - localPred.z);
+  const groundFlip = recon.onGround !== localPred.onGround;
+
+  // Hard snap only on respawn, large desync (>45m), or authoritative touchdown/crash transition
+  if (posErr > 45 || (groundFlip && recon.onGround)) {
+    localPred = recon;
+    return;
+  }
+
+  localPred.onGround = recon.onGround;
+
+  // Ultra-smooth drift correction (zero visible rubber-banding during high-ping maneuvers!)
+  const pAlpha = posErr > 12 ? 0.30 : posErr > 3.5 ? 0.18 : 0.10;
+  localPred.x  += (recon.x  - localPred.x)  * pAlpha;
+  localPred.y  += (recon.y  - localPred.y)  * pAlpha;
+  localPred.z  += (recon.z  - localPred.z)  * pAlpha;
+  localPred.vx += (recon.vx - localPred.vx) * 0.24;
+  localPred.vy += (recon.vy - localPred.vy) * 0.24;
+  localPred.vz += (recon.vz - localPred.vz) * 0.24;
+
+  localPred.q = nlerpQuat(localPred.q, recon.q, 0.20);
+  localPred.angVel.p += (recon.angVel.p - localPred.angVel.p) * 0.26;
+  localPred.angVel.r += (recon.angVel.r - localPred.angVel.r) * 0.26;
+  localPred.angVel.y += (recon.angVel.y - localPred.angVel.y) * 0.26;
+  localPred.throttle += (recon.throttle - localPred.throttle) * 0.25;
+  localPred.manualRollBlend += (recon.manualRollBlend - localPred.manualRollBlend) * 0.25;
+}
+
+// ==================== COMPACT 15 HZ FRAME DECODER ====================
+function decodeCompactFrame(msg) {
+  const m = Array.isArray(msg.m) ? msg.m : [0, 1.0, 0, 0, 0, 0];
+  const ackSeq = m[0] || 0;
+  const planes = [];
+  let myDecoded = null;
+
+  for (const row of (msg.p || [])) {
+    const meta = matchRoster.get(row[0]);
+    if (!meta) continue;
+    const flags = row[20] || 0;
+    const isMe = meta.id === myId;
+    const pObj = {
+      id: meta.id,
+      name: meta.name,
+      team: meta.team,
+      bot: meta.bot,
+      ac: meta.ac,
+      x: row[1],
+      y: row[2],
+      z: row[3],
+      qx: row[4],
+      qy: row[5],
+      qz: row[6],
+      qw: row[7],
+      vx: row[8],
+      vy: row[9],
+      vz: row[10],
+      avp: row[11],
+      avr: row[12],
+      avy: row[13],
+      thr: row[14],
+      hp: row[15],
+      mhp: meta.mhp,
+      pt: [row[16], row[17], row[18], row[19]],
+      alive: (flags & 1) ? 1 : 0,
+      onG: (flags & 2) ? 1 : 0,
+      gb: (flags & 4) ? 1 : 0,
+      gd: (flags & 8) ? 1 : 0,
+      ls: (flags & 16) ? "forced" : ((flags & 2) ? "runway" : "air"),
+      fm: (flags >> 5) & 15,
+      gr: meta.gr,
+      ammo: row[21],
+      mammo: meta.mammo,
+      stl: row[22],
+      rep: row[23],
+      k: row[24],
+      d: row[25],
+      resp: row[26],
+      gf: isMe ? m[1] : 1.0,
+      gbk: isMe ? m[2] : 0,
+      grd: isMe ? m[3] : 0,
+      gloc: isMe ? m[4] : 0,
+      mrb: isMe ? m[5] : 0
+    };
+    if (isMe) myDecoded = pObj;
+    planes.push(pObj);
+  }
+
+  return {
+    remSec: msg.r || 0,
+    tickets: { blue: msg.t?.[0] ?? 0, red: msg.t?.[1] ?? 0 },
+    planes,
+    events: msg.e || [],
+    myDecoded,
+    ackSeq
   };
 }
 
@@ -468,6 +678,9 @@ $("hudMuteBtn").onclick    = toggleAudioMute;
 function enterHangarView() {
   inMatch = false;
   latestFrame = null;
+  localPred = null;
+  pendingInputs.length = 0;
+  matchRoster.clear();
   firing = false;
   ejectHoldSec = 0;
   ejectSent = false;
@@ -502,6 +715,16 @@ const net = createNetClient({
     if (loggedIn) addToast("Lost connection to Heavy Air — reconnecting...", "#f87171");
   },
   onMessage: (msg) => {
+    if (msg.type === "f") {
+      if (!inMatch) return;
+      const decoded = decodeCompactFrame(msg);
+      latestFrame = decoded;
+      reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq);
+      world.syncFrame(decoded);
+      updateMatchHud(decoded);
+      return;
+    }
+
     if (msg.type === "welcome") {
       $("authSubmitBtn").disabled = false;
       $("hangarOnline").textContent = `${msg.onlineCount || 1} ONLINE`;
@@ -545,6 +768,13 @@ const net = createNetClient({
     else if (msg.type === "queue_status") {
       updateQueueUI(msg);
     }
+    else if (msg.type === "roster_update") {
+      const m = matchRoster.get(msg.idx);
+      if (m) {
+        if (msg.name) m.name = msg.name;
+        if (msg.bot !== undefined) m.bot = msg.bot;
+      }
+    }
     else if (msg.type === "match_start") {
       inQueue = false;
       inMatch = true;
@@ -557,6 +787,12 @@ const net = createNetClient({
       cockpitView = false;
       firing = false;
       latestFrame = null;
+      inputSeq = 0;
+
+      matchRoster.clear();
+      for (const r of (msg.roster || [])) {
+        matchRoster.set(r.idx, r);
+      }
 
       const mapDef = getMapDef(currentMapId);
       world.setMap(mapDef.id);
@@ -594,13 +830,11 @@ const net = createNetClient({
         "#38bdf8"
       );
     }
-    else if (msg.type === "match_frame") {
-      if (!inMatch) return;
-      latestFrame = msg;
-      world.syncFrame(msg);
-      updateMatchHud(msg);
-    }
     else if (msg.type === "plane_destroyed") {
+      if (msg.victimId === myId) {
+        localPred = null;
+        pendingInputs.length = 0;
+      }
       if (msg.isEject) {
         world.spawnParachute(msg.x, msg.y + 3, msg.z);
       } else if (msg.isWater) {
@@ -644,6 +878,8 @@ function clearEnemyMarkers() {
 function showMatchEndModal(msg) {
   inMatch = false;
   firing = false;
+  localPred = null;
+  pendingInputs.length = 0;
   ejectHoldSec = 0;
   ejectSent = false;
   resetGVisuals();
@@ -711,6 +947,29 @@ function updatePartSchematic(me, hpPct) {
   setPart("partFuselage", null, hpPct, false);
 }
 
+function updateLiveFlightInstruments(pLike, def) {
+  const spdMs = Math.hypot(pLike.vx, pLike.vy, pLike.vz);
+  const spdKmh = Math.round(spdMs * 3.6);
+  const thrVal = pLike.throttle !== undefined ? pLike.throttle : (pLike.thr || 0);
+  const thrPct = Math.round(thrVal * 100);
+  const onG = pLike.onGround !== undefined ? pLike.onGround : Boolean(pLike.onG);
+
+  $("hudThrTxt").textContent = `${thrPct}%`;
+  $("hudThrBar").style.width = `${thrPct}%`;
+  $("hudSpdTxt").textContent = `${spdKmh} km/h`;
+  $("hudSpdTxt").style.color = (!onG && spdMs < def.stallSpeed * 1.08) ? "#f87171" : "#f8fafc";
+  $("hudAltTxt").textContent = `${Math.round(pLike.y)} m`;
+
+  const gVal = Number.isFinite(pLike.gForce) ? pLike.gForce : (Number.isFinite(pLike.gf) ? pLike.gf : 1.0);
+  const gEl = $("hudGTxt");
+  if (gEl) {
+    gEl.textContent = `${gVal >= 0 ? "+" : ""}${gVal.toFixed(1)} G`;
+    gEl.style.color =
+      currentGlocSec > 0 || gVal >= 6.0 || gVal <= -1.8 ? "#ef4444" :
+      gVal >= 4.2 || gVal <= -1.0 ? "#facc15" : "#f8fafc";
+  }
+}
+
 function updateMatchHud(frame) {
   $("matchTimerTxt").textContent = fmtMMSS(frame.remSec);
 
@@ -721,22 +980,21 @@ function updateMatchHud(frame) {
   $("blueTicketsBar").style.width = `${Math.round((bt / HA_CONFIG.teamTickets) * 100)}%`;
   $("redTicketsBar").style.width  = `${Math.round((rt / HA_CONFIG.teamTickets) * 100)}%`;
 
-  const me = (frame.planes || []).find((p) => p.id === myId);
+  const me = frame.myDecoded || (frame.planes || []).find((p) => p.id === myId);
   if (!me) return;
 
   if (!wasAlive && me.alive) {
     resetAimToRunway(me.team);
+    localPred = createPredFromServer(me);
   }
   wasAlive = Boolean(me.alive);
 
   $("myScoreTxt").textContent = `K:${me.k} D:${me.d}`;
 
   const def = AIRCRAFT[me.ac] || AIRCRAFT.sopwith_camel;
-  const spdMs = Math.hypot(me.vx, me.vy, me.vz);
-  const spdKmh = Math.round(spdMs * 3.6);
-  const thrPct = Math.round((me.thr || 0) * 100);
   const hpPct = Math.max(0, Math.round((me.hp / Math.max(1, me.mhp)) * 100));
-  const agl = Math.max(0, Math.round(me.y - sampleSurfaceHeight(me.x, me.z, currentMapId)));
+  const srcPos = (localPred && localPred.alive) ? localPred : me;
+  const agl = Math.max(0, Math.round(srcPos.y - sampleSurfaceHeight(srcPos.x, srcPos.z, currentMapId)));
 
   // Localized Onboard Fire Alert Banner (fm bitmask: 1=wingL, 2=wingR, 4=tail, 8=engine)
   const fm = me.alive ? (me.fm || 0) : 0;
@@ -756,21 +1014,12 @@ function updateMatchHud(frame) {
     }
   }
 
-  // G-Force Telemetry & Targets for Smooth 60 FPS Blackout/Redout Blending
-  const gVal = Number.isFinite(me.gf) ? me.gf : 1.0;
   targetGBlack = me.alive ? clamp(me.gbk || 0, 0, 1) : 0;
   targetGRed   = me.alive ? clamp(me.grd || 0, 0, 1) : 0;
   currentGlocSec = me.alive ? Math.max(0, me.gloc || 0) : 0;
 
-  const gEl = $("hudGTxt");
-  if (gEl) {
-    gEl.textContent = `${gVal >= 0 ? "+" : ""}${gVal.toFixed(1)} G`;
-    gEl.style.color =
-      currentGlocSec > 0 || gVal >= 6.0 || gVal <= -1.8 ? "#ef4444" :
-      gVal >= 4.2 || gVal <= -1.0 ? "#facc15" : "#f8fafc";
-  }
+  updateLiveFlightInstruments(srcPos, def);
 
-  // G-LOC & Negative-G Redout Banners
   const glocEl = $("glocWarning");
   if (glocEl) {
     if (me.alive && currentGlocSec > 0) {
@@ -785,11 +1034,6 @@ function updateMatchHud(frame) {
   }
   $("redoutWarning").classList.toggle("hidden", !me.alive || targetGRed < 0.34);
 
-  $("hudThrTxt").textContent = `${thrPct}%`;
-  $("hudThrBar").style.width = `${thrPct}%`;
-  $("hudSpdTxt").textContent = `${spdKmh} km/h`;
-  $("hudSpdTxt").style.color = (!me.onG && spdMs < def.stallSpeed * 1.08) ? "#f87171" : "#f8fafc";
-  $("hudAltTxt").textContent = `${Math.round(me.y)} m`;
   $("hudAmmoTxt").textContent = `${me.ammo} / ${me.mammo}`;
 
   const gearEl = $("hudGearTxt");
@@ -806,8 +1050,8 @@ function updateMatchHud(frame) {
 
   updatePartSchematic(me, hpPct);
 
-  // Flight / Fire / Landing / Repair Status Badge
   const repTimer = me.rep || 0;
+  const stlVal = (localPred && localPred.alive) ? (localPred.stalling || 0) : (me.stl || 0);
   const lsEl = $("hudLandStatus");
   if (!me.alive) {
     lsEl.textContent = "DESTROYED";
@@ -827,7 +1071,7 @@ function updateMatchHud(frame) {
   } else if (me.onG) {
     lsEl.textContent = "ON RUNWAY";
     lsEl.className = "badge badge-green";
-  } else if ((me.stl || 0) > 0.26) {
+  } else if (stlVal > 0.26) {
     lsEl.textContent = "STALLING!";
     lsEl.className = "badge badge-red";
   } else {
@@ -835,7 +1079,6 @@ function updateMatchHud(frame) {
     lsEl.className = "badge badge-blue";
   }
 
-  // 10-Second Stopped Runway Repair Progress Bar
   const repBox = $("repairBox");
   if (me.alive && repTimer > 0.05) {
     const rem = Math.max(0, HA_CONFIG.repairDurationSec - repTimer);
@@ -847,9 +1090,8 @@ function updateMatchHud(frame) {
     repBox.classList.add("hidden");
   }
 
-  // Warnings & Respawn Banner
-  $("stallWarning").classList.toggle("hidden", !me.alive || (me.stl || 0) < 0.26);
-  $("pullUpWarning").classList.toggle("hidden", !me.alive || me.onG || agl > 55 || me.vy > -12);
+  $("stallWarning").classList.toggle("hidden", !me.alive || stlVal < 0.26);
+  $("pullUpWarning").classList.toggle("hidden", !me.alive || me.onG || agl > 55 || srcPos.vy > -12);
 
   const respEl = $("respawnBanner");
   respEl.classList.toggle("hidden", Boolean(me.alive));
@@ -1028,7 +1270,8 @@ function drawAirRadar() {
 
   for (const p of (latestFrame?.planes || [])) {
     if (p.id === myId || !p.alive) continue;
-    const pt = toRadar(p.x, p.z);
+    const st = world.getPlaneRenderState(p.id);
+    const pt = toRadar(st ? st.x : p.x, st ? st.z : p.z);
     ctx.fillStyle = p.team === myTeam ? "#60a5fa" : "#ef4444";
     ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.0, 0, Math.PI * 2); ctx.fill();
   }
@@ -1119,6 +1362,9 @@ window.addEventListener("keydown", (e) => {
   else if (k === "d" || k === "arrowright") keys.d = true;
   else if (k === "j") keys.j = true;
   else if (k === "g" && !e.repeat) {
+    if (localPred && localPred.alive && localPred.gearRetractable && !localPred.gearBroken && !localPred.onGround && currentGlocSec <= 0) {
+      localPred.gearDown = !localPred.gearDown;
+    }
     net.send({ type: "toggle_gear" });
   }
   else if (k === " ") { keys.space = true; e.preventDefault(); }
@@ -1146,25 +1392,31 @@ window.addEventListener("keyup", (e) => {
   else if (k === " ") keys.space = false;
 });
 
-// Send Authoritative Flight Control Inputs at 20 Hz
+// Send Compact Flight Control Inputs ("fi") at 25 Hz with Sequence Numbers for 0ms Reconciliation
 setInterval(() => {
   if (!inMatch) return;
-  const aim = getVecFromAngles(aimYaw, aimPitch);
-  const rollInput = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+  const inp = getCurrentFlightInput();
+  const seq = ++inputSeq;
+
+  if (localPred && localPred.alive) {
+    pendingInputs.push({ seq, ts: performance.now(), inp });
+    if (pendingInputs.length > 35) pendingInputs.shift();
+  }
 
   net.send({
-    type: "flight_input",
-    aimX: Math.round(aim.x * 1000) / 1000,
-    aimY: Math.round(aim.y * 1000) / 1000,
-    aimZ: Math.round(aim.z * 1000) / 1000,
-    rollInput,
-    throttle: Math.round(throttleCmd * 100) / 100,
-    firing: Boolean(firing || keys.space),
-    freeLook: Boolean(keys.c)
+    type: "fi",
+    s: seq,
+    ax: Math.round(inp.aimX * 1000) / 1000,
+    ay: Math.round(inp.aimY * 1000) / 1000,
+    az: Math.round(inp.aimZ * 1000) / 1000,
+    r: inp.rollInput,
+    t: Math.round(inp.throttle * 100) / 100,
+    f: inp.firing ? 1 : 0,
+    fl: inp.freeLook ? 1 : 0
   });
-}, 50);
+}, 40);
 
-// ==================== MAIN 60 FPS RENDER, G-OVERLAYS, EJECT HOLD & ENGINE AUDIO LOOP ====================
+// ==================== MAIN 60 FPS PREDICTION, RENDER & AUDIO LOOP ====================
 function animate(nowMs) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -1186,13 +1438,24 @@ function animate(nowMs) {
 
   if (hitMarkerTimer > 0) hitMarkerTimer = Math.max(0, hitMarkerTimer - dt);
 
-  const aimVec = getVecFromAngles(aimYaw, aimPitch);
+  // Step 0ms Local Flight Prediction at full 60 FPS for butter-smooth maneuvers!
+  const curInp = getCurrentFlightInput();
+  if (localPred && localPred.alive) {
+    const myDef = AIRCRAFT[localPred.aircraftId] || AIRCRAFT.sopwith_camel;
+    stepFlightKinematics(localPred, myDef, curInp, dt, currentMapId, true);
+    if (nowMs - lastHudPredMs >= 50) {
+      lastHudPredMs = nowMs;
+      updateLiveFlightInstruments(localPred, myDef);
+    }
+  }
+
+  const aimVec = { x: curInp.aimX, y: curInp.aimY, z: curInp.aimZ };
   const freeVec = keys.c ? getVecFromAngles(freeYaw, freePitch) : null;
 
   world.render(dt, myId, aimVec, {
     cockpit: cockpitView,
     freeLookDir: freeVec
-  });
+  }, localPred);
 
   updateDualReticlesAndMarkers();
   updateGForceOverlays(dt);
@@ -1203,14 +1466,15 @@ function animate(nowMs) {
   if (mySt && mySt.data.alive) {
     const p = mySt.data;
     const def = AIRCRAFT[p.ac] || AIRCRAFT.sopwith_camel;
-    const spd = Math.hypot(p.vx, p.vy, p.vz);
+    const src = (localPred && localPred.alive) ? localPred : p;
+    const spd = Math.hypot(src.vx, src.vy, src.vz);
     const engineHp = Array.isArray(p.pt) ? p.pt[3] : 100;
+    const thrVal = (localPred && localPred.alive) ? localPred.throttle : (p.thr || 0);
+    const stlVal = (localPred && localPred.alive) ? (localPred.stalling || 0) : (p.stl || 0);
 
-    // Live Piston Engine Audio (cuts to dead-engine airflow if engine module is destroyed)
-    const effThr = engineHp <= 0 ? 0 : (p.thr || 0) * (0.35 + 0.65 * (engineHp / 100));
-    SFX.updateEngine(true, effThr, spd / def.maxSpeed, p.stl || 0, def.mass >= 4000);
+    const effThr = engineHp <= 0 ? 0 : thrVal * (0.35 + 0.65 * (engineHp / 100));
+    SFX.updateEngine(true, effThr, spd / def.maxSpeed, stlVal, def.mass >= 4000);
 
-    // Own Gunfire SFX (blocked while unconscious in G-LOC)
     if ((firing || keys.space) && !p.onG && p.ammo > 0 && currentGlocSec <= 0) {
       const gapMs = 1000 / Math.max(2, def.fireRate);
       if (nowMs - lastFireSfxAt >= gapMs) {
