@@ -212,6 +212,18 @@
   }
   #flightHud .panel, #flightHud button { pointer-events: auto; }
 
+  /* PROGRESSIVE G-FORCE BLACKOUT & REDOUT SCREEN OVERLAYS */
+  #gBlackOverlay, #gRedOverlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 29;
+    opacity: 0; will-change: opacity, background;
+  }
+  #gBlackOverlay {
+    background: radial-gradient(circle at 50% 50%, rgba(2, 4, 8, 0.78) 18%, rgba(0, 0, 0, 0.98) 78%);
+  }
+  #gRedOverlay {
+    background: radial-gradient(circle at 50% 50%, rgba(185, 28, 28, 0.32) 15%, rgba(153, 27, 27, 0.88) 82%);
+  }
+
   /* DUAL CROSSHAIR: MOUSE-AIM TARGET CIRCLE + ACTUAL AIRCRAFT NOSE/GUN BORESIGHT */
   #aimCircle {
     position: fixed; width: 42px; height: 42px;
@@ -327,17 +339,20 @@
     font-size: 0.64rem; line-height: 1.44; z-index: 23; padding: 7px 10px;
   }
 
-  /* ZONE 7 — UPPER-CENTER WARNINGS, 10s REPAIR BAR & J-EJECT BAR */
+  /* ZONE 7 — UPPER-CENTER WARNINGS, G-LOC, 10s REPAIR BAR & J-EJECT BAR */
   #warningStack {
     position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 6px;
-    pointer-events: none; z-index: 30; width: min(380px, 70vw);
+    pointer-events: none; z-index: 35; width: min(390px, 72vw);
   }
   .warn-banner {
     padding: 5px 14px; border-radius: 3px; font-weight: 900;
     font-size: 0.80rem; letter-spacing: 1.3px; text-transform: uppercase;
     background: rgba(153, 27, 27, 0.90); border: 1.5px solid #f87171; color: #fef2f2;
     animation: pulseWarn 0.55s infinite alternate; text-align: center;
+  }
+  .warn-banner.gloc {
+    background: rgba(15, 23, 42, 0.95); border-color: #facc15; color: #fef08a;
   }
   .progress-banner {
     width: 100%; max-width: 310px;
@@ -351,7 +366,7 @@
     position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
     padding: 13px 24px; font-size: 0.98rem; font-weight: 900; letter-spacing: 1.6px;
     text-align: center; background: rgba(11, 17, 27, 0.94);
-    border: 2px solid #f59e0b; border-radius: 4px; color: #fde68a; z-index: 32;
+    border: 2px solid #f59e0b; border-radius: 4px; color: #fde68a; z-index: 36;
   }
 
   /* ZONE 8 — BOTTOM-CENTER TOAST FEED (Clear of left damage box & right controls!) */
@@ -404,7 +419,7 @@
     <div class="title-sub">WWI &amp; WWII 5v5 Realistic Prop Combat</div>
     <div class="muted" style="text-align:center; margin-bottom:14px; line-height:1.45;">
       17 WWI/WWII aircraft across 5 nations &amp; 4 Tiers, War Thunder mouse-aim &amp; part damage,
-      progressive dive stall recovery, manual landing gear [G], runway 10s repair, PvP Tier matchmaking &amp; instant Bot Mode.
+      G-Force Blackout/Redout, progressive stall recovery, manual landing gear [G], runway 10s repair &amp; instant Bot Mode.
     </div>
 
     <div id="connStatus" class="muted" style="text-align:center; margin-bottom:12px;">Connecting to Airfield Server...</div>
@@ -522,6 +537,8 @@
 
 <!-- ==================== IN-FLIGHT WAR THUNDER HUD ==================== -->
 <div id="flightHud" class="hidden">
+  <div id="gBlackOverlay"></div>
+  <div id="gRedOverlay"></div>
   <div id="enemyMarkersLayer"></div>
   <div id="aimCircle"></div>
   <div id="noseReticle"><div class="dot"></div></div>
@@ -561,6 +578,7 @@
     <div class="inst-row"><span class="inst-lbl">IAS SPEED</span><span id="hudSpdTxt" class="inst-val">0 km/h</span></div>
     <div class="inst-row"><span class="inst-lbl">STALL SPD</span><span id="hudStallRefTxt" class="inst-val" style="color:#94a3b8; font-size:0.72rem;">79 km/h</span></div>
     <div class="inst-row"><span class="inst-lbl">ALTITUDE</span><span id="hudAltTxt" class="inst-val">14 m</span></div>
+    <div class="inst-row"><span class="inst-lbl">G-LOAD</span><span id="hudGTxt" class="inst-val">1.0 G</span></div>
     <div class="inst-row"><span class="inst-lbl">AMMO</span><span id="hudAmmoTxt" class="inst-val" style="color:#fde68a;">600</span></div>
     <div class="inst-row"><span class="inst-lbl">GEAR [G]</span><span id="hudGearTxt" class="inst-val" style="color:#4ade80;">DOWN</span></div>
 
@@ -618,8 +636,10 @@
     <div class="muted" style="font-size:0.60rem; margin-top:2px;">Stop 10s on friendly runway to Repair &amp; Rearm</div>
   </div>
 
-  <!-- ZONE 7: Upper-Center Flight Warnings, 10s Repair & 2s Eject Bars -->
+  <!-- ZONE 7: Upper-Center Flight Warnings, G-LOC, 10s Repair & 2s Eject Bars -->
   <div id="warningStack">
+    <div id="glocWarning" class="warn-banner gloc hidden">⚠ G-LOC — PILOT UNCONSCIOUS (NO CONTROLS) ⚠</div>
+    <div id="redoutWarning" class="warn-banner hidden">⚠ NEGATIVE G — REDOUT (-50% CONTROLS) ⚠</div>
     <div id="stallWarning" class="warn-banner hidden">⚠ STALL — POINT NOSE DOWN &amp; FULL THROTTLE ⚠</div>
     <div id="pullUpWarning" class="warn-banner hidden">⚠ PULL UP — LOW ALTITUDE ⚠</div>
 
