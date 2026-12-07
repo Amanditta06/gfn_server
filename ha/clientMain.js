@@ -1,7 +1,7 @@
 // =========================================================================
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
-// Nations & Tier Shop • Tier (±1) PvP Queue • Instant Solo vs Bots (30%)
-// War Thunder Mouse-Aim + Dual Crosshair • Localized Part Damage Schematic
+// 10 Historical WWII Maps Selector • Nations & Tier Shop • Tier (±1) Queue
+// Instant Solo vs Bots (30%) • Localized Fire & Part Damage Schematic
 // Smooth 60FPS G-Force Blackout / G-LOC / Redout • Manual Gear (G) • Eject (J)
 // =========================================================================
 
@@ -9,9 +9,12 @@ import {
   HA_CONFIG,
   NATIONS,
   TIER_ROMAN,
+  MAPS,
+  MAP_LIST,
+  getMapDef,
   AIRCRAFT,
   AIRCRAFT_LIST,
-  sampleTerrainHeight
+  sampleSurfaceHeight
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
 import { createHeavyAirWorld } from "./clientWorld.js";
@@ -94,15 +97,17 @@ let myId = null;
 let myName = "";
 let myProfile = null;
 
-// Hangar Nation & Tier Filters
+// Hangar Nation, Tier & Map Filters
 let selectedNation = "all";
 let selectedTier = 0; // 0 = All Tiers, 1..4 = Specific Tier
+let selectedMapId = "random";
 let inspectedPlaneId = "sopwith_camel";
 let previewYaw = 0.6;
 
 let inQueue = false;
 let inMatch = false;
 let matchIsBotMode = false;
+let currentMapId = "kursk_fields";
 let myTeam = "blue";
 let myAircraftId = "sopwith_camel";
 let latestFrame = null;
@@ -139,7 +144,63 @@ let lastRadarMs = 0;
 
 const markerPool = new Map();
 
-try { $("nickInput").value = localStorage.getItem("ha_nick") || ""; } catch (e) {}
+try {
+  $("nickInput").value = localStorage.getItem("ha_nick") || "";
+  const savedMap = localStorage.getItem("ha_map");
+  if (savedMap && (savedMap === "random" || MAPS[savedMap])) selectedMapId = savedMap;
+} catch (e) {}
+
+// ==================== WWII MAP SELECTOR INITIALIZATION ====================
+function initMapSelector() {
+  const sel = $("mapSelect");
+  if (!sel) return;
+  sel.innerHTML = "";
+
+  const rndOpt = document.createElement("option");
+  rndOpt.value = "random";
+  rndOpt.textContent = "🎲 Random WWII Theater";
+  sel.appendChild(rndOpt);
+
+  const biomeLabel = {
+    fields: "Fields",
+    coast: "Coast",
+    ocean: "Ocean",
+    desert: "Desert",
+    arctic: "Arctic"
+  };
+
+  for (const m of MAP_LIST) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    const styleTxt = m.mountainous ? "Mountainous" : "Flat";
+    opt.textContent = `${m.name} (${biomeLabel[m.biome] || m.biome} • ${styleTxt})`;
+    sel.appendChild(opt);
+  }
+
+  sel.value = selectedMapId;
+  updateMapDescText();
+
+  sel.onchange = () => {
+    selectedMapId = sel.value || "random";
+    try { localStorage.setItem("ha_map", selectedMapId); } catch (e) {}
+    updateMapDescText();
+  };
+}
+
+function updateMapDescText() {
+  const el = $("hangarMapDescTxt");
+  if (!el) return;
+  if (selectedMapId === "random" || !MAPS[selectedMapId]) {
+    el.textContent = "Random WWII Theater — Fields, Coasts, Pacific Islands, Desert & Arctic (Flat & Mountainous).";
+    return;
+  }
+  const m = MAPS[selectedMapId];
+  const styleTxt = m.mountainous ? "Mountainous" : "Flat";
+  const waterTxt = m.waterLevel !== null && m.waterLevel !== undefined ? " • Water = Instant Destruction" : "";
+  el.textContent = `${m.name} (${m.region} • ${styleTxt}${waterTxt}) — ${m.desc}`;
+}
+
+initMapSelector();
 
 function resetGVisuals() {
   targetGBlack = 0;
@@ -153,6 +214,7 @@ function resetGVisuals() {
   if (rEl) rEl.style.opacity = "0";
   hideEl("glocWarning");
   hideEl("redoutWarning");
+  hideEl("fireWarning");
 }
 
 function resetAimToRunway(team) {
@@ -255,6 +317,9 @@ function renderHangar() {
   const tMax = Math.min(4, (eqDef.tier || 1) + 1);
   $("hangarTierBracketTxt").textContent =
     `Equipped: ${eqDef.name} (Tier ${TIER_ROMAN[eqDef.tier]}) → Matches against ${formatTierRange(tMin, tMax)} • PvP Queue up to 2 min • Bot Mode instant (30% Silver).`;
+
+  const mapSel = $("mapSelect");
+  if (mapSel) mapSel.disabled = inQueue;
 
   renderNationAndTierFilters();
 
@@ -384,12 +449,12 @@ function updateQueueUI(msg) {
 
 $("queueBtn").onclick = () => {
   SFX.unlock();
-  net.send({ type: "queue_join" });
+  net.send({ type: "queue_join", mapId: selectedMapId });
 };
 $("queueCancelBtn").onclick = () => net.send({ type: "queue_leave" });
 $("botModeBtn").onclick = () => {
   SFX.unlock();
-  net.send({ type: "start_bot_mode" });
+  net.send({ type: "start_bot_mode", mapId: selectedMapId });
 };
 
 function toggleAudioMute() {
@@ -484,6 +549,7 @@ const net = createNetClient({
       inQueue = false;
       inMatch = true;
       matchIsBotMode = Boolean(msg.isBotMode);
+      currentMapId = msg.mapId || "kursk_fields";
       myId = msg.myId;
       myTeam = msg.team;
       myAircraftId = msg.aircraftId || "sopwith_camel";
@@ -492,6 +558,8 @@ const net = createNetClient({
       firing = false;
       latestFrame = null;
 
+      const mapDef = getMapDef(currentMapId);
+      world.setMap(mapDef.id);
       world.resetMatch();
       clearEnemyMarkers();
       resetAimToRunway(myTeam);
@@ -512,10 +580,17 @@ const net = createNetClient({
       modeEl.textContent = matchIsBotMode ? `BOTS 30% • ${tierStr}` : `PVP • ${tierStr}`;
       modeEl.className = matchIsBotMode ? "badge badge-amber" : "badge badge-slate";
 
+      const radarTxt = $("radarMapTxt");
+      if (radarTxt) radarTxt.textContent = `${mapDef.name.toUpperCase()} • RADAR`;
+      if (radarCanvas && mapDef.radarBg) {
+        radarCanvas.style.background = `radial-gradient(circle, ${mapDef.radarBg}, #060b12)`;
+      }
+
       const def = AIRCRAFT[myAircraftId] || AIRCRAFT.sopwith_camel;
       $("hudStallRefTxt").textContent = `${Math.round(def.stallSpeed * 3.6)} km/h`;
+      const waterWarn = mapDef.waterLevel !== null && mapDef.waterLevel !== undefined ? " Watch out for water!" : "";
       addToast(
-        `Cleared for takeoff (${def.name})! Hold W for full throttle, press G for gear, watch your G-load in hard turns.`,
+        `${mapDef.name} (${def.name}) — Hold W for throttle, press G for gear.${waterWarn}`,
         "#38bdf8"
       );
     }
@@ -528,6 +603,8 @@ const net = createNetClient({
     else if (msg.type === "plane_destroyed") {
       if (msg.isEject) {
         world.spawnParachute(msg.x, msg.y + 3, msg.z);
+      } else if (msg.isWater) {
+        world.spawnWaterSplash(msg.x, msg.y, msg.z);
       } else {
         world.spawnExplosion(msg.x, msg.y, msg.z);
       }
@@ -557,7 +634,7 @@ const net = createNetClient({
 });
 net.connect();
 
-// ==================== IN-FLIGHT HUD, G-FORCE, PART SCHEMATIC, DUAL CROSSHAIR & RADAR ====================
+// ==================== IN-FLIGHT HUD, FIRES, G-FORCE, PART SCHEMATIC & RADAR ====================
 function clearEnemyMarkers() {
   const layer = $("enemyMarkersLayer");
   if (layer) layer.innerHTML = "";
@@ -606,26 +683,32 @@ function showMatchEndModal(msg) {
 function updatePartSchematic(me, hpPct) {
   const pt = Array.isArray(me.pt) ? me.pt : [100, 100, 100, 100];
   const [wingL, wingR, tail, engine] = pt;
+  const fm = me.alive ? (me.fm || 0) : 0;
 
-  const setPart = (svgId, txtId, val) => {
-    const col = getPartColor(val);
+  const setPart = (svgId, txtId, val, burning) => {
+    const col = burning ? "#fb923c" : getPartColor(val);
     const svgEl = $(svgId);
-    if (svgEl) svgEl.setAttribute("fill", val <= 0 ? "#1e293b" : col);
-    if (svgEl) svgEl.setAttribute("stroke", val <= 0 ? "#ef4444" : "#0f172a");
+    if (svgEl) {
+      svgEl.classList.toggle("part-burning", Boolean(burning));
+      if (!burning) {
+        svgEl.setAttribute("fill", val <= 0 ? "#1e293b" : col);
+        svgEl.setAttribute("stroke", val <= 0 ? "#ef4444" : "#0f172a");
+      }
+    }
     if (txtId) {
       const tEl = $(txtId);
       if (tEl) {
-        tEl.textContent = val <= 0 ? "OUT" : `${val}%`;
+        tEl.textContent = burning ? `🔥${val}%` : (val <= 0 ? "OUT" : `${val}%`);
         tEl.style.color = col;
       }
     }
   };
 
-  setPart("partWingL",  "partWingLTxt",  wingL);
-  setPart("partWingR",  "partWingRTxt",  wingR);
-  setPart("partTail",   "partTailTxt",   tail);
-  setPart("partEngine", "partEngineTxt", engine);
-  setPart("partFuselage", null, hpPct);
+  setPart("partWingL",  "partWingLTxt",  wingL,  (fm & 1) !== 0);
+  setPart("partWingR",  "partWingRTxt",  wingR,  (fm & 2) !== 0);
+  setPart("partTail",   "partTailTxt",   tail,   (fm & 4) !== 0);
+  setPart("partEngine", "partEngineTxt", engine, (fm & 8) !== 0);
+  setPart("partFuselage", null, hpPct, false);
 }
 
 function updateMatchHud(frame) {
@@ -653,7 +736,25 @@ function updateMatchHud(frame) {
   const spdKmh = Math.round(spdMs * 3.6);
   const thrPct = Math.round((me.thr || 0) * 100);
   const hpPct = Math.max(0, Math.round((me.hp / Math.max(1, me.mhp)) * 100));
-  const agl = Math.max(0, Math.round(me.y - sampleTerrainHeight(me.x, me.z)));
+  const agl = Math.max(0, Math.round(me.y - sampleSurfaceHeight(me.x, me.z, currentMapId)));
+
+  // Localized Onboard Fire Alert Banner (fm bitmask: 1=wingL, 2=wingR, 4=tail, 8=engine)
+  const fm = me.alive ? (me.fm || 0) : 0;
+  const fireEl = $("fireWarning");
+  if (fireEl) {
+    if (fm > 0) {
+      const zones = [];
+      if (fm & 8) zones.push("ENGINE");
+      if (fm & 1) zones.push("L-WING");
+      if (fm & 2) zones.push("R-WING");
+      if (fm & 4) zones.push("TAIL");
+      const actionTip = (fm & 8) ? "CUT THROTTLE (S) & DIVE" : "DIVE FAST OR EJECT [J]";
+      fireEl.textContent = `🔥 FIRE: ${zones.join(" + ")} — ${actionTip} 🔥`;
+      fireEl.classList.remove("hidden");
+    } else {
+      fireEl.classList.add("hidden");
+    }
+  }
 
   // G-Force Telemetry & Targets for Smooth 60 FPS Blackout/Redout Blending
   const gVal = Number.isFinite(me.gf) ? me.gf : 1.0;
@@ -705,7 +806,7 @@ function updateMatchHud(frame) {
 
   updatePartSchematic(me, hpPct);
 
-  // Flight / Landing / Repair Status Badge
+  // Flight / Fire / Landing / Repair Status Badge
   const repTimer = me.rep || 0;
   const lsEl = $("hudLandStatus");
   if (!me.alive) {
@@ -713,6 +814,9 @@ function updateMatchHud(frame) {
     lsEl.className = "badge badge-red";
   } else if (currentGlocSec > 0) {
     lsEl.textContent = "G-LOC";
+    lsEl.className = "badge badge-red";
+  } else if (fm > 0) {
+    lsEl.textContent = "ON FIRE!";
     lsEl.className = "badge badge-red";
   } else if (repTimer > 0.05) {
     lsEl.textContent = "REPAIRING";
@@ -766,11 +870,9 @@ function updateGForceOverlays(dt) {
     if (smoothGBlack < 0.01 && currentGlocSec <= 0) {
       bEl.style.opacity = "0";
     } else if (currentGlocSec > 0 || smoothGBlack >= 0.96) {
-      // Full unconscious blackout (pitch dark screen)
       bEl.style.background = "rgba(0, 0, 0, 0.985)";
       bEl.style.opacity = "1";
     } else {
-      // Progressive tunnel-vision vignette closing in as +G accumulates
       const centerAlpha = clamp((smoothGBlack - 0.35) * 1.45, 0, 0.94);
       const innerPct = Math.round(clamp(56 - smoothGBlack * 54, 2, 56));
       const outerPct = Math.round(clamp(92 - smoothGBlack * 36, 48, 92));
@@ -864,7 +966,8 @@ function updateDualReticlesAndMarkers() {
     const distTxt = scr.dist >= 1000 ? `${(scr.dist / 1000).toFixed(1)}km` : `${Math.round(scr.dist)}m`;
     const acDef = AIRCRAFT[p.ac];
     const acShort = acDef ? `${acDef.name} [T${TIER_ROMAN[acDef.tier]}]` : p.ac;
-    el.innerHTML = `${escapeHtml(p.name)}<br><span style="opacity:0.85;">${escapeHtml(acShort)} • ${distTxt}</span><div class="box"></div>`;
+    const fireTag = (p.fm || 0) > 0 ? " 🔥" : "";
+    el.innerHTML = `${escapeHtml(p.name)}${fireTag}<br><span style="opacity:0.85;">${escapeHtml(acShort)} • ${distTxt}</span><div class="box"></div>`;
   }
 
   for (const [id, el] of Array.from(markerPool.entries())) {
@@ -1007,7 +1110,7 @@ window.addEventListener("wheel", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (!inMatch) return;
-  if (e.target.tagName === "INPUT") return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
 
   const k = e.key.toLowerCase();
   if (k === "w" || k === "arrowup") keys.w = true;
