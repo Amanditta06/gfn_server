@@ -2,7 +2,7 @@
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module • Part 1/2)
 // Props to 5th-Gen Jets (Tiers I–X) • Pre-Match Briefing (Map, Payload, Skins, READY)
 // Custom Bombs (Live Weight Physics) & Missiles • Squads • Realistic Radar
-// Airfield AAA Domes • Base Destruction Assists • Mach-Cone Sonic Boom
+// Airfield AAA Domes • Base Destruction Assists • DEV Admin & Redeem Codes
 // =========================================================================
 
 import {
@@ -770,9 +770,9 @@ function fallbackCopyText(text) {
     ta.select();
     document.execCommand("copy");
     ta.remove();
-    addToast("Squad code copied to clipboard!", "#4ade80");
+    addToast("Code copied to clipboard!", "#4ade80");
   } catch (e) {
-    addToast("Could not copy squad code automatically.", "#f87171");
+    addToast("Could not copy code automatically.", "#f87171");
   }
 }
 
@@ -862,7 +862,6 @@ $("leaveSquadBtn").onclick = () => net.send({ type: "squad_leave" });
 function renderBombSlotList(containerEl, acDef, bombPool, equippedBombId, ownedBombs, isDev, credits, disabled) {
   containerEl.innerHTML = "";
 
-  // Fighters / Multi-role strike craft can fly CLEAN (0 kg bomb weight = 100% speed & agility!)
   if (acDef.allowCleanBombs) {
     const isClean = equippedBombId === "none";
     const cleanCard = document.createElement("div");
@@ -1097,10 +1096,8 @@ function renderBriefingScreen() {
   $("briefCreditsTxt").textContent = `${credits} SILVER`;
   $("briefAircraftTxt").textContent = `${acDef.name.toUpperCase()} (T-${TIER_ROMAN[acDef.tier]})`;
 
-  // Render real 2D tactical map showing terrain, water, snow/desert, runways, AAA domes & 4 bases
   renderBriefingTacticalMap($("briefMapCanvas"), currentMapId, myTeam, matchTierMax);
 
-  // Explain spawn point (deep speed-scaled jet airspawn vs runway)
   let spawnTxt = "Runway Takeoff — Protected by 4 friendly Airfield AAA batteries.";
   if (acDef.roleClass === "bomber") {
     spawnTxt = acDef.isJet && acDef.tier >= 7
@@ -1214,6 +1211,7 @@ function renderHangar() {
 
   $("hangarPilotName").textContent = String(myName || "PILOT").toUpperCase();
   $("hangarDevBadge").classList.toggle("hidden", !isDev);
+  $("openAdminBtn")?.classList.toggle("hidden", !isDev);
   $("hangarCredits").textContent   = `${myProfile.credits || 0} SILVER`;
   $("hangarStats").textContent     = `${myProfile.kills || 0} Kills • ${myProfile.assists || 0} Assists • ${myProfile.wins || 0} Wins • ${myProfile.basesDestroyed || 0} Bases`;
 
@@ -1784,6 +1782,8 @@ const net = createNetClient({
       techTreeOpen = false;
       hideTreeHoverPreview();
       hideEl("techTreeModal");
+      hideEl("redeemModal");
+      hideEl("adminModal");
 
       matchIsBotMode = Boolean(msg.isBotMode);
       matchTierMin = msg.tierMin || 1;
@@ -1933,6 +1933,43 @@ const net = createNetClient({
     }
     else if (msg.type === "returned_hangar") {
       enterHangarView();
+    }
+    else if (msg.type === "redeem_result") {
+      const fb = $("redeemFeedback");
+      if (fb) {
+        fb.classList.remove("hidden");
+        fb.textContent = msg.message || "";
+        fb.style.borderColor = msg.ok ? "rgba(74,222,128,0.55)" : "rgba(248,113,113,0.55)";
+        fb.style.background  = msg.ok ? "rgba(20,62,38,0.55)" : "rgba(127,29,29,0.50)";
+        fb.style.color       = msg.ok ? "#86efac" : "#fca5a5";
+      }
+      if (msg.ok && $("redeemCodeInput")) $("redeemCodeInput").value = "";
+    }
+    else if (msg.type === "admin_state") {
+      renderAdminPanelState(msg);
+    }
+    else if (msg.type === "force_banned") {
+      loggedIn = false;
+      inMatch = false;
+      inQueue = false;
+      waitingDeploy = false;
+      if (document.pointerLockElement === canvas) {
+        try { document.exitPointerLock(); } catch (e) {}
+      }
+      hideEl("hangarScreen");
+      hideEl("flightHud");
+      hideEl("briefingOverlay");
+      hideEl("techTreeModal");
+      hideEl("matchEndOverlay");
+      hideEl("redeemModal");
+      hideEl("adminModal");
+      showEl("loginScreen");
+      SFX.silenceEngine();
+      SFX.updateSeekerTone(null, 0, 0);
+      SFX.updateRwrWarning(false, 0.016);
+      SFX.updateNearbyEngines(0, 1, 0, 1);
+      $("authError").textContent = msg.message || "You have been banned.";
+      showEl("authError");
     }
   }
 });
@@ -2198,7 +2235,6 @@ function updateMatchHud(frame) {
   const srcPos = (localPred && localPred.alive) ? localPred : me;
   const agl = Math.max(0, Math.round(srcPos.y - sampleSurfaceHeight(srcPos.x, srcPos.z, currentMapId)));
 
-  // Early RWR Incoming Missile Warning (up to 5.8 km with live distance readout!)
   const rwrEl = $("missileWarning");
   if (me.alive && frame.incomingMissile) {
     const md = frame.nearestMissileDist || 0;
@@ -2250,7 +2286,6 @@ function updateMatchHud(frame) {
 
   $("hudAmmoTxt").textContent = me.mammo > 0 ? `${me.ammo} / ${me.mammo}` : "UNARMED / BOMBS";
 
-  // Missiles HUD row
   if (me.mir > 0 || me.mrad > 0) {
     $("hudMissileRow").classList.remove("hidden");
     const mBadge = $("hudMissileModeBadge");
@@ -2272,7 +2307,6 @@ function updateMatchHud(frame) {
     $("hudMissileRow").classList.add("hidden");
   }
 
-  // Flares / Chaff HUD row
   if (me.mfl > 0) {
     $("hudFlaresRow").classList.remove("hidden");
     $("hudFlaresTxt").textContent = `${me.flares} / ${me.mfl}`;
@@ -2280,7 +2314,6 @@ function updateMatchHud(frame) {
     $("hudFlaresRow").classList.add("hidden");
   }
 
-  // Bombs HUD row (with live remaining bomb weight!)
   if (me.mbombs > 0) {
     $("hudBombsRow").classList.remove("hidden");
     $("hudBombsTxt").textContent = `${me.bombs} / ${me.mbombs}`;
@@ -2294,7 +2327,6 @@ function updateMatchHud(frame) {
     $("hudBombsRow").classList.add("hidden");
   }
 
-  // Gunners HUD row
   if (me.gc > 0) {
     $("hudGunnerRow").classList.remove("hidden");
     const gTxt = $("hudGunnerTxt");
@@ -2486,7 +2518,6 @@ function updateDualReticlesAndMarkers() {
   }
   hitEl.style.opacity = hitMarkerTimer > 0 ? "1" : "0";
 
-  // Missile Seeker Ring (around nose) + Lock Diamond (on tracked enemy)
   const mMode = latestFrame?.missileMode || null;
   const lState = latestFrame?.lockState || 0;
   const lTargetId = latestFrame?.lockTargetId || null;
@@ -2528,10 +2559,8 @@ function updateDualReticlesAndMarkers() {
     lockLblEl.classList.add("hidden");
   }
 
-  // Compute Realistic Radar / Ally Shared Spotting for Enemies
   cachedSpottedEnemies = computeSpottedEnemies(latestFrame, myState);
 
-  // 1. Aircraft World Markers (Allies visible; Enemies only if spotted & faded by distance!)
   const layer = $("enemyMarkersLayer");
   const seen = new Set();
   for (const p of (latestFrame?.planes || [])) {
@@ -2575,7 +2604,6 @@ function updateDualReticlesAndMarkers() {
     }
   }
 
-  // 2. Strategic 4-Base World Markers (Allied bases = 100% always; Enemy bases fade with distance!)
   const bLayer = $("baseMarkersLayer");
   const seenBases = new Set();
   for (const b of (latestFrame?.bases || [])) {
@@ -2652,13 +2680,11 @@ function drawAirRadar() {
     return { x: cx + rx, y: cy + ry };
   };
 
-  // Clip radar dome overlays inside circular scope
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, rad, 0, Math.PI * 2);
   ctx.clip();
 
-  // Draw Airfield AAA Protection Domes & Runways
   const aaRadPx = (getAirfieldAaRange(matchTierMax) / range) * rad;
   for (const key of ["blue", "red"]) {
     const rw = HA_CONFIG.runways[key];
@@ -2774,7 +2800,6 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
       }
     }
 
-    // Real Mach-Cone Shockwave Crossing for Already-Supersonic & Accelerating Jets
     const spd = Math.max(1, st.speed);
     const vux = st.vx / spd, vuy = st.vy / spd, vuz = st.vz / spd;
     const alongBehind = dx * vux + dy * vuy + dz * vuz;
@@ -2906,11 +2931,21 @@ window.addEventListener("wheel", (e) => {
 }, { passive: true });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && techTreeOpen) {
-    techTreeOpen = false;
-    hideTreeHoverPreview();
-    hideEl("techTreeModal");
-    return;
+  if (e.key === "Escape") {
+    if (techTreeOpen) {
+      techTreeOpen = false;
+      hideTreeHoverPreview();
+      hideEl("techTreeModal");
+      return;
+    }
+    if ($("redeemModal") && !$("redeemModal").classList.contains("hidden")) {
+      hideEl("redeemModal");
+      return;
+    }
+    if ($("adminModal") && !$("adminModal").classList.contains("hidden")) {
+      hideEl("adminModal");
+      return;
+    }
   }
 
   if (!inMatch || waitingDeploy) return;
@@ -3028,7 +3063,6 @@ function animate(nowMs) {
     return;
   }
 
-  // Pre-Match Briefing Overview Camera while player selects payload & camouflage
   if (waitingDeploy) {
     SFX.updateEngine(false);
     SFX.updateSeekerTone(null, 0, 0);
@@ -3128,5 +3162,284 @@ function animate(nowMs) {
     drawAirRadar();
   }
 }
+
+// ==================== PLAYER REDEEM CODE & DEV-ONLY ADMIN PANEL ====================
+function fmtExpiresClient(expiresAt, nowMs = Date.now()) {
+  if (!expiresAt || expiresAt <= 0) return "PERMANENT";
+  const remMs = expiresAt - nowMs;
+  if (remMs <= 0) return "EXPIRED";
+  const totalMin = Math.ceil(remMs / 60000);
+  if (totalMin < 60) return `${totalMin}m left`;
+  const h = Math.floor(totalMin / 60);
+  if (h < 24) return `${h}h ${totalMin % 60}m left`;
+  return `${Math.floor(h / 24)}d ${h % 24}h left`;
+}
+
+// Player Redeem Modal
+$("openRedeemBtn").onclick = () => {
+  hideEl("redeemFeedback");
+  $("redeemCodeInput").value = "";
+  showEl("redeemModal");
+  setTimeout(() => $("redeemCodeInput").focus(), 30);
+};
+$("closeRedeemBtn").onclick = () => hideEl("redeemModal");
+$("submitRedeemBtn").onclick = () => {
+  const code = ($("redeemCodeInput").value || "").trim().toUpperCase();
+  if (!code) return;
+  net.send({ type: "redeem_code", code });
+};
+$("redeemCodeInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("submitRedeemBtn").click();
+});
+
+// Populate Admin Aircraft & Skin Dropdowns once
+let adminDropdownsInit = false;
+function initAdminDropdowns() {
+  if (adminDropdownsInit) return;
+  adminDropdownsInit = true;
+
+  const acSel = $("admCodeAircraft");
+  if (acSel) {
+    acSel.innerHTML = `<option value="">— None —</option>`;
+    const sorted = AIRCRAFT_LIST.slice().sort((a, b) =>
+      a.nation.localeCompare(b.nation) || a.tier - b.tier || a.name.localeCompare(b.name)
+    );
+    for (const ac of sorted) {
+      const opt = document.createElement("option");
+      opt.value = ac.id;
+      const nat = getNationInfo(ac.nation);
+      const premTag = ac.premium ? " ★PREM" : "";
+      opt.textContent = `${nat.flag} [T-${TIER_ROMAN[ac.tier]}] ${ac.name}${premTag}`;
+      acSel.appendChild(opt);
+    }
+  }
+
+  const skSel = $("admCodeSkin");
+  if (skSel) {
+    skSel.innerHTML = `<option value="">— None —</option>`;
+    for (const [acId, skins] of Object.entries(AIRCRAFT_SKINS)) {
+      const acName = AIRCRAFT[acId]?.name || acId;
+      for (const sk of skins) {
+        const opt = document.createElement("option");
+        opt.value = `${acId}|${sk.id}`;
+        opt.textContent = `${acName} — ${sk.name} (${sk.price} S)`;
+        skSel.appendChild(opt);
+      }
+    }
+  }
+}
+
+function setAdminTab(tab) {
+  const isBans = tab !== "codes";
+  $("adminBansView").classList.toggle("hidden", !isBans);
+  $("adminCodesView").classList.toggle("hidden", isBans);
+  $("adminTabBansBtn").className  = isBans ? "btn btn-amber btn-sm" : "btn btn-sm";
+  $("adminTabCodesBtn").className = !isBans ? "btn btn-amber btn-sm" : "btn btn-sm";
+}
+
+function renderAdminPanelState(st) {
+  const now = st.now || Date.now();
+  $("adminTotalAccTxt").textContent = `${st.totalAccounts || 0} ACCOUNTS`;
+
+  // 1. Online Pilots
+  const onlEl = $("admOnlineList");
+  onlEl.innerHTML = "";
+  const online = st.onlinePlayers || [];
+  if (online.length === 0) {
+    onlEl.innerHTML = `<div class="muted" style="font-size:0.72rem;">No pilots online.</div>`;
+  } else {
+    for (const p of online) {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `
+        <div>
+          <strong style="color:${p.isDev ? "#fde68a" : "#f8fafc"};">${escapeHtml(p.name)}</strong>
+          ${p.isDev ? `<span class="badge badge-gold">DEV</span>` : ""}
+          <span class="mono muted" style="margin-left:6px;">IP: ${escapeHtml(p.ip)}</span>
+          ${p.inMatch ? `<span class="badge badge-amber" style="margin-left:5px;">IN BATTLE</span>` : ""}
+        </div>
+        <div style="display:flex; gap:4px;"></div>
+      `;
+      if (!p.isDev) {
+        const b1 = document.createElement("button");
+        b1.className = "btn btn-amber btn-xs";
+        b1.textContent = "Fill Acc Ban";
+        b1.onclick = () => { $("admBanAccName").value = p.name; };
+
+        const b2 = document.createElement("button");
+        b2.className = "btn btn-red btn-xs";
+        b2.textContent = "Fill IP Ban";
+        b2.onclick = () => { $("admBanIpAddr").value = p.ip; };
+
+        row.lastElementChild.append(b1, b2);
+      }
+      onlEl.appendChild(row);
+    }
+  }
+
+  // 2. Account Bans
+  const accEl = $("admAccBansList");
+  accEl.innerHTML = "";
+  const accBans = st.accountBans || [];
+  if (accBans.length === 0) {
+    accEl.innerHTML = `<div class="muted" style="font-size:0.72rem;">No active account bans.</div>`;
+  } else {
+    for (const b of accBans) {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `
+        <div>
+          <strong style="color:#fca5a5;">${escapeHtml(b.nameLower)}</strong>
+          <span class="badge ${b.expiresAt ? "badge-amber" : "badge-red"}" style="margin-left:5px;">${fmtExpiresClient(b.expiresAt, now)}</span>
+          <div class="muted" style="font-size:0.65rem;">${escapeHtml(b.reason || "")}</div>
+        </div>
+      `;
+      const ub = document.createElement("button");
+      ub.className = "btn btn-green btn-xs";
+      ub.textContent = "Unban";
+      ub.onclick = () => net.send({ type: "admin_unban_account", targetName: b.nameLower });
+      row.appendChild(ub);
+      accEl.appendChild(row);
+    }
+  }
+
+  // 3. IP Bans
+  const ipEl = $("admIpBansList");
+  ipEl.innerHTML = "";
+  const ipBans = st.ipBans || [];
+  if (ipBans.length === 0) {
+    ipEl.innerHTML = `<div class="muted" style="font-size:0.72rem;">No active IP bans.</div>`;
+  } else {
+    for (const b of ipBans) {
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `
+        <div>
+          <strong class="mono" style="color:#fca5a5;">${escapeHtml(b.ip)}</strong>
+          <span class="badge ${b.expiresAt ? "badge-amber" : "badge-red"}" style="margin-left:5px;">${fmtExpiresClient(b.expiresAt, now)}</span>
+          <div class="muted" style="font-size:0.65rem;">${escapeHtml(b.reason || "")}</div>
+        </div>
+      `;
+      const ub = document.createElement("button");
+      ub.className = "btn btn-green btn-xs";
+      ub.textContent = "Unban";
+      ub.onclick = () => net.send({ type: "admin_unban_ip", ip: b.ip });
+      row.appendChild(ub);
+      ipEl.appendChild(row);
+    }
+  }
+
+  // 4. Redeem Codes
+  const cEl = $("admCodesList");
+  cEl.innerHTML = "";
+  const codes = st.redeemCodes || [];
+  if (codes.length === 0) {
+    cEl.innerHTML = `<div class="muted" style="font-size:0.72rem;">No redeem codes created yet.</div>`;
+  } else {
+    for (const c of codes) {
+      const parts = [];
+      if (c.silver > 0) parts.push(`${c.silver.toLocaleString()} Silver`);
+      if (c.xp > 0) parts.push(`${c.xp.toLocaleString()} XP (${(c.xpNation || "active").toUpperCase()})`);
+      if (c.aircraftId) parts.push(`✈ ${AIRCRAFT[c.aircraftId]?.name || c.aircraftId}`);
+      if (c.skinKey) {
+        const [sAc, sId] = c.skinKey.split("|");
+        const sObj = (AIRCRAFT_SKINS[sAc] || []).find((sk) => sk.id === sId);
+        parts.push(`🎨 ${sObj?.name || sId}`);
+      }
+      const usesTxt = c.maxUses > 0 ? `${c.usedCount || 0}/${c.maxUses} uses` : `${c.usedCount || 0} uses (∞)`;
+      const expTxt = fmtExpiresClient(c.expiresAt, now);
+
+      const row = document.createElement("div");
+      row.className = "admin-row";
+      row.innerHTML = `
+        <div style="min-width:0; flex:1;">
+          <div>
+            <strong class="mono" style="color:#4ade80; letter-spacing:0.08em;">${escapeHtml(c.code)}</strong>
+            <span class="badge ${expTxt === "EXPIRED" ? "badge-red" : c.expiresAt ? "badge-amber" : "badge-cyan"}" style="margin-left:5px;">${expTxt}</span>
+            <span class="badge badge-slate" style="margin-left:4px;">${usesTxt}</span>
+          </div>
+          <div class="muted" style="font-size:0.66rem; margin-top:2px;">${escapeHtml(parts.join(" • "))}</div>
+        </div>
+        <div style="display:flex; gap:4px;"></div>
+      `;
+
+      const cp = document.createElement("button");
+      cp.className = "btn btn-amber btn-xs";
+      cp.textContent = "Copy";
+      cp.onclick = () => {
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(c.code).then(() => addToast(`Copied code "${c.code}"!`, "#4ade80"));
+        } else {
+          fallbackCopyText(c.code);
+        }
+      };
+
+      const del = document.createElement("button");
+      del.className = "btn btn-red btn-xs";
+      del.textContent = "Delete";
+      del.onclick = () => net.send({ type: "admin_delete_code", code: c.code });
+
+      row.lastElementChild.append(cp, del);
+      cEl.appendChild(row);
+    }
+  }
+}
+
+$("openAdminBtn").onclick = () => {
+  if (!myProfile?.isDev) return;
+  initAdminDropdowns();
+  showEl("adminModal");
+  net.send({ type: "admin_get_state" });
+};
+$("closeAdminBtn").onclick     = () => hideEl("adminModal");
+$("adminRefreshBtn").onclick   = () => net.send({ type: "admin_get_state" });
+$("adminTabBansBtn").onclick   = () => setAdminTab("bans");
+$("adminTabCodesBtn").onclick  = () => setAdminTab("codes");
+
+$("admBanAccPreset").onchange = () => { $("admBanAccMin").value = $("admBanAccPreset").value; };
+$("admBanIpPreset").onchange  = () => { $("admBanIpMin").value  = $("admBanIpPreset").value; };
+$("admCodePreset").onchange   = () => { $("admCodeMin").value   = $("admCodePreset").value; };
+
+$("admBanAccSubmit").onclick = () => {
+  net.send({
+    type: "admin_ban_account",
+    targetName: $("admBanAccName").value.trim(),
+    durationMin: Number($("admBanAccMin").value) || 0,
+    reason: $("admBanAccReason").value.trim(),
+    alsoBanIp: Boolean($("admBanAccAlsoIp").checked)
+  });
+  $("admBanAccName").value = "";
+  $("admBanAccReason").value = "";
+};
+
+$("admBanIpSubmit").onclick = () => {
+  net.send({
+    type: "admin_ban_ip",
+    ip: $("admBanIpAddr").value.trim(),
+    durationMin: Number($("admBanIpMin").value) || 0,
+    reason: $("admBanIpReason").value.trim()
+  });
+  $("admBanIpAddr").value = "";
+  $("admBanIpReason").value = "";
+};
+
+$("admCreateCodeBtn").onclick = () => {
+  net.send({
+    type: "admin_create_code",
+    code: $("admCodeName").value.trim(),
+    durationMin: Number($("admCodeMin").value) || 0,
+    maxUses: Number($("admCodeMaxUses").value) || 0,
+    silver: Number($("admCodeSilver").value) || 0,
+    xp: Number($("admCodeXp").value) || 0,
+    xpNation: $("admCodeXpNation").value || "active",
+    aircraftId: $("admCodeAircraft").value || "",
+    skinKey: $("admCodeSkin").value || ""
+  });
+  $("admCodeName").value = "";
+  $("admCodeSilver").value = "0";
+  $("admCodeXp").value = "0";
+  $("admCodeAircraft").value = "";
+  $("admCodeSkin").value = "";
+};
 
 requestAnimationFrame(animate);
