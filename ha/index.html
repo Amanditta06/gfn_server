@@ -36,7 +36,7 @@
   .scroll-y::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.7); }
   .scroll-y::-webkit-scrollbar-thumb { background: #d97706; border-radius: 999px; }
 
-  /* AVIATION MILITARY BUTTONS & INPUTS */
+  /* AVIATION MILITARY BUTTONS, INPUTS & SELECTS */
   .btn {
     padding: 7px 12px;
     border: 1px solid rgba(148, 163, 184, 0.36);
@@ -79,6 +79,16 @@
     font-size: 0.88rem; user-select: text; outline: none;
   }
   input:focus { border-color: #f59e0b; box-shadow: 0 0 10px rgba(245, 158, 11, 0.25); }
+
+  select.map-select {
+    padding: 8px 10px;
+    background: #0f172a; color: #f8fafc;
+    border: 1px solid rgba(245, 158, 11, 0.55); border-radius: 3px;
+    font-size: 0.74rem; font-weight: 800; outline: none; cursor: pointer;
+    max-width: 260px;
+  }
+  select.map-select:focus { border-color: #fbbf24; }
+  select.map-select option { background: #0f172a; color: #f8fafc; }
 
   .panel {
     background: rgba(11, 17, 27, 0.90);
@@ -283,10 +293,10 @@
   #battleTopBar {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 10px;
-    width: min(470px, calc(100vw - 424px)); min-width: 300px;
+    width: min(500px, calc(100vw - 424px)); min-width: 300px;
     justify-content: space-between; padding: 6px 12px; z-index: 23;
   }
-  .ticket-col { width: 115px; flex-shrink: 1; }
+  .ticket-col { width: 112px; flex-shrink: 1; }
   .ticket-track { height: 6px; background: rgba(255, 255, 255, 0.10); border-radius: 999px; overflow: hidden; margin-top: 3px; }
 
   /* ZONE 2 — TOP-LEFT FLIGHT TELEMETRY */
@@ -301,7 +311,7 @@
   .inst-lbl { color: #94a3b8; font-size: 0.66rem; letter-spacing: 0.7px; }
   .inst-val { color: #f8fafc; font-size: 0.80rem; }
 
-  /* ZONE 3 — BOTTOM-LEFT WAR THUNDER PART DAMAGE SCHEMATIC */
+  /* ZONE 3 — BOTTOM-LEFT WAR THUNDER PART DAMAGE & FIRE SCHEMATIC */
   #partDamageBox {
     position: fixed; bottom: 10px; left: 10px; width: 202px;
     z-index: 23; padding: 8px 10px;
@@ -311,6 +321,14 @@
   }
   .part-list { display: flex; flex-direction: column; gap: 3px; font-size: 0.66rem; font-weight: 800; }
   .part-list-row { display: flex; justify-content: space-between; gap: 4px; }
+
+  .part-burning {
+    animation: burnPulse 0.34s infinite alternate;
+  }
+  @keyframes burnPulse {
+    from { fill: #f97316; stroke: #fef08a; }
+    to   { fill: #dc2626; stroke: #f97316; }
+  }
 
   /* ZONE 4 — TOP-RIGHT AIR RADAR */
   #radarWrap {
@@ -339,20 +357,24 @@
     font-size: 0.64rem; line-height: 1.44; z-index: 23; padding: 7px 10px;
   }
 
-  /* ZONE 7 — UPPER-CENTER WARNINGS, G-LOC, 10s REPAIR BAR & J-EJECT BAR */
+  /* ZONE 7 — UPPER-CENTER WARNINGS, FIRE, G-LOC, 10s REPAIR & J-EJECT BARS */
   #warningStack {
     position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
     display: flex; flex-direction: column; align-items: center; gap: 6px;
-    pointer-events: none; z-index: 35; width: min(390px, 72vw);
+    pointer-events: none; z-index: 35; width: min(410px, 74vw);
   }
   .warn-banner {
     padding: 5px 14px; border-radius: 3px; font-weight: 900;
-    font-size: 0.80rem; letter-spacing: 1.3px; text-transform: uppercase;
+    font-size: 0.78rem; letter-spacing: 1.2px; text-transform: uppercase;
     background: rgba(153, 27, 27, 0.90); border: 1.5px solid #f87171; color: #fef2f2;
     animation: pulseWarn 0.55s infinite alternate; text-align: center;
   }
   .warn-banner.gloc {
     background: rgba(15, 23, 42, 0.95); border-color: #facc15; color: #fef08a;
+  }
+  .warn-banner.fire {
+    background: rgba(154, 52, 18, 0.94); border-color: #fb923c; color: #ffedd5;
+    box-shadow: 0 0 18px rgba(249, 115, 22, 0.55);
   }
   .progress-banner {
     width: 100%; max-width: 310px;
@@ -418,8 +440,8 @@
     <div class="title-main">HEAVY AIR</div>
     <div class="title-sub">WWI &amp; WWII 5v5 Realistic Prop Combat</div>
     <div class="muted" style="text-align:center; margin-bottom:14px; line-height:1.45;">
-      17 WWI/WWII aircraft across 5 nations &amp; 4 Tiers, War Thunder mouse-aim &amp; part damage,
-      G-Force Blackout/Redout, progressive stall recovery, manual landing gear [G], runway 10s repair &amp; instant Bot Mode.
+      17 WWI/WWII aircraft, 10 historical WWII maps (Fields, Coasts, Pacific Islands, Desert &amp; Arctic),
+      localized fires &amp; part damage, G-Force Blackout/Redout, manual gear [G] &amp; instant Bot Mode.
     </div>
 
     <div id="connStatus" class="muted" style="text-align:center; margin-bottom:12px;">Connecting to Airfield Server...</div>
@@ -443,7 +465,7 @@
   </div>
 </div>
 
-<!-- ==================== AIRFIELD HANGAR, NATIONS SHOP & QUEUE ==================== -->
+<!-- ==================== AIRFIELD HANGAR, NATIONS SHOP & MAP SELECTOR ==================== -->
 <div id="hangarScreen" class="hidden">
   <div class="panel hangar-top">
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -507,18 +529,26 @@
     </div>
   </div>
 
-  <!-- Bottom Sortie Bar: PvP Tier Queue (±1 Tier) + Instant Solo vs Bots (30% Silver) -->
+  <!-- Bottom Sortie Bar: WWII Map Selector + PvP Tier Queue (±1 Tier) + Solo vs Bots -->
   <div class="panel hangar-bottom">
-    <div>
+    <div style="min-width:220px; flex:1;">
       <div style="font-size:0.80rem; font-weight:900; letter-spacing:1.1px;">
         5v5 AIRFIELD BATTLE — BALANCED ±1 TIER MATCHMAKING
       </div>
       <div id="hangarTierBracketTxt" class="muted">
-        Selected Tier I matches against Tier I–II • PvP Queue waits up to 2 min • Bot Mode launches instantly (30% Silver).
+        Selected Tier I matches against Tier I–II • PvP Queue waits up to 2 min • Bot Mode instant (30% Silver).
+      </div>
+      <div id="hangarMapDescTxt" class="muted" style="color:#cbd5e1; margin-top:2px;">
+        Random WWII Theater — Fields, Coasts, Pacific Islands, Desert &amp; Arctic.
       </div>
     </div>
 
     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span class="muted" style="font-size:0.65rem; font-weight:800; letter-spacing:0.6px;">MAP:</span>
+        <select id="mapSelect" class="map-select"></select>
+      </div>
+
       <div id="queueStatusBox" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <span id="queueTierTxt" class="badge badge-slate">TIER I–II</span>
         <span id="queuePlayersTxt" class="badge badge-blue">PILOTS: 1 / 10</span>
@@ -544,7 +574,7 @@
   <div id="noseReticle"><div class="dot"></div></div>
   <div id="hitMarker"></div>
 
-  <!-- ZONE 1: Top-Center 5v5 Tickets & Timer -->
+  <!-- ZONE 1: Top-Center 5v5 Tickets, Timer & Active WWII Map -->
   <div id="battleTopBar" class="panel">
     <div class="ticket-col">
       <div style="display:flex; justify-content:space-between; font-size:0.68rem; font-weight:900;">
@@ -592,7 +622,7 @@
     <button id="leaveMatchBtn" class="btn btn-red btn-sm" style="width:100%; margin-top:5px;">Return to Hangar</button>
   </div>
 
-  <!-- ZONE 3: Bottom-Left Localized Part Damage Schematic -->
+  <!-- ZONE 3: Bottom-Left Localized Part Damage & Fire Schematic -->
   <div id="partDamageBox" class="panel">
     <div style="font-size:0.64rem; font-weight:900; color:#f59e0b; letter-spacing:0.8px; margin-bottom:5px;">
       AIRFRAME MODULES
@@ -614,10 +644,10 @@
     </div>
   </div>
 
-  <!-- ZONE 4: Top-Right 360 Air Radar -->
+  <!-- ZONE 4: Top-Right 360 Air Radar + Active Map Label -->
   <div id="radarWrap" class="panel">
     <canvas id="radarCanvas" width="158" height="158"></canvas>
-    <div class="muted" style="text-align:center; font-size:0.60rem; margin-top:3px;">
+    <div id="radarMapTxt" class="muted" style="text-align:center; font-size:0.60rem; margin-top:3px; color:#cbd5e1; font-weight:800;">
       AIR RADAR • RUNWAYS
     </div>
   </div>
@@ -633,11 +663,12 @@
     <div><b>LMB / Space</b> — Fire Guns (Along Nose)</div>
     <div><b>G</b> — Landing Gear • <b>Hold J (2s)</b> — Eject</div>
     <div><b>Hold C</b> — Free-Look • <b>V</b> — Cockpit / 3rd</div>
-    <div class="muted" style="font-size:0.60rem; margin-top:2px;">Stop 10s on friendly runway to Repair &amp; Rearm</div>
+    <div class="muted" style="font-size:0.60rem; margin-top:2px;">Cut throttle (S) &amp; dive to extinguish fires!</div>
   </div>
 
-  <!-- ZONE 7: Upper-Center Flight Warnings, G-LOC, 10s Repair & 2s Eject Bars -->
+  <!-- ZONE 7: Upper-Center Flight Warnings, Fire, G-LOC, 10s Repair & 2s Eject Bars -->
   <div id="warningStack">
+    <div id="fireWarning" class="warn-banner fire hidden">🔥 FIRE DETECTED — CUT THROTTLE (S) &amp; DIVE 🔥</div>
     <div id="glocWarning" class="warn-banner gloc hidden">⚠ G-LOC — PILOT UNCONSCIOUS (NO CONTROLS) ⚠</div>
     <div id="redoutWarning" class="warn-banner hidden">⚠ NEGATIVE G — REDOUT (-50% CONTROLS) ⚠</div>
     <div id="stallWarning" class="warn-banner hidden">⚠ STALL — POINT NOSE DOWN &amp; FULL THROTTLE ⚠</div>
