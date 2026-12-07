@@ -1,8 +1,7 @@
 // =========================================================================
 // ha/clientWorld.js — HEAVY AIR 3D Engine (Three.js • Zero-Lag Blocky Style)
-// Full 3D Airfield Hangar • Hover 3D Tech-Tree Miniatures • 10 Maps • 4 Bases
-// Props + 5 Jet Archetypes (Early to 5th-Gen Stealth) • Afterburner Plumes
-// Prandtl-Glauert Transonic Vapor Cloud Cone • Missiles & Flares (Part 1/2)
+// Tiers I–X • Synced Radar Clouds • Iconic Silver Skins • Real Jet Silhouettes
+// Dynamic Swing-Wings (F-14/Tornado/MiG-23/B-1B) • Afterburners & Vapor Cone (Part 1/2)
 // =========================================================================
 
 import * as THREE from "three";
@@ -10,7 +9,9 @@ import {
   HA_CONFIG,
   TEAM_BASES,
   AIRCRAFT,
+  AIRCRAFT_SKINS,
   getMapDef,
+  getMapClouds,
   getRunwayAt,
   noise2D,
   sampleRoadMask,
@@ -57,6 +58,23 @@ function addBox(parent, mat, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 
   if (rx || ry || rz) m.rotation.set(rx, ry, rz);
   parent.add(m);
   return m;
+}
+
+function resolveAircraftColors(def, skinId = "default") {
+  let colorBase = def.colorBase || (def.isJet ? "#64748b" : "#576574");
+  let colorAccent = def.colorAccent || "#eab308";
+
+  if (skinId && skinId !== "default") {
+    const skins = AIRCRAFT_SKINS[def.id];
+    if (Array.isArray(skins)) {
+      const found = skins.find((s) => s.id === skinId);
+      if (found) {
+        if (found.colorBase) colorBase = found.colorBase;
+        if (found.colorAccent) colorAccent = found.colorAccent;
+      }
+    }
+  }
+  return { colorBase, colorAccent };
 }
 
 // ==================== PROCEDURAL RUNWAY, HANGAR FLOOR & BLOCKY MATERIALS ====================
@@ -406,7 +424,7 @@ function buildStrategicBaseMesh(baseDef, groundY) {
   return { root, intactGroup, ruinsGroup };
 }
 
-// ==================== MULTI-BIOME MAP BUILDER ====================
+// ==================== MULTI-BIOME MAP BUILDER (WITH SERVER-SYNCED RADAR CLOUDS) ====================
 function buildAirspaceMap(mapId) {
   const m = getMapDef(mapId);
   const group = new THREE.Group();
@@ -430,7 +448,7 @@ function buildAirspaceMap(mapId) {
   disposables.push(geo, surfaceTex, terrainMat);
 
   if (m.waterLevel !== null && m.waterLevel !== undefined) {
-    const wGeo = new THREE.PlaneGeometry(full + 1800, full + 1800, 1, 1);
+    const wGeo = new THREE.PlaneGeometry(full + 2000, full + 2000, 1, 1);
     wGeo.rotateX(-Math.PI * 0.5);
     const wMat = new THREE.MeshPhongMaterial({
       color: m.waterColor || 0x165682,
@@ -453,7 +471,7 @@ function buildAirspaceMap(mapId) {
     addBox(group, isBlue ? MAT_RUNWAY_BLUE : MAT_RUNWAY_RED, rw.width, 0.36, rw.length, rw.x, rw.y + 0.08, rw.z);
 
     const sideX = isBlue ? 84 : -84;
-    for (const zOff of [-135, 50]) {
+    for (const zOff of [-145, 55]) {
       const hz = rw.z + zOff;
       addBox(group, MAT_HANGAR_WALL, 34, 15, 44, sideX, rw.y + 7.5, hz);
       addBox(group, MAT_HANGAR_ROOF, 38, 3.2, 48, sideX, rw.y + 16.6, hz);
@@ -497,8 +515,8 @@ function buildAirspaceMap(mapId) {
     const h3 = Math.sin(i * 31.1 + s * 3.3) * 18421.77;
     const r3 = h3 - Math.floor(h3);
 
-    const px = (r1 - 0.5) * 5800;
-    const pz = (r2 - 0.5) * 5800;
+    const px = (r1 - 0.5) * 6600;
+    const pz = (r2 - 0.5) * 6600;
     if (getRunwayAt(px, pz, 110, 120)) continue;
     if (sampleRoadMask(px, pz, mapId) > 0.15) continue;
 
@@ -571,40 +589,29 @@ function buildAirspaceMap(mapId) {
     disposables.push(cInst);
   }
 
+  // Render exact deterministic clouds from catalog.js so visual clouds match radar occlusion 100%!
   const cloudMats = [];
-  const cloudCount = m.biome === "desert" ? 36 : 70;
-  for (let i = 0; i < cloudCount; i++) {
-    const h1 = Math.sin(i * 41.3 + s) * 43758.5453;
-    const r1 = h1 - Math.floor(h1);
-    const h2 = Math.sin(i * 93.7 - s * 0.5) * 29143.112;
-    const r2 = h2 - Math.floor(h2);
-    const h3 = Math.sin(i * 19.9 + s * 0.8) * 18421.77;
-    const r3 = h3 - Math.floor(h3);
-
-    const cx = (r1 - 0.5) * 6400;
-    const cz = (r2 - 0.5) * 6400;
-    const cy = 620 + r3 * 760;
-    const cw = 90 + r1 * 135;
-    const cd = 70 + r2 * 115;
-    const ch = 22 + r3 * 24;
-
-    dummy.position.set(cx, cy, cz);
+  const sharedClouds = getMapClouds(mapId);
+  for (const c of sharedClouds) {
+    dummy.position.set(c.cx, c.cy, c.cz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(cw, ch, cd);
+    dummy.scale.set(c.cw, c.ch, c.cd);
     dummy.updateMatrix();
     cloudMats.push(dummy.matrix.clone());
 
-    dummy.position.set(cx + cw * 0.14, cy + ch * 0.875, cz - cd * 0.1);
-    dummy.scale.set(cw * 0.62, ch * 0.75, cd * 0.65);
+    dummy.position.set(c.cx + c.cw * 0.14, c.cy + c.ch * 0.85, c.cz - c.cd * 0.10);
+    dummy.scale.set(c.cw * 0.64, c.ch * 0.78, c.cd * 0.66);
     dummy.updateMatrix();
     cloudMats.push(dummy.matrix.clone());
   }
 
-  const cloudInst = new THREE.InstancedMesh(GEO_BOX, MAT_CLOUD, cloudMats.length);
-  cloudMats.forEach((mat, idx) => cloudInst.setMatrixAt(idx, mat));
-  cloudInst.instanceMatrix.needsUpdate = true;
-  group.add(cloudInst);
-  disposables.push(cloudInst);
+  if (cloudMats.length > 0) {
+    const cloudInst = new THREE.InstancedMesh(GEO_BOX, MAT_CLOUD, cloudMats.length);
+    cloudMats.forEach((mat, idx) => cloudInst.setMatrixAt(idx, mat));
+    cloudInst.instanceMatrix.needsUpdate = true;
+    group.add(cloudInst);
+    disposables.push(cloudInst);
+  }
 
   return {
     group,
@@ -723,7 +730,6 @@ function buildAfterburnerPlume(x, y, z, useBlue = false, scale = 1.0) {
   return g;
 }
 
-// Translucent White Prandtl-Glauert Vapor Cloud Cone around transonic jets!
 function buildVaporCone(scale = 1.0) {
   const matOuter = new THREE.MeshBasicMaterial({
     color: 0xf8fafc,
@@ -787,10 +793,10 @@ function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
 
   if (style === "jet_bubble" || style === "stealth_bubble") {
     const gMat = style === "stealth_bubble" ? MAT_STEALTH_GLASS : MAT_GLASS;
-    const cw = fuseW * 0.62;
-    addBox(parent, gMat,     cw,        0.56, 2.05, 0, fuseTopY + 0.26, zCenter);
-    addBox(parent, gMat,     cw * 0.78, 0.22, 1.35, 0, fuseTopY + 0.62, zCenter - 0.08);
-    addBox(parent, frameMat, cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.48, zCenter + 0.62);
+    const cw = fuseW * 0.60;
+    addBox(parent, gMat,     cw,        0.56, 2.15, 0, fuseTopY + 0.26, zCenter);
+    addBox(parent, gMat,     cw * 0.78, 0.22, 1.40, 0, fuseTopY + 0.62, zCenter - 0.08);
+    addBox(parent, frameMat, cw + 0.04, 0.10, 0.14, 0, fuseTopY + 0.48, zCenter + 0.64);
     return;
   }
 
@@ -823,42 +829,49 @@ function addCanopy(parent, frameMat, style, fuseW, fuseTopY, zCenter) {
   addBox(parent, frameMat,  cw * 0.78, 0.36, 1.05, 0, fuseTopY + 0.18, zCenter - cLen * 0.5 - 0.52);
 }
 
-// ==================== DEDICATED JET AIRCRAFT BUILDER (TIERS V–VIII) ====================
+// ==================== REAL-WORLD DIFFERENTIATED JET BUILDER (TIERS V–X) ====================
 function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
   const root = new THREE.Group();
   const shape = def.shape || "jet_early";
   const id = def.id;
 
-  const isEarly  = shape === "jet_early";
-  const isSwept  = shape === "jet_swept";
-  const isSuper  = shape === "jet_supersonic";
-  const isModern = shape === "jet_modern";
-  const isJetBmb = shape === "jet_bomber";
+  // Detect real-world jet airframe families for authentic blocky silhouettes!
+  const isA10       = id.includes("a10a");
+  const isF104      = id.includes("f104");
+  const isF4        = id.includes("f4e") || id.includes("f4f") || id.includes("f4ej") || id.includes("phantom");
+  const isF14       = id.includes("f14");
+  const isF16Family = id.includes("f16") || id.includes("f2a") || id.includes("f2b") || id.includes("j10") || id.includes("jf17");
+  const isHornet    = id.includes("fa18") || id.includes("cf188");
+  const isEagle     = id.includes("f15");
+  const isFlanker   = id.includes("su27") || id.includes("su30") || id.includes("su34") || id.includes("su35") || id.includes("j11") || id.includes("j16");
+  const isStealth5  = id.includes("f22") || id.includes("f35") || id.includes("su57") || id.includes("j20") || id.includes("j35") || id.includes("yf23") || id.includes("x2_") || id.includes("tempest") || id.includes("gcap");
+  const isYf23      = id.includes("yf23");
+  const isSu47      = id.includes("su47");
+  const isHo229     = id.includes("ho229");
+  const isVulcan    = id.includes("vulcan");
+  const isHeavyStrat= id.includes("b1b") || id.includes("tu160") || id.includes("h6k");
+  const isSwingWing = isF14 || id.includes("mig23") || id.includes("tornado") || id.includes("su24") || id.includes("su22") || id.includes("b1b") || id.includes("tu160");
+  const isDelta     = isVulcan || isHo229 || id.includes("mig21") || id.includes("j7") || id.includes("f16xl") || id.includes("ef2000") || id.includes("typhoon") || id.includes("gripen") || id.includes("j20") || id.includes("j10");
+  const hasCanards  = id.includes("ef2000") || id.includes("typhoon") || id.includes("gripen") || id.includes("j20") || id.includes("j10") || id.includes("su30") || id.includes("su34") || id.includes("su47");
+  const isSingleNoseIntake = id.includes("f86") || id.includes("cl13") || id.includes("mig15") || id.includes("mig17") || id.includes("mig9") || id.includes("f84") || id.includes("yak15") || id.includes("j5_") || id.includes("j6") || id.includes("su7") || id.includes("su11") || id.includes("shenyang_f5");
+  const isUnderwingPodJet = id.includes("me262") || id.includes("meteor") || id.includes("ar234") || id.includes("il28") || id.includes("b57") || id.includes("canberra") || id.includes("kikka") || id.includes("h5_") || id.includes("h6k");
+  const isSingleNozzle = isF16Family || isF104 || isSingleNoseIntake || id.includes("f35") || id.includes("mig21") || id.includes("mig23") || id.includes("j7") || id.includes("p80") || id.includes("he162") || id.includes("vampire") || id.includes("hunter") || id.includes("swift") || id.includes("harrier") || id.includes("gripen") || id.includes("a4b") || id.includes("f105") || id.includes("g91") || id.includes("q5") || id.includes("su22") || id.includes("f9f") || id.includes("seahawk") || id.includes("ki200") || id.includes("r2y2");
 
-  const twinNozzle =
-    isModern || isJetBmb ||
-    id.includes("me262") || id.includes("meteor") || id.includes("kikka") ||
-    id.includes("f4") || id.includes("phantom") || id.includes("mig29") ||
-    id.includes("f15") || id.includes("f22") || id.includes("su57") ||
-    id.includes("j20") || id.includes("j11") || id.includes("su30") ||
-    id.includes("su34") || id.includes("typhoon") || id.includes("ef2000") ||
-    id.includes("tornado") || id.includes("jaguar") || id.includes("jh7");
-
+  const twinNozzle = !isSingleNozzle;
   const cantedTwinFin =
-    id.includes("f22") || id.includes("su57") || id.includes("j20") ||
-    id.includes("f15") || id.includes("f18") || id.includes("mig29") ||
-    id.includes("mig31") || id.includes("su30") || id.includes("su34") ||
-    id.includes("j11");
+    isF14 || isHornet || isEagle || isFlanker || isStealth5 || isSu47 || isA10 ||
+    id.includes("mig29") || id.includes("mig25") || id.includes("mig31") || id.includes("f89");
 
-  const hasCanards =
-    id.includes("ef2000") || id.includes("typhoon") || id.includes("j20") ||
-    id.includes("gripen") || id.includes("su30") || id.includes("su34");
+  const isJetBmb = shape === "jet_bomber";
+  const isModern = shape === "jet_modern";
+  const isSuper  = shape === "jet_supersonic";
+  const isSwept  = shape === "jet_swept";
 
-  const fuseW = isJetBmb ? 1.62 : isModern ? 1.88 : isSuper ? 1.32 : 1.24;
-  const fuseH = isJetBmb ? 1.48 : isModern ? 1.18 : isSuper ? 1.26 : 1.24;
-  const mainL = isJetBmb ? 5.20 : isModern ? 5.60 : isSuper ? 5.10 : isSwept ? 4.10 : 3.90;
-  const noseL = isSuper || isModern ? 2.60 : isJetBmb ? 1.95 : 1.55;
-  const rearL = isJetBmb ? 2.80 : isModern ? 2.60 : 2.35;
+  const fuseW = isHeavyStrat ? 2.15 : isF14 || isStealth5 || isFlanker ? 2.05 : isJetBmb ? 1.65 : isF104 ? 1.04 : isModern ? 1.72 : 1.30;
+  const fuseH = isHeavyStrat ? 1.75 : isJetBmb ? 1.48 : isStealth5 ? 1.12 : isF104 ? 1.10 : 1.24;
+  const mainL = isHeavyStrat ? 7.60 : isF104 ? 6.20 : isF14 || isFlanker || isStealth5 ? 5.90 : isJetBmb ? 5.30 : isSuper ? 5.20 : 4.10;
+  const noseL = isHeavyStrat ? 3.20 : isF104 ? 2.95 : isSuper || isModern ? 2.65 : isJetBmb ? 2.05 : 1.55;
+  const rearL = isHeavyStrat ? 3.40 : isModern || isSuper ? 2.65 : 2.35;
 
   const mainZ = 0.0;
   const mainFront = mainZ + mainL * 0.5;
@@ -869,119 +882,228 @@ function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
   const wingLTip = new THREE.Group();
   const wingRTip = new THREE.Group();
   const tailFin  = new THREE.Group();
-  root.add(wingLTip, wingRTip, tailFin);
+  root.add(tailFin);
 
-  // 1. Sleek Jet Fuselage & Radome Nose
-  addBox(root, baseMat,  fuseW,        fuseH * 0.72, mainL, 0,  fuseH * 0.14, mainZ);
-  addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.28, mainL, 0, -fuseH * 0.36, mainZ);
-
-  if (isEarly || isSwept) {
-    // Open nose air intake (MiG-15 / F-86 / P-80) or tapered radome
-    addBox(root, baseMat, fuseW * 0.84, fuseH * 0.82, noseL, 0, 0.02, mainFront + noseL * 0.5);
-    addBox(root, MAT_RADIATOR, fuseW * 0.54, fuseH * 0.54, 0.18, 0, 0.02, mainFront + noseL + 0.02);
+  // 1. Fuselage & Distinctive Intakes / Radomes
+  if (isHo229) {
+    // Horten Ho 229 tailless flying wing body
+    addBox(root, baseMat, 3.2, 0.95, 4.4, 0, 0.0, 0.3);
+    addBox(root, accentMat, 2.2, 0.65, 1.4, 0, -0.05, 2.8);
   } else {
-    // Pointed supersonic radome cone + side air intakes
-    addBox(root, baseMat,   fuseW * 0.74, fuseH * 0.76, noseL * 0.52, 0, 0.00, mainFront + noseL * 0.26);
-    addBox(root, accentMat, fuseW * 0.44, fuseH * 0.48, noseL * 0.48, 0, -0.02, mainFront + noseL * 0.76);
-    addBox(root, MAT_DARK_STEEL, 0.18, 0.18, 0.72, 0, -0.02, mainFront + noseL + 0.28);
+    addBox(root, baseMat,  fuseW,        fuseH * 0.72, mainL, 0,  fuseH * 0.14, mainZ);
+    addBox(root, bellyMat, fuseW * 0.94, fuseH * 0.28, mainL, 0, -fuseH * 0.36, mainZ);
 
-    // Twin Cheek / Side Jet Intakes
-    for (const sx of [-1, 1]) {
-      addBox(root, baseMat,      0.66, fuseH * 0.72, 2.35, sx * (fuseW * 0.5 + 0.28), -0.04, mainFront - 0.85);
-      addBox(root, MAT_RADIATOR, 0.52, fuseH * 0.56, 0.14, sx * (fuseW * 0.5 + 0.28), -0.04, mainFront + 0.35);
+    if (isSingleNoseIntake) {
+      addBox(root, baseMat,      fuseW * 0.86, fuseH * 0.84, noseL, 0, 0.02, mainFront + noseL * 0.5);
+      addBox(root, MAT_RADIATOR, fuseW * 0.58, fuseH * 0.58, 0.18,  0, 0.02, mainFront + noseL + 0.02);
+    } else if (isA10) {
+      // Blunt armored nose with iconic GAU-8 30mm gatling gun sticking out!
+      addBox(root, baseMat,        fuseW * 0.88, fuseH * 0.82, noseL, 0, 0.0, mainFront + noseL * 0.5);
+      addBox(root, MAT_GUN_BARREL, 0.32,         0.32,         1.55,  0.14, -0.35, mainFront + noseL + 0.55);
+    } else {
+      // Pointed supersonic radome cone
+      addBox(root, baseMat,        fuseW * 0.74, fuseH * 0.74, noseL * 0.54, 0,  0.00, mainFront + noseL * 0.27);
+      addBox(root, accentMat,      fuseW * 0.44, fuseH * 0.46, noseL * 0.46, 0, -0.02, mainFront + noseL * 0.77);
+      addBox(root, MAT_DARK_STEEL, 0.16,         0.16,         0.76,         0, -0.02, mainFront + noseL + 0.30);
+
+      if (isF16Family) {
+        // Iconic F-16 / J-10 chin ventral air intake
+        addBox(root, baseMat,      fuseW * 0.72, 0.58, 2.35, 0, -fuseH * 0.62, mainFront - 0.55);
+        addBox(root, MAT_RADIATOR, fuseW * 0.58, 0.44, 0.14, 0, -fuseH * 0.62, mainFront + 0.65);
+      } else if (!isUnderwingPodJet && !isVulcan) {
+        // Side / Cheek box intakes (F-14, F-15, F-22, Su-27, F-4, F/A-18, MiG-29)
+        const inW = isF14 || isEagle || isFlanker ? 0.82 : 0.62;
+        const inZ = isF14 || isEagle ? (mainFront - 0.45) : (mainFront - 0.85);
+        for (const sx of [-1, 1]) {
+          addBox(root, baseMat,      inW,        fuseH * 0.74, 2.55, sx * (fuseW * 0.5 + inW * 0.36), -0.04, inZ);
+          addBox(root, MAT_RADIATOR, inW * 0.78, fuseH * 0.56, 0.14, sx * (fuseW * 0.5 + inW * 0.36), -0.04, inZ + 1.28);
+        }
+      }
+    }
+
+    // Rear engine bay + team ID stripe
+    addBox(root, baseMat, fuseW * (twinNozzle ? 0.92 : 0.74), fuseH * 0.78, rearL, 0, 0.04, rearZ);
+    addBox(root, teamMat, fuseW * (twinNozzle ? 0.96 : 0.78), fuseH * 0.82, 0.52,  0, 0.04, rearZ + 0.35);
+
+    // Wide twin-engine spacing tunnel for F-14 / Su-27 / Su-57
+    if (isF14 || isFlanker || id.includes("su57")) {
+      for (const sx of [-1, 1]) {
+        addBox(root, baseMat, 0.82, 0.84, rearL + 1.2, sx * (fuseW * 0.44), -0.06, rearZ + 0.25);
+      }
     }
   }
 
-  // Rear Engine Bay + Team Stripe
-  addBox(root, baseMat, fuseW * (twinNozzle ? 0.90 : 0.76), fuseH * 0.78, rearL, 0, 0.04, rearZ);
-  addBox(root, teamMat, fuseW * (twinNozzle ? 0.94 : 0.80), fuseH * 0.82, 0.52,  0, 0.04, rearZ + 0.35);
-
-  // 2. Jet Bubble Canopy
+  // 2. Canopy (Gold-tinted stealth canopy on 5th-gen jets!)
   addCanopy(
     root, baseMat,
-    isModern ? "stealth_bubble" : "jet_bubble",
-    fuseW, fuseH * 0.50, mainFront - 0.55
+    isStealth5 ? "stealth_bubble" : "jet_bubble",
+    fuseW, fuseH * 0.50, isHeavyStrat ? (mainFront + 0.35) : (mainFront - 0.55)
   );
 
-  // 3. Swept, Delta, or Stealth Diamond Wings (segmented for wing-break damage!)
-  const wingSpan = isJetBmb ? 13.4 : isModern ? 11.8 : isSuper ? 10.2 : isSwept ? 10.6 : 10.4;
-  const wingChord = isModern ? 3.2 : isSuper ? 2.8 : isJetBmb ? 2.4 : 2.05;
-  const sweepAngle = isModern ? 0.52 : isSuper ? 0.62 : isSwept ? 0.44 : isJetBmb ? 0.32 : 0.14;
-  const wingY = isJetBmb ? 0.14 : -0.10;
-  const wingZ = -0.25;
+  // 3. Wings (Distinct real-world wing planforms + animated swing-wings!)
+  const wingSpan = isHeavyStrat ? 17.8 : isA10 ? 14.6 : isVulcan ? 15.6 : isF14 ? 13.6 : isF104 ? 6.6 : isJetBmb ? 13.2 : isFlanker || isEagle ? 12.2 : isStealth5 ? 11.8 : isHornet ? 11.2 : 10.4;
+  const wingChord = isVulcan ? 6.2 : isHo229 ? 4.4 : isDelta ? 3.6 : isF104 ? 1.85 : isA10 ? 2.15 : isStealth5 ? 3.2 : 2.35;
+  const wingY = isF14 || isA10 ? 0.06 : isJetBmb ? 0.14 : -0.08;
+  const wingZ = isDelta ? -0.65 : -0.25;
 
-  const innerSpan = wingSpan * 0.42;
+  const innerSpan = isF104 ? (fuseW + 0.8) : isSwingWing ? (fuseW + 2.4) : wingSpan * 0.40;
   const innerHalf = innerSpan * 0.5;
-  const outerLen  = (wingSpan - innerSpan) * 0.5;
+  const outerLen  = Math.max(1.8, (wingSpan - innerSpan) * 0.5);
 
   addBox(root, baseMat, innerSpan, 0.24, wingChord, 0, wingY, wingZ);
+
+  // Leading-edge root extensions (LERX) on F/A-18 Hornet & F-16 & MiG-29
+  if (isHornet || isF16Family || id.includes("mig29")) {
+    for (const sx of [-1, 1]) {
+      addBox(root, baseMat, 0.68, 0.14, 2.45, sx * (fuseW * 0.5 + 0.22), wingY + 0.10, mainFront - 0.85, 0, -sx * 0.14, 0);
+    }
+  }
+
+  // Forward Canards on Typhoon, Gripen, J-10, J-20, Su-30/34, Su-47
   if (hasCanards) {
-    for (const sgn of [-1, 1]) {
-      addBox(root, baseMat, 1.75, 0.14, 0.78, sgn * (fuseW * 0.5 + 0.85), 0.12, mainFront - 0.4, 0, -sgn * 0.38, 0);
+    for (const sx of [-1, 1]) {
+      addBox(root, baseMat, 1.85, 0.14, 0.82, sx * (fuseW * 0.5 + 0.88), 0.14, mainFront - 0.25, 0, -sx * 0.36, 0);
     }
   }
 
-  for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
-    const midLen = outerLen * 0.60;
-    const tipLen = outerLen * 0.40;
-    const mx = innerHalf + midLen * 0.5;
-    const mz = wingZ - Math.tan(sweepAngle) * (midLen * 0.48);
-    const tx = innerHalf + midLen + tipLen * 0.5;
-    const tz = wingZ - Math.tan(sweepAngle) * (midLen + tipLen * 0.42);
+  let swingPivots = null;
+  if (isSwingWing) {
+    // Variable-Geometry Swing-Wing Pivots (spread low-speed, sweep back at high Mach!)
+    const pivL = new THREE.Group();
+    const pivR = new THREE.Group();
+    pivL.position.set(innerHalf, wingY, wingZ + 0.35);
+    pivR.position.set(-innerHalf, wingY, wingZ + 0.35);
+    root.add(pivL, pivR);
 
-    addBox(grp, baseMat, midLen + 0.35, 0.20, wingChord * 0.76, sgn * mx, wingY, mz, 0, -sgn * sweepAngle * 0.45, 0);
-    addBox(grp, baseMat, tipLen + 0.25, 0.16, wingChord * 0.46, sgn * tx, wingY, tz, 0, -sgn * sweepAngle * 0.55, 0);
-    addBox(grp, teamMat, 0.68,          0.20, wingChord * 0.42, sgn * (tx + tipLen * 0.28), wingY, tz - 0.12);
-    addWingInsignia(grp, def.nation, sgn * mx, wingY, mz, 0.20);
+    pivL.add(wingLTip);
+    pivR.add(wingRTip);
 
-    // Underwing Jet Nacelles on Me 262 / Meteor / Ar 234 / Il-28
-    if (id.includes("me262") || id.includes("meteor") || id.includes("ar234") || id.includes("il28") || id.includes("b57") || id.includes("canberra") || id.includes("kikka") || id.includes("h5")) {
-      addBox(root, baseMat,      0.92, 0.92, 2.55, sgn * 2.55, wingY - 0.35, wingZ + 0.15);
-      addBox(root, MAT_RADIATOR, 0.68, 0.68, 0.12, sgn * 2.55, wingY - 0.35, wingZ + 1.44);
-      addBox(root, MAT_NOZZLE,   0.64, 0.64, 0.35, sgn * 2.55, wingY - 0.35, wingZ - 1.20);
-    }
+    const baseSweep = 0.26;
+    const maxSweep  = isF14 || isHeavyStrat ? 0.94 : 0.86;
+    pivL.rotation.y = -baseSweep;
+    pivR.rotation.y =  baseSweep;
+    swingPivots = { left: pivL, right: pivR, baseSweep, maxSweep, curSweep: baseSweep };
 
-    // Visual Missile Rails on Tier 6–8 Jets
-    if (def.tier >= 6) {
-      addBox(grp, MAT_WHITE, 0.18, 0.18, 2.1, sgn * (innerHalf + midLen * 0.7), wingY - 0.32, mz - 0.1);
-      addBox(grp, MAT_DARK_STEEL, 0.24, 0.24, 0.35, sgn * (innerHalf + midLen * 0.7), wingY - 0.32, mz + 0.95);
-    }
-  }
-
-  // 4. Swept Tailplane & Single or Twin Canted Stealth Vertical Fins
-  const hSpan = wingSpan * 0.42;
-  const hZ = tailEndZ + 0.45;
-  addBox(root, baseMat, hSpan, 0.16, 1.15, 0, 0.12, hZ);
-
-  if (cantedTwinFin) {
-    const finX = fuseW * 0.46;
-    for (const sgn of [-1, 1]) {
-      addBox(tailFin, baseMat, 0.18, 2.15, 1.65, sgn * finX, 1.15, hZ - 0.15, 0, 0, -sgn * 0.28);
-      addBox(tailFin, teamMat, 0.22, 0.65, 0.65, sgn * (finX + 0.15), 1.65, hZ - 0.42, 0, 0, -sgn * 0.28);
+    for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
+      const midLen = outerLen * 0.62;
+      const tipLen = outerLen * 0.38;
+      addBox(grp, baseMat, midLen + 0.25, 0.20, wingChord * 0.68, sgn * (midLen * 0.5), 0, -0.35);
+      addBox(grp, baseMat, tipLen + 0.20, 0.16, wingChord * 0.44, sgn * (midLen + tipLen * 0.5), 0, -0.45);
+      addBox(grp, teamMat, 0.72,          0.20, wingChord * 0.40, sgn * (midLen + tipLen * 0.72), 0, -0.48);
+      addWingInsignia(grp, def.nation, sgn * (midLen * 0.55), 0, -0.35, 0.20);
     }
   } else {
-    const finH = isJetBmb ? 2.35 : 2.10;
-    addBox(tailFin, accentMat, 0.20, finH, 1.65, 0, 0.24 + finH * 0.5, hZ - 0.15, -0.22, 0, 0);
-    addBox(tailFin, teamMat,   0.24, finH * 0.32, 0.65, 0, 0.24 + finH * 0.72, hZ - 0.55, -0.22, 0, 0);
+    root.add(wingLTip, wingRTip);
+
+    const sweepAngle =
+      isSu47 ? -0.46 :
+      isA10 ? 0.04 :
+      isF104 ? 0.14 :
+      isDelta ? 0.68 :
+      isStealth5 ? 0.52 :
+      isSuper ? 0.56 :
+      isSwept ? 0.44 : 0.14;
+
+    for (const [grp, sgn] of [[wingLTip, 1], [wingRTip, -1]]) {
+      const midLen = outerLen * 0.60;
+      const tipLen = outerLen * 0.40;
+      const mx = innerHalf + midLen * 0.5;
+      const mz = wingZ - Math.tan(sweepAngle) * (midLen * 0.48);
+      const tx = innerHalf + midLen + tipLen * 0.5;
+      const tz = wingZ - Math.tan(sweepAngle) * (midLen + tipLen * 0.42);
+      const tipDihedral = isF4 ? 0.34 : isF104 ? -0.18 : 0.0;
+
+      addBox(grp, baseMat, midLen + 0.35, 0.20, wingChord * (isDelta ? 0.82 : 0.74), sgn * mx, wingY, mz, 0, -sgn * sweepAngle * 0.45, 0);
+      addBox(grp, baseMat, tipLen + 0.25, 0.16, wingChord * (isDelta ? 0.46 : 0.48), sgn * tx, wingY + tipDihedral * 0.5, tz, 0, -sgn * sweepAngle * 0.55, sgn * tipDihedral);
+      addBox(grp, teamMat, 0.68,          0.20, wingChord * 0.42, sgn * (tx + tipLen * 0.28), wingY + tipDihedral * 0.7, tz - 0.12);
+      addWingInsignia(grp, def.nation, sgn * mx, wingY, mz, 0.20);
+
+      if (isUnderwingPodJet) {
+        addBox(root, baseMat,      0.92, 0.92, 2.55, sgn * 2.55, wingY - 0.35, wingZ + 0.15);
+        addBox(root, MAT_RADIATOR, 0.68, 0.68, 0.12, sgn * 2.55, wingY - 0.35, wingZ + 1.44);
+        addBox(root, MAT_NOZZLE,   0.64, 0.64, 0.35, sgn * 2.55, wingY - 0.35, wingZ - 1.20);
+      }
+
+      if (def.tier >= 6 && !isHo229 && !isVulcan && !isHeavyStrat) {
+        addBox(grp, MAT_WHITE,      0.18, 0.18, 2.15, sgn * (innerHalf + midLen * 0.7), wingY - 0.32, mz - 0.1);
+        addBox(grp, MAT_DARK_STEEL, 0.24, 0.24, 0.35, sgn * (innerHalf + midLen * 0.7), wingY - 0.32, mz + 0.95);
+      }
+    }
+  }
+
+  // 4. Tailplane & Vertical Stabilizers (T-Tail, V-Tail, Canted Twin Fins, A-10 Twin Tail, or Single Fin)
+  const hSpan = isHo229 || isVulcan ? 0 : isA10 ? 5.8 : wingSpan * 0.44;
+  const hZ = tailEndZ + 0.45;
+  const hY = isF104 ? 2.25 : 0.12;
+  const hAnhedral = isF4 ? -0.28 : 0.0;
+
+  if (hSpan > 0 && !isDelta) {
+    if (Math.abs(hAnhedral) > 0.01) {
+      for (const sgn of [-1, 1]) {
+        addBox(root, baseMat, hSpan * 0.5, 0.16, 1.15, sgn * hSpan * 0.26, hY - 0.18, hZ, 0, 0, sgn * hAnhedral);
+      }
+    } else {
+      addBox(root, baseMat, hSpan, 0.16, 1.18, 0, hY, hZ);
+    }
+  } else if (isF14 || isFlanker || isStealth5 || isF16Family) {
+    addBox(root, baseMat, wingSpan * 0.42, 0.16, 1.25, 0, 0.10, hZ);
+  }
+
+  if (!isHo229) {
+    if (isYf23) {
+      // YF-23 Black Widow II wide 45-degree V-tail
+      for (const sgn of [-1, 1]) {
+        addBox(tailFin, baseMat, 0.18, 2.45, 1.85, sgn * 1.15, 0.95, hZ - 0.15, 0, 0, -sgn * 0.72);
+        addBox(tailFin, teamMat, 0.22, 0.65, 0.65, sgn * 1.65, 1.45, hZ - 0.42, 0, 0, -sgn * 0.72);
+      }
+    } else if (isA10) {
+      // A-10 Warthog wide twin vertical fins at tips of horizontal stabilizer
+      for (const sgn of [-1, 1]) {
+        addBox(tailFin, baseMat, 0.20, 2.25, 1.55, sgn * 2.85, 0.75, hZ - 0.10);
+        addBox(tailFin, teamMat, 0.24, 0.62, 0.62, sgn * 2.85, 1.48, hZ - 0.35);
+      }
+    } else if (cantedTwinFin) {
+      const finX = isF14 || isFlanker ? (fuseW * 0.58) : (fuseW * 0.46);
+      const cant = isHornet || isStealth5 ? 0.34 : isF14 || isEagle || isFlanker ? 0.10 : 0.22;
+      for (const sgn of [-1, 1]) {
+        addBox(tailFin, baseMat, 0.18, 2.20, 1.68, sgn * finX, 1.15, hZ - 0.15, 0, 0, -sgn * cant);
+        addBox(tailFin, teamMat, 0.22, 0.65, 0.65, sgn * (finX + cant * 0.55), 1.68, hZ - 0.42, 0, 0, -sgn * cant);
+      }
+    } else {
+      const finH = isHeavyStrat ? 3.20 : isVulcan ? 3.10 : isJetBmb ? 2.40 : 2.15;
+      addBox(tailFin, accentMat, 0.20, finH,       1.68, 0, 0.22 + finH * 0.5, hZ - 0.15, -0.22, 0, 0);
+      addBox(tailFin, teamMat,   0.24, finH * 0.32, 0.65, 0, 0.22 + finH * 0.72, hZ - 0.55, -0.22, 0, 0);
+    }
   }
 
   // 5. Jet Exhaust Nozzles + Dynamic Afterburner Plumes
   const afterburnerMeshes = [];
   const engineSmokeOffsets = [];
-  const useBlueFlame = def.tier >= 8;
+  const useBlueFlame = def.tier >= 9;
 
-  if (twinNozzle) {
-    const nx = isModern ? 0.56 : 0.46;
+  if (isA10) {
+    // Iconic A-10 high rear-mounted twin turbofan nacelles
     for (const sgn of [-1, 1]) {
-      addBox(root, MAT_NOZZLE, 0.68, 0.68, 0.65, sgn * nx, 0.02, tailEndZ - 0.22);
-      const ab = buildAfterburnerPlume(sgn * nx, 0.02, tailEndZ - 0.48, useBlueFlame, isModern ? 1.15 : 0.95);
+      addBox(root, baseMat,      1.05, 1.05, 2.75, sgn * 1.48, 0.92, mainBack - 0.45);
+      addBox(root, MAT_RADIATOR, 0.80, 0.80, 0.12, sgn * 1.48, 0.92, mainBack + 0.95);
+      addBox(root, MAT_NOZZLE,   0.74, 0.74, 0.45, sgn * 1.48, 0.92, mainBack - 1.92);
+      const ab = buildAfterburnerPlume(sgn * 1.48, 0.92, mainBack - 2.18, false, 0.75);
+      root.add(ab);
+      afterburnerMeshes.push(ab);
+      engineSmokeOffsets.push(new THREE.Vector3(sgn * 1.48, 0.92, mainBack - 2.1));
+    }
+  } else if (twinNozzle) {
+    const nx = isF14 || isFlanker || id.includes("su57") ? (fuseW * 0.44) : isModern ? 0.58 : 0.46;
+    for (const sgn of [-1, 1]) {
+      addBox(root, MAT_NOZZLE, 0.70, 0.70, 0.68, sgn * nx, 0.02, tailEndZ - 0.24);
+      const ab = buildAfterburnerPlume(sgn * nx, 0.02, tailEndZ - 0.50, useBlueFlame, isModern ? 1.18 : 0.96);
       root.add(ab);
       afterburnerMeshes.push(ab);
       engineSmokeOffsets.push(new THREE.Vector3(sgn * nx, 0.02, tailEndZ - 0.45));
     }
   } else {
-    addBox(root, MAT_NOZZLE, 0.84, 0.84, 0.70, 0, 0.02, tailEndZ - 0.25);
-    const ab = buildAfterburnerPlume(0, 0.02, tailEndZ - 0.52, useBlueFlame, 1.05);
+    addBox(root, MAT_NOZZLE, 0.86, 0.86, 0.72, 0, 0.02, tailEndZ - 0.25);
+    const ab = buildAfterburnerPlume(0, 0.02, tailEndZ - 0.52, useBlueFlame, 1.08);
     root.add(ab);
     afterburnerMeshes.push(ab);
     engineSmokeOffsets.push(new THREE.Vector3(0, 0.02, tailEndZ - 0.5));
@@ -998,7 +1120,7 @@ function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
   root.add(gearGroup);
 
   // 7. Prandtl-Glauert Transonic Condensation Vapor Cone
-  const vaporCone = buildVaporCone(isJetBmb ? 1.25 : 1.0);
+  const vaporCone = buildVaporCone(isHeavyStrat ? 1.45 : isJetBmb ? 1.25 : 1.0);
   root.add(vaporCone.group);
 
   const fireOffsets = {
@@ -1013,6 +1135,7 @@ function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
     propPivots: [],
     afterburnerMeshes,
     vaporCone,
+    swingPivots,
     engineSmokeOffsets,
     fireOffsets,
     gearGroup,
@@ -1023,13 +1146,14 @@ function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
   };
 }
 
-// ==================== BLOCKY AIRCRAFT MODELS (PROPS, HEAVY BOMBERS & JETS) ====================
-function buildBlockyPlaneMesh(aircraftId, team = "blue") {
+// ==================== BLOCKY AIRCRAFT MODELS (PROPS, HEAVY BOMBERS & JETS WITH SKINS) ====================
+function buildBlockyPlaneMesh(aircraftId, team = "blue", skinId = "default") {
   const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
   const id = def.id;
+  const { colorBase, colorAccent } = resolveAircraftColors(def, skinId);
 
-  const baseMat   = getSolidMat(def.colorBase || "#64748b", 14);
-  const accentMat = getSolidMat(def.colorAccent || "#eab308", 20);
+  const baseMat   = getSolidMat(colorBase, 14);
+  const accentMat = getSolidMat(colorAccent, 20);
   const teamMat   = getSolidMat(team === "red" ? "#ef4444" : "#3b82f6");
   const bellyMat  = getSolidMat(
     id === "p51d_mustang" || id === "chn_p51k" ? "#e2e8f0" :
@@ -1039,7 +1163,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     10
   );
 
-  // Route ALL Jet Aircraft (Tiers V–VIII) to the dedicated Jet 3D Builder
+  // Route ALL Jet Aircraft (Tiers V–X) to the dedicated Jet 3D Builder
   if (def.isJet || String(def.shape || "").startsWith("jet_")) {
     return buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat);
   }
@@ -1161,6 +1285,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
       propPivots,
       afterburnerMeshes: [],
       vaporCone: null,
+      swingPivots: null,
       engineSmokeOffsets,
       fireOffsets,
       gearGroup,
@@ -1416,6 +1541,7 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue") {
     propPivots,
     afterburnerMeshes: [],
     vaporCone: null,
+    swingPivots: null,
     engineSmokeOffsets,
     fireOffsets,
     gearGroup,
@@ -1456,7 +1582,6 @@ function buildMissileMesh() {
   return { group: g, glow };
 }
 
-// Ground Circle with an "X" in the center showing exact inertia+gravity bomb impact point
 function buildBombSightMarker() {
   const g = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial({
@@ -1490,18 +1615,24 @@ function buildBombSightMarker() {
   return { group: g, mat };
 }
 
+function isLargeStrategicJet(def) {
+  if (!def) return false;
+  const id = def.id || "";
+  return id.includes("b1b") || id.includes("tu160") || id.includes("h6k") || id.includes("vulcan");
+}
+
 // ==================== MAIN EXPORTED 3D FLIGHT & HANGAR WORLD CONTROLLER ====================
 export function createHeavyAirWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
-  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.5, 6200);
-  const hangarCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 240);
+  const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.5, 7600);
+  const hangarCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 260);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x7cb8e4);
-  scene.fog = new THREE.FogExp2(0x9ec8e6, 0.00020);
+  scene.fog = new THREE.FogExp2(0x9ec8e6, 0.00018);
 
   const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x3b4d38, 1.15);
   const sun  = new THREE.DirectionalLight(0xfffbeb, 1.35);
@@ -1513,6 +1644,7 @@ export function createHeavyAirWorld(canvas) {
 
   const fullHangar = buildFullHangarScene();
   let hangarPlaneId = null;
+  let hangarSkinId = "default";
   let hangarBuiltObj = null;
 
   let currentMapId = null;
@@ -1530,7 +1662,7 @@ export function createHeavyAirWorld(canvas) {
 
     currentMapId = m.id;
     scene.background = new THREE.Color(m.skyColor || 0x7cb8e4);
-    scene.fog = new THREE.FogExp2(m.fogColor || 0x9ec8e6, m.fogDensity || 0.00020);
+    scene.fog = new THREE.FogExp2(m.fogColor || 0x9ec8e6, m.fogDensity || 0.00018);
     sun.color.setHex(m.sunColor || 0xfffbeb);
 
     const groundHex =
@@ -1550,13 +1682,13 @@ export function createHeavyAirWorld(canvas) {
   let miniScene = null;
   let miniCamera = null;
   let miniHolder = null;
-  let miniPlaneId = null;
+  let miniPlaneKey = null;
   let miniProps = [];
 
-  function renderHoverMiniPreview(destCanvas, aircraftId, yaw = 0.65) {
+  function renderHoverMiniPreview(destCanvas, aircraftId, yaw = 0.65, skinId = "default") {
     if (!destCanvas || !aircraftId) return;
-    const pw = destCanvas.width || 240;
-    const ph = destCanvas.height || 135;
+    const pw = destCanvas.width || 246;
+    const ph = destCanvas.height || 138;
     if (!miniRenderer) {
       miniRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       miniRenderer.setPixelRatio(1);
@@ -1566,23 +1698,28 @@ export function createHeavyAirWorld(canvas) {
       const dl = new THREE.DirectionalLight(0xfffbeb, 1.35);
       dl.position.set(8, 12, 10);
       miniScene.add(dl);
-      miniCamera = new THREE.PerspectiveCamera(38, pw / ph, 0.1, 140);
+      miniCamera = new THREE.PerspectiveCamera(38, pw / ph, 0.1, 160);
       miniHolder = new THREE.Group();
       miniScene.add(miniHolder);
     }
 
-    if (miniPlaneId !== aircraftId) {
-      miniPlaneId = aircraftId;
+    const key = `${aircraftId}|${skinId || "default"}`;
+    if (miniPlaneKey !== key) {
+      miniPlaneKey = key;
       miniHolder.clear();
       const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
-      const built = buildBlockyPlaneMesh(aircraftId, "blue");
+      const built = buildBlockyPlaneMesh(aircraftId, "blue", skinId || "default");
+      if (built.swingPivots) {
+        built.swingPivots.left.rotation.y  =  built.swingPivots.baseSweep;
+        built.swingPivots.right.rotation.y = -built.swingPivots.baseSweep;
+      }
       miniProps = built.propPivots || [];
       miniHolder.add(built.root);
 
       const dist =
-        def.shape === "heavy_bomber" ? 24.5 :
+        def.shape === "heavy_bomber" || isLargeStrategicJet(def) ? 24.5 :
         def.shape === "twin_bomber" || def.shape === "jet_bomber" ? 18.5 :
-        def.shape === "jet_modern" || def.shape === "jet_supersonic" ? 15.8 :
+        def.shape === "jet_modern" || def.shape === "jet_supersonic" ? 16.0 :
         def.shape === "twin_engine" || def.isJet ? 14.5 : 12.4;
       miniCamera.position.set(0, dist * 0.30, dist);
       miniCamera.lookAt(0, 0.1, 0);
@@ -1599,14 +1736,21 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
-  // ==================== FULL-SCREEN 3D HANGAR RENDERER ====================
-  function renderFullHangar(dt, aircraftId, orbitYaw = 0.65, orbitPitch = 0.22, isBroken = false) {
+  // ==================== FULL-SCREEN 3D HANGAR RENDERER (SUPPORTS SKINS) ====================
+  function renderFullHangar(dt, aircraftId, orbitYaw = 0.65, orbitPitch = 0.22, isBroken = false, skinId = "default") {
     const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
+    const reqSkin = skinId || "default";
 
-    if (hangarPlaneId !== def.id || !hangarBuiltObj) {
+    if (hangarPlaneId !== def.id || hangarSkinId !== reqSkin || !hangarBuiltObj) {
       hangarPlaneId = def.id;
+      hangarSkinId = reqSkin;
       fullHangar.planeHolder.clear();
-      hangarBuiltObj = buildBlockyPlaneMesh(def.id, "blue");
+      hangarBuiltObj = buildBlockyPlaneMesh(def.id, "blue", reqSkin);
+
+      if (hangarBuiltObj.swingPivots) {
+        hangarBuiltObj.swingPivots.left.rotation.y  =  hangarBuiltObj.swingPivots.baseSweep;
+        hangarBuiltObj.swingPivots.right.rotation.y = -hangarBuiltObj.swingPivots.baseSweep;
+      }
 
       const isBomberMulti = def.shape === "heavy_bomber" || def.shape === "twin_bomber";
       const isTricycle = (def.groundPitch || 0) < 0.08;
@@ -1626,9 +1770,9 @@ export function createHeavyAirWorld(canvas) {
     }
 
     const radius =
-      def.shape === "heavy_bomber" ? 21.5 :
-      def.shape === "twin_bomber" || def.shape === "jet_bomber" ? 17.2 :
-      def.shape === "jet_modern" || def.shape === "jet_supersonic" ? 14.8 :
+      def.shape === "heavy_bomber" || isLargeStrategicJet(def) ? 22.5 :
+      def.shape === "twin_bomber" || def.shape === "jet_bomber" ? 17.5 :
+      def.shape === "jet_modern" || def.shape === "jet_supersonic" ? 15.2 :
       def.shape === "twin_engine" || def.isJet ? 13.8 : 11.8;
     const clampedPitch = Math.max(0.08, Math.min(0.75, orbitPitch));
     const camX = Math.sin(orbitYaw) * Math.cos(clampedPitch) * radius;
@@ -2047,7 +2191,11 @@ export function createHeavyAirWorld(canvas) {
 
       let ent = planeEnts.get(p.id);
       if (!ent) {
-        const meshObj = buildBlockyPlaneMesh(p.ac, p.team);
+        const meshObj = buildBlockyPlaneMesh(p.ac, p.team, p.sk || "default");
+        if (meshObj.swingPivots) {
+          meshObj.swingPivots.left.rotation.y  =  meshObj.swingPivots.baseSweep;
+          meshObj.swingPivots.right.rotation.y = -meshObj.swingPivots.baseSweep;
+        }
         meshObj.root.position.set(p.x, p.y, p.z);
         const q = new THREE.Quaternion(snap.qx, snap.qy, snap.qz, snap.qw);
         meshObj.root.quaternion.copy(q);
@@ -2181,7 +2329,7 @@ export function createHeavyAirWorld(canvas) {
     const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - INTERP_DELAY_MS;
     buffetClock += dt;
 
-    // 1. Update all planes (props, jet afterburners, transonic vapor cones, damage & fire)
+    // 1. Update all planes (props, swing-wings, jet afterburners, transonic vapor cones, damage & fire)
     for (const ent of planeEnts.values()) {
       const p = ent.data;
       if (!p.alive) continue;
@@ -2211,6 +2359,7 @@ export function createHeavyAirWorld(canvas) {
       ent.meshObj.tailFin.visible  = tailHp > 0;
 
       const thrVal = isLocalPred ? localPred.throttle : (p.thr || 0);
+      const onG = isLocalPred ? Boolean(localPred.onGround) : Boolean(p.onG);
       const spd = ent.vel.length();
       const mach = spd / HA_CONFIG.machSpeed;
 
@@ -2218,6 +2367,16 @@ export function createHeavyAirWorld(canvas) {
       if (ent.meshObj.propPivots && ent.meshObj.propPivots.length > 0) {
         const rpm = engineHp <= 0 ? 2.2 : (8 + thrVal * 44 * (0.4 + 0.6 * (engineHp / 100)));
         for (const pv of ent.meshObj.propPivots) pv.rotation.z += rpm * dt;
+      }
+
+      // Dynamic Variable-Geometry Swing-Wings (F-14 Tomcat, Tornado, MiG-23, Su-24, B-1B, Tu-160)
+      const sp = ent.meshObj.swingPivots;
+      if (sp) {
+        const sweepFrac = onG ? 0 : Math.max(0, Math.min(1, (mach - 0.36) / 0.62));
+        const targetSweep = sp.baseSweep + (sp.maxSweep - sp.baseSweep) * sweepFrac;
+        sp.curSweep += (targetSweep - sp.curSweep) * Math.min(1, 3.2 * dt);
+        sp.left.rotation.y  =  sp.curSweep;
+        sp.right.rotation.y = -sp.curSweep;
       }
 
       // Dynamic Jet Afterburner Exhaust Plumes
@@ -2238,7 +2397,7 @@ export function createHeavyAirWorld(canvas) {
       // Prandtl-Glauert Transonic Condensation Vapor Cloud Cone (Mach 0.95 – 1.07!)
       const vc = ent.meshObj.vaporCone;
       if (vc) {
-        const inZone = !p.onG && mach >= HA_CONFIG.vaporMinMach && mach <= HA_CONFIG.vaporMaxMach;
+        const inZone = !onG && mach >= HA_CONFIG.vaporMinMach && mach <= HA_CONFIG.vaporMaxMach;
         if (inZone) {
           const halfSpan = (HA_CONFIG.vaporMaxMach - HA_CONFIG.vaporMinMach) * 0.5;
           const midMach  = (HA_CONFIG.vaporMinMach + HA_CONFIG.vaporMaxMach) * 0.5;
@@ -2252,7 +2411,6 @@ export function createHeavyAirWorld(canvas) {
           const shimmer = 0.92 + intensity * 0.24 + Math.sin(buffetClock * 42 + ent.curPos.z * 0.05) * 0.04;
           vc.group.scale.set(shimmer, shimmer, 0.88 + intensity * 0.28);
 
-          // Shed subtle wispy mist particles behind the condensation cone
           ent.vaporPuffCd -= dt;
           if (intensity > 0.30 && ent.vaporPuffCd <= 0) {
             ent.vaporPuffCd = 0.055;
@@ -2567,11 +2725,11 @@ export function createHeavyAirWorld(canvas) {
         }
 
         const baseDist =
-          myDef.shape === "heavy_bomber" ? 26.5 :
+          myDef.shape === "heavy_bomber" || isLargeStrategicJet(myDef) ? 27.5 :
           myDef.shape === "twin_bomber" || myDef.shape === "jet_bomber" ? 21.5 :
-          myDef.shape === "jet_modern" || myDef.shape === "jet_supersonic" ? 19.2 : 16.5;
+          myDef.shape === "jet_modern" || myDef.shape === "jet_supersonic" ? 19.5 : 16.5;
         const chaseDist = !isAlive ? 30.0 : isGunner ? (baseDist * 0.78) : baseDist;
-        const yOff = isGunner ? 5.2 : (myDef.shape === "heavy_bomber" ? 5.0 : 3.8);
+        const yOff = isGunner ? 5.2 : (myDef.shape === "heavy_bomber" || isLargeStrategicJet(myDef) ? 5.4 : 3.8);
 
         let camX = pPos.x - camDirSmooth.x * chaseDist;
         let camY = pPos.y - camDirSmooth.y * chaseDist + yOff;
@@ -2629,7 +2787,6 @@ export function createHeavyAirWorld(canvas) {
     };
   }
 
-  // Used by clientMain.js for External Sonic Boom shockwaves & Nearby Prop/Jet Engine Audio
   function getAllPlaneRenderStates() {
     const out = [];
     for (const ent of planeEnts.values()) {
