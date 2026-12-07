@@ -1,7 +1,7 @@
 // =========================================================================
 // ha/clientMain.js — HEAVY AIR Client Controller (ES Module)
-// Zero-Jitter 0ms Client Prediction + Exact Seq/Ack History Reconciliation
-// 60FPS Continuous Drift Bleed (Zero 15Hz Snap) • 15Hz Compact Decoder
+// Zero-Rollback 0ms Client Prediction + Exact ackElapsedMs Time-Match
+// Server-Clock (st) Sync • 60FPS Continuous Drift Bleed • 15Hz Compact Decoder
 // 10 WWII Maps • Localized Fire & Part Damage • G-Force • Manual Gear (G)
 // =========================================================================
 
@@ -137,7 +137,7 @@ let wasAlive = true;
 // Static Match Roster Cache
 const matchRoster = new Map();
 
-// 0ms Local Client Flight Prediction + Exact Seq/Ack History Reconciliation
+// 0ms Local Client Flight Prediction + Exact ackElapsedMs Time-Matched Reconciliation
 let localPred = null;
 let inputSeq = 0;
 const predHistory = []; // [{ seq, ts, x, y, z, vx, vy, vz, q }]
@@ -295,7 +295,7 @@ function getCurrentFlightInput() {
   };
 }
 
-// ==================== 0MS CLIENT PREDICTION & EXACT SEQ/ACK RECONCILIATION ====================
+// ==================== 0MS CLIENT PREDICTION & EXACT ackElapsedMs RECONCILIATION ====================
 function createPredFromServer(p) {
   const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
   return {
@@ -328,7 +328,44 @@ function createPredFromServer(p) {
   };
 }
 
-function reconcileLocalPrediction(serverMe, ackSeq) {
+// Sample exact client predicted state at (hist.ts + ackElapsedMs) so delayed packets NEVER cause false rollbacks!
+function samplePredHistoryAtTime(targetTs, startIdx) {
+  const len = predHistory.length;
+  if (len === 0) return null;
+
+  for (let i = Math.max(0, startIdx); i < len - 1; i++) {
+    const a = predHistory[i];
+    const b = predHistory[i + 1];
+    if (targetTs >= a.ts && targetTs <= b.ts) {
+      const span = Math.max(1, b.ts - a.ts);
+      const t = (targetTs - a.ts) / span;
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+        vx: a.vx + (b.vx - a.vx) * t,
+        vy: a.vy + (b.vy - a.vy) * t,
+        vz: a.vz + (b.vz - a.vz) * t,
+        q: nlerpQuat(a.q, b.q, t)
+      };
+    }
+  }
+
+  // If targetTs is slightly beyond the newest recorded history entry, extrapolate smoothly up to 120ms
+  const last = predHistory[len - 1];
+  const extraSec = clamp((targetTs - last.ts) / 1000, 0, 0.12);
+  return {
+    x: last.x + last.vx * extraSec,
+    y: last.y + last.vy * extraSec,
+    z: last.z + last.vz * extraSec,
+    vx: last.vx,
+    vy: last.vy,
+    vz: last.vz,
+    q: last.q
+  };
+}
+
+function reconcileLocalPrediction(serverMe, ackSeq, ackElapsedMs = 0) {
   if (!serverMe || !serverMe.alive) {
     localPred = null;
     predHistory.length = 0;
@@ -368,21 +405,23 @@ function reconcileLocalPrediction(serverMe, ackSeq) {
     localPred.onGround = serverOnG;
   }
 
-  // Locate exact client state snapshot matching server's ackSeq (zero RTT guesswork!)
-  let hist = null;
+  // Find exact base history entry matching ackSeq
+  let baseIdx = -1;
   if (ackSeq > 0) {
-    while (predHistory.length > 0 && predHistory[0].seq < ackSeq) {
+    while (predHistory.length > 0 && predHistory[0].seq < ackSeq - 1) {
       predHistory.shift();
     }
-    if (predHistory.length > 0 && predHistory[0].seq === ackSeq) {
-      hist = predHistory[0];
+    for (let i = 0; i < predHistory.length; i++) {
+      if (predHistory[i].seq === ackSeq) {
+        baseIdx = i;
+        break;
+      }
     }
   }
 
-  if (!hist) {
-    // Only snap on extreme desync before first matched ack (e.g. respawn or tab freeze)
+  if (baseIdx === -1) {
     const rawDist = Math.hypot(serverMe.x - localPred.x, serverMe.y - localPred.y, serverMe.z - localPred.z);
-    if (rawDist > 90) {
+    if (rawDist > 110) {
       localPred = createPredFromServer(serverMe);
       predHistory.length = 0;
       resetCorrectionState();
@@ -390,49 +429,55 @@ function reconcileLocalPrediction(serverMe, ackSeq) {
     return;
   }
 
-  const dx = serverMe.x - hist.x;
-  const dy = serverMe.y - hist.y;
-  const dz = serverMe.z - hist.z;
+  // Compare server pose against client pose at (base.ts + ackElapsedMs) -> immune to packet delay!
+  const baseEntry = predHistory[baseIdx];
+  const targetTs = baseEntry.ts + clamp(ackElapsedMs, 0, 900);
+  const refPose = samplePredHistoryAtTime(targetTs, baseIdx);
+  if (!refPose) return;
+
+  const dx = serverMe.x - refPose.x;
+  const dy = serverMe.y - refPose.y;
+  const dz = serverMe.z - refPose.z;
   const posErr = Math.hypot(dx, dy, dz);
 
-  // Hard snap ONLY on catastrophic desync (>85m, e.g. respawn, collision bounce, or tab freeze)
-  if (posErr > 85) {
+  // Hard snap ONLY on catastrophic desync (>95m, e.g. respawn, collision bounce, or tab freeze)
+  if (posErr > 95) {
     localPred = createPredFromServer(serverMe);
     predHistory.length = 0;
     resetCorrectionState();
     return;
   }
 
-  // Feed true divergence into smooth 60FPS bleed targets (NEVER snaps localPred at 15Hz!)
-  if (posErr > 2.2) {
+  // Feed genuine divergence into smooth 60FPS bleed targets (zero 15Hz snaps, zero false rollbacks!)
+  if (posErr > 2.6) {
     corrPos.x = dx;
     corrPos.y = dy;
     corrPos.z = dz;
   } else {
-    corrPos.x *= 0.5;
-    corrPos.y *= 0.5;
-    corrPos.z *= 0.5;
+    corrPos.x *= 0.45;
+    corrPos.y *= 0.45;
+    corrPos.z *= 0.45;
   }
 
-  const dvx = serverMe.vx - hist.vx;
-  const dvy = serverMe.vy - hist.vy;
-  const dvz = serverMe.vz - hist.vz;
-  if (Math.hypot(dvx, dvy, dvz) > 1.8) {
+  const dvx = serverMe.vx - refPose.vx;
+  const dvy = serverMe.vy - refPose.vy;
+  const dvz = serverMe.vz - refPose.vz;
+  if (Math.hypot(dvx, dvy, dvz) > 2.2) {
     corrVel.x = dvx;
     corrVel.y = dvy;
     corrVel.z = dvz;
   } else {
-    corrVel.x *= 0.5;
-    corrVel.y *= 0.5;
-    corrVel.z *= 0.5;
+    corrVel.x *= 0.45;
+    corrVel.y *= 0.45;
+    corrVel.z *= 0.45;
   }
 
-  const dq = quatNormalize(quatMultiply(srvQ, quatConj(hist.q)));
+  const dq = quatNormalize(quatMultiply(srvQ, quatConj(refPose.q)));
   if (dq.w < 0) {
     dq.x = -dq.x; dq.y = -dq.y; dq.z = -dq.z; dq.w = -dq.w;
   }
   const rotErrRad = 2 * Math.acos(clamp(dq.w, -1, 1));
-  if (rotErrRad > 0.08) {
+  if (rotErrRad > 0.09) {
     corrQ = dq;
   } else {
     corrQ = { x: 0, y: 0, z: 0, w: 1 };
@@ -442,10 +487,9 @@ function reconcileLocalPrediction(serverMe, ackSeq) {
 function applySmoothReconciliation(dt) {
   if (!localPred || !localPred.alive) return;
 
-  // 1. Bleed position error smoothly at 60 FPS & shift predHistory to prevent feedback oscillation
   const pMag = Math.hypot(corrPos.x, corrPos.y, corrPos.z);
   if (pMag > 0.02) {
-    const pRate = pMag > 18 ? 6.0 : pMag > 6 ? 3.8 : 2.2;
+    const pRate = pMag > 20 ? 5.2 : pMag > 7 ? 3.2 : 1.9;
     const f = 1 - Math.exp(-pRate * dt);
     const sx = corrPos.x * f;
     const sy = corrPos.y * f;
@@ -467,10 +511,9 @@ function applySmoothReconciliation(dt) {
     corrPos.x = 0; corrPos.y = 0; corrPos.z = 0;
   }
 
-  // 2. Bleed velocity error smoothly at 60 FPS
   const vMag = Math.hypot(corrVel.x, corrVel.y, corrVel.z);
   if (vMag > 0.05) {
-    const vf = 1 - Math.exp(-4.2 * dt);
+    const vf = 1 - Math.exp(-3.6 * dt);
     const svx = corrVel.x * vf;
     const svy = corrVel.y * vf;
     const svz = corrVel.z * vf;
@@ -491,10 +534,9 @@ function applySmoothReconciliation(dt) {
     corrVel.x = 0; corrVel.y = 0; corrVel.z = 0;
   }
 
-  // 3. Bleed rotation error smoothly at 60 FPS
   const qErr = 2 * Math.acos(clamp(Math.abs(corrQ.w), 0, 1));
   if (qErr > 0.004) {
-    const rf = 1 - Math.exp(-3.4 * dt);
+    const rf = 1 - Math.exp(-3.0 * dt);
     const stepQ = nlerpQuat(QUAT_ID, corrQ, rf);
 
     localPred.q = quatNormalize(quatMultiply(stepQ, localPred.q));
@@ -513,8 +555,9 @@ function applySmoothReconciliation(dt) {
 
 // ==================== COMPACT 15 HZ FRAME DECODER ====================
 function decodeCompactFrame(msg) {
-  const m = Array.isArray(msg.m) ? msg.m : [0, 1.0, 0, 0, 0, 0];
+  const m = Array.isArray(msg.m) ? msg.m : [0, 1.0, 0, 0, 0, 0, 0];
   const ackSeq = m[0] || 0;
+  const ackElapsedMs = m[6] || 0;
   const planes = [];
   let myDecoded = null;
 
@@ -571,12 +614,14 @@ function decodeCompactFrame(msg) {
   }
 
   return {
+    st: Number.isFinite(msg.st) ? msg.st : undefined,
     remSec: msg.r || 0,
     tickets: { blue: msg.t?.[0] ?? 0, red: msg.t?.[1] ?? 0 },
     planes,
     events: msg.e || [],
     myDecoded,
-    ackSeq
+    ackSeq,
+    ackElapsedMs
   };
 }
 
@@ -852,7 +897,7 @@ const net = createNetClient({
       if (!inMatch) return;
       const decoded = decodeCompactFrame(msg);
       latestFrame = decoded;
-      reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq);
+      reconcileLocalPrediction(decoded.myDecoded, decoded.ackSeq, decoded.ackElapsedMs);
       world.syncFrame(decoded);
       updateMatchHud(decoded);
       return;
@@ -1544,7 +1589,7 @@ setInterval(() => {
       vz: localPred.vz,
       q: { x: localPred.q.x, y: localPred.q.y, z: localPred.q.z, w: localPred.q.w }
     });
-    if (predHistory.length > 45) predHistory.shift();
+    if (predHistory.length > 60) predHistory.shift();
   }
 
   net.send({
