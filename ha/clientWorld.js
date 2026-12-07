@@ -1855,6 +1855,27 @@ export function createHeavyAirWorld(canvas) {
   let srvClockOffset = 0;
 
   const planeEnts  = new Map();
+  const planeEntsByIdx = new Map();
+  const tmpMountOff    = new THREE.Vector3();
+  const tmpOwnerPos    = new THREE.Vector3();
+  const tmpOwnerQuat   = new THREE.Quaternion();
+  const tmpOwnerVel    = new THREE.Vector3();
+
+  function getLiveOwnerPose(ownerNetIdx, localPred, myId) {
+    if (ownerNetIdx === undefined || ownerNetIdx === null || ownerNetIdx < 0) return null;
+    const ent = planeEntsByIdx.get(ownerNetIdx);
+    if (!ent) return null;
+    if (localPred && localPred.alive && ent.id === myId) {
+      tmpOwnerPos.set(localPred.x, localPred.y, localPred.z);
+      tmpOwnerQuat.set(localPred.q.x, localPred.q.y, localPred.q.z, localPred.q.w).normalize();
+      tmpOwnerVel.set(localPred.vx, localPred.vy, localPred.vz);
+    } else {
+      tmpOwnerPos.copy(ent.curPos);
+      tmpOwnerQuat.copy(ent.curQuat);
+      tmpOwnerVel.copy(ent.vel);
+    }
+    return { ent, pos: tmpOwnerPos, quat: tmpOwnerQuat, vel: tmpOwnerVel };
+  }
   const parachutes = [];
   let baseSmokeCd = 0;
 
@@ -1883,6 +1904,7 @@ export function createHeavyAirWorld(canvas) {
   function resetMatch() {
     for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
     planeEnts.clear();
+    planeEntsByIdx.clear();
 
     for (const mEnt of activeMissiles.values()) releaseMissileSlot(mEnt);
     activeMissiles.clear();
@@ -2115,19 +2137,21 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
-  function syncMissiles(missilesList) {
+  function syncMissiles(missilesList, localPred = null, myId = null) {
     if (!Array.isArray(missilesList)) return;
     const seen = new Set();
 
     for (const m of missilesList) {
-      const id = Array.isArray(m) ? m[0] : m.id;
-      const isRadar = Array.isArray(m) ? (m[1] === 1) : Boolean(m.isRadar);
-      const x  = Array.isArray(m) ? m[2] : m.x;
-      const y  = Array.isArray(m) ? m[3] : m.y;
-      const z  = Array.isArray(m) ? m[4] : m.z;
-      const vx = Array.isArray(m) ? m[5] : m.vx;
-      const vy = Array.isArray(m) ? m[6] : m.vy;
-      const vz = Array.isArray(m) ? m[7] : m.vz;
+      const id       = Array.isArray(m) ? m[0] : m.id;
+      const isRadar  = Array.isArray(m) ? (m[1] === 1) : Boolean(m.isRadar);
+      const x        = Array.isArray(m) ? m[2] : m.x;
+      const y        = Array.isArray(m) ? m[3] : m.y;
+      const z        = Array.isArray(m) ? m[4] : m.z;
+      const vx       = Array.isArray(m) ? m[5] : m.vx;
+      const vy       = Array.isArray(m) ? m[6] : m.vy;
+      const vz       = Array.isArray(m) ? m[7] : m.vz;
+      const ownerIdx = Array.isArray(m) && m.length > 8 ? m[8] : -1;
+      const side     = Array.isArray(m) && m.length > 9 ? m[9] : 0;
 
       seen.add(id);
       let ent = activeMissiles.get(id);
@@ -2135,8 +2159,22 @@ export function createHeavyAirWorld(canvas) {
         const slot = missilePool.find((s) => !s.inUse);
         if (!slot) continue;
         slot.inUse = true;
-        slot.group.position.set(x, y, z);
-        slot.group.lookAt(x + vx, y + vy, z + vz);
+
+        let visOffX = 0, visOffY = 0, visOffZ = 0;
+        const pose = getLiveOwnerPose(ownerIdx, localPred, myId);
+        if (pose) {
+          const srvP = pose.ent.data;
+          const distFromSrvLauncher = Math.hypot(x - srvP.x, y - srvP.y, z - srvP.z);
+          if (distFromSrvLauncher < 360) {
+            tmpMountOff.set(side || 0, -0.65, 1.8).applyQuaternion(pose.quat).add(pose.pos);
+            visOffX = tmpMountOff.x - x;
+            visOffY = tmpMountOff.y - y;
+            visOffZ = tmpMountOff.z - z;
+          }
+        }
+
+        slot.group.position.set(x + visOffX, y + visOffY, z + visOffZ);
+        slot.group.lookAt(x + visOffX + vx, y + visOffY + vy, z + visOffZ + vz);
         slot.group.visible = true;
         ent = {
           id,
@@ -2145,6 +2183,7 @@ export function createHeavyAirWorld(canvas) {
           x, y, z,
           tx: x, ty: y, tz: z,
           vx, vy, vz,
+          visOffX, visOffY, visOffZ,
           smokeCd: 0
         };
         activeMissiles.set(id, ent);
@@ -2162,12 +2201,11 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
-  function syncFrame(frame) {
+  function syncFrame(frame, localPred = null, myId = null) {
     if (!frame || !Array.isArray(frame.planes)) return;
     const rxNow = performance.now();
 
     if (Array.isArray(frame.bases)) syncBasesVisual(frame.bases);
-    if (Array.isArray(frame.missiles)) syncMissiles(frame.missiles);
 
     const snapTime = Number.isFinite(frame.st) ? frame.st : rxNow;
     const measuredOffset = rxNow - snapTime;
@@ -2235,22 +2273,36 @@ export function createHeavyAirWorld(canvas) {
           }
         }
       }
+      if (p.netIdx !== undefined) planeEntsByIdx.set(p.netIdx, ent);
       ent.meshObj.root.visible = Boolean(p.alive);
     }
 
     for (const [id, ent] of Array.from(planeEnts.entries())) {
       if (!seen.has(id)) {
+        if (ent.data?.netIdx !== undefined) planeEntsByIdx.delete(ent.data.netIdx);
         scene.remove(ent.meshObj.root);
         planeEnts.delete(id);
       }
     }
+
+    // Sync missiles AFTER planeEntsByIdx is populated so new missiles snap straight to the wing pylon!
+    if (Array.isArray(frame.missiles)) syncMissiles(frame.missiles, localPred, myId);
 
     // Compact events: [0=shot], [1=hit], [2=eject], [3=bomb_drop], [4=bomb_explode], [5=flare_burst]
     for (const ev of (frame.events || [])) {
       if (Array.isArray(ev)) {
         const kind = ev[0];
         if (kind === 0) {
-          spawnTracer(ev[1], ev[2] === 1, ev[3], ev[4], ev[5], ev[6], ev[7], ev[8]);
+          let sx = ev[3], sy = ev[4], sz = ev[5];
+          const pose = ev.length > 9 ? getLiveOwnerPose(ev[9], localPred, myId) : null;
+          if (pose) {
+            const lx = Number.isFinite(ev[10]) ? ev[10] : 0;
+            const ly = Number.isFinite(ev[11]) ? ev[11] : 0;
+            const lz = Number.isFinite(ev[12]) ? ev[12] : 2.0;
+            tmpMountOff.set(lx, ly, lz > 0 ? lz + 2.4 : lz).applyQuaternion(pose.quat).add(pose.pos);
+            sx = tmpMountOff.x; sy = tmpMountOff.y; sz = tmpMountOff.z;
+          }
+          spawnTracer(ev[1], ev[2] === 1, sx, sy, sz, ev[6], ev[7], ev[8]);
         } else if (kind === 1) {
           for (let i = 0; i < 4; i++) {
             spawnParticle(
@@ -2262,11 +2314,28 @@ export function createHeavyAirWorld(canvas) {
         } else if (kind === 2) {
           spawnParachute(ev[1], ev[2], ev[3]);
         } else if (kind === 3) {
-          spawnBomb(ev[2], ev[3], ev[4], ev[5], ev[6], ev[7]);
+          let bx = ev[2], by = ev[3], bz = ev[4], bvx = ev[5], bvy = ev[6], bvz = ev[7];
+          const pose = ev.length > 8 ? getLiveOwnerPose(ev[8], localPred, myId) : null;
+          if (pose) {
+            tmpMountOff.set(0, -1.4, 0).applyQuaternion(pose.quat).add(pose.pos);
+            bx = tmpMountOff.x; by = tmpMountOff.y; bz = tmpMountOff.z;
+            bvx = pose.vel.x; bvy = pose.vel.y - 1.5; bvz = pose.vel.z;
+          }
+          spawnBomb(bx, by, bz, bvx, bvy, bvz);
         } else if (kind === 4) {
           spawnBombExplosion(ev[1], ev[2], ev[3], ev[4] === 1);
         } else if (kind === 5) {
-          spawnFlareBurst(ev[1], ev[2], ev[3], ev[4], ev[5], ev[6]);
+          let fx = ev[1], fy = ev[2], fz = ev[3], fvx = ev[4], fvy = ev[5], fvz = ev[6];
+          const pose = ev.length > 7 ? getLiveOwnerPose(ev[7], localPred, myId) : null;
+          if (pose) {
+            tmpMountOff.set(0, -0.7, -2.4).applyQuaternion(pose.quat).add(pose.pos);
+            tmpUp.set(0, 1, 0).applyQuaternion(pose.quat);
+            fx = tmpMountOff.x; fy = tmpMountOff.y; fz = tmpMountOff.z;
+            fvx = pose.vel.x * 0.45 - tmpUp.x * 16;
+            fvy = pose.vel.y * 0.45 - tmpUp.y * 16 - 10;
+            fvz = pose.vel.z * 0.45 - tmpUp.z * 16;
+          }
+          spawnFlareBurst(fx, fy, fz, fvx, fvy, fvz);
         }
       }
     }
@@ -2491,7 +2560,8 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 2. Step Active Guided Missiles (smooth interpolation + dense white rocket smoke trail)
+    // 2. Step Active Guided Missiles (pylon launch anchor smoothly converging to authoritative path)
+    const mVisDecay = Math.exp(-3.4 * dt);
     for (const mEnt of activeMissiles.values()) {
       mEnt.tx += mEnt.vx * dt;
       mEnt.ty += mEnt.vy * dt;
@@ -2501,14 +2571,22 @@ export function createHeavyAirWorld(canvas) {
       mEnt.y += (mEnt.ty - mEnt.y) * b;
       mEnt.z += (mEnt.tz - mEnt.z) * b;
 
-      mEnt.slot.group.position.set(mEnt.x, mEnt.y, mEnt.z);
-      mEnt.slot.group.lookAt(mEnt.x + mEnt.vx, mEnt.y + mEnt.vy, mEnt.z + mEnt.vz);
+      mEnt.visOffX *= mVisDecay;
+      mEnt.visOffY *= mVisDecay;
+      mEnt.visOffZ *= mVisDecay;
+
+      const rx = mEnt.x + mEnt.visOffX;
+      const ry = mEnt.y + mEnt.visOffY;
+      const rz = mEnt.z + mEnt.visOffZ;
+
+      mEnt.slot.group.position.set(rx, ry, rz);
+      mEnt.slot.group.lookAt(rx + mEnt.vx, ry + mEnt.vy, rz + mEnt.vz);
 
       mEnt.smokeCd -= dt;
       if (mEnt.smokeCd <= 0) {
         mEnt.smokeCd = 0.025;
         spawnParticle(
-          mEnt.x, mEnt.y, mEnt.z,
+          rx, ry, rz,
           (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3,
           1.25,
           mEnt.isRadar ? 0xe0f2fe : 0xf8fafc,
