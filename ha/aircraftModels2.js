@@ -203,9 +203,14 @@ function buildFuselage(ctx, S, zTail, L) {
   const fw = S.fw, fh = S.fh;
   const flip = S.yFlip ? -1 : 1;
   const sts = st.map((a) => ({ z: zTail + a[0] * L, w: fw * a[1], h: fh * a[2], y: fh * a[3] * flip }));
-  // smooth nose / tail closure
-  sts[0].w *= 0.55; sts[0].h *= 0.55;
   const isJet = ctx.spec.k === "j";
+  sts[0].w *= isJet ? 0.4 : 0.5; sts[0].h *= isJet ? 0.4 : 0.5;
+  {   // ogive nose closure (few extra rings only where the surface really curves)
+    const n = sts.length, la = sts[n - 1], pv = sts[n - 2];
+    const c = Math.min((isJet ? 0.9 : 0.5) * Math.max(la.w, la.h) + (isJet ? 0.3 : 0), 0.6 * (la.z - pv.z));
+    const zn = la.z; la.z -= c;
+    sts.push({ z: zn - c * 0.4, w: la.w * 0.82, h: la.h * 0.82, y: la.y }, { z: zn - c * 0.1, w: la.w * (isJet ? 0.45 : 0.72), h: la.h * (isJet ? 0.45 : 0.72), y: la.y }, { z: zn, w: la.w * (isJet ? 0.12 : 0.5), h: la.h * (isJet ? 0.12 : 0.5), y: la.y });
+  }
   const stealth = String(ctx.spec.canopy?.style || "").startsWith("stealth");
   const expF = S.exp ?? (stealth ? 4.6 : isJet ? 3.3 : 2.3);
   sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, K: 24, N: Math.max(14, st.length * 3) });
@@ -714,19 +719,15 @@ function buildJet(ctx, S) {
     ctx.swing = { left: pivL, right: pivR, baseSweep: base, maxSweep: sw.max ?? 0.9, curSweep: base };
     const outer = half - innerHalf, nS = 5;
     for (const [grp, sg] of [[ctx.wingLTip, 1], [ctx.wingRTip, -1]]) {
-      for (let i = 0; i < nS; i++) {
-        const t0 = i / nS, t1 = (i + 1) / nS, tm = (t0 + t1) / 2;
-        const c = lerp(Ct, tipC, tm);
-        const xm = -0.12 + outer * tm + (outer / nS) * 0.06;
-        bx(ctx, grp, ctx.base, outer / nS + 0.3, W.th * (0.95 - 0.4 * tm), c, sg * xm, 0, Ct * 0.35 - c * 0.5);
-      }
-      bx(ctx, grp, ctx.teamMat, 0.7, W.th * 0.9, tipC * 0.9, sg * (outer - 0.2), 0, Ct * 0.35 - tipC * 0.5);
+      const lz = Ct * 0.35;
+      const mk = (x, c, t) => ({ o: [sg * x, 0, lz], c, t, n: [0, 1, 0] });
+      loftSections(ctx, grp, ctx.base, [mk(-0.12, Ct, W.th * 1.2), mk(outer - 0.55, lerp(Ct, tipC, 0.92), W.th * 0.78)], sg < 0, 8);
+      loftSections(ctx, grp, ctx.teamMat, [mk(outer - 0.55, lerp(Ct, tipC, 0.92), W.th * 0.8), mk(outer, tipC, W.th * 0.62)], sg < 0, 8);
       H.addWingInsignia(grp, ctx.def.nation, sg * outer * 0.35, W.th * 0.02, Ct * 0.35 - lerp(Ct, tipC, 0.35) * 0.5, W.th);
     }
     ctx.wingInfo = { half, y: W.y, z: W.z, segs: [{ xm: innerHalf * 0.5, cm: R0, zc: W.z, y: W.y, len: 1, thick: W.th }, { xm: half * 0.6, cm: Ct, zc: pivZ - Ct * 0.15, y: W.y, len: 1, thick: W.th }], root: R0 };
   } else if (!S.flyingWing) {
     buildWing(ctx, W, S);
-    bx(ctx, ctx.root, ctx.base, fW.w * 1.05, W.th * 1.05, W.root * 0.98, 0, W.y, W.z - 0.02);   // wing-root blend
   } else {
     // pure flying wing (Ho 229): wide body + tapered wings
     buildWing(ctx, { ...W, th: 0.42 }, S);
@@ -735,14 +736,21 @@ function buildJet(ctx, S) {
 
   // leading-edge root extension (F-16/F/A-18/Su-27 LERX/strakes)
   if (S.lerx) {
+    const lw = S.lerx.w ?? 0.8, ll = S.lerx.len ?? 2.6, zLe = W.z + W.root * 0.5;
     for (const sg of sgnList) {
-      bx(ctx, ctx.root, ctx.base, S.lerx.w ?? 0.8, 0.14, S.lerx.len ?? 2.6, sg * (fW.w * 0.5 + (S.lerx.w ?? 0.8) * 0.4), W.y + 0.08, W.z + W.root * 0.5 + (S.lerx.len ?? 2.6) * 0.18, 0, sg * 0.2, 0);
+      const x0 = fW.w * 0.32, x1 = fW.w * 0.5 + lw;
+      loftSections(ctx, ctx.root, ctx.base, [
+        { o: [sg * x0, W.y + 0.05, zLe + ll], c: ll + W.root * 0.45, t: 0.2, n: [0, 1, 0], flat: 1 },
+        { o: [sg * x1, W.y + 0.05, zLe - 0.1], c: 0.8, t: 0.12, n: [0, 1, 0], flat: 1 }], sg < 0, 8);
     }
   }
   if (S.canards) {
     const cz = zTail + L * (S.canards.t ?? 0.7);
     const cf = at(S.canards.t ?? 0.7);
-    for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, S.canards.span ?? 1.9, 0.12, S.canards.chord ?? 0.9, sg * (cf.w * 0.5 + (S.canards.span ?? 1.9) * 0.46), cf.y + (S.canards.y ?? 0.15), cz, 0, sg * 0.45, sg * (S.canards.dih ?? 0.0));
+    const cs = S.canards.span ?? 1.9, cc = S.canards.chord ?? 0.9, cy = cf.y + (S.canards.y ?? 0.15), cd = S.canards.dih ?? 0;
+    for (const sg of sgnList) loftSections(ctx, ctx.root, ctx.base, [
+      { o: [sg * cf.w * 0.4, cy, cz + cc * 0.5], c: cc, t: 0.14, n: [0, 1, 0] },
+      { o: [sg * (cf.w * 0.5 + cs), cy + cd * cs, cz - cc * 0.1], c: cc * 0.5, t: 0.08, n: [0, 1, 0] }], sg < 0, 8);
   }
 
   // intakes
