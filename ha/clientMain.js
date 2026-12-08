@@ -1300,7 +1300,7 @@ function renderHangar() {
   const squadCount = currentSquad ? (currentSquad.members?.length || 1) : 1;
 
   $("queueBtn").textContent   = squadCount > 1 ? `⚔ Squad PvP (${squadCount})` : "⚔ PvP Battle";
-  $("botModeBtn").textContent = squadCount > 1 ? `🤖 Squad vs Bots (${squadCount})` : "🤖 vs Bots (30%)";
+  $("botModeBtn").textContent = squadCount > 1 ? `🤖 Squad vs Bots (${squadCount})` : "🤖 vs Bots (60%)";
   $("queueBtn").disabled      = inQueue || eqBrokenBill > 0 || isSquadMemberNotLeader || squadHasBlocker;
   $("botModeBtn").disabled    = inQueue || eqBrokenBill > 0 || isSquadMemberNotLeader || squadHasBlocker;
   const mapSel = $("mapSelect");
