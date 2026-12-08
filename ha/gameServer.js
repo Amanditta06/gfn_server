@@ -2154,6 +2154,7 @@ export function attachHeavyAir(app, server, db = null) {
 
   // ==================== RADAR MISSILE TRACKING (NO CHAFF; NOTCH / JINK / ILLUMINATION) ====================
   const MISSILE_G_PER_TURNRATE = 30;   // airframe g limit = turnRate * 30 (early IR ~31 g ... modern IR ~65 g)
+  const MISSILE_G_PER_TURNRATE_RADAR = 15; // radar missiles are bigger/heavier: ~20-35 g airframe limit (IR keeps 30/turnRate)
   const MISSILE_GUIDANCE_DELAY = 0.20; // seconds of unguided flight right after launch
   const MISSILE_MIN_LOCK_RANGE = 280;  // seeker cannot be fired inside this range
   const RADAR_LOS_RATE_BASE = 0.16; // rad/s: seeker slew limit (+ECCM bonus); above it the track is lost
@@ -2381,14 +2382,15 @@ export function attachHeavyAir(app, server, db = null) {
         if (gimbalDot < minGimbal && ageMs > 450) {
           m.targetId = null;
         } else {
-          const motorTurnMult = ageSec <= burnSec ? 1.0 : 0.72;
+          const motorTurnMult = ageSec <= burnSec ? 1.0 : (m.guidance === "radar" ? 0.6 : 0.72);
           // Real airframes are g-limited: at high speed the achievable turn rate is a_max / v, so a missile
           // cannot snap onto a crossing target at close range. Seekers also stay uncaged on the rail for a
           // short time after launch (MISSILE_GUIDANCE_DELAY) so a hard break at launch is meaningful.
           // Radar missiles are heavy: available g falls with dynamic pressure (speed^2), so a missile that bled its
           // energy after burnout or in earlier turns cannot pull hard anymore.
           const aeroScale = m.guidance === "radar" ? clamp((curSpd / (mDef.speed * 0.8)) ** 2, 0.12, 1) : 1;
-          const gLimit = (mDef.gLimit || mDef.turnRate * MISSILE_G_PER_TURNRATE) * 9.81 * aeroScale;
+          const gPer = m.guidance === "radar" ? MISSILE_G_PER_TURNRATE_RADAR : MISSILE_G_PER_TURNRATE;
+          const gLimit = (mDef.gLimit || mDef.turnRate * gPer) * 9.81 * aeroScale;
           const wMax = Math.min(mDef.turnRate * motorTurnMult, gLimit / Math.max(140, curSpd));
           const maxTurn = ageSec < MISSILE_GUIDANCE_DELAY ? 0 : wMax * dt;
           const angle = Math.acos(clamp(gimbalDot, -1, 1));
