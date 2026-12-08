@@ -195,9 +195,25 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
     if (kind === "T") bx(ctx, ctx.tailFin, ctx.teamMat, 0.2, 0.1, 0.1, 0, stabY, hz);
   }
   const sweepFin = T.finSweep ?? -0.22;
-  const finBox = (x, y, rzTilt, h) => {
-    bx(ctx, ctx.tailFin, ctx.accent, 0.17, h, fc, x, y + h * 0.5, hz - 0.12, sweepFin, 0, rzTilt);
-    bx(ctx, ctx.tailFin, ctx.teamMat, 0.2, h * 0.34, fc * 0.5, x, y + h * 0.74, hz - 0.12 - fc * 0.42, sweepFin, 0, rzTilt);
+  const Lc = ctx.spec.L, isJ = ctx.spec.k === "j";
+  const finH = Math.min(fin, Lc * (isJ ? 0.17 : 0.2));
+  const finC = Math.min(fc, Lc * (isJ ? 0.15 : 0.17));
+  const fSw = T.fsw ?? (isJ ? 0.72 : (Lc > 12 ? 0.5 : 0.38));
+  const fTaper = T.ftaper ?? (isJ ? 0.42 : 0.55);
+  // swept, tapered vertical fin built from stacked slabs (no more square plates)
+  const finBox = (x, y, rzTilt, h0) => {
+    const H = h0 * (finH / fin), n = 4;
+    const zTE = hz - 0.12 - finC * 0.5;           // trailing edge at the root
+    const zLE0 = zTE + finC;
+    for (let i = 0; i < n; i++) {
+      const hm = (i + 0.5) / n;
+      const c = lerp(finC, finC * fTaper, hm);
+      const zLE = zLE0 - Math.tan(fSw) * hm * H;
+      const zc = zLE - c * 0.5;
+      const px = x - Math.sin(rzTilt) * hm * H, py = y + Math.cos(rzTilt) * hm * H;
+      const last = i === n - 1;
+      bx(ctx, ctx.tailFin, last ? ctx.teamMat : ctx.accent, 0.17, H / n * 1.12, Math.max(0.25, c), px, py, zc, 0, 0, rzTilt);
+    }
   };
   if (kind === "twin" || kind === "twinc") {
     const fx = (hs || 3) * 0.5 * (T.fx ?? 0.78);
