@@ -831,6 +831,53 @@ function finish(ctx, fireOffsets, retractable) {
   };
 }
 
+
+// ------------------------------------------------------------------ P-38 style twin-boom layout
+function buildP38(ctx, S) {
+  const M = ctx.M, H = ctx.H;
+  const P = { zT: -2.3, L: 6.7, fw: 1.3, fh: 1.5, ...S.pod };
+  const zTail = P.zT, L = P.L, zNose = zTail + L;
+  const podS = { fw: P.fw, fh: P.fh, prof: [[0, .16, .26, .1], [.2, .62, .74, .06], [.4, 1, 1, 0], [.68, 1, 1, 0], [.86, .78, .66, -.04], [1, .42, .4, -.07]] };
+  const at = buildFuselage(ctx, podS, zTail, L);
+  const nx = S.nx ?? 2.6;
+  const WG = { span: 13.6, root: 3.3, tip: 1.5, sweep: 0.05, th: 0.3, y: -0.1, z: 0.9, segs: 6, ...S.wing };
+  buildWing(ctx, WG, S);
+  bx(ctx, ctx.root, ctx.base, P.fw * 1.1, 0.3, WG.root * 0.95, 0, WG.y + 0.02, WG.z + WG.root * 0.5 - WG.root * 0.5);
+  buildCanopy(ctx, { style: "bubble", t: 0.56, ...S.canopy }, at, zTail, L);
+  // engine nacelles ahead of the wing, with radiators/cowl and props
+  const ny = S.ny ?? -0.05, nl = S.nl ?? 4.6, nw = 1.05, nh = 1.15;
+  const nrear = WG.z - WG.root * 0.5 + 0.6;       // nacelle rear end near wing trailing edge
+  const nz = nrear + nl * 0.5, nfront = nrear + nl;
+  const bz0 = nrear;                              // boom starts here
+  const bEnd = S.boomEnd ?? -5.7;
+  for (const sg of sgnList) {
+    bx(ctx, ctx.root, ctx.base, nw, nh, nl, sg * nx, ny, nz);
+    bx(ctx, ctx.root, ctx.accent, nw * 0.94, nh * 0.94, 0.55, sg * nx, ny, nfront + 0.1);
+    bx(ctx, ctx.root, M.MAT_RADIATOR, nw * 0.6, nh * 0.6, 0.1, sg * nx, ny, nfront + 0.4);
+    bx(ctx, ctx.root, ctx.base, 0.5, 0.34, 1.2, sg * nx, ny + nh * 0.55, nz + 0.1);      // turbo/intercooler bump
+    const bl = bz0 - bEnd;
+    bx(ctx, ctx.root, ctx.base, 0.62, 0.62, bl + 0.1, sg * nx, ny + 0.12, bz0 - bl * 0.5);  // boom
+    const pv = H.buildPropellerPivot(ctx.accent, sg * nx, ny, nfront + 0.5, 3, 1.15);
+    pv.rotation.z = 0;
+    ctx.root.add(pv); ctx.propPivots.push(pv);
+    ctx.smoke.push(new THREE.Vector3(sg * nx, ny + 0.05, nz));
+  }
+  // twin fins at boom ends + stabilizer between them
+  buildTail(ctx, { kind: "twin", hs: nx * 2, hc: 1.7, taper: 0.75, sw: 0.1, hy: ny + 0.62, hz: bEnd + 0.45 - zTail, fin: 2.0, fc: 1.6, fx: 1.0, fsw: 0.5, ftaper: 0.6, cap: 0.3, ...S.tail }, zTail, null);
+  // nose armament
+  const offs = (ctx.def.gunOffsets && ctx.def.gunOffsets.length) ? ctx.def.gunOffsets : [[0, 0.0, zNose], [0.2, -0.05, zNose], [-0.2, -0.05, zNose], [0.1, -0.12, zNose], [-0.1, -0.12, zNose]];
+  for (const o of offs) bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.09, 0.09, 0.8, Math.max(-0.4, Math.min(0.4, o[0])), o[1], zNose + 0.25);
+  buildGear(ctx, { k: "tri", x: nx, y: -1.25, z: nrear + 0.9, nz: zNose - 1.6, wh: 0.7 }, WG.z, L, zTail, zNose);
+  const wi = ctx.wingInfo;
+  const fireOffsets = {
+    wingL: new THREE.Vector3(wi.half * 0.5, wi.y + 0.12, wi.z),
+    wingR: new THREE.Vector3(-wi.half * 0.5, wi.y + 0.12, wi.z),
+    tail: new THREE.Vector3(0, 0.4, bEnd + 0.6),
+    engine: ctx.smoke
+  };
+  return finish(ctx, fireOffsets, true);
+}
+
 // ------------------------------------------------------------------ public API
 export function specDims(id) {
   const spec = resolveSpec(id);
@@ -848,5 +895,5 @@ export function buildAircraftFromSpec(H, def, team, getMats) {
   if (!spec) return null;
   const mats = getMats(specDims(def.id));
   const ctx = makeCtx(H, def, team, mats, spec);
-  return spec.k === "j" ? buildJet(ctx, spec) : buildProp(ctx, spec);
+  return spec.k === "p38" ? buildP38(ctx, spec) : spec.k === "j" ? buildJet(ctx, spec) : buildProp(ctx, spec);
 }
