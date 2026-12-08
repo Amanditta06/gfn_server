@@ -237,6 +237,22 @@ function lerpRgb(out, r1, g1, b1, r2, g2, b2, t) {
   out[2] = b1 + (b2 - b1) * c;
 }
 
+// Shoreline colouring WITHOUT a hard colour step at the water line (the 3D water plane draws the exact shore where it cuts the terrain):
+// under water the beach colour continues (wet), fades to the shallow tint over ~1.6 m of depth and to the deep tint over `deepAt` m.
+const SHORE_TMP = [0, 0, 0];
+function shoreUnder(out, depth, sr, sg, sb, shR, shG, shB, dpR, dpG, dpB, deepAt) {
+  const k = Math.min(1, depth / 1.6), a = k * k * (3 - 2 * k);
+  const d = Math.min(1, depth / deepAt);
+  out[0] = (sr * 0.82) + (shR - sr * 0.82) * a; out[1] = (sg * 0.82) + (shG - sg * 0.82) * a; out[2] = (sb * 0.82) + (shB - sb * 0.82) * a;
+  out[0] += (dpR - out[0]) * d; out[1] += (dpG - out[1]) * d; out[2] += (dpB - out[2]) * d;
+}
+// damp (wet sand) just above the water line, fading out over ~1.5 m of height
+function shoreWet(out, h, wl) {
+  const t = 1 - Math.min(1, Math.max(0, (h - wl) / 1.5));
+  const f = 1 - 0.16 * t * t * (3 - 2 * t);
+  out[0] *= f; out[1] *= f; out[2] *= f;
+}
+
 function plotHash(ix, iz, seed) {
   const n = Math.sin(ix * 73.17 + iz * 191.31 + seed * 13.7) * 43758.5453;
   return n - Math.floor(n);
@@ -250,7 +266,7 @@ function getOrBuildMapSurfaceCanvas(mapId) {
     return MAP_SURFACE_CANVAS_CACHE.get(m.id);
   }
 
-  const res = 512;
+  const res = 1024;
   const half = HA_CONFIG.mapHalfSize;
   const full = half * 2;
   const seed = m.seed || 11.3;
@@ -315,12 +331,13 @@ function getOrBuildMapSurfaceCanvas(mapId) {
         }
       }
       else if (m.biome === "coast") {
-        if (h <= wl + 0.15) {
-          const depthT = Math.min(1, (wl - h) / 4.5);
-          lerpRgb(rgb, 48, 138, 162, 14, 52, 88, depthT);
+        if (h <= wl) {
+          if (m.mountainous) { lerpRgb(rgb, 98, 102, 106, 128, 122, 110, nMicro); shoreUnder(rgb, wl - h, rgb[0], rgb[1], rgb[2], 48, 138, 162, 14, 52, 88, 4.5); }
+          else { lerpRgb(rgb, 198, 182, 134, 168, 152, 108, nMicro); shoreUnder(rgb, wl - h, rgb[0], rgb[1], rgb[2], 48, 138, 162, 14, 52, 88, 4.5); }
         } else if (h < wl + (m.mountainous ? 4.2 : 6.2)) {
           if (m.mountainous) lerpRgb(rgb, 98, 102, 106, 128, 122, 110, nMicro);
           else lerpRgb(rgb, 198, 182, 134, 168, 152, 108, nMicro);
+          shoreWet(rgb, h, wl);
         } else {
           if (!m.mountainous && h < 42) {
             const cellX = Math.floor(wx / 250);
@@ -341,11 +358,12 @@ function getOrBuildMapSurfaceCanvas(mapId) {
         }
       }
       else if (m.biome === "ocean") {
-        if (h <= wl + 0.15) {
-          const depthT = Math.min(1, (wl - h) / 4.8);
-          lerpRgb(rgb, 36, 162, 178, 10, 48, 86, depthT);
+        if (h <= wl) {
+          lerpRgb(rgb, 218, 204, 152, 194, 178, 128, nMicro);
+          shoreUnder(rgb, wl - h, rgb[0], rgb[1], rgb[2], 36, 162, 178, 10, 48, 86, 4.8);
         } else if (h < wl + 4.4) {
           lerpRgb(rgb, 218, 204, 152, 194, 178, 128, nMicro);
+          shoreWet(rgb, h, wl);
         } else {
           lerpRgb(rgb, 44, 106, 48, 86, 134, 58, nPatch);
           if (h > 92) lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 92, 88, 82, (h - 92) / 68);
@@ -368,11 +386,12 @@ function getOrBuildMapSurfaceCanvas(mapId) {
         }
       }
       else {
-        if (h <= wl + 0.15) {
-          const depthT = Math.min(1, (wl - h) / 4.2);
-          lerpRgb(rgb, 72, 118, 146, 18, 44, 68, depthT);
+        if (h <= wl) {
+          lerpRgb(rgb, 176, 204, 222, 212, 228, 238, nMicro);
+          shoreUnder(rgb, wl - h, rgb[0], rgb[1], rgb[2], 72, 118, 146, 18, 44, 68, 4.2);
         } else if (h < wl + 3.0) {
           lerpRgb(rgb, 176, 204, 222, 212, 228, 238, nMicro);
+          shoreWet(rgb, h, wl);
         } else {
           lerpRgb(rgb, 212, 224, 236, 238, 244, 250, nPatch);
           if (!m.mountainous && nPatch < 0.34 && h < 42) {
@@ -384,6 +403,19 @@ function getOrBuildMapSurfaceCanvas(mapId) {
           if (road > 0.05 && h > wl + 3.0 && h < 90) {
             lerpRgb(rgb, rgb[0], rgb[1], rgb[2], 108, 114, 118, road * 0.82);
           }
+        }
+      }
+
+      // soft sand -> inland blend (instead of a hard, texel-stepped edge)
+      if (hasWater && h > wl && (m.biome === "coast" || m.biome === "ocean" || m.biome === "arctic")) {
+        const X = m.biome === "coast" ? (m.mountainous ? 4.2 : 6.2) : m.biome === "ocean" ? 4.4 : 3.0;
+        if (h >= wl + X && h < wl + X + 1.8) {
+          const sd = SHORE_TMP;
+          if (m.biome === "coast") { if (m.mountainous) lerpRgb(sd, 98, 102, 106, 128, 122, 110, nMicro); else lerpRgb(sd, 198, 182, 134, 168, 152, 108, nMicro); }
+          else if (m.biome === "ocean") lerpRgb(sd, 218, 204, 152, 194, 178, 128, nMicro);
+          else lerpRgb(sd, 176, 204, 222, 212, 228, 238, nMicro);
+          const u = (h - wl - X) / 1.8, t = u * u * (3 - 2 * u);
+          rgb[0] = sd[0] + (rgb[0] - sd[0]) * t; rgb[1] = sd[1] + (rgb[1] - sd[1]) * t; rgb[2] = sd[2] + (rgb[2] - sd[2]) * t;
         }
       }
 
@@ -405,7 +437,7 @@ function generateMapSurfaceTexture(mapId) {
   const canvas = getOrBuildMapSurfaceCanvas(mapId);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -556,7 +588,7 @@ function buildAirspaceMap(mapId) {
 
   const half = HA_CONFIG.mapHalfSize;
   const full = half * 2;
-  const segs = 128;
+  const segs = 256;   // 2x the height grid: the mesh follows the (bilinear) gameplay terrain closely, so the shore cut by the water is accurate
 
   const geo = new THREE.PlaneGeometry(full, full, segs, segs);
   geo.rotateX(-Math.PI * 0.5);
@@ -579,7 +611,8 @@ function buildAirspaceMap(mapId) {
       specular: 0xbae6fd,
       shininess: 70,
       transparent: true,
-      opacity: 0.84
+      opacity: 0.84,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2    // no z-fighting where the flat water meets the flat beach
     });
     const wMesh = new THREE.Mesh(wGeo, wMat);
     wMesh.position.y = m.waterLevel;
@@ -2277,6 +2310,7 @@ export function createHeavyAirWorld(canvas) {
     for (const mEnt of activeMissiles.values()) releaseMissileSlot(mEnt);
     activeMissiles.clear();
 
+    aqSkipUntil = performance.now() + 5000; aqEma = 16; aqBad = 0; aqGood = 0;
     camDirInit = false;
     srvClockInit = false;
     srvClockOffset = 0;
@@ -2801,26 +2835,24 @@ export function createHeavyAirWorld(canvas) {
   //      Disable with ?aq=0 or localStorage.ha_aq = "0".
   const AQ_ON = (() => { try { return !(/[?&]aq=0/.test(location.search) || localStorage.getItem("ha_aq") === "0"); } catch (e) { return true; } })();
   const AQ_MAX = Math.min(window.devicePixelRatio || 1, 1.5);
-  const AQ_STEPS = [AQ_MAX, AQ_MAX * 0.82, AQ_MAX * 0.68, AQ_MAX * 0.56, AQ_MAX * 0.46].map((v) => Math.max(0.5, Math.round(v * 100) / 100));
-  let aqLevel = 0, aqEma = 16, aqLast = 0, aqSince = 0, aqHold = 0, aqGood = 0;
+  const AQ_STEPS = [AQ_MAX, AQ_MAX * 0.88, AQ_MAX * 0.77, AQ_MAX * 0.67].map((v) => Math.max(0.6, Math.round(v * 100) / 100));
+  let aqLevel = 0, aqEma = 16, aqLast = 0, aqSince = 0, aqBad = 0, aqGood = 0, aqSkipUntil = 0;
   function aqFrame(nowMs) {
     if (!AQ_ON) return;
-    if (aqLast) {
-      const ms = Math.min(250, nowMs - aqLast);
-      aqEma += (ms - aqEma) * 0.08;
-    }
+    if (aqLast) aqEma += (Math.min(66, nowMs - aqLast) - aqEma) * 0.06;     // single hitches (shader compiles, model builds) are clipped
     aqLast = nowMs;
     if (nowMs - aqSince < 1000) return;
     aqSince = nowMs;
-    if (aqHold > 0) { aqHold--; return; }
-    if (aqEma > 25 && aqLevel < AQ_STEPS.length - 1) { aqLevel++; aqGood = 0; aqHold = 2; applyAq(); }
-    else if (aqEma < 15.5 && aqLevel > 0) { if (++aqGood >= 6) { aqLevel--; aqGood = 0; aqHold = 4; applyAq(); } }
-    else aqGood = 0;
+    if (nowMs < aqSkipUntil) return;                                      // warm-up after a match starts
+    if (aqEma > 34 && aqLevel < AQ_STEPS.length - 1) { aqGood = 0; if (++aqBad >= 3) { aqBad = 0; aqLevel++; applyAq(); } }   // < ~29 fps for 3 s
+    else if (aqEma < 19 && aqLevel > 0) { aqBad = 0; if (++aqGood >= 3) { aqGood = 0; aqLevel--; applyAq(); } }                  // comfortably > 52 fps for 3 s
+    else { aqBad = 0; aqGood = 0; }
   }
   function applyAq() {
     renderer.setPixelRatio(AQ_STEPS[aqLevel]);
     renderer.setSize(window.innerWidth, window.innerHeight);
     weatherFx.setQuality(1 - aqLevel / (AQ_STEPS.length - 1));
+    resize();
   }
 
   function render(dt, myId, aimDir, camControl = {}, localPred = null) {
@@ -3295,6 +3327,11 @@ export function createHeavyAirWorld(canvas) {
     shadowEntries.length = si;
     blobShadows.update(shadowEntries, (x, z) => sampleSurfaceHeight(x, z, mapId), true);
     if (debugCam) { camera.position.set(debugCam.x, debugCam.y, debugCam.z); camera.up.set(0, 1, 0); camera.lookAt(debugCam.lx, debugCam.ly, debugCam.lz); camera.updateMatrixWorld(); skyDome.follow(camera.position); }
+    {   // depth precision: the near plane grows with altitude (0.5 m on the ground / in the cockpit -> 3 m high up). Far objects such as the
+        // flat sea meeting the flat beach otherwise z-fight and flicker.
+      const wantNear = camControl.cockpit ? 0.5 : Math.min(3.0, Math.max(0.5, 0.5 + (camera.position.y - 25) * 0.02));
+      if (Math.abs(wantNear - camera.near) > 0.08) { camera.near = wantNear; camera.updateProjectionMatrix(); }
+    }
     weatherFx.update(dt, camera);
     renderer.render(scene, camera);
   }
