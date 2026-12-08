@@ -2256,8 +2256,21 @@ export function attachHeavyAir(app, server, db = null) {
         const pdx = p.x - m.x, pdy = p.y - m.y, pdz = p.z - m.z;
         const pdist = Math.hypot(pdx, pdy, pdz) || 1;
         if (pdist > HA_CONFIG.rwrAlertRange) continue;
-        const headingDot = (dirX * pdx + dirY * pdy + dirZ * pdz) / pdist;
-        if (m.targetId === p.id || headingDot > 0.88) {
+        // Realistic missile-approach warning: only missiles actually guiding on this aircraft, or unguided
+        // (lost-lock / ballistic) ones whose predicted closest approach to it is dangerously small.
+        let threat = m.targetId === p.id;
+        if (!threat && !m.targetId) {
+          const rvx = p.vx - m.vx, rvy = p.vy - m.vy, rvz = p.vz - m.vz;
+          const vv = rvx * rvx + rvy * rvy + rvz * rvz;
+          if (vv > 1) {
+            const tCpa = -(pdx * rvx + pdy * rvy + pdz * rvz) / vv;
+            if (tCpa > 0 && tCpa < 8) {
+              const cx = pdx + rvx * tCpa, cy = pdy + rvy * tCpa, cz = pdz + rvz * tCpa;
+              threat = (cx * cx + cy * cy + cz * cz) < 90 * 90;
+            }
+          }
+        }
+        if (threat) {
           p.incomingMissile = true;
           if (p.nearestMissileDist === 0 || pdist < p.nearestMissileDist) {
             p.nearestMissileDist = pdist;
@@ -3620,11 +3633,49 @@ export function attachHeavyAir(app, server, db = null) {
           lockTgtIdx,
           Math.round((p.lockProgress || 0) * 100) / 100,
           p.incomingMissile ? 1 : 0,
-          Math.round(p.nearestMissileDist || 0)
+          Math.round(p.nearestMissileDist || 0),
+          computeRwrLocks(match, p) || 0
         ];
         s.ws.send(`${teamPrefix[p.team] || teamPrefix.blue},"m":${JSON.stringify(meData)}}`);
       }
     }
+  }
+
+  // ==================== RADAR WARNING RECEIVER: WHO IS LOCKING ME WITH RADAR? ====================
+  // Only radar emissions are detectable (IR seekers are passive). Returns up to 3 [bearingDeg, state] entries:
+  // state 1 = being tracked (lock building), 2 = solid lock / launcher illuminating a semi-active missile.
+  // Like a real RWR it gives the direction of the emitter only — no range, no identity.
+  function computeRwrLocks(match, me) {
+    if (!me.alive || me.waitingDeploy) return null;
+    const found = new Map(); // emitter id -> {state, d, b}
+    for (const e of match.planes.values()) {
+      if (!e.alive || e.waitingDeploy || e.team === me.team || !e.seekerActive) continue;
+      if (e.lockTargetId !== me.id) continue;
+      const md = getActiveMissileDef(e);
+      if (!md || md.guidance !== "radar") continue;
+      if (e.lockState < 2 || (e.lockProgress || 0) < 0.15) continue;
+      const dx = e.x - me.x, dz = e.z - me.z;
+      const d = Math.hypot(dx, dz, e.y - me.y);
+      let b = Math.atan2(dx, dz) * 57.29578; if (b < 0) b += 360;
+      found.set(e.id, { state: e.lockState >= 3 ? 2 : 1, d, b: Math.round(b) });
+    }
+    // Semi-active missiles in flight: the launcher keeps illuminating me
+    for (const m of match.missiles) {
+      if (m.guidance !== "radar" || m.targetId !== me.id || m.team === me.team) continue;
+      const illum = m.mDef?.illum || "semi";
+      if (illum === "active") continue;
+      const e = match.planes.get(m.ownerId);
+      if (!e || !e.alive) continue;
+      const dx = e.x - me.x, dz = e.z - me.z;
+      const d = Math.hypot(dx, dz, e.y - me.y);
+      let b = Math.atan2(dx, dz) * 57.29578; if (b < 0) b += 360;
+      found.set(e.id, { state: 2, d, b: Math.round(b) });
+    }
+    if (found.size === 0) return null;
+    return Array.from(found.values())
+      .sort((a, c) => (c.state - a.state) || (a.d - c.d))
+      .slice(0, 3)
+      .map((x) => [x.b, x.state]);
   }
 
   // ==================== MAIN 30 HZ PHYSICS, AIRFIELD AAA, BOMBS, MISSILES & GUNNERS TICK ====================
