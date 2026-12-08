@@ -257,21 +257,25 @@ function renderTap(sr, rnd, taps) {
 }
 
 function renderExplosion(sr, rnd) {
-  const dur = 2.6, n = Math.floor(sr * dur), d = new Float32Array(n);
-  const body = dspSweepLowpass(dspPink(n, rnd), (t) => 2600 * Math.exp(-t * 3.0) + 70, sr);
-  const crack = dspHighpass(dspWhite(n, rnd), 700, sr);
+  // deep fireball: soft attack, big low-frequency body, long rolling tail; no hard high-frequency crack
+  const dur = 3.4, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const body = dspSweepLowpass(dspPink(n, rnd), (t) => 1100 * Math.exp(-t * 2.4) + 55, sr);
+  const mid = dspSweepLowpass(dspWhite(n, rnd), (t) => 2200 * Math.exp(-t * 7) + 160, sr);
   for (let i = 0; i < n; i++) {
     const t = i / sr;
-    const sub = Math.sin(2 * Math.PI * (72 - 30 * (1 - Math.exp(-t * 2.2))) * t) * Math.exp(-t / 0.55);
-    const rise = Math.min(1, t / 0.012);
-    d[i] = (crack[i] * Math.exp(-t / 0.014) * 0.9 + body[i] * Math.exp(-t / 0.62) * 3.2 + sub * 0.85) * rise;
+    const sub = Math.sin(2 * Math.PI * (66 - 26 * (1 - Math.exp(-t * 1.8))) * t) * Math.exp(-t / 0.75);
+    const rise = Math.min(1, t / 0.022);
+    d[i] = (mid[i] * Math.exp(-t / 0.09) * 0.7 + body[i] * Math.exp(-t / 0.95) * 3.6 + sub * 1.0) * rise;
   }
-  // falling debris: sparse clicks decaying over ~1.6 s
-  for (let k = 0; k < 90; k++) {
-    const at = 0.08 + Math.pow(rnd(), 1.6) * 1.7, s = Math.floor(at * sr), amp = (0.12 + rnd() * 0.3) * Math.exp(-at / 0.9);
-    for (let j = 0; j < 220 && s + j < n; j++) d[s + j] += (rnd() * 2 - 1) * amp * Math.exp(-j / 55);
+  // distant debris rumble (low-passed, sparse, fading)
+  const deb = new Float32Array(n);
+  for (let k = 0; k < 70; k++) {
+    const at = 0.15 + Math.pow(rnd(), 1.5) * 2.4, s = Math.floor(at * sr), amp = (0.12 + rnd() * 0.25) * Math.exp(-at / 1.2);
+    for (let j = 0; j < 400 && s + j < n; j++) deb[s + j] += (rnd() * 2 - 1) * amp * Math.exp(-j / 110);
   }
-  return dspNormalize(d, 0.95);
+  dspLowpass(deb, 1500, sr);
+  for (let i = 0; i < n; i++) d[i] += deb[i];
+  return dspNormalize(dspLowpass(d, 3000, sr), 0.95);
 }
 
 // N-wave sonic boom: sharp over-pressure, linear decay through under-pressure, snap back; then a rolling rumble.
@@ -867,7 +871,7 @@ function createAudioEngine() {
     else if (kind === "hit_confirm") playSample("hit_confirm", 0.09 * v, 1, 0);
     else if (kind === "hit_self") playSample("hit_self", 0.19 * v * jit(0.2), jit(0.12), 0.08);
     else if (kind === "kill") playSample("kill", 0.18 * v, 1, 0.05);
-    else if (kind === "explode") playSample("explode", 0.34 * v, jit(0.12), 0.35);
+    else if (kind === "explode") playSample("explode", 0.38 * v, 0.86 * jit(0.14), 0.55);
     else if (kind === "land_clean") playSample("land_clean", 0.15 * v, jit(0.1), 0.04);
     else if (kind === "land_forced") playSample("land_forced", 0.15 * v, jit(0.1), 0.12);
     else if (kind === "missile_launch") playSample("missile_launch", 0.13 * v, jit(0.08), 0.22);
