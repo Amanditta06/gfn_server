@@ -82,7 +82,8 @@ function buildWing(ctx, W, S) {
   const th = W.th || 0.24;
   const rootC = W.root, tipC = W.tip;
   const dih = W.dih || 0;
-  const k = W.crank || 0, kx = k * half, kc = W.kc ?? rootC * 0.62;
+  const k = W.crank || 0, kx = k * half;
+  const kc = W.kc ?? (k ? clamp(rootC - kx * Math.tan(W.sweepIn ?? W.sweep ?? 0), tipC * 1.2, rootC) : rootC * 0.62);
   const n = Math.min(12, Math.max(W.segs || 4, Math.ceil(half / 1.3)));
   const tIn = Math.tan(W.sweepIn ?? W.sweep ?? 0);
   const tOut = Math.tan(k ? (W.sweepOut ?? W.sweep ?? 0) : (W.sweep ?? 0));
