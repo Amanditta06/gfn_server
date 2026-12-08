@@ -2156,7 +2156,8 @@ export function attachHeavyAir(app, server, db = null) {
   const MISSILE_G_PER_TURNRATE = 30;   // airframe g limit = turnRate * 30 (early IR ~31 g ... modern IR ~65 g)
   const MISSILE_GUIDANCE_DELAY = 0.20; // seconds of unguided flight right after launch
   const MISSILE_MIN_LOCK_RANGE = 280;  // seeker cannot be fired inside this range
-  const RADAR_NOTCH_SPEED = 48; // m/s of line-of-sight speed below which the target hides in the Doppler notch
+  const RADAR_LOS_RATE_BASE = 0.16; // rad/s: seeker slew limit (+ECCM bonus); above it the track is lost
+  const RADAR_NOTCH_SPEED = 70; // m/s of line-of-sight speed below which the target hides in the Doppler notch
 
   function radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId) {
     const dx = target.x - m.x, dy = target.y - m.y, dz = target.z - m.z;
@@ -2219,6 +2220,19 @@ export function attachHeavyAir(app, server, db = null) {
       const jinkSens = clamp(1.25 - eccm * 1.2, 0.55, 1.1) * (illum === "term" ? 1.2 : 1.0);
       const p = clamp((errV - errThresh) / 130, 0, 1.2) * jinkSens * 1.1;
       if (Math.random() < p * dt) return true;
+    }
+
+    // Seeker track-rate limit: the antenna/seeker can only slew so fast. When the target maneuvers harder than the
+    // missile can follow (high line-of-sight rate), the radar loses the track. Matters most at close range.
+    if (ageSec > 0.5 && dist > 140) {
+      const rvx = target.vx - m.vx, rvy = target.vy - m.vy, rvz = target.vz - m.vz;
+      const cx = dy * rvz - dz * rvy, cy = dz * rvx - dx * rvz, cz = dx * rvy - dy * rvx;
+      const losRate = Math.hypot(cx, cy, cz) / (dist * dist);
+      const losLimit = RADAR_LOS_RATE_BASE + eccm * 0.75;
+      if (losRate > losLimit) {
+        const p = clamp((losRate - losLimit) / 0.35, 0, 1.6) * 2.2;
+        if (Math.random() < p * dt) return true;
+      }
     }
     return false;
   }
@@ -2371,7 +2385,10 @@ export function attachHeavyAir(app, server, db = null) {
           // Real airframes are g-limited: at high speed the achievable turn rate is a_max / v, so a missile
           // cannot snap onto a crossing target at close range. Seekers also stay uncaged on the rail for a
           // short time after launch (MISSILE_GUIDANCE_DELAY) so a hard break at launch is meaningful.
-          const gLimit = (mDef.gLimit || mDef.turnRate * MISSILE_G_PER_TURNRATE) * 9.81;
+          // Radar missiles are heavy: available g falls with dynamic pressure (speed^2), so a missile that bled its
+          // energy after burnout or in earlier turns cannot pull hard anymore.
+          const aeroScale = m.guidance === "radar" ? clamp((curSpd / (mDef.speed * 0.8)) ** 2, 0.12, 1) : 1;
+          const gLimit = (mDef.gLimit || mDef.turnRate * MISSILE_G_PER_TURNRATE) * 9.81 * aeroScale;
           const wMax = Math.min(mDef.turnRate * motorTurnMult, gLimit / Math.max(140, curSpd));
           const maxTurn = ageSec < MISSILE_GUIDANCE_DELAY ? 0 : wMax * dt;
           const angle = Math.acos(clamp(gimbalDot, -1, 1));
@@ -2381,7 +2398,13 @@ export function attachHeavyAir(app, server, db = null) {
             dirY + (aimDir.y - dirY) * frac,
             dirZ + (aimDir.z - dirZ) * frac
           );
-          curSpd = Math.max(185, curSpd - angle * 14 * dt);
+          if (m.guidance === "radar") {
+            // induced drag: energy lost is proportional to the turn actually flown (~3.5 m/s per g-second)
+            const turned = Math.acos(clamp(dirX * blended.x + dirY * blended.y + dirZ * blended.z, -1, 1));
+            curSpd = Math.max(160, curSpd - angle * 14 * dt - curSpd * turned * 0.55);
+          } else {
+            curSpd = Math.max(185, curSpd - angle * 14 * dt);
+          }
           dirX = blended.x; dirY = blended.y; dirZ = blended.z;
         }
       }
