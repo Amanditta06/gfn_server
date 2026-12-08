@@ -606,6 +606,7 @@ function decodeCompactFrame(msg) {
   const lockProgress = m[10] || 0;
   const incomingMissile = Boolean(m[11]);
   const nearestMissileDist = m[12] || 0;
+  const rwrLocks = Array.isArray(m[13]) ? m[13] : [];
 
   const planes = [];
   let myDecoded = null;
@@ -712,7 +713,8 @@ function decodeCompactFrame(msg) {
     lockTargetId,
     lockProgress,
     incomingMissile,
-    nearestMissileDist
+    nearestMissileDist,
+    rwrLocks
   };
 }
 
@@ -2117,6 +2119,36 @@ function computeBaseMarkerOpacity(isAllyBase, dist) {
   return clamp(1.0 - frac * 0.80, 0.20, 1.0);
 }
 
+// ==================== RADAR WARNING RECEIVER (RADAR LOCK) ====================
+function rwrLockLevel(frame) {
+  let lvl = 0;
+  for (const l of (frame?.rwrLocks || [])) if (l[1] > lvl) lvl = l[1];
+  return lvl;
+}
+
+function updateRadarLockPill(frame, alive) {
+  let el = $("radarLockWarning");
+  if (!el) {
+    const ref = $("missileWarning");
+    if (!ref) return;
+    el = document.createElement("div");
+    el.id = "radarLockWarning";
+    el.className = "warn-pill hidden";
+    el.style.background = "rgba(161,98,7,0.92)";
+    el.style.borderColor = "#facc15";
+    ref.insertAdjacentElement("afterend", el);
+  }
+  const lvl = alive ? rwrLockLevel(frame) : 0;
+  if (lvl > 0 && !frame.incomingMissile) {
+    el.textContent = lvl >= 2
+      ? "📡 RADAR LOCK — BREAK / NOTCH / FLY LOW! 📡"
+      : "📡 RADAR TRACKING YOU — MANEUVER! 📡";
+    el.classList.remove("hidden");
+  } else {
+    el.classList.add("hidden");
+  }
+}
+
 // ==================== IN-FLIGHT HUD, MACH, MISSILES, FLARES, LIVE BOMB WEIGHT & RADAR ====================
 function updatePartSchematic(me, hpPct) {
   const pt = Array.isArray(me.pt) ? me.pt : [100, 100, 100, 100];
@@ -2242,6 +2274,7 @@ function updateMatchHud(frame) {
   } else {
     rwrEl.classList.add("hidden");
   }
+  updateRadarLockPill(frame, me.alive);
 
   const fm = me.alive ? (me.fm || 0) : 0;
   const fireEl = $("fireWarning");
@@ -2742,6 +2775,41 @@ function drawAirRadar() {
     ctx.beginPath(); ctx.arc(pt.x, pt.y, p.rc === "bomber" ? 4.0 : 3.0, 0, Math.PI * 2); ctx.fill();
   }
 
+  // RWR: direction of enemy radars that are tracking / locking me (bearing only, like a real RWR)
+  for (const l of (latestFrame?.rwrLocks || [])) {
+    const brg = (l[0] * Math.PI) / 180;
+    const rel = brg - myHeading;               // 0 = straight ahead (top of the scope)
+    const locked = l[1] >= 2;
+    const blink = locked || (Math.floor(performance.now() / 300) % 2 === 0);
+    if (!blink) continue;
+    const tx = cx + Math.sin(rel) * (rad - 3);
+    const ty = cy - Math.cos(rel) * (rad - 3);
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.translate(tx, ty);
+    ctx.rotate(rel);
+    ctx.fillStyle = locked ? "#fde047" : "#fbbf24";
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -1);
+    ctx.lineTo(-6, 9);
+    ctx.lineTo(6, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    ctx.strokeStyle = locked ? "rgba(253,224,71,0.55)" : "rgba(251,191,36,0.35)";
+    ctx.lineWidth = locked ? 2 : 1;
+    ctx.setLineDash(locked ? [] : [4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(rel) * (rad - 12), cy - Math.cos(rel) * (rad - 12));
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.globalAlpha = 1.0;
   ctx.fillStyle = "#4ade80";
   ctx.beginPath();
@@ -3120,7 +3188,7 @@ function animate(nowMs) {
     const effThr = engineHp <= 0 ? 0 : thrVal * (0.35 + 0.65 * (engineHp / 100));
     SFX.updateEngine(true, effThr, spd / def.maxSpeed, stlVal, def.mass >= 4000, Boolean(def.isJet), Boolean(def.afterburner));
     SFX.updateSeekerTone(latestFrame?.missileMode, latestFrame?.lockState || 0, nowMs * 0.001);
-    SFX.updateRwrWarning(Boolean(latestFrame?.incomingMissile), dt);
+    SFX.updateRwrWarning(Boolean(latestFrame?.incomingMissile), dt, rwrLockLevel(latestFrame));
 
     const canFireFront = !gunnerMode && p.hfg && p.ammo > 0;
     const canFireTurret = gunnerMode && p.gc > 0;
