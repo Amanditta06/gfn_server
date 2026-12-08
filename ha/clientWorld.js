@@ -7,6 +7,9 @@
 
 import * as THREE from "three";
 import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
+import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
+
+patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile)
 import {
   HA_CONFIG,
   TEAM_BASES,
@@ -1921,6 +1924,7 @@ export function createHeavyAirWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  applyToneMapping(renderer, 1.0);
 
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.5, 8600);
   const hangarCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 260);
@@ -1933,6 +1937,11 @@ export function createHeavyAirWorld(canvas) {
   const sun  = new THREE.DirectionalLight(0xfffbeb, 1.35);
   sun.position.set(800, 1400, 600);
   scene.add(hemi, sun);
+
+  const skyDome = createSkyDome(sun.position);
+  scene.add(skyDome.mesh);
+  const blobShadows = createBlobShadows(scene, 24);
+  const shadowEntries = [];
 
   const bombSight = buildBombSightMarker();
   scene.add(bombSight.group);
@@ -1959,6 +1968,7 @@ export function createHeavyAirWorld(canvas) {
     scene.background = new THREE.Color(m.skyColor || 0x7cb8e4);
     scene.fog = new THREE.FogExp2(m.fogColor || 0x9ec8e6, m.fogDensity || 0.00016);
     sun.color.setHex(m.sunColor || 0xfffbeb);
+    skyDome.setColors(m.skyColor || 0x7cb8e4, m.fogColor || 0x9ec8e6, m.sunColor || 0xfffbeb);
 
     const groundHex =
       m.biome === "desert" ? 0x8c734b :
@@ -1987,6 +1997,7 @@ export function createHeavyAirWorld(canvas) {
     const ph = destCanvas.height || 138;
     if (!miniRenderer) {
       miniRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      applyToneMapping(miniRenderer, 1.0);
       miniRenderer.setPixelRatio(1);
       miniRenderer.setSize(pw, ph);
       miniScene = new THREE.Scene();
@@ -3205,6 +3216,17 @@ export function createHeavyAirWorld(canvas) {
     }
 
     camera.updateMatrixWorld();
+    skyDome.follow(camera.position);
+    let si = 0;
+    for (const ent of planeEnts.values()) {
+      let se = shadowEntries[si];
+      if (!se) { se = { root: null, x: 0, y: 0, z: 0, ent: null }; shadowEntries[si] = se; }
+      se.root = ent.meshObj.root; se.ent = ent;
+      se.x = ent.curPos.x; se.y = ent.curPos.y; se.z = ent.curPos.z;
+      si++;
+    }
+    shadowEntries.length = si;
+    blobShadows.update(shadowEntries, (x, z) => sampleSurfaceHeight(x, z, mapId), true);
     renderer.render(scene, camera);
   }
 
