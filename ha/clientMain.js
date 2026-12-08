@@ -25,6 +25,7 @@ import {
   sampleSurfaceHeight,
   hasTerrainLineOfSight,
   stepFlightKinematics,
+  getSpotRangeForAircraft,
   quatNormalize,
   quatMultiply
 } from "./catalog.js";
@@ -238,6 +239,8 @@ const keys = { w: false, s: false, a: false, d: false, c: false, j: false, x: fa
 let hitMarkerTimer = 0;
 let lastFireSfxAt = 0;
 let lastFrameMs = performance.now();
+const PRED_FIXED_DT = 1 / 120;
+let predAccumulator = 0;
 let lastRadarMs = 0;
 let lastHudPredMs = 0;
 
@@ -651,6 +654,7 @@ function decodeCompactFrame(msg) {
       fm: (flags >> 5) & 15,
       gm: (flags & 512) ? 1 : 0,
       wd: (flags & 1024) ? 1 : 0,
+      hid: (flags & 2048) ? 1 : 0,
       gr: meta.gr,
       hfg: meta.hfg,
       gc: meta.gc,
@@ -1695,6 +1699,7 @@ const net = createNetClient({
   onClose: () => {
     $("authSubmitBtn").disabled = true;
     SFX.silenceEngine();
+    if (inMatch) enterHangarView();
     if (loggedIn) addToast("Lost connection to Heavy Air — reconnecting...", "#f87171");
   },
   onMessage: (msg) => {
@@ -2061,15 +2066,6 @@ function showMatchEndModal(msg) {
 }
 
 // ==================== REALISTIC RADAR SPOTTING & DISTANCE OPACITY ====================
-function getSpotRangeForAircraft(acId) {
-  const def = AIRCRAFT[acId];
-  const tier = def?.tier || 1;
-  if (tier >= 9) return 4600;
-  if (tier >= 7) return 3500;
-  if (tier >= 5) return 2550;
-  return def?.roleClass === "interceptor" ? 2000 : 1800;
-}
-
 function computeSpottedEnemies(frame, mySt) {
   const result = new Map();
   if (!frame || !Array.isArray(frame.planes) || !mySt) return result;
@@ -2077,7 +2073,7 @@ function computeSpottedEnemies(frame, mySt) {
   const allies = [];
   const enemies = [];
   for (const p of frame.planes) {
-    if (!p.alive || p.wd) continue;
+    if (!p.alive || p.wd || p.hid) continue;
     const st = world.getPlaneRenderState(p.id);
     const pos = st ? { x: st.x, y: st.y, z: st.z } : { x: p.x, y: p.y, z: p.z };
     const entry = { p, x: pos.x, y: pos.y, z: pos.z, spotRange: getSpotRangeForAircraft(p.ac) };
@@ -3082,8 +3078,13 @@ function animate(nowMs) {
   const curInp = getCurrentFlightInput();
   if (localPred && localPred.alive) {
     const myDef = AIRCRAFT[localPred.aircraftId] || AIRCRAFT.sopwith_camel;
-    stepFlightKinematics(localPred, myDef, curInp, dt, currentMapId, true);
-    applySmoothReconciliation(dt);
+    // Fixed-timestep prediction: constant sub-steps (deterministic, independent of the display frame rate).
+    predAccumulator = Math.min(predAccumulator + dt, PRED_FIXED_DT * 8);
+    while (predAccumulator >= PRED_FIXED_DT) {
+      predAccumulator -= PRED_FIXED_DT;
+      stepFlightKinematics(localPred, myDef, curInp, PRED_FIXED_DT, currentMapId, true);
+      applySmoothReconciliation(PRED_FIXED_DT);
+    }
 
     if (nowMs - lastHudPredMs >= 50) {
       lastHudPredMs = nowMs;
