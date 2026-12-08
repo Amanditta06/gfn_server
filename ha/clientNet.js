@@ -278,26 +278,32 @@ function renderExplosion(sr, rnd) {
   return dspNormalize(dspLowpass(d, 3000, sr), 0.95);
 }
 
-// N-wave sonic boom: sharp over-pressure, linear decay through under-pressure, snap back; then a rolling rumble.
+// N-wave sonic boom: two dry, sharp cracks ("pá-pá": bow shock + tail shock) with only a short low thud behind them.
 function renderSonicBoom(sr, rnd) {
-  const dur = 3.6, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const dur = 1.6, n = Math.floor(sr * dur), d = new Float32Array(n);
   const addN = (at, amp, len) => {
     const s = Math.floor(at * sr), L = Math.floor(len * sr);
     for (let j = 0; j < L && s + j < n; j++) {
       const x = j / L;
-      const rise = Math.min(1, j / (0.0009 * sr));
-      d[s + j] += amp * rise * (1 - 2 * x) * (x < 0.97 ? 1 : (1 - x) / 0.03);
+      const rise = Math.min(1, j / (0.0006 * sr));
+      d[s + j] += amp * rise * (1 - 2 * x) * (x < 0.96 ? 1 : (1 - x) / 0.04);
     }
   };
-  addN(0.0, 1.0, 0.095);
-  addN(0.074, 0.62, 0.085);       // tail shock
-  dspLowpass(d, 3800, sr);
-  const rumble = dspSweepLowpass(dspPink(n, rnd), (t) => 330 * Math.exp(-t * 1.5) + 60, sr);
+  addN(0.0, 1.0, 0.060);
+  addN(0.135, 0.85, 0.060);      // second crack clearly separated
+  // brittle crack texture riding on each shock
+  const crack = dspHighpass(dspWhite(n, rnd), 1100, sr);
+  for (const [at, amp] of [[0, 0.55], [0.135, 0.5]]) {
+    const s = Math.floor(at * sr);
+    for (let j = 0; j < 900 && s + j < n; j++) d[s + j] += crack[s + j] * amp * Math.exp(-j / 160);
+  }
+  dspLowpass(d, 5200, sr);
+  const thud = dspSweepLowpass(dspPink(n, rnd), (t) => 260 * Math.exp(-t * 5) + 70, sr);
   for (let i = 0; i < n; i++) {
     const t = i / sr;
-    const roll = (1 - Math.exp(-t / 0.05)) * Math.exp(-t / 0.95);
-    const sub = Math.sin(2 * Math.PI * (58 - 14 * Math.min(1, t / 1.5)) * t) * Math.exp(-t / 0.7);
-    d[i] += rumble[i] * roll * 4.0 + sub * 0.5 * (1 - Math.exp(-t / 0.03));
+    const s1 = (1 - Math.exp(-t / 0.004)) * Math.exp(-t / 0.16);
+    const s2 = t > 0.135 ? (1 - Math.exp(-(t - 0.135) / 0.004)) * Math.exp(-(t - 0.135) / 0.2) : 0;
+    d[i] += thud[i] * (s1 + s2) * 1.6 + Math.sin(2 * Math.PI * 62 * t) * (s1 + s2) * 0.28;
   }
   return dspNormalize(d, 0.95);
 }
@@ -382,8 +388,24 @@ function createAudioEngine() {
   let lockClock = 0;
   let rwrClock = 0;
 
+  const MISSILE_VOICES = 4;
+  const missileVoices = [];
+  let lisX = 0, lisY = 0, lisZ = 0;
+
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
+  }
+
+  function makePanner(x, y, z, ref = 140, rolloff = 0.7) {
+    const p = ctx.createPanner();
+    p.panningModel = "equalpower";   // clear left/right on any speakers (HRTF is subtle for low-frequency booms)
+    p.distanceModel = "inverse";
+    p.refDistance = ref;
+    p.rolloffFactor = rolloff;
+    p.maxDistance = 14000;
+    if (p.positionX) { p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z; }
+    else p.setPosition(x, y, z);
+    return p;
   }
 
   function ensureContext() {
@@ -627,6 +649,17 @@ function createAudioEngine() {
     whistleNoiseFilter.connect(whistleNoiseGain);
     whistleNoiseGain.connect(masterGain);
 
+    // 4b. Spatial missile voices (rocket motor hiss in 3D, Doppler-shifted)
+    for (let i = 0; i < MISSILE_VOICES; i++) {
+      const src = loopSrc(pink, 1.0);
+      const hp = biquad("highpass", 500, 0.6);
+      const lp = biquad("lowpass", 5200, 0.6);
+      const g = gainNode(0);
+      const pn = makePanner(0, 0, 0, 90, 1.0);
+      src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(pn); pn.connect(masterGain);
+      missileVoices.push({ src, lp, g, pn });
+    }
+
     // 5. IR / Radar Seeker Tone
     seekerOsc = ctx.createOscillator();
     seekerOsc.type = "sawtooth";
@@ -684,6 +717,7 @@ function createAudioEngine() {
     for (const g of [nearPropGain, nearJetGain, nearJetHissGain, nearJetWhineGain, whistleGain, whistleNoiseGain]) {
       g.gain.setTargetAtTime(0, t, 0.05);
     }
+    for (const v of missileVoices) v.g.gain.setTargetAtTime(0, t, 0.05);
     seekerGain.gain.setTargetAtTime(0, t, 0.03);
     rwrGain.gain.setTargetAtTime(0, t, 0.03);
     if (lockGain) lockGain.gain.setTargetAtTime(0, t, 0.03);
@@ -771,11 +805,11 @@ function createAudioEngine() {
     nearWhineOscs.forEach((o, i) => o.frequency.setTargetAtTime(whine * (i === 0 ? 1 : 2.01), t, 0.06));
     nearJetWhineGain.gain.setTargetAtTime(jLvl * 0.008, t, 0.08);
 
-    const wf = clamp(3300 * whistleDoppler, 1100, 4600);
+    const wf = clamp(4300 * whistleDoppler, 1500, 6000);
     whistleOsc.frequency.setTargetAtTime(wf, t, 0.05);
     whistleNoiseFilter.frequency.setTargetAtTime(wf, t, 0.05);
-    whistleGain.gain.setTargetAtTime(wLvl * 0.014, t, 0.12);
-    whistleNoiseGain.gain.setTargetAtTime(wLvl * 0.22, t, 0.12);
+    whistleGain.gain.setTargetAtTime(wLvl * 0.04, t, 0.07);
+    whistleNoiseGain.gain.setTargetAtTime(wLvl * 0.60, t, 0.07);
   }
 
   // Missile seeker tone: state 0=off, 1=searching (low growl), 2=acquiring (pulsing), 3=LOCKED (solid high tone)
@@ -860,6 +894,89 @@ function createAudioEngine() {
     src.start();
   }
 
+  // Listener = the camera. Call every frame.
+  function setListener(px, py, pz, fx, fy, fz, ux, uy, uz) {
+    if (!ctx || !engInit) return;
+    lisX = px; lisY = py; lisZ = pz;
+    const L = ctx.listener, t = ctx.currentTime;
+    if (L.positionX) {
+      L.positionX.setValueAtTime(px, t); L.positionY.setValueAtTime(py, t); L.positionZ.setValueAtTime(pz, t);
+      L.forwardX.setValueAtTime(fx, t); L.forwardY.setValueAtTime(fy, t); L.forwardZ.setValueAtTime(fz, t);
+      L.upX.setValueAtTime(ux, t); L.upY.setValueAtTime(uy, t); L.upZ.setValueAtTime(uz, t);
+    } else {
+      L.setPosition(px, py, pz);
+      L.setOrientation(fx, fy, fz, ux, uy, uz);
+    }
+  }
+
+  const POS_BANKS = {
+    // bank, gain, base playbackRate, reverb send
+    explode: ["explode", 0.62, 0.86, 0.55],
+    missile_launch: ["missile_launch", 0.30, 1.0, 0.22],
+    flare: ["flare", 0.16, 1.0, 0.08],
+    cannon: ["cannon", 0.30, 1.0, 0.18],
+    mg: ["mg", 0.22, 1.0, 0.10]
+  };
+
+  // One-shot placed in the 3D world: distance attenuation, HRTF direction, air absorption (far = muffled),
+  // speed-of-sound delay, and more reverb with distance.
+  function playAt(kind, x, y, z, vol = 0.85, extraDelay = 0) {
+    if (muted) return;
+    if (!ensureContext()) return;
+    const cfg = POS_BANKS[kind];
+    const list = cfg && oneShots[cfg[0]];
+    if (!list || !list.length) return;
+    const v = clamp(vol, 0.05, 1.0);
+    const dist = Math.hypot(x - lisX, y - lisY, z - lisZ);
+    if (dist > 9000) return;
+    const t0 = ctx.currentTime + Math.min(1.6, dist / 650) + extraDelay;
+
+    const src = ctx.createBufferSource();
+    src.buffer = list[(Math.random() * list.length) | 0];
+    src.playbackRate.value = cfg[2] * (1 + (Math.random() - 0.5) * 0.12);
+    const g = ctx.createGain();
+    g.gain.value = cfg[1] * v;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = clamp(16000 / (1 + dist / 260), 650, 16000);
+    const pn = makePanner(x, y, z, 140, 0.7);
+    src.connect(g); g.connect(lp); lp.connect(pn); pn.connect(sfxBus);
+    const send = ctx.createGain();
+    // the reverb tail is not spatialised, so apply the same distance falloff to it by hand
+    const distAtt = 140 / (140 + 0.7 * Math.max(0, dist - 140));
+    send.gain.value = cfg[3] * (0.5 + Math.min(1, dist / 2500)) * distAtt * 1.3;
+    lp.connect(send); send.connect(reverbIn);
+    src.start(t0);
+  }
+
+  // Rocket-motor voices for the nearest few missiles (not own): list items {x,y,z,vx,vy,vz}
+  function updateMissileVoices(list, machSpeed = 285) {
+    if (!ctx || !engInit || muted) return;
+    const t = ctx.currentTime;
+    const arr = (list || []).map((m) => ({ m, d: Math.hypot(m.x - lisX, m.y - lisY, m.z - lisZ) }))
+      .filter((o) => o.d < 3200).sort((a, b) => a.d - b.d).slice(0, MISSILE_VOICES);
+    for (let i = 0; i < MISSILE_VOICES; i++) {
+      const v = missileVoices[i];
+      if (!v) continue;
+      const o = arr[i];
+      if (!o) { v.g.gain.setTargetAtTime(0, t, 0.08); continue; }
+      const m = o.m, dist = Math.max(1, o.d);
+      const dx = m.x - lisX, dy = m.y - lisY, dz = m.z - lisZ;
+      const spd = Math.hypot(m.vx, m.vy, m.vz) || 1;
+      const vToward = -((m.vx * dx + m.vy * dy + m.vz * dz) / dist);
+      const doppler = clamp(machSpeed / Math.max(machSpeed * 0.12, machSpeed - vToward), 0.55, 1.5);
+      // supersonic missile outruns its own noise: nearly silent while it closes, loud after it passes
+      const gate = (spd > machSpeed && vToward > 0) ? 0.1 : 1;
+      const burn = clamp((spd - 240) / 360, 0.25, 1);
+      if (v.pn.positionX) {
+        v.pn.positionX.setTargetAtTime(m.x, t, 0.04); v.pn.positionY.setTargetAtTime(m.y, t, 0.04); v.pn.positionZ.setTargetAtTime(m.z, t, 0.04);
+      } else v.pn.setPosition(m.x, m.y, m.z);
+      v.src.playbackRate.setTargetAtTime(clamp(doppler, 0.6, 1.5), t, 0.05);
+      v.lp.frequency.setTargetAtTime(clamp(6200 * doppler / (1 + dist / 1800), 900, 7000), t, 0.06);
+      v.g.gain.setTargetAtTime(0.34 * burn * gate, t, 0.08);
+    }
+  }
+
   function play(kind, vol = 0.85) {
     if (muted) return;
     if (!ensureContext()) return;
@@ -876,7 +993,7 @@ function createAudioEngine() {
     else if (kind === "land_forced") playSample("land_forced", 0.15 * v, jit(0.1), 0.12);
     else if (kind === "missile_launch") playSample("missile_launch", 0.13 * v, jit(0.08), 0.22);
     else if (kind === "flare") playSample("flare", 0.10 * v, jit(0.1), 0.08);
-    else if (kind === "sonic_boom") playSample("sonic_boom", 0.55 * v, jit(0.08), 0.5);
+    else if (kind === "sonic_boom") playSample("sonic_boom", 0.55 * v, jit(0.06), 0.10);
   }
 
   return {
@@ -887,6 +1004,9 @@ function createAudioEngine() {
     updateNearbyEngines,
     updateSeekerTone,
     updateRwrWarning,
+    setListener,
+    updateMissileVoices,
+    playAt,
     play
   };
 }
