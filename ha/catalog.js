@@ -493,18 +493,60 @@ export function sampleSurfaceHeight(x, z, mapId = "kursk_fields") {
   return h;
 }
 
-// ==================== SHARED DETERMINISTIC CLOUDS & TERRAIN LOS (FOR RADAR & VISUALS) ====================
-const CLOUD_CACHE = new Map();
+// ==================== WEATHER + SHARED DETERMINISTIC CLOUDS & TERRAIN LOS (FOR RADAR & VISUALS) ====================
+// One weather id per match (picked by the server, sent in match_start). Server and client build the SAME cloud list from
+// (mapId, weather), so what you see is exactly what blocks radar / seekers.
+//   cover  : multiplier of the cloud count        size : multiplier of cloud width/depth       thick : multiplier of cloud height
+//   base   : vertical shift of the cloud layer    dark : 0..1 how grey/dark the clouds, sky and fog get
+//   rain   : 0..1 rain intensity                  fog  : multiplier of the fog density          light: multiplier of sun/sky light
+//   bolt   : thunder & lightning
+export const WEATHER = {
+  clear:    { id: "clear",    name: "Clear Skies",      icon: "☀️", cover: 0.30, size: 0.75, thick: 0.85, base:    0, dark: 0.00, rain: 0.00, fog: 1.0, light: 1.00, sun: 1.00, bolt: false, w: 30 },
+  partly:   { id: "partly",   name: "Scattered Clouds", icon: "⛅", cover: 1.00, size: 1.00, thick: 1.00, base:    0, dark: 0.05, rain: 0.00, fog: 1.1, light: 0.97, sun: 0.90, bolt: false, w: 30 },
+  overcast: { id: "overcast", name: "Overcast",         icon: "☁️", cover: 1.75, size: 1.55, thick: 1.25, base: -140, dark: 0.38, rain: 0.00, fog: 1.9, light: 0.78, sun: 0.30, bolt: false, w: 16 },
+  rain:     { id: "rain",     name: "Rain",             icon: "🌧️", cover: 1.90, size: 1.75, thick: 1.40, base: -200, dark: 0.58, rain: 0.60, fog: 3.2, light: 0.64, sun: 0.12, bolt: false, w: 15 },
+  storm:    { id: "storm",    name: "Thunderstorm",     icon: "⛈️", cover: 2.00, size: 2.15, thick: 2.00, base: -250, dark: 0.82, rain: 1.00, fog: 5.0, light: 0.50, sun: 0.00, bolt: true,  w: 9 }
+};
+export const WEATHER_LIST = Object.values(WEATHER);
 
-export function getMapClouds(mapId = "kursk_fields") {
+export function getWeatherDef(id) {
+  return WEATHER[id] || WEATHER.partly;
+}
+
+/** "random"/unknown -> a weighted random pick (deserts lean clear, arctic leans grey). `rand` is injectable for tests. */
+export function resolveWeather(pref, mapDef = null, rand = Math.random) {
+  if (typeof pref === "string" && WEATHER[pref]) return pref;
+  const biome = mapDef && mapDef.biome;
+  let total = 0;
+  const ws = WEATHER_LIST.map((w) => {
+    let k = w.w;
+    if (biome === "desert") k *= (w.id === "clear" ? 2.4 : w.id === "partly" ? 1.2 : w.id === "storm" ? 0.5 : w.id === "rain" ? 0.35 : 0.6);
+    else if (biome === "arctic") k *= (w.id === "overcast" ? 1.8 : w.id === "clear" ? 0.8 : 1.0);
+    else if (biome === "ocean" || biome === "coast") k *= (w.id === "storm" ? 1.4 : w.id === "rain" ? 1.25 : 1.0);
+    total += k;
+    return k;
+  });
+  let r = rand() * total;
+  for (let i = 0; i < ws.length; i++) { r -= ws[i]; if (r <= 0) return WEATHER_LIST[i].id; }
+  return "partly";
+}
+
+const CLOUD_CACHE = new Map();
+const MAX_CLOUDS = 150;
+
+export function getMapClouds(mapId = "kursk_fields", weather = "partly") {
   const id = MAPS[mapId] ? mapId : "kursk_fields";
-  let list = CLOUD_CACHE.get(id);
+  const wd = getWeatherDef(weather);
+  const key = id + "|" + wd.id;
+  let list = CLOUD_CACHE.get(key);
   if (list) return list;
 
   const m = getMapDef(id);
   const s = m.seed || 11.3;
-  const cloudCount = m.biome === "desert" ? 40 : 80;
+  const baseCount = m.biome === "desert" ? 40 : 80;
+  const cloudCount = Math.min(MAX_CLOUDS, Math.max(6, Math.round(baseCount * wd.cover)));
   list = [];
+  let minY = Infinity, maxY = -Infinity;
 
   for (let i = 0; i < cloudCount; i++) {
     const h1 = Math.sin(i * 41.3 + s) * 43758.5453;
@@ -513,23 +555,31 @@ export function getMapClouds(mapId = "kursk_fields") {
     const r2 = h2 - Math.floor(h2);
     const h3 = Math.sin(i * 19.9 + s * 0.8) * 18421.77;
     const r3 = h3 - Math.floor(h3);
+    const h4 = Math.sin(i * 7.3 + s * 1.7) * 9871.337;
+    const r4 = h4 - Math.floor(h4);
 
+    // a few clouds per layer are much bigger than the rest (towering cells in a storm, wide banks when overcast)
+    const giant = r4 > 0.84 ? 1 + (wd.size - 0.7) * 0.55 : 1;
     const cx = (r1 - 0.5) * 8600;
     const cz = (r2 - 0.5) * 8600;
-    const cy = 540 + r3 * 980;
-    const cw = 115 + r1 * 160;
-    const cd = 95 + r2 * 140;
-    const ch = 30 + r3 * 34;
+    const cy = Math.max(260, 540 + r3 * 980 + wd.base);
+    const cw = (115 + r1 * 160) * wd.size * giant;
+    const cd = (95 + r2 * 140) * wd.size * giant;
+    const ch = (30 + r3 * 34) * wd.thick * Math.sqrt(wd.size) * (giant > 1 ? 1.25 : 1);
 
     list.push({ cx, cy, cz, cw, ch, cd });
+    if (cy - ch * 1.0 < minY) minY = cy - ch * 1.0;
+    if (cy + ch * 1.5 > maxY) maxY = cy + ch * 1.5;
   }
-  CLOUD_CACHE.set(id, list);
+  list.minY = minY;
+  list.maxY = maxY;
+  CLOUD_CACHE.set(key, list);
   return list;
 }
 
-export function isPointInCloud(x, y, z, mapId = "kursk_fields") {
-  if (y < 480 || y > 1650) return false;
-  const clouds = getMapClouds(mapId);
+export function isPointInCloud(x, y, z, mapId = "kursk_fields", weather = "partly") {
+  const clouds = getMapClouds(mapId, weather);
+  if (y < clouds.minY || y > clouds.maxY) return false;
   for (let i = 0; i < clouds.length; i++) {
     const c = clouds[i];
     if (
@@ -543,10 +593,10 @@ export function isPointInCloud(x, y, z, mapId = "kursk_fields") {
   return false;
 }
 
-export function isSegmentInCloud(ax, ay, az, bx, by, bz, mapId = "kursk_fields") {
-  if (isPointInCloud(bx, by, bz, mapId)) return true;
+export function isSegmentInCloud(ax, ay, az, bx, by, bz, mapId = "kursk_fields", weather = "partly") {
+  if (isPointInCloud(bx, by, bz, mapId, weather)) return true;
   for (const t of [0.35, 0.65, 0.85]) {
-    if (isPointInCloud(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, mapId)) {
+    if (isPointInCloud(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t, mapId, weather)) {
       return true;
     }
   }
