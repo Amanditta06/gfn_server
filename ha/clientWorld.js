@@ -2216,6 +2216,20 @@ export function createHeavyAirWorld(canvas) {
   const tmpLook      = new THREE.Vector3();
   const tmpFxPos     = new THREE.Vector3();
   const tmpV0        = new THREE.Vector3();
+  let audioHooks = null;
+  const tmpCamFwd = new THREE.Vector3(), tmpCamUp = new THREE.Vector3();
+  function setAudioHooks(h) { audioHooks = h || null; }
+  function getCameraPose() {
+    camera.getWorldDirection(tmpCamFwd);
+    tmpCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    return { x: camera.position.x, y: camera.position.y, z: camera.position.z,
+      fx: tmpCamFwd.x, fy: tmpCamFwd.y, fz: tmpCamFwd.z, ux: tmpCamUp.x, uy: tmpCamUp.y, uz: tmpCamUp.z };
+  }
+  function getMissileAudioStates() {
+    const out = [];
+    for (const e of activeMissiles.values()) if (!e.own) out.push({ x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz });
+    return out;
+  }
   const tmpV1        = new THREE.Vector3();
   const tmpQ0        = new THREE.Quaternion();
   const tmpQ1        = new THREE.Quaternion();
@@ -2530,9 +2544,11 @@ export function createHeavyAirWorld(canvas) {
           tx: x, ty: y, tz: z,
           vx, vy, vz,
           visOffX, visOffY, visOffZ,
-          smokeCd: 0
+          smokeCd: 0,
+          own: Boolean(pose && pose.ent.id === myId)
         };
         activeMissiles.set(id, ent);
+        if (!ent.own && audioHooks && audioHooks.missileLaunch) audioHooks.missileLaunch(x, y, z);
       } else {
         ent.tx = x; ent.ty = y; ent.tz = z;
         ent.vx = vx; ent.vy = vy; ent.vz = vz;
@@ -2697,6 +2713,7 @@ export function createHeavyAirWorld(canvas) {
           spawnBomb(bx, by, bz, bvx, bvy, bvz);
         } else if (kind === 4) {
           spawnBombExplosion(ev[1], ev[2], ev[3], ev[4] === 1);
+          if (audioHooks && audioHooks.explosion) audioHooks.explosion(ev[1], ev[2], ev[3], ev[4] === 1);
         } else if (kind === 5) {
           let fx = ev[1], fy = ev[2], fz = ev[3], fvx = ev[4], fvy = ev[5], fvz = ev[6];
           const pose = ev.length > 7 ? getLiveOwnerPose(ev[7], localPred, myId) : null;
@@ -3308,6 +3325,9 @@ export function createHeavyAirWorld(canvas) {
     projectToScreen,
     getPlaneRenderState,
     getAllPlaneRenderStates,
+    setAudioHooks,
+    getCameraPose,
+    getMissileAudioStates,
     resize
   };
 }
