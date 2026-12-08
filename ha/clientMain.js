@@ -2880,14 +2880,6 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
       }
     }
 
-    // High squeal with falling Doppler pitch: only after a fast jet has gone by (receding, cone passed).
-    if (isJet && coneReached && dist < 2600) {
-      const fast = clamp((spd / C - 0.62) / 0.4, 0, 1);
-      const receding = clamp(-vToward / (0.35 * spd), 0, 1);
-      const wl = fast * fast * (3 - 2 * fast) * receding * Math.pow(1 - dist / 2600, 1.3);
-      if (wl > bestWhistle) { bestWhistle = wl; bestWhistleDoppler = doppler; }
-    }
-
     let sb = sonicBoomState.get(st.id);
     if (!sb) {
       sb = {
@@ -2897,6 +2889,20 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
         lastBoomAt: 0
       };
       sonicBoomState.set(st.id, sb);
+    }
+
+    // High squeal with falling Doppler pitch: only right after a fast jet has gone by (receding, cone passed),
+    // fading out quickly with time and distance.
+    if (isJet && coneReached && vToward < 0 && dist < 1500) {
+      if (!sb.passAt) sb.passAt = nowMs;
+      const el = (nowMs - sb.passAt) / 1000;
+      const fast = clamp((spd / C - 0.62) / 0.4, 0, 1);
+      const receding = clamp(-vToward / (0.35 * spd), 0, 1);
+      const timeFade = el < 1.6 ? Math.exp(-el / 0.6) : 0;
+      const wl = fast * fast * (3 - 2 * fast) * receding * timeFade * Math.pow(1 - dist / 1500, 1.3);
+      if (wl > bestWhistle) { bestWhistle = wl; bestWhistleDoppler = doppler; }
+    } else if (vToward >= 0 || !coneReached) {
+      sb.passAt = 0;
     }
 
     const crossedMachCone = isSupersonic && sb.prevConePhase < 0 && conePhase >= 0 && dist <= BOOM_MAX_DIST;
