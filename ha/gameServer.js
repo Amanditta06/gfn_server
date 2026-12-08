@@ -1995,7 +1995,7 @@ export function attachHeavyAir(app, server, db = null) {
       const dy = other.y - plane.y;
       const dz = other.z - plane.z;
       const dist = Math.hypot(dx, dy, dz);
-      if (dist < 120 || dist > mDef.maxRange) continue;
+      if (dist < MISSILE_MIN_LOCK_RANGE || dist > mDef.maxRange) continue;
 
       const toDir = { x: dx / dist, y: dy / dist, z: dz / dist };
       const align = dot3(basis.fwd, toDir);
@@ -2153,6 +2153,9 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   // ==================== RADAR MISSILE TRACKING (NO CHAFF; NOTCH / JINK / ILLUMINATION) ====================
+  const MISSILE_G_PER_TURNRATE = 30;   // airframe g limit = turnRate * 30 (early IR ~31 g ... modern IR ~65 g)
+  const MISSILE_GUIDANCE_DELAY = 0.20; // seconds of unguided flight right after launch
+  const MISSILE_MIN_LOCK_RANGE = 280;  // seeker cannot be fired inside this range
   const RADAR_NOTCH_SPEED = 48; // m/s of line-of-sight speed below which the target hides in the Doppler notch
 
   function radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId) {
@@ -2226,6 +2229,7 @@ export function attachHeavyAir(app, server, db = null) {
     for (const p of match.planes.values()) {
       p.incomingMissile = false;
       p.nearestMissileDist = 0;
+      p.threatMissile = null;
     }
 
     for (let i = match.missiles.length - 1; i >= 0; i--) {
@@ -2274,6 +2278,8 @@ export function attachHeavyAir(app, server, db = null) {
           p.incomingMissile = true;
           if (p.nearestMissileDist === 0 || pdist < p.nearestMissileDist) {
             p.nearestMissileDist = pdist;
+            // remembered for bot defensive AI (nearest missile that actually threatens this aircraft)
+            p.threatMissile = { x: m.x, y: m.y, z: m.z, dist: pdist, radar: m.guidance === "radar" };
           }
         }
       }
@@ -2362,7 +2368,12 @@ export function attachHeavyAir(app, server, db = null) {
           m.targetId = null;
         } else {
           const motorTurnMult = ageSec <= burnSec ? 1.0 : 0.72;
-          const maxTurn = mDef.turnRate * motorTurnMult * dt;
+          // Real airframes are g-limited: at high speed the achievable turn rate is a_max / v, so a missile
+          // cannot snap onto a crossing target at close range. Seekers also stay uncaged on the rail for a
+          // short time after launch (MISSILE_GUIDANCE_DELAY) so a hard break at launch is meaningful.
+          const gLimit = (mDef.gLimit || mDef.turnRate * MISSILE_G_PER_TURNRATE) * 9.81;
+          const wMax = Math.min(mDef.turnRate * motorTurnMult, gLimit / Math.max(140, curSpd));
+          const maxTurn = ageSec < MISSILE_GUIDANCE_DELAY ? 0 : wMax * dt;
           const angle = Math.acos(clamp(gimbalDot, -1, 1));
           const frac = angle > 1e-4 ? Math.min(1, maxTurn / angle) : 1;
           const blended = normalize3(
@@ -2817,7 +2828,44 @@ export function attachHeavyAir(app, server, db = null) {
     const aaAvoidRadius = getAirfieldAaRange(match.tierMax || 1) + 280;
     const distEnemyRw = Math.hypot(plane.x - enemyRw.x, plane.z - enemyRw.z);
 
-    if (plane.incomingMissile && plane.flares > 0 && Math.random() < 1.5 * dt) {
+    // ---- Defensive reactions to the missile alarm and the radar-lock warning (human-like delay, not every bot reacts) ----
+    let defend = null;
+    const tm = plane.threatMissile;
+    if (tm) {
+      if (!ai.warnSince) {
+        ai.warnSince = now;
+        ai.warnReacts = Math.random() < 0.85;
+        ai.warnDelay = 350 + Math.random() * 650;
+      }
+      if (ai.warnReacts && now - ai.warnSince >= ai.warnDelay) {
+        defend = { x: tm.x, z: tm.z, radar: tm.radar, dist: tm.dist };
+      }
+    } else {
+      ai.warnSince = 0;
+      if (now >= (ai.nextRwrCheckAt || 0)) {
+        ai.nextRwrCheckAt = now + 200;
+        const lk = computeRwrLocks(match, plane);
+        const solid = lk ? lk.find((l) => l[1] >= 2) : null;
+        ai.lockBrg = solid ? solid[0] : null;
+      }
+      if (ai.lockBrg !== null && ai.lockBrg !== undefined) {
+        if (!ai.lockSince) {
+          ai.lockSince = now;
+          ai.lockReacts = Math.random() < 0.6;
+          ai.lockDelay = 700 + Math.random() * 900;
+        }
+        const sinceReact = now - ai.lockSince - ai.lockDelay;
+        if (ai.lockReacts && sinceReact >= 0 && sinceReact < 3500) {
+          const r = (ai.lockBrg * Math.PI) / 180;
+          defend = { x: plane.x + Math.sin(r) * 3000, z: plane.z + Math.cos(r) * 3000, radar: true, dist: 3000 };
+        }
+      } else {
+        ai.lockSince = 0;
+      }
+    }
+
+    // Flares only help against IR seekers (radar missiles are no longer fooled by chaff).
+    if (tm && !tm.radar && defend && plane.flares > 0 && tm.dist < 2600 && Math.random() < 2.2 * dt) {
       deployCountermeasures(match, plane, now);
     }
 
@@ -2887,6 +2935,21 @@ export function attachHeavyAir(app, server, db = null) {
       desiredThrottle = 1.0;
       const safePull = speed < minSafeSpeed ? 0.26 : 0.46;
       desiredAim = normalize3(basis.fwd.x, safePull, basis.fwd.z);
+    }
+    else if (defend) {
+      // Break perpendicular to the threat (beam it): this is what defeats radar seekers (notch) and gives
+      // IR missiles the highest line-of-sight rate. Radar threats: also trade altitude for low-level clutter.
+      const dx = defend.x - plane.x, dz = defend.z - plane.z;
+      const l = Math.hypot(dx, dz) || 1;
+      const lx = dx / l, lz = dz / l;
+      const fwdH = Math.hypot(basis.fwd.x, basis.fwd.z) || 1;
+      const sA = (-lz * basis.fwd.x + lx * basis.fwd.z) / fwdH;
+      const sideSign = sA >= 0 ? 1 : -1;
+      const px = -lz * sideSign, pz = lx * sideSign;
+      const lowEnough = agl < safeAgl + 220;
+      const pitch = defend.radar ? (lowEnough ? 0.0 : -0.28) : 0.08;
+      desiredThrottle = 1.0;
+      desiredAim = normalize3(px, pitch, pz);
     }
     else if (distEnemyRw < aaAvoidRadius) {
       desiredThrottle = 1.0;
