@@ -3145,7 +3145,8 @@ setInterval(() => {
     if (predHistory.length > 60) predHistory.shift();
   }
 
-  net.send({
+  const sendCtl = net.sendLossy || net.send;   // lossy when the uplink is congested (falls back to a plain send with an older clientNet.js)
+  sendCtl({
     type: "fi",
     s: seq,
     ax: Math.round(inp.aimX * 1000) / 1000,
