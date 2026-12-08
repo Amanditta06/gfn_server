@@ -341,8 +341,8 @@ for (const [n, [rh, rw]] of Object.entries(BODY)) {
 }
 // twin-fin placement follows the (wider) body
 // F-14: flat "pancake" body, needle nose, widest at the tail (engine nacelles), wing glove blended in, tall fins on the nacelles
-fixW("f14", { fw: 4.0, fh: 1.95, prof: [[0, 0.82, 0.55, 0], [0.12, 1, 0.6, 0], [0.34, 1, 0.64, 0], [0.52, 0.8, 0.76, 0.04], [0.66, 0.46, 0.88, 0.06], [0.78, 0.28, 0.72, 0.04], [0.9, 0.16, 0.46, 0], [1, 0.06, 0.24, -0.04]],
-  tail: { hs: 8.2, hc: 2.6, sw: 0.75, taper: 0.4, hz: 0.3, fx: 0.46, fin: 3.5, fc: 2.6, hy: 0.0, fsw: 0.55, cap: 0.23 }, noz: { x: 1.55, y: 0.0 }, swing: { inner: 2.5 }, intake: { k: "side", t: 0.5, len: 2.6, w: 0.8, h: 0.95 },
+fixW("f14", { fw: 4.0, fh: 1.95, prof: [[0, 0.82, 0.55, 0], [0.12, 1, 0.6, 0], [0.34, 1, 0.64, 0], [0.52, 0.8, 0.76, 0.04], [0.66, 0.46, 0.88, 0.06], [0.78, 0.40, 0.80, 0.04], [0.9, 0.37, 0.74, 0.02], [1, 0.35, 0.70, 0]],
+  tail: { hs: 8.2, hc: 2.6, sw: 0.75, taper: 0.4, hz: 1.6, fx: 0.30, fin: 3.5, fc: 2.6, hy: 0.0, fsw: 0.55, cap: 0.23 }, noz: { x: 1.15, y: 0.0, w: 1.0, h: 1.0, s: 1.15 }, swing: { inner: 2.5 }, intake: { k: "side", t: 0.5, len: 2.6, w: 0.8, h: 0.95 },
   canopy: { style: "bubble", t: 0.74, len: 3.0, h: 0.6, tandem: true, w: 1.0 }, wing: { y: 0.05 } });
 fixW("f22", { tail: { fx: 0.62 } });
 
