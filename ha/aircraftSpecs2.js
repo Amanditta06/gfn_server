@@ -614,19 +614,25 @@ const SC = {
   // ---------------------------------------------------------------- BRITAIN
   spit:  { prof: prof2(OUT.inline), tail: { round: 0.9, hell: true }, ex: [["wing_rad"], ["wing_guns", 2], ["stacks", 6]] },
   spit_late: { prof: prof2(OUT.inline), tail: { round: 0.1, fin: 2.1 }, ex: [["wing_rad"], ["cannon_wing"], ["stacks", 6]] },
-  hurri: { prof: prof2(OUT.inlineDeep), wing: { round: 0.05 }, tail: { round: 0.3 }, ex: [["hump"], ["chin_rad", { w: 0.5, h: 0.5, len: 1.3 }], ["wing_guns", 4], ["stacks", 6]] },
+  hurri: { prof: prof2(OUT.inlineDeep), canopy: { style: "box109", t: 0.5, len: 1.7, h: 0.55, w: 0.66 }, wing: { round: 0.05 }, tail: { round: 0.3 }, ex: [["hump"], ["chin_rad", { w: 0.5, h: 0.5, len: 1.3 }], ["wing_guns", 4], ["stacks", 6]] },
   typhoon: { prof: prof2(OUT.inlineDeep), wing: { round: 0.06 }, tail: { round: 0.25 }, ex: [["chin_rad", { w: 0.7, h: 0.75, len: 1.8 }], ["cannon_wing"], "rockets"] },
   tempest: { prof: prof2(OUT.inlineDeep), tail: { round: 0.3 }, ex: [["chin_rad", { w: 0.7, h: 0.75, len: 1.8 }], ["cannon_wing"]] },
   // ---------------------------------------------------------------- GERMANY
-  bf109: { prof: prof2(OUT.inline), wing: { round: 0.05 }, ex: [["cowl_inline"], ["nose_guns"], ["wing_guns", 1], ["wing_rad"], "stab_struts"] },
-  bf109_g: { prof: prof2(OUT.inline), wing: { round: 0.05 }, ex: [["cowl_inline", { big: true }], ["nose_guns"], ["gun_bulges"], ["wing_rad"], "dorsal_fin"] },
+  // Bf 109: boxy flat-roofed hood, slim nose, strut-braced tailplane on the early marks. The wing tip is the quick tell:
+  // A/B/C/D/E square-cut, F/G rounded off (F the roundest).
+  bf109: { prof: prof2(OUT.inline), wingT: 0.55, canopy: { style: "box109", t: 0.575, len: 1.42, h: 0.5, w: 0.64 },
+           wing: { span: 9.4, root: 2.1, tip: 0.95, round: 0.0 }, tail: { hs: 3.1, hc: 1.0, taper: 0.6, sw: 0.22, fin: 1.7, fc: 1.15, finSweep: -0.2, round: 0.0 },
+           ex: [["cowl_inline"], ["nose_guns"], ["wing_guns", 1], ["wing_rad"], "stab_struts"] },
+  bf109_g: { prof: prof2(OUT.inline), wingT: 0.55, canopy: { style: "box109", t: 0.575, len: 1.5, h: 0.5, w: 0.64 },
+             wing: { span: 9.4, root: 2.1, tip: 0.95, round: 0.16 }, tail: { hs: 3.2, hc: 1.0, taper: 0.6, sw: 0.25, fin: 1.9, fc: 1.2, finSweep: -0.2, round: 0.1 },
+             ex: [["cowl_inline", { big: true }], ["nose_guns"], ["gun_bulges"], ["wing_rad"], ["wing_bulges"], "dorsal_fin"] },
   he112: { prof: prof2(OUT.inline), ex: [["cowl_inline"], ["wing_guns", 2]] },
   // ---------------------------------------------------------------- USSR
   yak:   { prof: prof2(OUT.inline), wing: { round: 0.08 }, tail: { round: 0.4 }, ex: [["cowl_inline"], ["nose_guns"], ["chin_rad", { w: 0.45, h: 0.4, len: 1.0 }]] },
   yak1:  { },
   yak9:  { ex: [["cowl_inline"], ["nose_guns"], ["chin_rad", { w: 0.45, h: 0.45, len: 1.1 }]] },
   lagg:  { prof: prof2(OUT.inlineDeep), wing: { round: 0.06 }, tail: { round: 0.3 }, ex: [["cowl_inline"], ["chin_rad", { w: 0.55, h: 0.5, len: 1.2 }], ["wing_guns", 1]] },
-  mig3:  { prof: prof2(OUT.inlineDeep), wing: { round: 0.05 }, ex: [["belly_scoop"], ["nose_guns"], ["cowl_inline"]] },
+  mig3:  { prof: prof2(OUT.inlineDeep), canopy: { style: "box109", t: 0.5, len: 2.0, h: 0.52 }, wing: { round: 0.05 }, ex: [["belly_scoop"], ["nose_guns"], ["cowl_inline"]] },
   // ---------------------------------------------------------------- JAPAN
   ki61:  { prof: prof2(OUT.inline), wing: { round: 0.05 }, tail: { round: 0.3 }, ex: [["cowl_inline"], ["belly_scoop"], ["wing_guns", 1]] },
   // Ki-27 "Nate": long thin wing (span/length 1.5), enclosed rounded canopy, big trouser spats, small narrow cowling
@@ -651,7 +657,7 @@ const SC = {
   p36:   { wing: { round: 0.12 }, tail: { round: 0.7, fin: 1.7, fc: 1.3 }, canopy: { style: "framed", t: 0.55, len: 2.1, h: 0.55 } },
   p39:   { prof: prof2(OUT.midengine), wing: { round: 0.08 }, tail: { round: 0.5 }, ex: [["nose_guns"], ["dorsal_scoop", 0.4], ["root_scoops"], ["wing_guns", 1]] },
   p63:   { prof: prof2(OUT.midengine), wing: { round: 0.06 }, tail: { round: 0.4 }, ex: [["nose_guns"], ["dorsal_scoop", 0.4], ["root_scoops"]] },
-  p40:   { wing: { round: 0.12 }, canopy: { style: "framed", t: 0.54, len: 1.9 }, tail: { round: 0.2 }, ex: [["chin_rad", { w: 0.55, h: 0.62, len: 1.6 }], ["wing_guns", 3], ["stacks", 3]] },
+  p40:   { wing: { round: 0.12 }, canopy: { style: "box109", t: 0.54, len: 1.9, h: 0.56 }, tail: { round: 0.2 }, ex: [["chin_rad", { w: 0.55, h: 0.62, len: 1.6 }], ["wing_guns", 3], ["stacks", 3]] },
   p40w:  { ex: [["chin_rad", { w: 0.55, h: 0.62, len: 1.6 }], ["wing_guns", 3], ["stacks", 3], "mast"] },
   p47:   { wing: { round: 0.06 }, tail: { round: 0.5 } },
   p51:   { prof: prof2(OUT.inline), wing: { round: 0.07 }, ex: [["belly_scoop"], ["wing_guns", 3], ["stacks", 6]], tail: { round: 0.15 } },
@@ -666,6 +672,17 @@ const SC = {
 };
 // ---- per-aircraft-id sculpt overrides (merged after the family)
 const SCID = {
+  spitfire_mk1: { ex: [["wing_rad"], ["wing_guns", 4], ["stacks", 6]] },
+  uk_spitfire_mk5c: { ex: [["wing_rad"], ["wing_guns", 2], ["gun_bulges"], ["stacks", 6]] },
+  spitfire_mk9: { prop: { n: 4, s: 1.02 }, ex: [["wing_rad"], ["wing_guns", 2], ["gun_bulges"], ["stacks", 6]] },
+  // A6M5 "Zoku": clipped (square-cut) wing tips, shorter span than the A6M2 with its folding tips
+  jpn_prem_a6m5_ko: { wing: { span: 10.2, round: 0.03 }, ex: [["cowl_ring"], ["nose_guns"], ["wing_guns", 2], ["stacks", 4]] },
+  // Bf 109 F-4: rounded wing tips, cantilever (strut-free) tailplane, nose cannon only (no wing guns)
+  ger_bf109_f4: { wing: { round: 0.24 }, tail: { hs: 3.3, sw: 0.3, round: 0.4 }, canopy: { len: 1.5, h: 0.48 }, prop: { n: 3, s: 1.06 },
+                  ex: [["cowl_inline"], ["nose_guns"], ["wing_rad"], ["chin_rad", { w: 0.36, h: 0.3, len: 0.9 }]] },
+  // Bf 109 B-1 / early A: two-blade prop, braced tailplane, square tips, no wing guns
+  ger_bf109_b1: { prop: { n: 2, s: 1.0 }, canopy: { len: 1.32, h: 0.46 }, ex: [["cowl_inline"], ["nose_guns"], ["wing_rad"], "stab_struts"] },
+  ger_prem_flegel_109: { prop: { n: 2, s: 0.96 }, canopy: { len: 1.3, h: 0.45 }, tail: { hs: 3.0 }, ex: [["cowl_inline"], ["nose_guns"], ["wing_rad"], "stab_struts"] },
   usa_prem_f5c: F5(12.4),
   usa_prem_f89b: F89(10.4)
 };
