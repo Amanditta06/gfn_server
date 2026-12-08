@@ -140,8 +140,9 @@ function sculptBody(ctx, parent, mat, st, opt = {}) {
     const ring = [];
     for (let k = 0; k < K; k++) {
       const a = (k / K) * TAU, c = Math.cos(a), sn = Math.sin(a);
-      const ex = 2 / exp;
-      ring.push([x + w * Math.sign(c) * Math.pow(Math.abs(c), ex), y + h * Math.sign(sn) * Math.pow(Math.abs(sn), ex), z]);
+      const ex = 2 / (sn < 0 && opt.expB ? opt.expB : exp);
+      const wk = sn > 0 && opt.topW ? lerp(1, opt.topW, Math.pow(sn, 0.8)) : 1;
+      ring.push([x + w * wk * Math.sign(c) * Math.pow(Math.abs(c), ex), y + h * Math.sign(sn) * Math.pow(Math.abs(sn), ex), z]);
     }
     rings.push(ring);
   }
@@ -410,9 +411,24 @@ function buildGear(ctx, G, zWing, L, zTail, zNose) {
   } else if (kind === "fixed" || kind === "spat") {
     for (const sg of sgnList) {
       if (kind === "spat") {
-        mainLeg(sg, gx, gz, false);
-        sculptPod(ctx, gg, ctx.base, sg * (gx + 0.1), wy + 0.2, gz - d * 0.95, gz + d * 0.85, 0.5, d * 1.4, { nose: 0.45, tail: 0.3, exp: 2.4 });
-        wheelMesh(ctx, gg, sg * (gx + 0.1), wy - 0.05, gz, d * 0.9, 0.2);
+        const sx = sg * (gx + 0.08);
+        {   // streamlined leg fairing ("trouser"): thin vertical lens from the wing underside down to the wheel pant
+          const lt = topY + 0.1, lb = wy + 0.22, lh = Math.max(0.3, lt - lb), lyc = (lt + lb) * 0.5;
+          sculptBody(ctx, gg, ctx.base, [
+            { z: gz - d * 0.78, w: 0.03, h: lh * 0.3, y: lyc + lh * 0.22, x: sx },
+            { z: gz - d * 0.42, w: 0.15, h: lh * 0.82, y: lyc + lh * 0.06, x: sx },
+            { z: gz + d * 0.1, w: 0.19, h: lh, y: lyc, x: sx },
+            { z: gz + d * 0.55, w: 0.12, h: lh * 0.86, y: lyc + lh * 0.04, x: sx },
+            { z: gz + d * 0.78, w: 0.03, h: lh * 0.4, y: lyc + lh * 0.2, x: sx }], { exp: 2.2, K: 14, N: 10 });
+        }
+        sculptBody(ctx, gg, ctx.base, [
+          { z: gz - d * 0.95, w: 0.07, h: 0.14, y: wy + 0.16, x: sx },
+          { z: gz - d * 0.55, w: 0.28, h: d * 0.78, y: wy + 0.14, x: sx },
+          { z: gz + d * 0.0, w: 0.36, h: d * 0.98, y: wy + 0.1, x: sx },
+          { z: gz + d * 0.6, w: 0.3, h: d * 0.8, y: wy + 0.07, x: sx },
+          { z: gz + d * 1.15, w: 0.12, h: d * 0.4, y: wy + 0.05, x: sx },
+          { z: gz + d * 1.5, w: 0.03, h: d * 0.1, y: wy + 0.05, x: sx }], { exp: 2.6, K: 18, N: 12 });
+        wheelMesh(ctx, gg, sx, wy - 0.02, gz, d * 0.92, 0.18);
       } else {
         // open struts: V from the fuselage + axle
         const ax = sg * (gx + 0.15);
@@ -439,7 +455,14 @@ function buildGear(ctx, G, zWing, L, zTail, zNose) {
 }
 
 function buildFuselage(ctx, S, zTail, L) {
-  const st = resolveProfile(S.prof);
+  let st = resolveProfile(S.prof);
+  if (ctx.spec.k === "j" && ctx.spec.intake && ctx.spec.intake.k === "nose" && !ctx.spec.keepNose) {
+    // nose-intake jets (MiG-15/17/21, F-86, F-84, Su-7, Lightning…): the mouth is ~3/4 of the body diameter, not a tapered point
+    st = st.map((r) => r.slice());
+    const n = st.length, mw = ctx.spec.intake.cone ? 0.66 : 0.76, last = st[n - 1];
+    if (last[1] < mw) { last[1] = mw; last[2] = mw; }
+    if (n >= 2 && st[n - 2][1] < mw + 0.1) { st[n - 2][1] = mw + 0.1; st[n - 2][2] = mw + 0.1; }
+  }
   const fw = S.fw, fh = S.fh;
   ctx.fuseHalf = fw * 0.5;
   const flip = S.yFlip ? -1 : 1;
@@ -456,7 +479,8 @@ function buildFuselage(ctx, S, zTail, L) {
   }
   const stealth = String(ctx.spec.canopy?.style || "").startsWith("stealth");
   const expF = S.exp ?? (stealth ? 4.6 : isJet ? 3.3 : 2.3);
-  const fMesh = sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, K: 24, N: Math.max(14, st.length * 3) });
+  ctx.fuseExp = expF;
+  const fMesh = sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, expB: S.expB, topW: S.topW, K: 24, N: Math.max(14, st.length * 3) });
   fMesh.name = "fuselage";
   const at = (t) => {
     let i = 0;
@@ -482,15 +506,25 @@ function buildWing(ctx, W, S) {
   const n = Math.min(12, Math.max(W.segs || 4, Math.ceil(half / 1.3)));
   const tIn = Math.tan(W.sweepIn ?? W.sweep ?? 0);
   const tOut = Math.tan(k ? (W.sweepOut ?? W.sweep ?? 0) : (W.sweep ?? 0));
-  const chordAt = (x) => {
+  const rt = W.round || 0;                         // rounded tip: fraction of the half-span over which the chord rolls off
+  const chordBase = (x) => {
     const t = clamp(x / half, 0, 1);
     if (W.ell) return Math.max(tipC, rootC * Math.sqrt(Math.max(0, 1 - Math.pow(t * 0.97, 2.2))));
     if (k) return t < k ? lerp(rootC, kc, t / k) : lerp(kc, tipC, (t - k) / (1 - k));
     return lerp(rootC, tipC, t);
   };
+  const tipSc = (x) => {
+    if (!rt) return 1;
+    const t = clamp(x / half, 0, 1), s0 = 1 - rt;
+    if (t <= s0) return 1;
+    const u = (t - s0) / rt;
+    return Math.sqrt(Math.max(0.03, 1 - 0.9 * Math.pow(u, 2.1)));
+  };
+  const chordAt = (x) => chordBase(x) * tipSc(x);
   const leBack = (x) => {
     let b = k ? (x <= kx ? x * tIn : kx * tIn + (x - kx) * tOut) : x * tOut;
-    if (W.ell) b += (rootC - chordAt(x)) * 0.25;
+    if (W.ell) b += (rootC - chordBase(x)) * 0.25;
+    if (rt) b += (chordBase(x) - chordAt(x)) * 0.42;
     return b;
   };
   const zMid = (x) => W.z + rootC * 0.5 - leBack(x) - chordAt(x) * 0.5;
@@ -500,7 +534,7 @@ function buildWing(ctx, W, S) {
   const dK = (W.dihK ?? 0.5) * half, dO = W.dihOut || 0;
   const yAt = (x) => W.y + (W.yprof ? W.yprof[Math.min(W.yprof.length - 1, Math.floor((x / half) * W.yprof.length * 0.999))] : 0) + Math.tan(dih) * x + (dO ? Math.tan(dO) * Math.max(0, x - dK) : 0);
   const leZ = (x) => W.z + rootC * 0.5 - leBack(x);
-  const thAt = (x) => th * 1.25 * (1 - 0.45 * (x / half));
+  const thAt = (x) => th * 1.25 * (1 - 0.45 * (x / half)) * (rt ? Math.pow(tipSc(x), 0.6) : 1);
   const sec = (x, sg, scale = 1, tw = 1) => ({ o: [sg * x, yAt(x), leZ(x)], c: chordAt(x) * scale, t: thAt(x) * tw, n: [0, 1, 0] });
   const hasTip = !W.rootOnly && tipFrom < n;
   const xTip = (tipFrom / n) * half;
@@ -510,6 +544,7 @@ function buildWing(ctx, W, S) {
   if (k) brk.add(+kx.toFixed(4));
   if (dO) brk.add(+dK.toFixed(4));
   if (W.ell || W.yprof) for (const f of (W.ell ? [0.3, 0.55, 0.78, 0.92] : [0.25, 0.5, 0.75])) brk.add(+(f * half).toFixed(4));
+  if (rt) for (const f of [1 - rt, 1 - rt * 0.62, 1 - rt * 0.34, 1 - rt * 0.14]) brk.add(+(f * half).toFixed(4));
   const xs = [...brk].sort((p, q) => p - q);
   const ixTip = hasTip ? xs.indexOf(+xTip.toFixed(4)) : xs.length - 1;
   for (const sg of sgnList) {
@@ -525,7 +560,9 @@ function buildWing(ctx, W, S) {
       mk(ixTip, xs.length - 1, tp, mat);
       if (!W.noMarks) {
         const xa = Math.max(xs[ixTip], half - Math.max(0.5, half * 0.07));
-        const secs = [sec(xa, sg, 1.0, 1.04), sec(half + 0.02, sg, 1.0, 1.04)];
+        const secs = [sec(xa, sg, 1.0, 1.04)];
+        for (const xq of xs) if (xq > xa + 1e-3 && xq < half - 1e-3) secs.push(sec(xq, sg, 1.0, 1.04));
+        secs.push(sec(half + 0.02, sg, 1.0, 1.04));
         loftSections(ctx, tp, ctx.teamMat, secs, sg < 0, 8);
       }
     }
@@ -614,10 +651,11 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
   const kind = T.kind || "conv";
   const stabY = kind === "T" ? hy + fin * 0.95 : hy;
   if (hs > 0 && kind !== "vee") {
-    buildWing(ctx, { span: hs, root: hc, tip: hc * (T.taper ?? 0.5), sweep: T.sw ?? 0.3, y: stabY, z: hz, th: 0.14, segs: 3, rootOnly: true, noMarks: true, noInfo: true }, null);
+    buildWing(ctx, { span: hs, root: hc, tip: hc * (T.taper ?? 0.5), sweep: T.sw ?? 0.3, y: stabY, z: hz, th: 0.14, segs: 3, rootOnly: true, noMarks: true, noInfo: true, ell: !!T.hell, round: T.hround ?? 0, dih: T.hdih ?? 0 }, null);
     if (kind === "T") bx(ctx, ctx.tailFin, ctx.teamMat, 0.2, 0.1, 0.1, 0, stabY, hz);
   }
   const sweepFin = T.finSweep ?? -0.22;
+  const fz0 = zTail + (T.fz ?? (T.hz ?? 0.9));   // fin z can differ from tailplane z (Shinden: canard + rear fin)
   const Lc = ctx.spec.L, isJ = ctx.spec.k === "j";
   const finH = Math.min(fin, Lc * (T.cap ?? (isJ ? 0.17 : 0.2)));
   const finC = Math.min(fc, Lc * (isJ ? 0.15 : 0.17));
@@ -625,25 +663,27 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
   const fTaper = T.ftaper ?? (isJ ? 0.42 : 0.55);
   // swept, tapered vertical fin built from stacked slabs (no more square plates)
   const finBox = (x, y, rzTilt, h0) => {
-    const H = h0 * (finH / fin), n = 5;
-    const zTE = hz - 0.12 - finC * 0.5;
+    const rnd = T.round ?? 0;                       // rounded fin tip (Spitfire / Zero / P-47 / Wildcat…)
+    const H = h0 * (finH / fin), n = rnd ? 8 : 5;
+    const zTE = fz0 - 0.12 - finC * 0.5;
     const zLE0 = zTE + finC;
     const secs = [];
     for (let i = 0; i <= n; i++) {
-      const hm = i / n;
-      const c = lerp(finC, finC * fTaper, hm);
-      const zLE = zLE0 - Math.tan(fSw) * hm * H;
+      const hm = rnd ? (i <= 4 ? i / 4 * 0.74 : 0.74 + (i - 4) / (n - 4) * 0.26) : i / n;
+      const rs = rnd && hm > 0.7 ? Math.sqrt(Math.max(0.05, 1 - 0.9 * Math.pow((hm - 0.7) / 0.3, 2) * rnd)) : 1;
+      const c = lerp(finC, finC * fTaper, hm) * rs;
+      const zLE = zLE0 - Math.tan(fSw) * hm * H - (rnd ? (lerp(finC, finC * fTaper, hm) - c) * 0.35 : 0);
       const px = x - Math.sin(rzTilt) * hm * H, py = y + Math.cos(rzTilt) * hm * H;
       secs.push({ o: [px, py, zLE], c, t: 0.2 * (1 - 0.4 * hm) + 0.04, n: [Math.cos(rzTilt), Math.sin(rzTilt), 0] });
     }
-    const cut = Math.floor(n * 0.78);
+    const cut = rnd ? 5 : Math.floor(n * 0.78);
     loftSections(ctx, ctx.tailFin, ctx.accent, secs.slice(0, cut + 1), false, 8);
     loftSections(ctx, ctx.tailFin, ctx.teamMat, secs.slice(cut), false, 8);
     // rudder hinge line on both faces
     const lm = lineMat(ctx), hu = 0.68;
     for (const sd of [1, -1]) {
       const A = [], B = [];
-      for (let i = 0; i <= n - 1; i++) {
+      for (let i = 0; i <= secs.length - 2; i++) {
         const q = secs[i], off = sd * (q.t * NACA(hu) * 0.5 + 0.014);
         A.push([q.o[0] + q.n[0] * off, q.o[1] + q.n[1] * off, q.o[2] - q.c * hu]);
         B.push([q.o[0] + q.n[0] * off, q.o[1] + q.n[1] * off, q.o[2] - q.c * hu - 0.05]);
@@ -653,8 +693,9 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
   };
   if (kind === "twin" || kind === "twinc") {
     const fx = (hs || 3) * 0.5 * (T.fx ?? 0.78);
+    const tilt = T.finTilt ?? (kind === "twinc" ? 0.26 : 0);
     for (const sg of sgnList) {
-      finBox(sg * fx, hy - 0.05, kind === "twinc" ? -sg * 0.26 : 0, fin);
+      finBox(sg * fx, hy - 0.05, -sg * tilt, fin);
       if (kind === "twin") bx(ctx, ctx.tailFin, ctx.base, 0.2, 0.14, hc * 0.7, sg * fx, hy, hz);
     }
   } else if (kind === "vee") {
@@ -663,6 +704,9 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
       bx(ctx, ctx.tailFin, ctx.accent, 0.2, fin * 1.5, fc, sg * (fin * 0.55), hy + fin * 0.62, hz - 0.1, sweepFin, 0, -sg * vs);
       bx(ctx, ctx.tailFin, ctx.teamMat, 0.22, fin * 0.4, fc * 0.5, sg * (fin * 0.88), hy + fin * 1.04, hz - 0.3, sweepFin, 0, -sg * vs);
     }
+  } else if (kind === "cross") {         // cruciform: top fin + smaller ventral fin (Do 335, Shinden)
+    finBox(0, hy - 0.05, 0, fin);
+    finBox(0, hy - 0.05, Math.PI, fin * (T.vent ?? 0.72));
   } else if (kind === "none") {
     // tailless / flying wing
   } else if (kind === "triple") {
@@ -715,30 +759,47 @@ function buildExtras(ctx, S, geo) {
         const f = at(0.84), z = zTail + L * 0.84;
         const n = arg || 3;
         for (const sg of sgnList) for (let i = 0; i < n; i++) {
-          const zz = z + 0.2 - i * 0.3, x0 = sg * (f.w * 0.5 - 0.03), y0 = f.y + 0.04;
-          cylBetween(ctx, ctx.root, M.MAT_EXHAUST, [x0, y0, zz + 0.1], [x0 + sg * 0.16, y0 - 0.02, zz - 0.14], 0.045, 6, 0.06);
+          const zz = z + 0.2 - i * (n > 4 ? 0.17 : 0.3), x0 = sg * (f.w * 0.5 - 0.03), y0 = f.y + 0.04;
+          cylBetween(ctx, ctx.root, M.MAT_EXHAUST, [x0, y0, zz + 0.08], [x0 + sg * 0.12, y0 - 0.02, zz - 0.12], 0.028, 6, 0.04);
         }
         break; }
-      case "cowl_ring": {         // radial engine: rolled cowl lip, engine face with cylinder heads, cowl flaps
+      case "cowl_ring": {         // radial engine: "naca" = closed cowling with annular intake + cowl flaps; "open" = bare cylinders in a Townend ring
+        const a = (arg && typeof arg === "object") ? arg : {};
+        const open = (a.k ?? S.cowl ?? "naca") === "open";
         const f = at(1.0), zn = zTail + L;
-        const rw = f.w * 0.5, rh = f.h * 0.5;
+        const rw = f.w * 0.5, rh = f.h * 0.5, ex = ctx.fuseExp || 2.3;
+        const sp = (ang, g, sc = 1) => [rw * (g.w / f.w) * sc * Math.sign(Math.cos(ang)) * Math.pow(Math.abs(Math.cos(ang)), 2 / ex), g.y + rh * (g.h / f.h) * sc * Math.sign(Math.sin(ang)) * Math.pow(Math.abs(Math.sin(ang)), 2 / ex)];
+        const lipW = open ? 1.0 : 1.05;
         sculptBody(ctx, ctx.root, ctx.base, [
-          { z: zn - 0.42, w: f.w * 1.01, h: f.h * 1.01, y: f.y }, { z: zn - 0.12, w: f.w * 1.05, h: f.h * 1.05, y: f.y },
+          { z: zn - 0.42, w: f.w * 1.01, h: f.h * 1.01, y: f.y }, { z: zn - 0.12, w: f.w * lipW, h: f.h * lipW, y: f.y },
           { z: zn - 0.01, w: f.w * 0.93, h: f.h * 0.93, y: f.y }, { z: zn + 0.04, w: f.w * 0.7, h: f.h * 0.7, y: f.y }], { exp: 2.1, K: 22, N: 8 });
-        const face = new THREE.Mesh(new THREE.CylinderGeometry(rw * 0.78, rw * 0.78, 0.02, 22), rad);
-        face.rotation.x = Math.PI / 2; face.scale.set(1, 1, rh / rw); face.position.set(0, f.y, zn + 0.045); ctx.root.add(face);
-        for (let i = 0; i < 9; i++) {
-          const a = (i / 9) * TAU + 0.2;
-          bx(ctx, ctx.root, dark, 0.13, 0.13, 0.1, Math.cos(a) * rw * 0.52, f.y + Math.sin(a) * rh * 0.52, zn + 0.08, 0, 0, a);
-        }
-        for (let i = 0; i < 18; i++) {   // cowl flaps (gills)
-          const a = (i / 18) * TAU;
-          bx(ctx, ctx.root, rad, 0.1, 0.05, 0.22, Math.cos(a) * rw * 1.02, f.y + Math.sin(a) * rh * 1.02, zn - 0.62, 0, 0, a + Math.PI / 2);
+        if (open) {
+          // crankcase + exposed cylinder pots
+          const face = new THREE.Mesh(new THREE.CylinderGeometry(rw * 0.64, rw * 0.64, 0.03, 22), rad);
+          face.rotation.x = Math.PI / 2; face.scale.set(1, 1, rh / rw); face.position.set(0, f.y, zn + 0.0); ctx.root.add(face);
+          const nC = a.n ?? 9;
+          for (let i = 0; i < nC; i++) {
+            const ag = (i / nC) * TAU + 0.2, cx = Math.cos(ag), cy = Math.sin(ag);
+            cylBetween(ctx, ctx.root, dark, [cx * rw * 0.3, f.y + cy * rh * 0.3, zn + 0.01], [cx * rw * 0.66, f.y + cy * rh * 0.66, zn + 0.03], 0.075 * Math.max(0.8, rw), 7, 0.06 * Math.max(0.8, rw));
+          }
+        } else {
+          const face = new THREE.Mesh(new THREE.CylinderGeometry(rw * 0.78, rw * 0.78, 0.02, 22), rad);
+          face.rotation.x = Math.PI / 2; face.scale.set(1, 1, rh / rw); face.position.set(0, f.y, zn + 0.045); ctx.root.add(face);
+          // cowl flaps: proud segments of base colour with dark gaps showing through
+          const nF = a.flaps ?? 16, zf = zn - 0.74, g = at(clamp((zf - zTail) / L, 0, 1));
+          sculptBody(ctx, ctx.root, dark, [{ z: zf - 0.17, w: g.w * 0.992, h: g.h * 0.992, y: g.y }, { z: zf + 0.17, w: g.w * 0.992, h: g.h * 0.992, y: g.y }], { exp: ex, K: 28, N: 1 });
+          for (let i = 0; i < nF; i++) {
+            const ag = (i / nF) * TAU + 0.05, p0 = sp(ag, g, 1.004), p1 = sp(ag + 0.02, g, 1.004);
+            const tx = p1[0] - p0[0], ty2 = p1[1] - p0[1], tl = Math.hypot(tx, ty2) || 1;
+            const spacing = (Math.PI * (rw + rh) * (g.w / f.w + g.h / f.h) * 0.5) / nF;
+            const nx = ty2 / tl, ny = -tx / tl;
+            bx(ctx, ctx.root, ctx.base, spacing * 0.78, 0.04, 0.27, p0[0] + nx * 0.012, p0[1] + ny * 0.012, zf, 0, 0, Math.atan2(ty2, tx));
+          }
         }
         break; }
-      case "cowl_inline": {       // inline engine: twin gun troughs on the nose
-        const f = at(0.92), z = zTail + L * 0.94;
-        for (const sg of sgnList) ellipsoid(ctx, ctx.root, ctx.base, 0.16, 0.12, 0.9, sg * f.w * 0.2, f.y + f.h * 0.5 - 0.02, z - 0.1, 0, 8);
+      case "cowl_inline": {       // inline engine: twin gun troughs / bulges on the nose
+        const big = arg && arg.big, f = at(0.92), z = zTail + L * 0.94;
+        for (const sg of sgnList) ellipsoid(ctx, ctx.root, ctx.base, big ? 0.24 : 0.16, big ? 0.17 : 0.12, big ? 1.15 : 0.9, sg * f.w * (big ? 0.24 : 0.2), f.y + f.h * 0.5 - (big ? 0.0 : 0.02), z - 0.1, 0, 8);
         break; }
       case "nose_guns": {         // two small barrels over the nose
         for (const sg of sgnList) { const f = at(0.9); cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * 0.3, f.y + f.h * 0.5 - 0.04, zTail + L * 0.93], [sg * 0.3, f.y + f.h * 0.5 - 0.04, zTail + L * 0.93 + 0.42], 0.03, 6); }
@@ -802,10 +863,12 @@ function buildExtras(ctx, S, geo) {
         const t = 0.55, f = at(t);
         sculptPod(ctx, ctx.root, ctx.base, 0, f.y + f.h * 0.5 - 0.02, zTail + L * 0.52 - 1.4, zTail + L * 0.52 + 1.2, f.w * 0.82, 0.55, { nose: 0.4, tail: 0.2, exp: 2.4 });
         break; }
-      case "dorsal_scoop": {      // P-39 engine air intake behind the cockpit
+      case "dorsal_scoop": {      // P-39 engine air intake: mouth faces forward, fairing tapers into the spine
         const t = arg || 0.46, z = zTail + L * t, ty = top(t);
-        sculptPod(ctx, ctx.root, ctx.base, 0, ty + 0.12, z - 0.55, z + 0.5, 0.36, 0.36, { nose: 0.3, tail: 0.5 });
-        ellipsoid(ctx, ctx.root, rad, 0.24, 0.2, 0.08, 0, ty + 0.14, z + 0.48, 0, 8);
+        sculptBody(ctx, ctx.root, ctx.base, [
+          { z: z - 1.15, w: 0.08, h: 0.03, y: ty - 0.02 }, { z: z - 0.7, w: 0.26, h: 0.16, y: ty + 0.04 },
+          { z: z - 0.1, w: 0.4, h: 0.3, y: ty + 0.11 }, { z: z + 0.36, w: 0.4, h: 0.32, y: ty + 0.12 }, { z: z + 0.44, w: 0.34, h: 0.27, y: ty + 0.11 }], { exp: 2.6, K: 14, N: 10 });
+        sculptBody(ctx, ctx.root, rad, [{ z: z + 0.4, w: 0.28, h: 0.22, y: ty + 0.11 }, { z: z + 0.46, w: 0.28, h: 0.22, y: ty + 0.11 }], { exp: 2.6, K: 14, N: 1 });
         break; }
       case "root_scoops": {       // P-39/P-63 wing-root radiator scoops
         for (const sg of sgnList) {
@@ -813,6 +876,35 @@ function buildExtras(ctx, S, geo) {
           sculptPod(ctx, ctx.root, ctx.base, x, y, z - 0.6, z + 0.7, 0.4, 0.36, { nose: 0.25, tail: 0.5 });
           ellipsoid(ctx, ctx.root, rad, 0.3, 0.26, 0.08, x, y, z + 0.68, 0, 8);
         }
+        break; }
+      case "wires": {            // kingpost + bracing wires (P-26)
+        const a = (arg && typeof arg === "object") ? arg : {};
+        const t = a.t ?? 0.56, z = zTail + L * t, ty = top(t), kh = a.h ?? 0.4, kz = z - 0.35;
+        cylBetween(ctx, ctx.root, dark, [0, ty - 0.02, kz + 0.12], [0, ty + kh, kz - 0.1], 0.03, 5);
+        for (const sg of sgnList) for (const fx of (a.at || [0.55, 0.9])) {
+          const x = sg * xAt(fx), y = wyAt(fx) + 0.12, zz = wzAt(fx);
+          cylBetween(ctx, ctx.root, dark, [0, ty + kh, kz - 0.1], [x, y, zz], 0.011, 4);
+          cylBetween(ctx, ctx.root, dark, [sg * 0.8, belly(t) - 0.04, z], [x, y - 0.14, zz], 0.011, 4);
+        }
+        break; }
+      case "dive_cradle": {      // swing-arm bomb cradle under the fuselage (SBD / Ju 87 / D3A)
+        const a = (arg && typeof arg === "object") ? arg : {};
+        const t = a.t ?? 0.5, z = zTail + L * t, by = belly(t), r = a.r ?? 0.27, ln = a.len ?? 1.5, yb = by - 0.78;
+        for (const sg of sgnList) cylBetween(ctx, ctx.root, dark, [sg * 0.1, by + 0.02, z - 0.1], [sg * (r + 0.2), yb + 0.06, z + 0.12], 0.032, 5);
+        sculptBody(ctx, ctx.root, FLAT(ctx, "#4b5563"), [{ z: z - ln * 0.5, w: r * 0.5, h: r * 0.5, y: yb }, { z: z - ln * 0.28, w: r * 1.7, h: r * 1.7, y: yb }, { z: z + ln * 0.2, w: r * 2, h: r * 2, y: yb }, { z: z + ln * 0.5, w: r * 0.6, h: r * 0.6, y: yb }], { exp: 2.0, K: 12, N: 10 });
+        for (const sg of sgnList) bx(ctx, ctx.root, dark, 0.03, 0.26, 0.3, sg * 0.1, yb + 0.1, z - ln * 0.4, 0, 0, sg * 0.5);
+        break; }
+      case "torpedo": {          // aerial torpedo slung under the fuselage
+        const a = (arg && typeof arg === "object") ? arg : {};
+        const t = a.t ?? 0.5, z = zTail + L * t, by = belly(t), ln = a.len ?? 3.3, r = a.r ?? 0.24, yb = by - 0.32;
+        sculptBody(ctx, ctx.root, FLAT(ctx, "#59636e"), [{ z: z - ln * 0.5, w: r * 0.6, h: r * 0.6, y: yb }, { z: z - ln * 0.4, w: r * 1.8, h: r * 1.8, y: yb }, { z: z + ln * 0.32, w: r * 2, h: r * 2, y: yb }, { z: z + ln * 0.5, w: r * 0.7, h: r * 0.7, y: yb }], { exp: 2.0, K: 12, N: 10 });
+        for (const sg of sgnList) bx(ctx, ctx.root, dark, 0.03, 0.5, 0.3, sg * 0.0, yb + 0.28, z, 0, 0, 0);
+        bx(ctx, ctx.root, dark, 0.5, 0.03, 0.3, 0, yb, z - ln * 0.46);
+        bx(ctx, ctx.root, dark, 0.03, 0.5, 0.3, 0, yb, z - ln * 0.46);
+        break; }
+      case "stab_struts": {       // braced tailplane (Bf 109 E)
+        const T = S.tail || {}, hs = T.hs ?? 3.2, hy = T.hy ?? 0.3, hz = zTail + (T.hz ?? 0.8);
+        for (const sg of sgnList) cylBetween(ctx, ctx.root, dark, [sg * 0.12, hy - 0.5, hz + 0.05], [sg * hs * 0.34, hy - 0.04, hz + 0.1], 0.02, 5);
         break; }
       case "tailhook": {
         cylBetween(ctx, ctx.root, dark, [0, belly(0.05) + 0.05, zTail + 0.9], [0, belly(0.05) - 0.12, zTail - 0.2], 0.035, 6);
@@ -851,7 +943,7 @@ function buildProp(ctx, S) {
   const L = S.L, zTail = -L * 0.55, zNose = zTail + L;
   const at = buildFuselage(ctx, S, zTail, L);
   const wingZ = zTail + L * (S.wingT ?? 0.52);
-  const W = { span: 9.8, root: 2.4, tip: 1.2, th: 0.26, y: -0.18, ...S.wing };
+  const W = { span: 9.8, root: 2.4, tip: 1.2, th: 0.26, y: -0.18, round: S.bi ? 0 : 0.08, ...S.wing };
   W.z = wingZ + (S.wing?.dz ?? 0);
   const fAtWing = at(S.wingT ?? 0.52);
   if (S.wing && S.wing.y === undefined) W.y = fAtWing.y - fAtWing.h * 0.18;
@@ -861,7 +953,7 @@ function buildProp(ctx, S) {
   if (!S.bi) for (const sg of sgnList) sculptPod(ctx, ctx.root, ctx.base, sg * Math.max(0.1, fAtWing.w * 0.5 - 0.05), W.y + 0.03, W.z - W.root * 0.5 + 0.25, W.z + W.root * 0.5 - 0.35, 0.6, Math.max(0.34, (W.th || 0.26) * 1.5), { nose: 0.25, tail: 0.3, exp: 2.6 });
 
   if (S.canopy) buildCanopy(ctx, S.canopy, at, zTail, L);
-  buildTail(ctx, { hz: 0.8, ...S.tail }, zTail, at(0.1));
+  buildTail(ctx, { hz: 0.8, round: 0.3, ...S.tail }, zTail, at(0.1));
 
   // engine(s)
   const eng = S.eng || { k: "nose" };
@@ -930,6 +1022,20 @@ function buildBiplaneWings(ctx, S, W, fAtWing, wingZ) {
       bx(ctx, ctx.root, ctx.M.MAT_DARK_STEEL, 0.07, gap + 0.15, 0.1, x, (upper.y + lower.y) * 0.5, wingZ - 0.22, 0, 0, 0);
     }
     bx(ctx, ctx.root, ctx.M.MAT_DARK_STEEL, 0.06, gap * 0.9, 0.08, sg * 0.5, (upper.y + lower.y) * 0.5 + 0.1, wingZ + 0.1, 0, 0, sg * 0.45);
+  }
+  // flying / landing wires (X between the struts) + cabane wires to the fuselage
+  {
+    const wm = ctx.M.MAT_DARK_STEEL;
+    for (const sg of sgnList) {
+      const xa = sg * wiL.half * 0.46, xb = sg * wiL.half * 0.9, zA = wingZ + 0.1, zB = wingZ - 0.22;
+      const yu = upper.y - 0.06, yl = lower.y + 0.06;
+      for (const zz of [zA, zB]) {
+        cylBetween(ctx, ctx.root, wm, [xa, yl, zz], [xb, yu, zz], 0.012, 4);
+        cylBetween(ctx, ctx.root, wm, [xa, yu, zz], [xb, yl, zz], 0.012, 4);
+      }
+      cylBetween(ctx, ctx.root, wm, [sg * 0.45, (upper.y + lower.y) * 0.5 + 0.35, wingZ + 0.1], [xa, yl, zA], 0.012, 4);
+      cylBetween(ctx, ctx.root, wm, [sg * 0.2, lower.y + 0.1, wingZ], [xa, yu, zA], 0.012, 4);
+    }
   }
   if (B.tri) {
     const mid = { ...W, y: W.y + gap * 0.05, z: wingZ, span: W.span * 0.82, root: W.root * 0.8, tip: W.tip * 0.7, segs: 3 };
@@ -1143,23 +1249,28 @@ function buildJet(ctx, S) {
     for (const sg of sgnList) podBox(ctx, ctx.root, ctx.base, S.twinTail.w ?? 0.8, S.twinTail.h ?? 0.8, S.twinTail.len ?? 2.4, sg * (S.twinTail.x ?? nzX), nzY + 0.04, zTail + (S.twinTail.len ?? 2.4) * 0.5 - 0.1);
   }
 
-  // underwing engine pods (Me 262, Meteor, Canberra, Il-28, Ar 234 …)
+  // underwing engine pods (Me 262, Meteor, Canberra, Il-28, Ar 234 …): lipped intake with centre bullet, bulged body, tail cone + nozzle
   if (S.pods) {
     for (const sg of sgnList) {
       const px = S.pods.x ?? 2.4, py = W.y + (S.pods.dy ?? -0.34), pz = W.z + (S.pods.dz ?? 0.2);
-      const pl = S.pods.len ?? 2.6, pw = S.pods.w ?? 0.92;
-      podRound(ctx, ctx.root, ctx.base, pw, pw, pl, sg * px, py, pz);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, pw * 0.7, pw * 0.7, 0.1, sg * px, py, pz + pl * 0.5 + 0.02);
-      podRound(ctx, ctx.root, M.MAT_NOZZLE, pw * 0.7, pw * 0.7, 0.34, sg * px, py, pz - pl * 0.5 - 0.1);
-      if (S.pods.ab !== false) { const ab = H.buildAfterburnerPlume(sg * px, py, pz - pl * 0.5 - 0.3, false, 0.7); ctx.root.add(ab); ctx.ab.push(ab); }
-      ctx.smoke.push(new THREE.Vector3(sg * px, py, pz - pl * 0.5));
+      const pl = S.pods.len ?? 2.6, pw = S.pods.w ?? 0.92, x = sg * px, zF = pz + pl * 0.5, zR = pz - pl * 0.5;
+      sculptBody(ctx, ctx.root, ctx.base, [
+        { z: zR - 0.06, w: pw * 0.46, h: pw * 0.46, y: py, x }, { z: zR + pl * 0.2, w: pw * 0.86, h: pw * 0.86, y: py, x },
+        { z: pz, w: pw, h: pw, y: py, x }, { z: zF - 0.3, w: pw * 1.0, h: pw * 1.0, y: py, x },
+        { z: zF - 0.07, w: pw * 1.07, h: pw * 1.07, y: py, x }, { z: zF, w: pw * 0.97, h: pw * 0.97, y: py, x }], { exp: 2.0, K: 22, N: 14 });
+      const mouth = new THREE.Mesh(new THREE.CylinderGeometry(pw * 0.39, pw * 0.39, 0.03, 20), M.MAT_RADIATOR);
+      mouth.rotation.x = Math.PI / 2; mouth.position.set(x, py, zF + 0.012); ctx.root.add(mouth);
+      sculptBody(ctx, ctx.root, ctx.base, [{ z: zF - 0.04, w: pw * 0.3, h: pw * 0.3, y: py, x }, { z: zF + 0.14, w: pw * 0.2, h: pw * 0.2, y: py, x }, { z: zF + 0.3, w: 0.04, h: 0.04, y: py, x }], { exp: 2.0, K: 12, N: 6 });
+      sculptBody(ctx, ctx.root, M.MAT_NOZZLE, [{ z: zR - 0.4, w: pw * 0.38, h: pw * 0.38, y: py, x }, { z: zR - 0.2, w: pw * 0.44, h: pw * 0.44, y: py, x }, { z: zR - 0.02, w: pw * 0.46, h: pw * 0.46, y: py, x }], { exp: 2.0, K: 16, N: 4 });
+      if (S.pods.ab !== false) { const ab = H.buildAfterburnerPlume(x, py, zR - 0.55, false, 0.7); ctx.root.add(ab); ctx.ab.push(ab); }
+      ctx.smoke.push(new THREE.Vector3(x, py, zR - 0.3));
     }
   }
 
-  // guns / catalog barrels
+  // guns / catalog barrels (jets: short muzzles — cannons are mostly internal)
   for (const off of (ctx.def.gunOffsets || [])) {
     const heavy = ctx.def.damage >= 36;
-    cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [off[0], off[1], off[2] - 0.2], [off[0], off[1], off[2] - 0.2 + (heavy ? 1.0 : 0.7)], heavy ? 0.07 : 0.05, 7);
+    cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [off[0], off[1], off[2] - 0.15], [off[0], off[1], off[2] - 0.15 + (S.gunLen ?? (heavy ? 0.42 : 0.3))], heavy ? 0.06 : 0.045, 7);
   }
 
   // jet extras
@@ -1346,8 +1457,26 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
       case "drag_chute": {
         sculptPod(ctx, ctx.root, dark, 0, at(0.1).y + 0.2, zTail - 0.5, zTail + 0.3, 0.34, 0.3, { nose: 0.3, tail: 0.7 });
         break; }
-      case "gun_nose": {           // A-10 giant cannon
-        for (const k of [0, 1]) cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [0.14, at(1).y - 0.35, zNose - 0.4], [0.14, at(1).y - 0.35, zNose + 1.4], 0.12, 10);
+      case "gun_nose": {           // A-10 GAU-8 (7-barrel cluster) / Su-25 GSh-30-2 (twin barrels)
+        const a = (arg && typeof arg === "object") ? arg : {};
+        const gx0 = a.x ?? 0, gy0 = at(1).y + (a.y ?? -0.3), ext = a.ext ?? 0.3, back = a.len ?? 1.4;
+        if ((a.n ?? 7) === 2) {
+          for (const sd of sgnList) cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [gx0 + sd * 0.07, gy0, zNose - back], [gx0 + sd * 0.07, gy0, zNose + ext], 0.04, 8);
+        } else {
+          cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [gx0, gy0, zNose - back], [gx0, gy0, zNose + ext], 0.05, 8);
+          for (let i = 0; i < 6; i++) { const ag = (i / 6) * TAU; cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [gx0 + Math.cos(ag) * 0.088, gy0 + Math.sin(ag) * 0.088, zNose - back], [gx0 + Math.cos(ag) * 0.088, gy0 + Math.sin(ag) * 0.088, zNose + ext], 0.036, 6); }
+        }
+        break; }
+      case "fences": {             // boundary-layer fences on the upper wing (MiG-15/17/19, Su-7, Hunter…)
+        if (!wi) break;
+        const fr = Array.isArray(arg) ? arg : [0.5];
+        for (const sg of sgnList) for (const f of fr) {
+          const s = wi.segs[Math.min(wi.segs.length - 1, Math.floor(f * wi.segs.length))];
+          const x = sg * wi.half * f, zl = s.zc + s.cm * 0.5, c = s.cm * 0.9, y0 = s.y + (s.thick || 0.2) * 0.3;
+          loftSections(ctx, ctx.root, ctx.base, [
+            { o: [x, y0, zl + 0.03], c, t: 0.05, n: [1, 0, 0] },
+            { o: [x, y0 + 0.3, zl - 0.05], c: c * 0.82, t: 0.04, n: [1, 0, 0] }], sg < 0, 6);
+        }
         break; }
       case "conformal": {
         for (const sg of sgnList) sculptPod(ctx, ctx.root, ctx.base, sg * (at(0.5).w * 0.5 + 0.2), at(0.5).y + at(0.5).h * 0.32, zTail + L * 0.4 - L * 0.14, zTail + L * 0.4 + L * 0.14, 0.4, 0.34, { nose: 0.3, tail: 0.5 });
