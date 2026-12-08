@@ -128,25 +128,30 @@ const F14 = (() => {
 
 
 // one-call blueprint: real-metre body rows + planforms -> game-unit spec (z from the nose tip; y from the thrust axis, up +)
-const BP = ({ Lm, Lg, hw, rows, wing, swing, wingY = 0, th = 0.22, stab, stabY = 0, fin, tailKind = "twinc", canopy, intake, noz, gear, ex, noseLen = 0.25, exp = 3.0, extra = {} }) => {
+const BP = ({ Lm, Lg, hw, rows, wing, swing, wingY = 0, th = 0.22, stab, stabY = 0, fin, tailKind = "twinc", canopy, intake, noz, gear, ex, noseLen = 0.25, exp = 3.0, extra = {}, wingEx = {}, tailEx = {} }) => {
   const k = Lg / Lm;
   const S = { L: Lg, fw: 2 * hw * k, fh: 1, keepTail: true, noseLen, exp, prof: bodyRows(Lm, k, hw, rows), ...extra };
-  if (wing) S.wing = wingBP(Lm, k, wing, { y: wingY * k, th });
+  if (wing) S.wing = wingBP(Lm, k, wing, { y: wingY * k, th, ...wingEx });
   if (swing) {   // variable-geometry: fixed glove (root chord R0 at the centre-line, Ct at the pivot x=inner) + pivoting outer panels
     const sw = swing, outer = (sw.half - sw.inner) / Math.cos(sw.base);
     S.wing = { $new: true, span: 2 * (sw.inner + outer) * k, root: sw.R0 * k, tip: sw.tip * k, sweep: 0.3, th, segs: 4, y: wingY * k, swing: true, te: (Lm - sw.teZ) * k };
     S.swing = { $new: true, inner: sw.inner * k, root: sw.R0 * k, pivotChord: sw.Ct * k, base: sw.base, max: sw.max ?? 1.15 };
   }
   const st = stab ? stabBP(Lm, k, stab) : { hs: 0 };
-  S.tail = { $new: true, kind: tailKind, ...st, hy: stabY * k, ...(fin ? finBP(Lm, k, { hy: stabY, hs: stab ? st.hs / k : 0, ...fin }) : {}) };
+  const fb = fin && fin.baseY !== undefined ? fin.baseY : stabY;           // fin root height (m) when it is not the tailplane height
+  S.tail = { $new: true, kind: tailKind, ...st, hy: stabY * k, ...(fin ? finBP(Lm, k, { hy: fb, hs: stab ? st.hs / k : 0, ...fin }) : {}), ...(fin && fin.baseY !== undefined ? { finY: (fb - stabY) * k } : {}), ...tailEx };
   if (canopy) S.canopy = { $new: true, style: "jet_bubble", glass: "clear", spine: true, ...canopy, t: tC(Lm, Lg, canopy.zc), len: canopy.len * k, h: canopy.h * k };
   if (intake) {
     const I = { ...intake }; const zl = I.zl, ln = I.len; delete I.zl;
     S.intake = { $new: true, ...I, t: tOf(Lm, k, Lg, zl, ln), len: ln * k };
     for (const key of ["w", "h", "x", "y"]) if (I[key] !== undefined) S.intake[key] = I[key] * k;
   }
-  if (noz) S.noz = { $new: true, ...noz, ...(noz.x !== undefined ? { x: noz.x * k } : {}), w: (noz.w ?? 1.2) * k, h: (noz.h ?? noz.w ?? 1.2) * k, ...(noz.y !== undefined ? { y: noz.y * k } : {}), ...(noz.off !== undefined ? { off: noz.off * k } : {}) };
-  if (gear) S.gear = { $new: true, x: gear.x * k, z: mz(Lm, k, Lg, gear.z), nz: mz(Lm, k, Lg, gear.nz), y: -gear.ground * k + 0.63 };
+  if (noz) S.noz = { $new: true, ...noz, ...(noz.x !== undefined ? { x: noz.x * k } : {}), w: (noz.w ?? 1.2) * k, h: (noz.h ?? noz.w ?? 1.2) * k, ...(noz.y !== undefined ? { y: noz.y * k } : {}), ...(noz.off !== undefined ? { off: noz.off * k } : {}),
+    ...(noz.list ? { n: "list", list: noz.list.map((q) => ({ x: q.x * k, y: q.y * k, dz: (q.dz ?? 0) * k, w: (q.w ?? noz.w ?? 1.0) * k, h: (q.h ?? q.w ?? noz.h ?? noz.w ?? 1.0) * k, s: q.s, len: q.len && q.len * k })) } : {}) };
+  if (gear) S.gear = { $new: true, x: gear.x * k, z: mz(Lm, k, Lg, gear.z), nz: mz(Lm, k, Lg, gear.nz), y: -gear.ground * k + 0.01 + (gear.wh ?? 0.62),
+    ...(gear.fuse ? { fuse: true } : {}), ...(gear.ret ? { ret: gear.ret } : {}), ...(gear.nret ? { nret: gear.nret } : {}), ...(gear.wh ? { wh: gear.wh } : {}),
+    ...(gear.out ? { out: { x: gear.out.x * k, z: mz(Lm, k, Lg, gear.out.z), w: gear.out.w, d: gear.out.d, aft: gear.out.aft } } : {}),
+    ...(gear.tailw ? { tailw: { z: mz(Lm, k, Lg, gear.tailw.z), h: gear.tailw.h } } : {}) };
   if (ex) S.ex = ex;
   return S;
 };
@@ -555,12 +560,607 @@ const F5 = (Lg = 12.4) => BP({
   ex: [["tip_rails"], ["pylons", 1]]
 });
 
+// ---- A-4B Skyhawk (12.2 m x 8.38 m): small cropped delta wing, slim drooped nose, tall fin, oval intakes at the wing roots, long bubble canopy with a spine hump
+const A4 = (Lg = 9.6) => BP({
+  Lm: 12.2, Lg, hw: 0.78, wingY: -0.3, stabY: 0.1, th: 0.2, tailKind: "conv", noseLen: 0.3,
+  rows: [
+    [0.0, 0.10, -0.10, 0.06, 2.0, 2.0, .5], [0.9, 0.34, -0.40, 0.28, 2.0, 2.1, .5], [2.0, 0.58, -0.64, 0.48, 2.1, 2.3, .5],
+    [3.2, 0.72, -0.80, 0.62, 2.2, 2.5, .5], [4.6, 0.78, -0.86, 0.76, 2.3, 2.7, .5], [6.4, 0.76, -0.86, 0.78, 2.3, 2.7, .5],
+    [8.4, 0.72, -0.80, 0.72, 2.3, 2.6, .5], [10.2, 0.58, -0.64, 0.58, 2.3, 2.5, .5], [11.6, 0.46, -0.48, 0.46, 2.3, 2.4, .5], [12.2, 0.42, -0.44, 0.40, 2.3, 2.4, .5]],
+  wing: { half: 4.19, xr: 0.7, leR: 5.15, teR: 9.44, leT: 7.42, teT: 8.63 },
+  stab: { half: 1.8, xr: 0.4, leR: 9.9, teR: 11.8, leT: 10.9, teT: 11.8 },
+  fin: { leR: 8.3, teR: 11.7, tipC: 1.4, tipY: 3.2, baseY: 0.7, tilt: 0, x: 0, lesw: 0.66 },
+  canopy: { zc: 3.3, len: 2.3, h: 0.7, spine: true, spineLen: 4 },
+  intake: { k: "side", zl: 3.7, len: 1.9, w: 0.58, h: 0.86, x: 0.64, y: -0.06, rake: 0.05, inward: 0.15, exp: 2.5 },
+  noz: { n: 1, w: 0.85 },
+  gear: { x: 1.2, z: 6.9, nz: 2.0, ground: 1.45 },
+  ex: [["pylons", 1], "probe", "hook"]
+});
+
+// ---- F-105D Thunderchief (19.6 m x 10.65 m): long "Coke-bottle" body, big wing-root intakes behind the cockpit, 45-degree wing, low stabilators, tall fin, huge nozzle
+const F105 = (Lg = 17) => BP({
+  Lm: 19.58, Lg, hw: 1.0, wingY: -0.32, stabY: -0.3, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: [["bombs", 3], ["pylons", 1]],
+  rows: [
+    [0.0, 0.08, -0.12, 0.06, 2.0, 2.0, .5], [1.2, 0.40, -0.48, 0.34, 2.0, 2.1, .5], [2.8, 0.72, -0.80, 0.58, 2.1, 2.3, .5],
+    [4.4, 0.94, -0.98, 0.74, 2.3, 2.6, .5], [6.2, 1.02, -1.04, 0.80, 2.4, 2.8, .5], [8.0, 1.02, -1.10, 0.88, 2.4, 2.8, .5],
+    [10.0, 1.0, -1.12, 0.92, 2.4, 2.8, .5], [12.0, 0.95, -1.08, 0.82, 2.4, 2.8, .5], [14.0, 0.92, -1.0, 0.76, 2.4, 2.6, .5],
+    [16.0, 0.9, -0.95, 0.82, 2.4, 2.6, .5], [18.0, 0.86, -0.9, 0.86, 2.4, 2.6, .5], [19.58, 0.8, -0.82, 0.82, 2.4, 2.6, .5]],
+  wing: { half: 5.325, xr: 0.85, leR: 8.7, teR: 13.6, leT: 13.2, teT: 14.8 },
+  stab: { half: 2.95, xr: 0.85, leR: 16.6, teR: 19.1, leT: 18.5, teT: 19.55 },
+  fin: { leR: 13.4, teR: 18.9, tipC: 1.9, tipY: 4.2, baseY: 0.8, tilt: 0, x: 0, lesw: 0.78 },
+  canopy: { zc: 4.6, len: 2.7, h: 0.9, spine: true, spineLen: 5 },
+  intake: { k: "side", zl: 6.3, len: 3.2, w: 0.9, h: 1.35, x: 1.25, y: 0.0, rake: 0.08, inward: 0.2, exp: 3.2 },
+  noz: { n: 1, w: 1.5, s: 1.3 },
+  gear: { x: 1.9, z: 11.6, nz: 4.2, ground: 2.0, fuse: true }
+});
+
+// ---- SEPECAT Jaguar GR.1 (15.5 m + probe x 8.69 m): long drooped nose, high swept wing, side intakes ahead of the wing, twin Adours, anhedral all-moving tail
+const JAGUAR = (Lg = 13.6) => BP({
+  Lm: 15.52, Lg, hw: 0.95, wingY: 0.45, stabY: -0.3, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: [["pylons", 2], "probe"],
+  wingEx: { dih: -0.05 }, tailEx: { hdih: -0.2 },
+  rows: [
+    [0.0, 0.18, -0.12, 0.06, 2.0, 2.0, .5], [1.0, 0.42, -0.42, 0.30, 2.0, 2.1, .5], [2.3, 0.62, -0.70, 0.50, 2.1, 2.3, .5],
+    [3.6, 0.76, -0.86, 0.62, 2.2, 2.5, .5], [5.0, 0.82, -0.92, 0.74, 2.3, 2.7, .5], [6.6, 0.84, -0.96, 0.84, 2.4, 2.8, .5],
+    [8.4, 0.84, -0.96, 0.90, 2.4, 2.8, .5], [10.2, 0.82, -0.94, 0.90, 2.4, 2.8, .5], [12.0, 0.78, -0.90, 0.88, 2.4, 2.8, .5],
+    [13.8, 0.72, -0.82, 0.84, 2.4, 2.6, .5], [15.52, 0.64, -0.74, 0.78, 2.4, 2.6, .5]],
+  wing: { half: 4.345, xr: 0.85, leR: 6.6, teR: 10.5, leT: 9.54, teT: 10.9 },
+  stab: { half: 2.18, xr: 0.95, leR: 13.3, teR: 15.3, leT: 14.7, teT: 15.5 },
+  fin: { leR: 10.9, teR: 15.4, tipC: 1.7, tipY: 3.25, baseY: 0.7, tilt: 0, x: 0, lesw: 0.745 },
+  canopy: { zc: 3.9, len: 2.2, h: 0.7, spine: true, spineLen: 4 },
+  intake: { k: "side", zl: 5.3, len: 2.4, w: 0.7, h: 1.0, x: 1.05, y: -0.05, rake: 0.08, inward: 0.2, exp: 3.0 },
+  noz: { n: 2, x: 0.56, w: 0.85, s: 0.85 },
+  gear: { x: 1.25, z: 9.0, nz: 3.3, ground: 1.75, fuse: true }
+});
+
+// ---- Hawker Siddeley Harrier GR.7 (14.1 m x 9.25 m): bulky mid body with big round intakes, high anhedral wing, 4 vectored nozzles, tail boom with drooped tailplane, wing-tip outrigger wheels
+const HARRIER = (Lg = 12.4, sea = false) => { const Lm = sea ? 14.5 : 14.1, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.82, wingY: 0.42, stabY: -0.05, th: 0.22, tailKind: "conv", noseLen: 0.3, wingEx: { dih: -0.2 }, tailEx: { hdih: -0.16 },
+  ex: [["pylons", 2], "pitot", ["vtol_noz", { z: mz(Lm, k, Lg, 5.75), len: 1.1 * k, r: 0.37 * k, x: 1.0 * k, y: -0.14 * k }]],
+  rows: sea ? [
+    [0.0, 0.30, -0.34, 0.14, 2.0, 2.0, .5], [0.8, 0.52, -0.56, 0.40, 2.0, 2.1, .5], [1.8, 0.66, -0.68, 0.56, 2.1, 2.3, .5],
+    [3.0, 0.76, -0.80, 0.64, 2.3, 2.6, .5], [4.5, 0.80, -0.90, 0.70, 2.4, 2.8, .5], [6.0, 0.80, -0.94, 0.72, 2.4, 3.0, .5],
+    [8.0, 0.78, -0.92, 0.72, 2.4, 3.0, .5], [9.7, 0.68, -0.82, 0.66, 2.4, 3.0, .5], [10.8, 0.54, -0.64, 0.52, 2.4, 2.6, .5],
+    [12.3, 0.44, -0.46, 0.36, 2.4, 2.4, .5], [14.5, 0.34, -0.30, 0.22, 2.4, 2.4, .5]] : [
+    [0.0, 0.20, -0.22, 0.08, 2.0, 2.0, .5], [0.8, 0.42, -0.44, 0.30, 2.0, 2.1, .5], [1.8, 0.62, -0.64, 0.50, 2.1, 2.3, .5],
+    [3.0, 0.72, -0.80, 0.62, 2.3, 2.6, .5], [4.4, 0.78, -0.88, 0.68, 2.4, 2.8, .5], [6.0, 0.78, -0.92, 0.72, 2.4, 3.0, .5],
+    [8.0, 0.76, -0.90, 0.72, 2.4, 3.0, .5], [9.6, 0.66, -0.80, 0.66, 2.4, 3.0, .5], [10.6, 0.52, -0.62, 0.52, 2.4, 2.6, .5],
+    [12.0, 0.42, -0.45, 0.36, 2.4, 2.4, .5], [14.1, 0.34, -0.30, 0.22, 2.4, 2.4, .5]],
+  wing: { half: 4.625, xr: 0.85, leR: 5.0, teR: 8.7, leT: 8.0, teT: 9.5 },
+  stab: { half: 2.12, xr: 0.3, leR: Lm - 1.75, teR: Lm - 0.2, leT: Lm - 1.0, teT: Lm - 0.15 },
+  fin: { leR: Lm - 3.5, teR: Lm - 0.3, tipC: 1.2, tipY: 2.0, baseY: 0.4, tilt: 0, x: 0, lesw: 0.86 },
+  canopy: { zc: 3.0, len: 2.4, h: 0.72, spine: true, spineLen: 4 },
+  intake: { k: "side", zl: 3.5, len: 2.3, w: 0.84, h: 1.14, x: 0.8, y: -0.04, rake: 0.1, inward: 0.1, exp: 2.6 },
+  noz: { list: [{ x: 0.88, y: -0.05, dz: Lm - 10.3 + 0.6 / k, w: 0.6 }, { x: -0.88, y: -0.05, dz: Lm - 10.3 + 0.6 / k, w: 0.6 }] },
+  gear: { x: 0.34, z: 6.7, nz: 2.4, ground: 1.55, fuse: true, out: { x: 3.2, z: 8.3, w: 0.36 }, tailw: { z: Lm - 2.0 } }
+}); };
+
+// ---- English Electric Lightning F.6 (16.8 m x 10.6 m): nose-intake with shock cone, two Avons stacked in a deep body, 57-degree wing, low tailplane, tall fin, kinked belly tank
+const LIGHTNING = (Lg = 15.6) => { const Lm = 16.84, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.98, wingY: -0.12, stabY: -0.72, th: 0.16, tailKind: "conv", noseLen: 0.12,
+  rows: [
+    [0.0, 0.58, -0.54, 0.58, 2.0, 2.0, .5], [0.7, 0.70, -0.64, 0.68, 2.0, 2.0, .5], [2.0, 0.90, -0.80, 0.76, 2.1, 2.2, .5],
+    [3.6, 1.06, -0.94, 0.84, 2.2, 2.4, .5], [5.4, 1.14, -1.02, 0.90, 2.3, 2.6, .5], [7.6, 1.18, -1.10, 0.96, 2.4, 2.8, .5],
+    [9.8, 1.16, -1.12, 0.98, 2.4, 2.8, .5], [12.0, 1.08, -1.08, 0.94, 2.4, 2.8, .5], [14.0, 1.0, -1.0, 0.88, 2.4, 2.6, .5],
+    [15.6, 0.94, -0.97, 0.80, 2.4, 2.6, .5], [16.84, 0.9, -0.92, 0.70, 2.4, 2.5, .5]],
+  wing: { half: 5.31, xr: 0.9, leR: 5.4, teR: 10.9, leT: 12.2, teT: 13.6 },
+  stab: { half: 2.6, xr: 0.8, leR: 14.5, teR: 16.9, leT: 16.2, teT: 17.1 },
+  fin: { leR: 10.8, teR: 16.6, tipC: 2.0, tipY: 3.9, baseY: 1.0, tilt: 0, x: 0, lesw: 0.91 },
+  canopy: { zc: 3.7, len: 2.6, h: 0.82, spine: true, spineLen: 5 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", cone: true } },
+  noz: { list: [{ x: 0, y: 0.5, dz: 0, w: 0.95 }, { x: 0, y: -0.5, dz: 0.8 / k, w: 1.0 }], s: 1.0 },
+  gear: { x: 1.9, z: 9.2, nz: 3.3, ground: 2.2, ret: "out" },
+  ex: [["belly_pack", { z0: mz(Lm, k, Lg, 13.8), z1: mz(Lm, k, Lg, 6.4), w: 1.1 * k, h: 0.8 * k, dy: 0.0 }], "pitot"]
+}); };
+
+// ---- Mitsubishi F-2A (15.5 m x 11.1 m): stretched F-16 with a much bigger composite wing, chin intake, bubble canopy, tip rails
+const F2 = (Lg = 13.4) => BP({
+  Lm: 15.52, Lg, hw: 1.08, wingY: -0.15, stabY: -0.1, th: 0.2, tailKind: "conv", ex: [["tip_rails"], ["pylons", 1], "probe"],
+  rows: [
+    [0.0, 0.26, 0.10, 0.06, 1.9, 1.9, .5], [0.9, 0.46, -0.04, 0.24, 2.0, 2.1, .5], [2.3, 0.62, -0.26, 0.44, 2.1, 2.3, .5],
+    [3.5, 0.72, -0.44, 0.58, 2.3, 2.6, .5], [4.7, 0.82, -0.66, 0.70, 2.4, 2.8, .5], [5.9, 0.92, -0.86, 0.82, 2.5, 3.0, .45],
+    [7.2, 0.96, -0.88, 1.0, 2.6, 3.2, .45], [8.8, 0.96, -0.82, 1.06, 2.6, 3.2, .45], [10.3, 0.90, -0.78, 1.04, 2.6, 3.2, .45],
+    [12.4, 0.82, -0.74, 0.94, 2.6, 3.0, .45], [13.9, 0.72, -0.68, 0.84, 2.6, 3.0, .45], [15.52, 0.60, -0.60, 0.72, 2.6, 3.0, .45]],
+  wing: { half: 5.565, xr: 0.95, leR: 7.4, teR: 12.4, leT: 11.0, teT: 12.55 },
+  stab: { half: 2.95, xr: 0.8, leR: 12.6, teR: 15.3, leT: 14.3, teT: 15.3 },
+  fin: { leR: 10.7, teR: 15.0, tipC: 1.6, tipY: 3.5, baseY: 0.8, tilt: 0, x: 0, lesw: 0.82 },
+  canopy: { zc: 4.8, len: 2.8, h: 0.95, spineLen: 3 },
+  intake: { k: "chin", zl: 5.2, len: 3.0, w: 1.2, h: 0.9 },
+  noz: { n: 1, w: 1.15 },
+  gear: { x: 1.0, z: 9.6, nz: 4.0, ground: 1.45, fuse: true }
+});
+
+// ---- F-16XL (16.5 m x 10.4 m): F-16 fuselage stretched 1.4 m with a huge cranked-arrow delta wing (70/50 deg), no tailplane, single fin, chin intake
+const F16XL = (Lg = 13.8) => { const Lm = 16.5, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 1.06, th: 0.5, tailKind: "conv", ex: [["pylons", 1]],
+  rows: [
+    [0.0, 0.26, 0.10, 0.06, 1.9, 1.9, .5], [0.9, 0.46, -0.04, 0.24, 2.0, 2.1, .5], [2.4, 0.62, -0.26, 0.44, 2.1, 2.3, .5],
+    [3.7, 0.72, -0.44, 0.58, 2.3, 2.6, .5], [4.9, 0.82, -0.66, 0.70, 2.4, 2.8, .5], [6.3, 0.92, -0.86, 0.82, 2.5, 3.0, .45],
+    [7.7, 0.96, -0.88, 1.0, 2.6, 3.2, .45], [9.3, 0.96, -0.82, 1.06, 2.6, 3.2, .45], [11.0, 0.90, -0.78, 1.04, 2.6, 3.2, .45],
+    [13.2, 0.82, -0.74, 0.94, 2.6, 3.0, .45], [14.8, 0.72, -0.68, 0.84, 2.6, 3.0, .45], [16.5, 0.60, -0.60, 0.72, 2.6, 3.0, .45]],
+  fin: { leR: 11.3, teR: 16.0, tipC: 1.5, tipY: 3.5, baseY: 0.8, tilt: 0, x: 0, lesw: 0.82 },
+  canopy: { zc: 5.0, len: 2.9, h: 0.95, spineLen: 3 },
+  intake: { k: "chin", zl: 5.6, len: 3.2, w: 1.2, h: 0.9 },
+  noz: { n: 1, w: 1.15 },
+  gear: { x: 1.1, z: 10.8, nz: 4.2, ground: 1.5, fuse: true },
+  extra: { wing: { $new: true, span: 10.44 * k, root: 12.65 * k, tip: 2.4 * k, sweep: 0.87, sweepIn: 1.22, sweepOut: 0.87, crank: 0.5, kc: 5.4 * k, th: 0.5, segs: 6, y: -0.3 * k, te: (Lm - 15.4) * k } }
+}); };
+
+// ---- Shenyang J-8B Finback (21.6 m x 9.3 m): nose intake with shock cone, long twin-engine body, 60-degree delta wing, mid-set stabs, tall fin, ventral fins
+const J8 = (Lg = 20) => { const Lm = 21.6, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 1.1, wingY: -0.15, stabY: -0.15, th: 0.18, tailKind: "conv", noseLen: 0.12, ex: [["pylons", 1], "ventral_fins"],
+  rows: [
+    [0.0, 0.50, -0.50, 0.50, 2.0, 2.0, .5], [1.2, 0.62, -0.62, 0.62, 2.0, 2.0, .5], [3.0, 0.84, -0.78, 0.78, 2.2, 2.3, .5],
+    [5.0, 0.98, -0.92, 0.90, 2.3, 2.5, .5], [7.5, 1.02, -0.98, 0.96, 2.4, 2.7, .5], [10.0, 1.0, -1.0, 1.0, 2.4, 2.8, .5],
+    [13.0, 0.98, -1.0, 1.06, 2.4, 2.8, .5], [16.0, 0.94, -0.96, 1.08, 2.4, 2.8, .5], [19.0, 0.88, -0.9, 1.06, 2.4, 2.8, .5], [21.6, 0.82, -0.84, 1.0, 2.4, 2.8, .5]],
+  wing: { half: 4.67, xr: 0.9, leR: 9.4, teR: 16.4, leT: 16.0, teT: 17.6 },
+  stab: { half: 2.95, xr: 1.0, leR: 17.2, teR: 20.4, leT: 19.8, teT: 21.0 },
+  fin: { leR: 13.2, teR: 20.2, tipC: 2.6, tipY: 3.6, baseY: 0.9, tilt: 0, x: 0, lesw: 1.02 },
+  canopy: { zc: 5.6, len: 2.9, h: 0.88, spine: true, spineLen: 5 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", cone: true } },
+  noz: { n: 2, x: 0.78, w: 1.15, s: 1.0 },
+  gear: { x: 1.4, z: 11.8, nz: 4.4, ground: 1.9, fuse: true }
+}); };
+
+// ---- Sukhoi Su-24M Fencer (22.5 m, 17.6 m spread / 10.4 m swept): wide flat body, side-by-side cockpit, big box intakes under the glove, swing wing, tall fin, low stabs
+const SU24 = (Lg = 14.8) => BP({
+  Lm: 22.5, Lg, hw: 1.6, wingY: 0.25, stabY: -0.3, th: 0.3, tailKind: "conv", noseLen: 0.3, ex: [["pylons", 2], "pitot"],
+  tailEx: { hdih: -0.1 },
+  rows: [
+    [0.0, 0.22, -0.20, 0.07, 2.0, 2.0, .5], [1.5, 0.58, -0.50, 0.44, 2.1, 2.2, .5], [3.0, 0.84, -0.74, 0.76, 2.3, 2.5, .5],
+    [4.6, 1.0, -0.90, 1.0, 2.5, 2.8, .5], [6.5, 1.08, -0.96, 1.2, 2.7, 3.2, .48], [8.5, 1.08, -1.0, 1.4, 2.9, 3.6, .46],
+    [11.0, 1.04, -1.0, 1.55, 3.0, 3.8, .46], [14.0, 1.0, -1.0, 1.6, 3.0, 3.8, .46], [17.0, 0.95, -0.96, 1.5, 3.0, 3.6, .46],
+    [20.0, 0.86, -0.88, 1.3, 3.0, 3.4, .46], [22.5, 0.8, -0.82, 1.1, 3.0, 3.2, .46]],
+  swing: { half: 8.82, inner: 3.4, R0: 14.0, Ct: 5.2, tip: 1.8, teZ: 16.7, base: 0.28, max: 1.2 },
+  stab: { half: 3.15, xr: 1.2, leR: 18.4, teR: 21.8, leT: 20.8, teT: 22.3 },
+  fin: { leR: 15.5, teR: 22.2, tipC: 2.4, tipY: 3.0, baseY: 1.0, tilt: 0, x: 0, lesw: 1.0 },
+  canopy: { zc: 4.7, len: 3.2, h: 0.85, w: 0.92, spine: true, spineLen: 6 },
+  intake: { k: "side", zl: 7.6, len: 3.8, w: 1.0, h: 1.3, x: 1.55, y: -0.12, rake: 0.1, inward: 0.25, ramp: true, exp: 4.2 },
+  noz: { n: 2, x: 0.8, w: 1.25, s: 1.0 },
+  gear: { x: 1.6, z: 12.8, nz: 4.4, ground: 1.9, fuse: true }
+});
+
+// ---- Sukhoi Su-7B (17.4 m x 8.9 m): needle fuselage with nose intake + shock cone, 62-degree wing with fences, low stabs, big fin
+const SU7 = (Lg = 14) => BP({
+  Lm: 16.8, Lg, hw: 0.88, wingY: -0.3, stabY: -0.2, th: 0.2, tailKind: "conv", noseLen: 0.12, ex: [["fences", [0.5]], ["pylons", 2], "drag_chute"],
+  rows: [
+    [0.0, 0.46, -0.46, 0.46, 2.0, 2.0, .5], [1.5, 0.62, -0.62, 0.62, 2.0, 2.0, .5], [3.0, 0.78, -0.74, 0.76, 2.2, 2.3, .5],
+    [4.5, 0.86, -0.82, 0.84, 2.3, 2.5, .5], [6.5, 0.88, -0.86, 0.86, 2.3, 2.5, .5], [9.0, 0.86, -0.84, 0.86, 2.3, 2.5, .5],
+    [11.5, 0.8, -0.80, 0.82, 2.3, 2.5, .5], [14.0, 0.74, -0.74, 0.76, 2.3, 2.5, .5], [16.8, 0.68, -0.70, 0.70, 2.3, 2.5, .5]],
+  wing: { half: 4.465, xr: 0.85, leR: 6.2, teR: 12.8, leT: 13.0, teT: 14.2 },
+  stab: { half: 2.3, xr: 0.8, leR: 14.2, teR: 16.4, leT: 15.8, teT: 16.8 },
+  fin: { leR: 11.8, teR: 16.5, tipC: 2.2, tipY: 3.2, baseY: 0.8, tilt: 0, x: 0, lesw: 0.8 },
+  canopy: { zc: 4.0, len: 2.2, h: 0.7, spine: true, spineLen: 4 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", cone: true } },
+  noz: { n: 1, w: 1.15, s: 1.2 },
+  gear: { x: 1.35, z: 10.0, nz: 3.5, ground: 1.55 }
+});
+
+// ---- Sukhoi Su-22UM3K (Su-17 family, 18.8 m, 13.8 m spread / 10.0 m swept): nose intake with cone, fixed glove + swing panels, dorsal spine, tandem canopy
+const SU22 = (Lg = 14.2) => BP({
+  Lm: 18.75, Lg, hw: 0.95, wingY: -0.15, stabY: -0.15, th: 0.24, tailKind: "conv", noseLen: 0.12, ex: [["pylons", 2], "drag_chute"],
+  rows: [
+    [0.0, 0.52, -0.52, 0.52, 2.0, 2.0, .5], [1.5, 0.66, -0.66, 0.66, 2.0, 2.0, .5], [3.2, 0.84, -0.80, 0.82, 2.2, 2.3, .5],
+    [5.0, 0.94, -0.90, 0.92, 2.3, 2.5, .5], [7.5, 0.96, -0.94, 0.96, 2.3, 2.6, .5], [10.5, 0.94, -0.94, 0.96, 2.3, 2.6, .5],
+    [13.5, 0.88, -0.88, 0.92, 2.3, 2.6, .5], [16.0, 0.82, -0.82, 0.86, 2.3, 2.6, .5], [18.75, 0.76, -0.76, 0.80, 2.3, 2.6, .5]],
+  swing: { half: 6.9, inner: 2.4, R0: 8.6, Ct: 4.4, tip: 1.5, teZ: 13.3, base: 0.49, max: 1.1 },
+  stab: { half: 2.5, xr: 0.9, leR: 15.8, teR: 18.2, leT: 17.4, teT: 18.6 },
+  fin: { leR: 11.0, teR: 18.5, tipC: 2.3, tipY: 3.4, baseY: 0.9, tilt: 0, x: 0, lesw: 1.0 },
+  canopy: { zc: 4.6, len: 2.1, h: 0.68, tandem: true, spine: true, spineLen: 5 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", cone: true } },
+  noz: { n: 1, w: 1.2, s: 1.2 },
+  gear: { x: 1.5, z: 11.0, nz: 3.8, ground: 1.7 }
+});
+
+// ---- Mitsubishi T-2 / F-1 (17.9 m incl. probe x 7.9 m): Jaguar-like twin Adour layout: shoulder swept wing, D-shaped side intakes, tandem (T-2) or single (F-1) canopy
+const T2 = (Lg = 13, single = false) => BP({
+  Lm: 16.0, Lg, hw: 0.92, wingY: 0.4, stabY: -0.3, th: 0.2, tailKind: "conv", noseLen: 0.3, wingEx: { dih: -0.03 }, tailEx: { hdih: -0.15 },
+  ex: single ? [["pylons", 2], "probe"] : [["pylons", 1], "pitot"],
+  rows: [
+    [0.0, 0.14, -0.10, 0.06, 2.0, 2.0, .5], [1.2, 0.42, -0.40, 0.30, 2.0, 2.1, .5], [2.6, 0.66, -0.70, 0.52, 2.1, 2.3, .5],
+    [4.0, 0.78, -0.88, 0.64, 2.2, 2.5, .5], [5.5, 0.82, -0.92, 0.74, 2.3, 2.7, .5], [7.2, 0.84, -0.94, 0.82, 2.4, 2.8, .5],
+    [9.0, 0.84, -0.94, 0.88, 2.4, 2.8, .5], [11.0, 0.82, -0.92, 0.90, 2.4, 2.8, .5], [13.0, 0.76, -0.86, 0.88, 2.4, 2.8, .5],
+    [14.8, 0.70, -0.80, 0.84, 2.4, 2.6, .5], [16.0, 0.64, -0.74, 0.78, 2.4, 2.6, .5]],
+  wing: { half: 3.94, xr: 0.8, leR: 6.9, teR: 11.0, leT: 9.7, teT: 11.2 },
+  stab: { half: 2.1, xr: 0.85, leR: 13.4, teR: 15.5, leT: 14.9, teT: 15.7 },
+  fin: { leR: 11.2, teR: 15.7, tipC: 1.8, tipY: 3.0, baseY: 0.7, tilt: 0, x: 0, lesw: 0.75 },
+  canopy: single ? { zc: 4.4, len: 2.3, h: 0.7, spine: true, spineLen: 4 } : { zc: 4.4, len: 1.9, h: 0.68, tandem: true, spine: true, spineLen: 3 },
+  intake: { k: "side", zl: 5.4, len: 2.4, w: 0.62, h: 0.9, x: 0.98, y: -0.05, rake: 0.08, inward: 0.2, exp: 3.0 },
+  noz: { n: 2, x: 0.5, w: 0.8, s: 0.8 },
+  gear: { x: 1.15, z: 9.2, nz: 3.6, ground: 1.7, fuse: true }
+});
+
+// ---- Avro Vulcan B.2 (30.5 m x 33.8 m): compound-sweep delta (52/42 deg) with the wing root thicker than the body, four Olympus in the roots (2 intakes per side), single tall fin, no tailplane
+const VULCAN = (Lg = 28) => { const Lm = 30.45, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 1.45, th: 1.0, tailKind: "conv", noseLen: 0.3, ex: ["probe", ["wing_intakes", { xs: [2.5 * k, 4.2 * k], w: 1.25 * k, h: 1.15 * k, len: 3.6 * k, dy: -0.05 }]],
+  rows: [
+    [0.0, 0.34, -0.6, 0.30, 2.0, 2.0, .5], [1.0, 0.85, -0.92, 0.78, 2.0, 2.1, .5], [2.5, 1.18, -1.02, 1.08, 2.1, 2.3, .5],
+    [4.5, 1.3, -1.04, 1.22, 2.3, 2.6, .5], [7.0, 1.32, -1.02, 1.32, 2.4, 2.8, .5], [10.0, 1.22, -1.0, 1.42, 2.4, 2.8, .5],
+    [15.0, 1.14, -0.98, 1.45, 2.4, 2.8, .5], [20.0, 1.1, -0.96, 1.42, 2.4, 2.8, .5], [25.0, 1.0, -0.92, 1.3, 2.4, 2.8, .5],
+    [28.5, 0.85, -0.8, 1.0, 2.4, 2.8, .5], [30.45, 0.5, -0.5, 0.45, 2.4, 2.4, .5]],
+  fin: { leR: 20.5, teR: 29.2, tipC: 3.0, tipY: 6.0, baseY: 1.0, tilt: 0, x: 0, lesw: 0.85 },
+  canopy: { style: "framed", zc: 5.3, len: 3.0, h: 0.72, w: 0.62, spine: true, spineLen: 5 },
+  noz: { list: [{ x: 2.0, y: -0.1, dz: 1.25 + 0.6 / k, w: 1.1 }, { x: -2.0, y: -0.1, dz: 1.25 + 0.6 / k, w: 1.1 }, { x: 3.7, y: -0.1, dz: 1.25 + 0.6 / k, w: 1.1 }, { x: -3.7, y: -0.1, dz: 1.25 + 0.6 / k, w: 1.1 }], s: 1.2 },
+  gear: { x: 3.6, z: 21.0, nz: 3.4, ground: 2.2, wh: 1.0 },
+  extra: { wing: { $new: true, span: 33.83 * k, root: 20.5 * k, tip: 2.4 * k, sweep: 0.733, sweepIn: 0.907, sweepOut: 0.733, crank: 0.45, kc: 10.8 * k, th: 1.0, segs: 6, y: 0.0, te: (Lm - 29.0) * k }, heavy: true, bomber: true }
+}); };
+
+// ---- Xian H-6K (34.8 m x 33 m): Tu-16 airframe with big turbofan nacelles in the wing roots, 35-degree wing, glazed/radome nose, tall fin, high tailplane
+const H6 = (Lg = 32) => { const Lm = 34.8, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 1.35, wingY: 0.3, stabY: 0.9, th: 0.55, tailKind: "conv", noseLen: 0.35, ex: [["pylons", 2], "probe"],
+  rows: [
+    [0.0, 0.2, -0.3, 0.12, 2.0, 2.0, .5], [1.5, 0.7, -0.75, 0.6, 2.1, 2.2, .5], [3.5, 1.05, -1.05, 0.98, 2.2, 2.3, .5],
+    [6.0, 1.3, -1.25, 1.2, 2.3, 2.5, .5], [10.0, 1.4, -1.3, 1.3, 2.4, 2.6, .5], [16.0, 1.38, -1.3, 1.35, 2.4, 2.6, .5],
+    [22.0, 1.3, -1.25, 1.3, 2.4, 2.6, .5], [28.0, 1.1, -1.1, 1.1, 2.4, 2.6, .5], [32.0, 0.8, -0.85, 0.75, 2.4, 2.6, .5], [34.8, 0.5, -0.5, 0.42, 2.4, 2.4, .5]],
+  wing: { half: 16.5, xr: 1.3, leR: 14.8, teR: 22.5, leT: 27.0, teT: 29.8 },
+  stab: { half: 5.9, xr: 0.6, leR: 29.8, teR: 33.0, leT: 33.0, teT: 34.6 },
+  fin: { leR: 25.5, teR: 34.4, tipC: 3.4, tipY: 7.0, baseY: 1.2, tilt: 0, x: 0, lesw: 0.82 },
+  canopy: { style: "framed", zc: 5.2, len: 3.2, h: 0.8, w: 0.6, spine: true, spineLen: 3 },
+  noz: { n: 0 },
+  gear: { x: 4.9, z: 21.5, nz: 5.0, ground: 3.0, wh: 1.15 },
+  extra: { pods: { $new: true, x: 2.9 * k, len: 10.5 * k, w: 2.0 * k, dy: -0.2, z: mz(Lm, k, Lg, 20.0), link: true, ab: true }, heavy: true, bomber: true }
+}); };
+
+// ---- Ilyushin Il-28 (17.7 m x 21.5 m): straight mid wing with the engines in long under-wing nacelles, glazed nose, tip tanks, tall fin with a mid-set tailplane
+const IL28 = (Lg = 16) => { const Lm = 17.65, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.95, wingY: -0.1, stabY: 0.3, th: 0.4, tailKind: "conv", noseLen: 0.4, ex: [["tip_tanks"], ["bomb_bay_glass"]],
+  rows: [
+    [0.0, 0.3, -0.4, 0.28, 2.0, 2.0, .5], [1.0, 0.7, -0.75, 0.62, 2.1, 2.2, .5], [2.4, 0.92, -0.92, 0.82, 2.2, 2.3, .5],
+    [4.5, 1.0, -0.96, 0.92, 2.3, 2.4, .5], [7.0, 0.98, -0.96, 0.95, 2.3, 2.4, .5], [10.0, 0.92, -0.9, 0.9, 2.3, 2.4, .5],
+    [13.0, 0.8, -0.78, 0.76, 2.3, 2.4, .5], [15.5, 0.62, -0.6, 0.55, 2.3, 2.3, .5], [17.65, 0.4, -0.4, 0.3, 2.3, 2.3, .5]],
+  wing: { half: 10.725, xr: 1.0, leR: 6.8, teR: 11.3, leT: 9.2, teT: 11.4 },
+  stab: { half: 3.4, xr: 0.45, leR: 14.6, teR: 16.6, leT: 15.7, teT: 16.7 },
+  fin: { leR: 12.2, teR: 17.4, tipC: 1.5, tipY: 4.6, baseY: 0.6, tilt: 0, x: 0, lesw: 0.62 },
+  canopy: { style: "framed", zc: 4.4, len: 2.3, h: 0.62, spine: true, spineLen: 3 },
+  noz: { n: 0 },
+  gear: { x: 3.1, z: 8.3, nz: 3.2, ground: 1.9, wh: 0.8 },
+  extra: { pods: { $new: true, x: 3.1 * k, len: 6.8 * k, w: 1.15 * k, dy: -0.3, z: mz(Lm, k, Lg, 9.2), ab: false }, bomber: true }
+}); };
+
+// ---- English Electric Canberra B.2 / B-57A (20 m x 19.5 m): thick broad straight wing with forward-swept trailing edge, Avons in mid-wing nacelles, slim round fuselage, glazed nose
+const CANBERRA = (Lg = 17) => { const Lm = 19.96, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.95, wingY: -0.05, stabY: 0.3, th: 0.5, tailKind: "conv", noseLen: 0.4, ex: [["bomb_bay_glass"]],
+  rows: [
+    [0.0, 0.3, -0.4, 0.26, 2.0, 2.0, .5], [1.2, 0.66, -0.72, 0.6, 2.1, 2.2, .5], [2.8, 0.9, -0.92, 0.82, 2.2, 2.3, .5],
+    [5.0, 0.96, -0.96, 0.92, 2.3, 2.4, .5], [8.0, 0.95, -0.95, 0.95, 2.3, 2.4, .5], [11.0, 0.92, -0.92, 0.9, 2.3, 2.4, .5],
+    [14.0, 0.82, -0.82, 0.78, 2.3, 2.4, .5], [17.0, 0.62, -0.6, 0.55, 2.3, 2.3, .5], [19.96, 0.36, -0.36, 0.28, 2.3, 2.3, .5]],
+  wing: { half: 9.75, xr: 0.95, leR: 7.9, teR: 12.6, leT: 9.0, teT: 11.4 },
+  stab: { half: 3.2, xr: 0.4, leR: 16.9, teR: 18.9, leT: 18.1, teT: 19.2 },
+  fin: { leR: 14.8, teR: 19.6, tipC: 1.6, tipY: 3.1, baseY: 0.6, tilt: 0, x: 0, lesw: 0.6 },
+  canopy: { style: "bubble", zc: 4.0, len: 2.4, h: 0.62, spine: true, spineLen: 3 },
+  noz: { n: 0 },
+  gear: { x: 2.8, z: 10.0, nz: 3.3, ground: 1.95, wh: 0.75 },
+  extra: { pods: { $new: true, x: 2.8 * k, len: 5.6 * k, w: 1.3 * k, dy: -0.15, z: mz(Lm, k, Lg, 10.4), ab: false }, bomber: true }
+}); };
+
+// ---- Blackburn Buccaneer S.2 (19.3 m x 13.4 m): area-ruled body with a big drooping radome nose, tandem bubble canopy, thin 40-degree shoulder wing, two Speys, tailplane with anhedral
+const BUCCANEER = (Lg = 16) => BP({
+  Lm: 19.33, Lg, hw: 1.0, wingY: 0.35, stabY: 0.25, th: 0.22, tailKind: "conv", noseLen: 0.35, ex: [["pylons", 2], "probe"], tailEx: { hdih: -0.12 },
+  rows: [
+    [0.0, 0.25, -0.30, 0.12, 2.0, 2.0, .5], [1.5, 0.75, -0.72, 0.62, 2.1, 2.2, .5], [3.0, 1.0, -0.92, 0.88, 2.3, 2.5, .5],
+    [4.5, 1.1, -1.0, 0.95, 2.4, 2.7, .5], [6.0, 1.1, -1.05, 0.95, 2.4, 2.8, .5], [8.0, 1.0, -1.0, 0.85, 2.4, 2.8, .5],
+    [10.0, 0.95, -1.08, 0.82, 2.4, 3.0, .5], [12.0, 0.95, -1.1, 0.86, 2.4, 3.0, .5], [14.0, 0.95, -0.98, 0.9, 2.4, 2.8, .5],
+    [16.0, 0.92, -0.92, 0.9, 2.4, 2.8, .5], [18.0, 0.85, -0.85, 0.85, 2.4, 2.6, .5], [19.33, 0.75, -0.75, 0.78, 2.4, 2.6, .5]],
+  wing: { half: 6.705, xr: 0.9, leR: 8.0, teR: 12.6, leT: 12.9, teT: 14.9 },
+  stab: { half: 2.5, xr: 0.8, leR: 16.6, teR: 18.7, leT: 18.2, teT: 19.1 },
+  fin: { leR: 13.4, teR: 19.1, tipC: 2.0, tipY: 3.1, baseY: 0.9, tilt: 0, x: 0, lesw: 0.8 },
+  canopy: { zc: 4.8, len: 2.2, h: 0.82, tandem: true, spine: true, spineLen: 3 },
+  intake: { k: "side", zl: 3.7, len: 2.6, w: 0.7, h: 0.85, x: 1.0, y: -0.2, rake: 0.08, inward: 0.2, exp: 2.8 },
+  noz: { n: 2, x: 0.55, w: 0.95, s: 0.9 },
+  gear: { x: 1.8, z: 11.5, nz: 3.8, ground: 1.9, fuse: true }
+});
+
+// ---- GCAP / Tempest (6th-gen concept, ~17-18 m): tailless cropped delta with a lozenge body, twin canted fins, diamond intakes, twin nozzles
+const GCAP = (Lg = 17, tempest = false) => BP({
+  Lm: Lg, Lg, hw: 1.7, wingY: -0.25, th: 0.3, tailKind: "twinc", noseLen: 0.35, ex: [],
+  rows: [
+    [0.0, 0.14, -0.06, 0.05, 1.7, 1.7, .5], [0.9, 0.42, -0.30, 0.28, 1.7, 1.8, .48], [2.4, 0.66, -0.58, 0.56, 1.9, 2.1, .45],
+    [4.0, 0.82, -0.78, 0.82, 2.2, 2.6, .42], [6.0, 0.88, -0.88, 1.1, 2.7, 3.4, .4], [8.2, 0.86, -0.9, 1.45, 3.2, 4.4, .38],
+    [10.4, 0.84, -0.9, 1.68, 3.6, 5.2, .38], [12.6, 0.8, -0.86, 1.7, 3.8, 5.4, .38], [14.6, 0.74, -0.8, 1.52, 3.6, 5.0, .4],
+    [Lg, 0.64, -0.7, 1.05, 3.2, 4.2, .42]],
+  wing: { half: 6.4, xr: 1.2, leR: Lg * 0.34, teR: Lg * 0.9, leT: Lg * 0.78, teT: Lg * 0.9 },
+  fin: { leR: Lg * 0.76, teR: Lg * 0.99, tipC: 1.1, tipY: 2.3, baseY: 0.4, tilt: tempest ? 0.3 : 0.45, x: 1.5, lesw: 0.75 },
+  canopy: { style: "stealth_bubble", glass: "stealth", zc: Lg * 0.3, len: 3.4, h: 1.0, spine: true, spineLen: 3.5 },
+  intake: { k: "diamond", zl: Lg * 0.32, len: 2.8, w: 0.9, h: 1.25, x: 1.15, y: -0.28, cant: 0.08, rake: 0.1, yaw: 0.3, inward: 0.3, merge: 0.9, exp: 4.2 },
+  noz: { n: 2, x: 0.85, w: 1.1, s: 1.0, exp: 3.4 },
+  gear: { x: 1.4, z: Lg * 0.62, nz: Lg * 0.24, ground: 1.6, fuse: true }
+});
+
+// ---- Mitsubishi X-2 Shinshin / ATD-X (14.2 m x 9.1 m): small stealth demonstrator: diamond-ish 45-degree wing, all-moving stabs, twin 25-degree canted fins, 3D-vectoring nozzles
+const X2 = (Lg = 14.2) => BP({
+  Lm: 14.2, Lg, hw: 1.3, wingY: -0.3, stabY: 0.0, th: 0.26, tailKind: "twinc", noseLen: 0.35, ex: [],
+  rows: [
+    [0.0, 0.20, 0.0, 0.05, 1.7, 1.7, .5], [0.8, 0.42, -0.2, 0.26, 1.8, 1.9, .48], [2.0, 0.62, -0.46, 0.5, 1.9, 2.1, .45],
+    [3.2, 0.78, -0.64, 0.7, 2.1, 2.5, .42], [4.6, 0.84, -0.78, 0.84, 2.4, 3.0, .4], [6.4, 0.86, -0.82, 0.96, 2.7, 3.6, .4],
+    [8.2, 0.84, -0.84, 1.15, 3.0, 4.2, .38], [10.2, 0.8, -0.84, 1.28, 3.2, 4.6, .38], [12.2, 0.74, -0.8, 1.25, 3.2, 4.4, .38], [14.2, 0.62, -0.7, 1.05, 3.0, 4.0, .4]],
+  wing: { half: 4.55, xr: 1.0, leR: 5.6, teR: 11.4, leT: 9.3, teT: 10.9 },
+  stab: { half: 2.6, xr: 1.0, leR: 11.2, teR: 13.4, leT: 12.6, teT: 13.6 },
+  fin: { leR: 10.4, teR: 13.5, tipC: 1.0, tipY: 2.0, baseY: 0.2, tilt: 0.44, x: 1.0, lesw: 0.78 },
+  canopy: { style: "stealth_bubble", glass: "stealth", zc: 4.0, len: 2.8, h: 0.88, spine: true, spineLen: 3 },
+  intake: { k: "diamond", zl: 5.4, len: 2.4, w: 0.8, h: 1.2, x: 1.05, y: -0.25, cant: 0.08, rake: 0.1, yaw: 0.3, inward: 0.3, merge: 0.9, exp: 4.0 },
+  noz: { n: 2, x: 0.62, w: 0.95, s: 0.9, exp: 3.4 },
+  gear: { x: 1.15, z: 8.6, nz: 3.2, ground: 1.4, fuse: true }
+});
+
+// ---- Shenyang J-6 / MiG-19S (12.5 m x 9.0 m): 55-degree wing with fences, nose intake with centre bullet, twin engines in the rear body, mid tailplane, ventral fin
+const J6 = (Lg = 11.2) => BP({
+  Lm: 12.54, Lg, hw: 0.78, wingY: -0.15, stabY: -0.05, th: 0.2, tailKind: "conv", noseLen: 0.12, ex: [["fences", [0.5]], ["pylons", 1], "ventral_fins"],
+  rows: [
+    [0.0, 0.46, -0.46, 0.46, 2.0, 2.0, .5], [1.2, 0.58, -0.58, 0.58, 2.0, 2.0, .5], [2.8, 0.72, -0.7, 0.72, 2.2, 2.3, .5],
+    [4.4, 0.78, -0.76, 0.78, 2.3, 2.5, .5], [6.4, 0.78, -0.76, 0.8, 2.3, 2.5, .5], [8.4, 0.74, -0.72, 0.8, 2.3, 2.5, .5],
+    [10.4, 0.66, -0.66, 0.74, 2.3, 2.5, .5], [12.54, 0.58, -0.58, 0.68, 2.3, 2.5, .5]],
+  wing: { half: 4.5, xr: 0.7, leR: 4.3, teR: 8.3, leT: 8.5, teT: 10.1 },
+  stab: { half: 2.1, xr: 0.5, leR: 9.6, teR: 11.5, leT: 10.9, teT: 12.0 },
+  fin: { leR: 8.1, teR: 12.4, tipC: 1.6, tipY: 2.7, baseY: 0.6, tilt: 0, x: 0, lesw: 0.88 },
+  canopy: { zc: 3.2, len: 2.0, h: 0.66, spine: true, spineLen: 3 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", cone: false, split: true } },
+  noz: { n: 2, x: 0.34, w: 0.6, s: 0.8 },
+  gear: { x: 2.0, z: 6.6, nz: 2.5, ground: 1.3 }
+});
+
+// ---- Nanchang Q-5 Fantan (15.6 m x 9.7 m): MiG-19 derivative with a long pointed nose, side intakes behind the cockpit, 50-degree wing, twin nozzles
+const Q5 = (Lg = 14, long = false) => BP({
+  Lm: 15.65, Lg, hw: 0.9, wingY: -0.2, stabY: 0.0, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: long ? [["pylons", 2], "probe", ["fences", [0.5]]] : [["pylons", 1], ["fences", [0.5]]],
+  rows: [
+    [0.0, 0.10, -0.10, 0.06, 2.0, 2.0, .5], [1.5, 0.46, -0.44, 0.34, 2.0, 2.1, .5], [3.2, 0.72, -0.70, 0.56, 2.2, 2.3, .5],
+    [5.0, 0.82, -0.86, 0.70, 2.3, 2.6, .5], [7.0, 0.86, -0.90, 0.78, 2.3, 2.6, .5], [9.0, 0.86, -0.90, 0.82, 2.3, 2.6, .5],
+    [11.0, 0.82, -0.86, 0.80, 2.3, 2.6, .5], [13.0, 0.74, -0.78, 0.72, 2.3, 2.5, .5], [15.0, 0.62, -0.66, 0.60, 2.3, 2.5, .5], [15.65, 0.55, -0.58, 0.52, 2.3, 2.5, .5]],
+  wing: { half: 4.84, xr: 0.7, leR: 6.0, teR: 10.4, leT: 10.6, teT: 12.2 },
+  stab: { half: 2.3, xr: 0.5, leR: 12.4, teR: 14.4, leT: 13.8, teT: 14.9 },
+  fin: { leR: 10.8, teR: 15.4, tipC: 1.7, tipY: 3.0, baseY: 0.6, tilt: 0, x: 0, lesw: 0.85 },
+  canopy: { zc: 4.4, len: 2.2, h: 0.7, spine: true, spineLen: 3 },
+  intake: { k: "side", zl: 5.2, len: 2.4, w: 0.62, h: 0.9, x: 0.85, y: -0.1, rake: 0.06, inward: 0.15, exp: 2.8 },
+  noz: { n: 2, x: 0.42, w: 0.72, s: 0.8 },
+  gear: { x: 1.65, z: 8.5, nz: 3.4, ground: 1.5 }
+});
+
+// ---- Xian JH-7 Flying Leopard (22.3 m incl. probe x 12.8 m): big twin-Spey fighter-bomber, tandem canopy, side intakes behind the cockpit, 45-degree shoulder wing, tall fin with a dorsal spine
+const JH7 = (Lg = 16) => BP({
+  Lm: 20.8, Lg, hw: 1.4, wingY: 0.3, stabY: -0.3, th: 0.26, tailKind: "conv", noseLen: 0.3, ex: [["pylons", 2], "probe"],
+  rows: [
+    [0.0, 0.22, -0.14, 0.08, 2.0, 2.0, .5], [1.5, 0.6, -0.5, 0.5, 2.1, 2.2, .5], [3.5, 0.96, -0.85, 0.85, 2.3, 2.5, .5],
+    [5.5, 1.1, -1.0, 1.0, 2.5, 2.8, .5], [8.0, 1.12, -1.05, 1.28, 2.8, 3.4, .48], [11.0, 1.1, -1.05, 1.4, 3.0, 3.6, .46],
+    [14.0, 1.06, -1.04, 1.4, 3.0, 3.6, .46], [17.0, 1.0, -1.0, 1.35, 3.0, 3.4, .46], [19.0, 0.9, -0.9, 1.2, 3.0, 3.2, .46], [20.8, 0.8, -0.8, 1.0, 3.0, 3.0, .46]],
+  wing: { half: 6.4, xr: 1.3, leR: 8.6, teR: 14.6, leT: 13.7, teT: 15.9 },
+  stab: { half: 3.0, xr: 1.3, leR: 16.8, teR: 19.8, leT: 18.7, teT: 20.3 },
+  fin: { leR: 14.2, teR: 20.6, tipC: 2.4, tipY: 3.6, baseY: 1.0, tilt: 0, x: 0, lesw: 0.95 },
+  canopy: { zc: 5.6, len: 2.3, h: 0.82, tandem: true, spine: true, spineLen: 4 },
+  intake: { k: "side", zl: 7.6, len: 3.2, w: 0.9, h: 1.2, x: 1.45, y: -0.1, rake: 0.08, inward: 0.25, exp: 3.2 },
+  noz: { n: 2, x: 0.7, w: 1.15, s: 1.0 },
+  gear: { x: 1.5, z: 12.0, nz: 4.4, ground: 1.9, fuse: true }
+});
+
+// ---- Dassault/Dornier Alpha Jet (11.8 m x 9.1 m): high swept wing, twin Larzacs, D-shaped side intakes behind a tandem canopy, tailplane low on the body
+const ALPHA = (Lg = 12) => BP({
+  Lm: 11.75, Lg, hw: 0.84, wingY: 0.45, stabY: -0.1, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: [["pylons", 1]],
+  rows: [
+    [0.0, 0.12, -0.10, 0.06, 2.0, 2.0, .5], [1.0, 0.38, -0.40, 0.30, 2.0, 2.1, .5], [2.2, 0.60, -0.66, 0.50, 2.1, 2.3, .5],
+    [3.6, 0.75, -0.85, 0.64, 2.2, 2.5, .5], [5.0, 0.80, -0.88, 0.74, 2.3, 2.7, .5], [6.6, 0.80, -0.90, 0.80, 2.4, 2.8, .5],
+    [8.2, 0.78, -0.88, 0.82, 2.4, 2.8, .5], [9.8, 0.72, -0.80, 0.78, 2.4, 2.6, .5], [11.0, 0.64, -0.72, 0.72, 2.4, 2.6, .5], [11.75, 0.60, -0.66, 0.68, 2.4, 2.6, .5]],
+  wing: { half: 4.555, xr: 0.75, leR: 4.8, teR: 8.3, leT: 7.1, teT: 8.5 },
+  stab: { half: 1.9, xr: 0.5, leR: 9.3, teR: 10.9, leT: 10.4, teT: 11.2 },
+  fin: { leR: 7.6, teR: 11.6, tipC: 1.4, tipY: 2.9, baseY: 0.6, tilt: 0, x: 0, lesw: 0.72 },
+  canopy: { zc: 3.4, len: 1.8, h: 0.62, tandem: true, spine: true, spineLen: 3 },
+  intake: { k: "side", zl: 4.6, len: 2.2, w: 0.55, h: 0.85, x: 0.85, y: -0.1, rake: 0.06, inward: 0.15, exp: 2.8 },
+  noz: { n: 2, x: 0.45, w: 0.65, s: 0.8 },
+  gear: { x: 1.45, z: 6.4, nz: 2.2, ground: 1.55, fuse: true }
+});
+
+// ---- JF-17 Thunder (14.9 m x 9.45 m): small F-16-like fighter, big LERX, DSI-style intake bumps under it, single fin, ventral fins
+const JF17 = (Lg = 13.6) => BP({
+  Lm: 14.93, Lg, hw: 1.0, wingY: -0.15, stabY: -0.1, th: 0.2, tailKind: "conv", ex: [["tip_rails"], ["pylons", 1], "ventral_fins"],
+  rows: [
+    [0.0, 0.26, 0.10, 0.06, 1.9, 1.9, .5], [0.8, 0.46, -0.04, 0.24, 2.0, 2.1, .5], [2.2, 0.62, -0.26, 0.44, 2.1, 2.3, .5],
+    [3.4, 0.72, -0.44, 0.58, 2.3, 2.6, .5], [4.5, 0.82, -0.62, 0.70, 2.4, 2.8, .5], [5.7, 0.90, -0.80, 0.82, 2.5, 3.0, .45],
+    [7.0, 0.94, -0.84, 0.96, 2.6, 3.2, .45], [8.5, 0.94, -0.80, 1.0, 2.6, 3.2, .45], [10.0, 0.88, -0.76, 0.96, 2.6, 3.2, .45],
+    [12.0, 0.80, -0.72, 0.88, 2.6, 3.0, .45], [13.5, 0.70, -0.66, 0.78, 2.6, 3.0, .45], [14.93, 0.60, -0.60, 0.68, 2.6, 3.0, .45]],
+  wing: { half: 4.725, xr: 0.75, leR: 6.6, teR: 10.8, leT: 9.7, teT: 10.9 },
+  stab: { half: 2.35, xr: 0.6, leR: 11.3, teR: 13.7, leT: 12.9, teT: 13.9 },
+  fin: { leR: 10.2, teR: 14.4, tipC: 1.4, tipY: 3.35, baseY: 0.8, tilt: 0, x: 0, lesw: 0.85 },
+  canopy: { zc: 4.4, len: 2.6, h: 0.9, spineLen: 3 },
+  intake: { k: "cheek", zl: 5.8, len: 2.4, w: 0.78 },
+  noz: { n: 1, w: 1.05 },
+  gear: { x: 0.95, z: 9.0, nz: 3.6, ground: 1.4, fuse: true },
+  extra: { lerx: { w: 0.75, len: 2.9 } }
+});
+
+// ================================================================= first-generation jets (1944-1960) =================================================================
+// ---- North American F-86F Sabre (11.43 m x 11.31 m): oval nose intake, bubble canopy, 35-degree wing, all-moving tailplane at mid height, swept fin
+const SABRE = (Lg = 11.2) => BP({
+  Lm: 11.43, Lg, hw: 0.78, wingY: -0.25, stabY: 0.1, th: 0.2, tailKind: "conv", noseLen: 0.12, ex: [["pylons", 1]],
+  rows: [
+    [0.0, 0.42, -0.42, 0.42, 2.0, 2.0, .5], [1.0, 0.56, -0.56, 0.56, 2.0, 2.0, .5], [2.4, 0.74, -0.70, 0.68, 2.1, 2.2, .5],
+    [4.0, 0.84, -0.80, 0.76, 2.2, 2.4, .5], [5.6, 0.84, -0.82, 0.78, 2.3, 2.5, .5], [7.2, 0.78, -0.80, 0.74, 2.3, 2.5, .5],
+    [8.6, 0.68, -0.70, 0.64, 2.3, 2.5, .5], [10.0, 0.54, -0.54, 0.52, 2.3, 2.4, .5], [11.43, 0.40, -0.40, 0.36, 2.3, 2.3, .5]],
+  wing: { half: 5.65, xr: 0.75, leR: 4.0, teR: 6.95, leT: 7.7, teT: 9.3 },
+  stab: { half: 2.2, xr: 0.4, leR: 9.0, teR: 10.8, leT: 10.2, teT: 11.2 },
+  fin: { leR: 7.9, teR: 11.3, tipC: 1.2, tipY: 3.0, baseY: 0.5, tilt: 0, x: 0, lesw: 0.84 },
+  canopy: { style: "bubble", zc: 2.9, len: 2.2, h: 0.6, spine: true, spineLen: 3 },
+  noz: { n: 1, w: 0.8 },
+  gear: { x: 1.55, z: 6.0, nz: 2.0, ground: 1.5 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose" } }
+});
+
+// ---- MiG-15bis (11.05 m x 10.08 m) / MiG-17 (11.26 m x 9.63 m): fat round body with a split nose intake, 35-45 degree shoulder wing with fences, tailplane half-way up the fin
+const MIG15 = (Lg = 10.6, v17 = false) => BP({
+  Lm: v17 ? 11.26 : 11.05, Lg, hw: 0.82, wingY: 0.05, stabY: 0.7, th: 0.2, tailKind: "conv", noseLen: 0.12,
+  ex: v17 ? [["pylons", 1], ["fences", [0.36, 0.64]]] : [["pylons", 1], ["fences", [0.52]]],
+  rows: [
+    [0.0, 0.5, -0.5, 0.5, 2.0, 2.0, .5], [0.9, 0.62, -0.62, 0.62, 2.0, 2.0, .5], [2.3, 0.80, -0.74, 0.74, 2.1, 2.2, .5],
+    [3.8, 0.88, -0.82, 0.80, 2.2, 2.4, .5], [5.3, 0.88, -0.84, 0.82, 2.3, 2.5, .5], [6.8, 0.82, -0.82, 0.78, 2.3, 2.5, .5],
+    [8.2, 0.72, -0.72, 0.68, 2.3, 2.5, .5], [9.6, 0.58, -0.58, 0.56, 2.3, 2.4, .5], [11.05, 0.42, -0.42, 0.4, 2.3, 2.3, .5]],
+  wing: v17 ? { half: 4.815, xr: 0.8, leR: 4.0, teR: 7.2, leT: 7.75, teT: 9.05 } : { half: 5.04, xr: 0.8, leR: 4.0, teR: 7.2, leT: 7.2, teT: 8.6 },
+  stab: { half: 1.95, xr: 0.3, leR: 9.2, teR: 10.9, leT: 10.3, teT: 11.2 },
+  fin: { leR: 7.7, teR: 10.9, tipC: 1.1, tipY: 2.45, baseY: 0.3, tilt: 0, x: 0, lesw: 0.95 },
+  canopy: { style: "bubble", zc: 3.0, len: 2.0, h: 0.56, spine: true, spineLen: 3 },
+  noz: { n: 1, w: 0.78 },
+  gear: { x: 1.9, z: 5.7, nz: 1.9, ground: 1.45 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", split: true } }
+});
+
+// ---- Republic F-84G Thunderjet (11.6 m x 11.1 m): fat round body, big nose intake, straight tapered wing with tip tanks, swept fin, tailplane on the fuselage
+const F84 = (Lg = 11.4) => BP({
+  Lm: 11.6, Lg, hw: 0.85, wingY: -0.15, stabY: 0.45, th: 0.22, tailKind: "conv", noseLen: 0.12, ex: [["tip_tanks"]],
+  rows: [
+    [0.0, 0.50, -0.50, 0.50, 2.0, 2.0, .5], [1.2, 0.68, -0.68, 0.68, 2.0, 2.0, .5], [2.8, 0.82, -0.78, 0.78, 2.1, 2.2, .5],
+    [4.4, 0.86, -0.84, 0.82, 2.2, 2.4, .5], [6.0, 0.86, -0.86, 0.82, 2.3, 2.5, .5], [7.6, 0.82, -0.82, 0.78, 2.3, 2.5, .5],
+    [9.0, 0.72, -0.72, 0.68, 2.3, 2.5, .5], [10.4, 0.58, -0.58, 0.52, 2.3, 2.4, .5], [11.6, 0.42, -0.42, 0.36, 2.3, 2.3, .5]],
+  wing: { half: 5.55, xr: 0.85, leR: 4.6, teR: 7.5, leT: 5.8, teT: 7.3 },
+  stab: { half: 2.3, xr: 0.4, leR: 9.2, teR: 10.8, leT: 9.9, teT: 10.9 },
+  fin: { leR: 8.0, teR: 11.4, tipC: 1.3, tipY: 3.1, baseY: 0.5, tilt: 0, x: 0, lesw: 0.7 },
+  canopy: { style: "bubble", zc: 3.3, len: 2.3, h: 0.6, spine: true, spineLen: 3 },
+  noz: { n: 1, w: 0.85 },
+  gear: { x: 1.7, z: 5.8, nz: 2.2, ground: 1.55 },
+  extra: { keepNose: true, intake: { $new: true, k: "nose" } }
+});
+
+// ---- Lockheed P-80A Shooting Star (10.5 m x 11.8 m): slim round body, big NACA side scoops, thin straight wing with tip tanks, tailplane high on a tall fin
+const P80 = (Lg = 10.4) => { const Lm = 10.5, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.76, wingY: -0.2, stabY: 1.0, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: [["tip_tanks"]],
+  rows: [
+    [0.0, 0.2, -0.2, 0.18, 2.0, 2.0, .5], [1.0, 0.5, -0.5, 0.46, 2.0, 2.0, .5], [2.4, 0.68, -0.66, 0.62, 2.1, 2.2, .5],
+    [3.8, 0.76, -0.76, 0.7, 2.2, 2.4, .5], [5.2, 0.78, -0.8, 0.74, 2.3, 2.5, .5], [6.6, 0.74, -0.78, 0.72, 2.3, 2.5, .5],
+    [8.0, 0.66, -0.7, 0.62, 2.3, 2.5, .5], [9.4, 0.52, -0.54, 0.46, 2.3, 2.4, .5], [10.5, 0.36, -0.36, 0.3, 2.3, 2.3, .5]],
+  wing: { half: 5.9, xr: 0.7, leR: 4.4, teR: 6.9, leT: 4.9, teT: 6.2 },
+  stab: { half: 2.2, xr: 0.2, leR: 9.0, teR: 10.5, leT: 9.2, teT: 10.4 },
+  fin: { leR: 8.2, teR: 10.5, tipC: 1.2, tipY: 2.3, baseY: 0.4, tilt: 0, x: 0, lesw: 0.75 },
+  canopy: { style: "bubble", zc: 3.2, len: 2.2, h: 0.55, spine: true, spineLen: 3 },
+  intake: { k: "wingroot", zl: 4.5, len: 1.24 / k, w: 0.7 },
+  noz: { n: 1, w: 0.85 },
+  gear: { x: 1.35, z: 5.4, nz: 2.2, ground: 1.35 }
+}); };
+
+// ---- Grumman F9F-6/8 Cougar (12.6 m x 10.5 m): swept Panther, solid gun nose with wing-root intakes, bubble canopy, tailplane at mid height, big fin
+const COUGAR = (Lg = 11.4) => { const Lm = 12.6, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.82, wingY: -0.15, stabY: 0.35, th: 0.22, tailKind: "conv", noseLen: 0.3, ex: [["probe"], "hook"],
+  rows: [
+    [0.0, 0.24, -0.26, 0.22, 2.0, 2.0, .5], [1.0, 0.56, -0.56, 0.52, 2.0, 2.0, .5], [2.4, 0.74, -0.72, 0.68, 2.1, 2.2, .5],
+    [4.0, 0.86, -0.84, 0.78, 2.2, 2.4, .5], [5.6, 0.88, -0.88, 0.82, 2.3, 2.5, .5], [7.4, 0.84, -0.86, 0.8, 2.3, 2.5, .5],
+    [9.2, 0.74, -0.76, 0.7, 2.3, 2.5, .5], [11.0, 0.58, -0.6, 0.54, 2.3, 2.4, .5], [12.6, 0.4, -0.4, 0.34, 2.3, 2.3, .5]],
+  wing: { half: 5.25, xr: 0.8, leR: 4.6, teR: 8.3, leT: 7.8, teT: 9.7 },
+  stab: { half: 2.1, xr: 0.4, leR: 10.2, teR: 11.9, leT: 11.2, teT: 12.2 },
+  fin: { leR: 8.9, teR: 12.5, tipC: 1.3, tipY: 2.7, baseY: 0.4, tilt: 0, x: 0, lesw: 0.8 },
+  canopy: { style: "bubble", zc: 3.3, len: 2.3, h: 0.6, spine: true, spineLen: 3 },
+  intake: { k: "wingroot", zl: 4.6, len: 1.24 / k, w: 0.72 },
+  noz: { n: 1, w: 0.9 },
+  gear: { x: 1.6, z: 6.6, nz: 2.4, ground: 1.6 }
+}); };
+
+// ---- Hawker Hunter F.6 (13.98 m x 10.26 m) / Supermarine Swift F.7 (12.6 m x 9.85 m): 35-degree wing, wing-root intakes, round nose, long tail pipe, tailplane at the fin root
+const HUNTER = (Lg = 12.0, swift = false) => { const Lm = swift ? 12.6 : 13.98, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.8, wingY: -0.1, stabY: 0.45, th: 0.2, tailKind: "conv", noseLen: swift ? 0.5 : 0.18, ex: [["pylons", 1]],
+  rows: swift ? [
+    [0.0, 0.14, -0.16, 0.12, 2.0, 2.0, .5], [0.9, 0.46, -0.46, 0.42, 2.0, 2.0, .5], [2.2, 0.68, -0.66, 0.62, 2.1, 2.2, .5],
+    [3.6, 0.80, -0.80, 0.74, 2.2, 2.4, .5], [5.0, 0.84, -0.86, 0.80, 2.3, 2.5, .5], [6.6, 0.82, -0.86, 0.80, 2.3, 2.5, .5],
+    [8.4, 0.76, -0.8, 0.74, 2.3, 2.5, .5], [10.2, 0.64, -0.66, 0.6, 2.3, 2.5, .5], [11.6, 0.48, -0.48, 0.42, 2.3, 2.4, .5], [12.6, 0.34, -0.34, 0.28, 2.3, 2.3, .5]]
+  : [
+    [0.0, 0.30, -0.34, 0.28, 2.0, 2.0, .5], [0.9, 0.58, -0.58, 0.54, 2.0, 2.0, .5], [2.2, 0.74, -0.72, 0.68, 2.1, 2.2, .5],
+    [3.6, 0.84, -0.84, 0.76, 2.2, 2.4, .5], [5.2, 0.86, -0.9, 0.82, 2.3, 2.5, .5], [7.0, 0.84, -0.88, 0.82, 2.3, 2.5, .5],
+    [9.0, 0.8, -0.84, 0.78, 2.3, 2.5, .5], [10.8, 0.7, -0.72, 0.66, 2.3, 2.5, .5], [12.4, 0.52, -0.5, 0.48, 2.3, 2.4, .5], [13.98, 0.34, -0.34, 0.3, 2.3, 2.3, .5]],
+  wing: swift ? { half: 4.925, xr: 0.85, leR: 4.4, teR: 8.3, leT: 8.0, teT: 9.8 } : { half: 5.13, xr: 0.9, leR: 4.9, teR: 9.1, leT: 8.2, teT: 10.1 },
+  stab: swift ? { half: 1.9, xr: 0.4, leR: 10.4, teR: 12.0, leT: 11.5, teT: 12.4 } : { half: 1.95, xr: 0.4, leR: 11.0, teR: 13.1, leT: 12.5, teT: 13.6 },
+  fin: swift ? { leR: 9.0, teR: 12.5, tipC: 1.4, tipY: 2.9, baseY: 0.5, tilt: 0, x: 0, lesw: 0.85 } : { leR: 10.2, teR: 13.9, tipC: 1.5, tipY: 2.7, baseY: 0.5, tilt: 0, x: 0, lesw: 0.9 },
+  canopy: { style: "bubble", zc: 3.2, len: 2.3, h: 0.55, spine: true, spineLen: 3 },
+  intake: { k: "wingroot", zl: swift ? 4.2 : 4.5, len: 1.24 / k, w: 0.7 },
+  noz: { n: 1, w: 0.8 },
+  gear: { x: 1.8, z: swift ? 6.4 : 7.2, nz: 2.6, ground: 1.55 }
+}); };
+
+// ---- Fiat G.91R (10.3 m x 8.56 m): Sabre-like small body with a drooping chisel nose, 37-degree wing, wing-root intakes, mid-set tailplane
+const G91 = (Lg = 10.4) => { const Lm = 10.3, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.62, wingY: -0.1, stabY: 0.3, th: 0.2, tailKind: "conv", noseLen: 0.3, ex: [["pylons", 1], "pitot"],
+  rows: [
+    [0.0, 0.14, -0.14, 0.1, 2.0, 2.0, .5], [0.8, 0.34, -0.36, 0.3, 2.0, 2.0, .5], [2.0, 0.55, -0.56, 0.48, 2.1, 2.2, .5],
+    [3.4, 0.7, -0.7, 0.58, 2.2, 2.4, .5], [4.8, 0.72, -0.74, 0.64, 2.3, 2.5, .5], [6.2, 0.7, -0.74, 0.64, 2.3, 2.5, .5],
+    [7.6, 0.62, -0.64, 0.56, 2.3, 2.5, .5], [9.0, 0.5, -0.5, 0.44, 2.3, 2.4, .5], [10.3, 0.36, -0.36, 0.3, 2.3, 2.3, .5]],
+  wing: { half: 4.28, xr: 0.64, leR: 3.8, teR: 6.9, leT: 6.6, teT: 8.05 },
+  stab: { half: 1.7, xr: 0.3, leR: 8.3, teR: 9.8, leT: 9.2, teT: 9.95 },
+  fin: { leR: 7.8, teR: 10.2, tipC: 1.0, tipY: 2.4, baseY: 0.3, tilt: 0, x: 0, lesw: 0.8 },
+  canopy: { style: "bubble", zc: 3.0, len: 2.0, h: 0.55, spine: true, spineLen: 3 },
+  intake: { k: "wingroot", zl: 4.0, len: 1.24 / k, w: 0.55 },
+  noz: { n: 1, w: 0.7 },
+  gear: { x: 1.3, z: 5.7, nz: 2.0, ground: 1.7, wh: 0.55 }
+}); };
+
+// ---- Gloster Meteor F.3 (12.57 m x 13.1 m): slim round body, thick straight mid wing with two Derwents in long nacelles, bubble canopy, small rounded fin
+const METEOR = (Lg = 11.6) => { const Lm = 12.57, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.76, wingY: -0.2, stabY: 0.55, th: 0.3, tailKind: "conv", noseLen: 0.3, ex: [],
+  rows: [
+    [0.0, 0.18, -0.15, 0.1, 2.0, 2.0, .5], [1.0, 0.5, -0.48, 0.42, 2.0, 2.0, .5], [2.5, 0.72, -0.72, 0.62, 2.1, 2.2, .5],
+    [4.5, 0.78, -0.78, 0.70, 2.2, 2.4, .5], [6.5, 0.78, -0.76, 0.74, 2.3, 2.5, .5], [8.5, 0.70, -0.70, 0.66, 2.3, 2.5, .5],
+    [10.5, 0.55, -0.5, 0.48, 2.3, 2.4, .5], [12.57, 0.32, -0.25, 0.22, 2.3, 2.3, .5]],
+  wing: { half: 6.55, xr: 0.8, leR: 4.2, teR: 7.9, leT: 5.5, teT: 7.1 },
+  stab: { half: 2.05, xr: 0.3, leR: 10.4, teR: 12.1, leT: 11.2, teT: 12.2 },
+  fin: { leR: 9.2, teR: 12.2, tipC: 1.3, tipY: 2.4, baseY: 0.4, tilt: 0, x: 0, lesw: 0.5 },
+  canopy: { style: "bubble", zc: 3.1, len: 2.6, h: 0.5, spine: true, spineLen: 3 },
+  noz: { n: 0 },
+  gear: { x: 2.0, z: 6.2, nz: 2.0, ground: 1.5, wh: 0.55 },
+  extra: { pods: { $new: true, x: 2.0 * k, len: 6.0 * k, w: 1.05 * k, dy: -0.12, z: mz(Lm, k, Lg, 6.5) }, intake: null }
+}); };
+
+// ---- Arado Ar 234 B-2 (12.64 m x 14.41 m): slim tube body with a stepped glazed nose, shoulder wing, Jumo 004s in nacelles under the wing, tall single fin
+const AR234 = (Lg = 11.4) => { const Lm = 12.64, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.78, wingY: 0.5, stabY: 0.4, th: 0.26, tailKind: "conv", noseLen: 0.3, ex: [],
+  rows: [
+    [0.0, 0.3, -0.3, 0.16, 2.0, 2.0, .5], [0.8, 0.62, -0.62, 0.52, 2.0, 2.0, .5], [2.0, 0.85, -0.82, 0.72, 2.1, 2.2, .5],
+    [3.5, 0.9, -0.9, 0.78, 2.2, 2.4, .5], [6.0, 0.9, -0.9, 0.8, 2.3, 2.5, .5], [8.0, 0.82, -0.8, 0.74, 2.3, 2.5, .5],
+    [10.0, 0.62, -0.6, 0.52, 2.3, 2.4, .5], [12.0, 0.38, -0.36, 0.28, 2.3, 2.3, .5], [12.64, 0.3, -0.3, 0.22, 2.3, 2.3, .5]],
+  wing: { half: 7.2, xr: 0.8, leR: 4.8, teR: 7.3, leT: 5.8, teT: 7.0 },
+  stab: { half: 2.5, xr: 0.3, leR: 10.4, teR: 11.9, leT: 11.2, teT: 12.2 },
+  fin: { leR: 9.4, teR: 12.4, tipC: 1.3, tipY: 2.3, baseY: 0.3, tilt: 0, x: 0, lesw: 0.55 },
+  canopy: { style: "twin_glaze", zc: 1.7, len: 2.6, h: 0.8, spine: true, spineLen: 3 },
+  noz: { n: 0 },
+  gear: { x: 1.8, z: 6.0, nz: 2.4, ground: 2.15, wh: 0.55 },
+  extra: { pods: { $new: true, x: 2.75 * k, len: 4.2 * k, w: 0.95 * k, dy: -0.46, z: mz(Lm, k, Lg, 5.6) }, bomber: true, intake: null }
+}); };
+
+// ---- Heinkel He 162 A-2 Volksjaeger (9.05 m x 7.2 m): short body with the BMW 003 riding on its back, drooping wing, twin fins on the tailplane tips
+const HE162 = (Lg = 9.0) => { const Lm = 9.05, k = Lg / Lm; return BP({
+  Lm, Lg, hw: 0.6, wingY: 0.2, stabY: 0.45, th: 0.24, tailKind: "twin", noseLen: 0.3, ex: [], wingEx: { dih: -0.14 },
+  rows: [
+    [0.0, 0.25, -0.30, 0.12, 2.0, 2.0, .5], [0.7, 0.45, -0.48, 0.38, 2.0, 2.0, .5], [1.8, 0.62, -0.62, 0.52, 2.1, 2.2, .5],
+    [3.2, 0.66, -0.66, 0.56, 2.2, 2.4, .5], [4.6, 0.64, -0.62, 0.55, 2.3, 2.5, .5], [6.2, 0.62, -0.44, 0.42, 2.3, 2.4, .5],
+    [7.8, 0.56, -0.28, 0.3, 2.3, 2.3, .5], [9.05, 0.44, -0.2, 0.2, 2.3, 2.3, .5]],
+  wing: { half: 3.6, xr: 0.6, leR: 3.2, teR: 5.6, leT: 3.9, teT: 5.2 },
+  stab: { half: 1.5, xr: 0.3, leR: 7.6, teR: 8.9, leT: 8.1, teT: 8.9 },
+  fin: { leR: 7.4, teR: 8.95, tipC: 0.7, tipY: 1.55, baseY: 0.45, tilt: 0, x: 1.4, lesw: 0.35 },
+  canopy: { style: "bubble", zc: 1.9, len: 1.7, h: 0.55, spine: false },
+  noz: { n: 0 },
+  gear: { x: 0.95, z: 4.7, nz: 1.8, ground: 1.45, wh: 0.5, fuse: true },
+  extra: { pods: { $new: true, x: 0, len: 4.4 * k, w: 0.86 * k, y: 0.74 * k, z: mz(Lm, k, Lg, 5.6) }, intake: null }
+}); };
+
+// ---- Mikoyan-Gurevich MiG-9 (9.83 m x 10.0 m): round body with a nose intake (centre gun bullet), mid wing, two RD-20s side by side, tailplane on the fuselage
+const MIG9 = (Lg = 10.4) => BP({
+  Lm: 9.83, Lg, hw: 0.78, wingY: 0.0, stabY: 0.05, th: 0.22, tailKind: "conv", noseLen: 0.12, ex: [],
+  rows: [
+    [0.0, 0.52, -0.52, 0.52, 2.0, 2.0, .5], [0.8, 0.62, -0.62, 0.62, 2.0, 2.0, .5], [2.2, 0.76, -0.74, 0.72, 2.1, 2.2, .5],
+    [3.8, 0.80, -0.78, 0.76, 2.2, 2.4, .5], [5.4, 0.80, -0.78, 0.78, 2.3, 2.5, .5], [7.0, 0.72, -0.7, 0.72, 2.3, 2.5, .5],
+    [8.4, 0.52, -0.5, 0.52, 2.3, 2.4, .5], [9.83, 0.26, -0.26, 0.24, 2.3, 2.3, .5]],
+  wing: { half: 5.0, xr: 0.78, leR: 3.6, teR: 6.2, leT: 4.7, teT: 5.9 },
+  stab: { half: 1.9, xr: 0.3, leR: 8.0, teR: 9.4, leT: 8.6, teT: 9.4 },
+  fin: { leR: 6.8, teR: 9.7, tipC: 1.2, tipY: 2.3, baseY: 0.4, tilt: 0, x: 0, lesw: 0.75 },
+  canopy: { style: "bubble", zc: 2.9, len: 1.8, h: 0.5, spine: true, spineLen: 3 },
+  noz: { n: 2, x: 0.35, w: 0.5, s: 0.7 },
+  gear: { x: 1.3, z: 4.9, nz: 1.6, ground: 1.15, fuse: true },
+  extra: { keepNose: true, intake: { $new: true, k: "nose", split: true } }
+});
+
 const SC = {
   // ---------------------------------------------------------------- JETS (early)
   me262: { exp: 2.1, expB: 5.0, topW: 0.7, gunLen: 0.7, wing: { th: 0.3, round: 0.04 } },
   // MiG-15/17: underwing tanks (not tip tanks) and boundary-layer fences
-  mig15: { ex: [["pylons", 1], ["fences", [0.52]]] },
-  mig17: { ex: [["pylons", 1], ["fences", [0.36, 0.64]], ["airbrake"]] },
+  sabre: SABRE(11.2),
+  mig15: MIG15(10.6),
+  mig17: MIG15(11.2, true),
+  f84:   F84(11.4),
+  cougar: COUGAR(11.4),
+  hunter: HUNTER(12.0),
+  swift: HUNTER(12.4, true),
+  g91:   G91(10.4),
+  meteor: METEOR(11.6),
+  ar234: AR234(11.4),
+  he162: HE162(9.0),
+  mig9:  MIG9(10.4),
   su25:  { ex: [["pylons", 3], ["gun_nose", { n: 2, x: -0.28, y: -0.34, ext: 0.28, len: 1.2 }]] },
   // twin-fin cant (real airframes): F/A-18 20°, F-22 27°, F-35 20°, MiG-29 6°, MiG-25 8°, F-14 5°
   f22:   F22,
@@ -588,6 +1188,33 @@ const SC = {
   f4_fgr: F4(14),
   mig21: MIG21(13),
   f104:  F104(14),
+  a4:    A4(9.6),
+  f105:  F105(17),
+  jaguar: JAGUAR(13.6),
+  harrier: HARRIER(12.4),
+  seaharrier: HARRIER(12.8, true),
+  lightning: LIGHTNING(15.6),
+  f2:    F2(13.4),
+  f16xl: F16XL(13.8),
+  j8:    J8(20),
+  su24:  SU24(14.8),
+  su7:   SU7(14),
+  su22:  SU22(14.2),
+  t2:    T2(13),
+  gcap:  GCAP(17),
+  tempest6: GCAP(18, true),
+  x2:    X2(14.2),
+  j6:    J6(11.2),
+  q5:    Q5(14),
+  q5l:   Q5(15, true),
+  jh7:   JH7(16),
+  alpha: ALPHA(12),
+  jf17:  JF17(13.6),
+  vulcan: VULCAN(28),
+  h6:    H6(32),
+  il28:  IL28(16),
+  canberra: CANBERRA(17),
+  buccaneer: BUCCANEER(16),
   tornado: TORNADO(14.6),
   mig23: MIG23(14.6),
   mig25: MIG25(16),
@@ -683,8 +1310,10 @@ const SCID = {
   // Bf 109 B-1 / early A: two-blade prop, braced tailplane, square tips, no wing guns
   ger_bf109_b1: { prop: { n: 2, s: 1.0 }, canopy: { len: 1.32, h: 0.46 }, ex: [["cowl_inline"], ["nose_guns"], ["wing_rad"], "stab_struts"] },
   ger_prem_flegel_109: { prop: { n: 2, s: 0.96 }, canopy: { len: 1.3, h: 0.45 }, tail: { hs: 3.0 }, ex: [["cowl_inline"], ["nose_guns"], ["wing_rad"], "stab_struts"] },
+  jpn_f1_strike: T2(13.4, true),
   usa_prem_f5c: F5(12.4),
-  usa_prem_f89b: F89(10.4)
+  usa_prem_f89b: F89(10.4),
+  usa_p80a_star: P80(10.4)
 };
 
 export { SC as SCULPT_FAMILY, SCID as SCULPT_ID };
