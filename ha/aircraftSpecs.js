@@ -86,8 +86,8 @@ F.il2 = mix(monoBase, { L: 9.4, fw: 1.5, fh: 1.55, prof: "boom", wing: { span: 1
 F.bb1 = mix(F.i16, { L: 8.0, fh: 1.4, wing: { span: 11.2, root: 2.8, tip: 1.6, y: -0.2 }, canopy: { style: "twin_glaze", t: 0.5, len: 2.2 }, tail: { hs: 3.4, fin: 1.5 }, ex: [["cowl_ring"], "bomb_rack"] });
 
 // twins
-F.p38 = { k: "p", L: 7.0, fw: 1.3, fh: 1.4, prof: "stocky", wingT: 0.5, wing: { span: 13.4, root: 2.8, tip: 1.4, y: -0.1, segs: 4 }, tail: { kind: "twin", hs: 6.0, hc: 1.2, hy: 0.55, fin: 1.7, fc: 1.2, hz: 3.4, fx: 0.92 }, canopy: { style: "bubble", t: 0.7, len: 1.6, h: 0.55 }, eng: { k: "twin", x: [2.9], boom: 6.2, len: 3.4, w: 1.0, h: 1.1 }, prop: { n: 3, s: 1.0 }, gear: { k: "tri", x: 2.9, y: -1.2, z: 1.6, nz: 2.8 }, ex: [["nose_guns"]] };
-F.xp50 = mix(F.p38, { wing: { span: 13.0 }, ex: [] });
+F.p38 = { k: "p38", L: 9.0, fw: 1.3, fh: 1.5 };
+F.xp50 = { k: "p38", L: 9.0, fw: 1.3, fh: 1.5, wing: { span: 13.0 } };
 F.p38l = F.p38;
 F.bf110 = { k: "p", L: 11.0, fw: 1.35, fh: 1.5, prof: "slim", wingT: 0.5, wing: { span: 15.8, root: 3.0, tip: 1.6, y: -0.25, segs: 4 }, tail: { kind: "twin", hs: 5.4, hc: 1.4, hy: 0.3, fin: 2.0, fc: 1.4, hz: 0.6, fx: 0.7 }, canopy: { style: "greenhouse", t: 0.58, len: 2.2, h: 0.6 }, eng: { k: "twin", x: [3.4], len: 3.4, w: 1.0, h: 1.1, tail: 1.2 }, prop: { n: 3, s: 1.0 }, gear: { k: "tail", x: 3.4, y: -1.3, z: 1.0 }, ex: [["nose_guns"], "antenna_array"] };
 F.me410 = mix(F.bf110, { L: 11.6, wing: { span: 16.0, root: 3.2, tip: 1.8 }, ex: [["cannon_wing"], "antenna_array"], gear: { k: "tri", x: 3.4, y: -1.3, z: 1.0, nz: 4.2 } });
@@ -341,7 +341,7 @@ for (const [n, [rh, rw]] of Object.entries(BODY)) {
 }
 // twin-fin placement follows the (wider) body
 // F-14: flat "pancake" body, needle nose, widest at the tail (engine nacelles), wing glove blended in, tall fins on the nacelles
-fixW("f14", { fw: 4.0, fh: 1.95, prof: [[0, 0.82, 0.55, 0], [0.12, 1, 0.6, 0], [0.34, 1, 0.64, 0], [0.52, 0.8, 0.76, 0.04], [0.66, 0.46, 0.88, 0.06], [0.78, 0.40, 0.80, 0.04], [0.9, 0.37, 0.74, 0.02], [1, 0.35, 0.70, 0]],
+fixW("f14", { fw: 4.0, fh: 1.95, prof: [[0, 0.82, 0.55, 0], [0.12, 1, 0.6, 0], [0.34, 1, 0.64, 0], [0.52, 0.8, 0.76, 0.04], [0.66, 0.42, 0.84, 0.06], [0.78, 0.35, 0.72, 0.04], [0.9, 0.32, 0.66, 0.02], [0.955, 0.30, 0.62, 0]],
   tail: { hs: 8.2, hc: 2.6, sw: 0.75, taper: 0.4, hz: 1.6, fx: 0.30, fin: 3.5, fc: 2.6, hy: 0.0, fsw: 0.55, cap: 0.23 }, noz: { x: 1.15, y: 0.0, w: 1.0, h: 1.0, s: 1.15 }, swing: { inner: 2.5 }, intake: { k: "side", t: 0.5, len: 2.6, w: 0.8, h: 0.95 },
   canopy: { style: "bubble", t: 0.74, len: 3.0, h: 0.6, tandem: true, w: 1.0 }, wing: { y: 0.05 } });
 fixW("f22", { tail: { fx: 0.62 } });
