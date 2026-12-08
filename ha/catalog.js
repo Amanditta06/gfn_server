@@ -693,6 +693,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const fwdSpeed = Math.max(0, dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.fwd));
   const vertLocalVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.up);
   const aoa = Math.atan2(-vertLocalVel, Math.max(3, fwdSpeed));
+  const aCrit = isJet ? 0.46 : 0.40; // critical angle of attack (rad) — wing stalls beyond this
 
   const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
 
@@ -762,23 +763,29 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     plane.stalling = 0;
     plane.manualRollBlend = 0;
   } else {
-    const noseDown = basis.fwd.y < -0.10;
-    const speedStallTarget = clamp((effStallSpeed * 1.12 - fwdSpeed) / (effStallSpeed * 0.62), 0, 1);
-    const aoaStallTarget = (Math.abs(aoa) > 0.64 && fwdSpeed < effStallSpeed * 1.32)
-      ? clamp((Math.abs(aoa) - 0.64) / 0.36, 0, 0.75)
-      : 0;
-    let targetStall = Math.max(speedStallTarget, aoaStallTarget);
+    // Stall is an angle-of-attack phenomenon. Speed matters because less speed (or more load factor) needs more
+    // AoA to make the same lift ("accelerated stall": stall speed rises with sqrt of load factor).
+    const absAoa = Math.abs(aoa);
+    const loadN = clamp(Math.abs(plane.gForce ?? 1.0), 1.0, 7.0);
+    const vStallN = effStallSpeed * Math.sqrt(1 + 0.55 * (loadN - 1));
+    const speedRatioN = fwdSpeed / Math.max(1, vStallN);
 
-    if (noseDown && fwdSpeed >= effStallSpeed * 0.82 && Math.abs(aoa) < 0.56) {
-      targetStall *= 0.22;
-    }
+    // Smooth, continuous ramps (buffet starts early and builds) instead of a single threshold line.
+    const aoaStallTarget = smoothstep(aCrit * 0.80, aCrit * 1.32, absAoa);
+    const speedStallRaw = 1 - smoothstep(0.80, 1.22, speedRatioN);
+    // At low AoA a slow aircraft is only "mushy" (low control, weak lift); real stall needs the AoA to follow.
+    const speedWeight = 0.28 + 0.72 * smoothstep(aCrit * 0.35, aCrit * 0.85, absAoa);
+    const targetStall = Math.max(aoaStallTarget, speedStallRaw * speedWeight);
 
     if (targetStall > plane.stalling) {
-      const onsetRate = (noseDown ? 0.35 : 0.72) * dt;
+      // Flow separation spreads over the wing: quick when deep in the stall, gentle at the buffet onset.
+      const onsetRate = (0.45 + 1.05 * targetStall) * dt;
       plane.stalling = clamp(plane.stalling + Math.min(targetStall - plane.stalling, onsetRate), 0, 1);
     } else {
-      const excess = Math.max(0, (fwdSpeed - effStallSpeed * 0.85) / Math.max(10, effStallSpeed));
-      const recRate = (1.30 + excess * 2.1 + (noseDown ? 0.65 : 0)) * dt;
+      // Recovery needs the AoA to come back below critical (unload the wing) AND airspeed to rebuild.
+      const attached = 1 - smoothstep(aCrit * 0.55, aCrit * 0.95, absAoa);
+      const excess = Math.max(0, speedRatioN - 0.85);
+      const recRate = (0.18 + attached * (0.95 + excess * 2.4)) * dt;
       plane.stalling = clamp(plane.stalling - Math.min(plane.stalling - targetStall, recRate), 0, 1);
     }
   }
@@ -889,15 +896,37 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     targetR = clamp(-basis.left.y * 3.5, -1, 1);
     if (fwdSpeed < effTakeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
     targetY = clamp(-localAimX * 1.25, -0.7, 0.7) * clamp(speed / 12, 0.1, 1.0) * Math.max(0.25, yawPartMult);
-  } else if (plane.stalling > 0.05) {
-    const sCurve = Math.pow(plane.stalling, 1.85);
-    const diveAlign = clamp(1 + basis.fwd.y * 1.25, 0.15, 1.25);
-    targetP -= sCurve * 0.95 * diveAlign;
-    if (plane.stalling > 0.38) {
-      const deepStall = (plane.stalling - 0.38) / 0.62;
-      const biasSign = parts.wingL < parts.wingR - 15 ? -1 : parts.wingR < parts.wingL - 15 ? 1 : (plane.stallDropSign || 1);
-      targetR += biasSign * (deepStall * deepStall) * 1.35 * diveAlign;
-      targetY += biasSign * (deepStall * deepStall) * 0.35 * diveAlign;
+  } else if (plane.stalling > 0.03) {
+    const S = plane.stalling;
+    const aoaN = clamp(aoa / aCrit, -1.7, 1.7);               // + = nose above the flight path, - = below
+    const slipVel = dot3({ x: plane.vx, y: plane.vy, z: plane.vz }, basis.left);
+    const beta = clamp(Math.atan2(slipVel, Math.max(8, fwdSpeed)), -0.6, 0.6); // sideslip, + = air from the left
+
+    // (a) The elevator cannot raise AoA past critical: pulling deeper into the stall does nothing.
+    if (aoaN * targetP > 0 && Math.abs(aoaN) > 0.8) {
+      targetP *= 1 - 0.80 * S * smoothstep(0.8, 1.15, Math.abs(aoaN));
+    }
+
+    // (b) Stall pitch break: the airframe's static stability swings the nose toward the relative wind, i.e. toward
+    //     where the aircraft is actually going. Nose-high -> nose falls; inverted/negative-AoA stall -> the nose
+    //     moves the other way in the body frame. Direction comes from the actual AoA, never a fixed "pitch down".
+    const breakRate = def.pitchRate * 0.62;
+    targetP -= aoaN * (0.10 * S + 1.05 * S * S) * breakRate;
+
+    // (c) Weathervane: sideslip yaws the nose toward the relative wind.
+    targetY -= beta * (0.9 * S + 1.7 * S * S);
+
+    // (d) Departure: past the stall the wing that is more stalled drops. The direction is not scripted: it comes from
+    //     the existing roll rate (autorotation), sideslip, wing damage and only a tiny tie-breaker.
+    if (S > 0.32) {
+      const deep = (S - 0.32) / 0.68;
+      const dmg = (parts.wingL - parts.wingR) / 100;                 // negative -> left wing weaker -> drops (roll < 0)
+      const torque = isJet ? 0 : -0.12 * plane.throttle;             // prop torque: left wing tends to drop under power
+      const seed = plane.angVel.r * 0.55 + beta * 2.2 + dmg * 1.6 + torque + (plane.stallDropSign || 1) * 0.04;
+      const dir = Math.sign(seed || 1) * Math.max(0.22, Math.min(1, Math.abs(seed)));
+      const gain = deep * deep;
+      targetR += dir * gain * 1.30;
+      targetY += dir * gain * (0.35 + 0.35 * Math.max(0, Math.abs(aoaN) - 0.9)); // yaw builds into a spin when AoA stays high
     }
   }
 
@@ -974,7 +1003,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   plane.vz += az * dt;
 
   if (!plane.onGround && speed > 4) {
-    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.68) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
+    // In a stall the flight path no longer follows the nose: the aircraft is mostly ballistic (it mushes / falls).
+    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.88) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
     const alignBlend = clamp(alignRate * dt, 0, 0.44);
     const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
     plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
