@@ -16,14 +16,14 @@ const mix = (a, b) => {
 const F = {};
 // ---------------------------------------------------------------- PROP FAMILIES
 const gearT = { k: "tail", x: 1.25, y: -1.05, h: 1.25 };
-F.bi_a = { k: "p", L: 7.2, fw: 1.0, fh: 1.15, prof: "round", wingT: 0.52, bi: { gap: 1.45, stagger: 0.35 },
+F.bi_a = { k: "p", L: 7.2, fw: 1.0, fh: 1.15, prof: "round", wingT: 0.74, bi: { gap: 1.45, stagger: 0.35 },
   wing: { span: 9.2, root: 2.1, tip: 1.8, th: 0.2, y: -0.05, segs: 3 }, tail: { hs: 3.2, hc: 1.1, hy: 0.2, fin: 1.3, fc: 1.1, hz: 0.7 },
-  canopy: { style: "open", t: 0.58 }, eng: { k: "nose" }, prop: { n: 2, s: 0.95 }, gear: { k: "fixed", x: 1.15, y: -1.05, h: 1.1 }, ex: [["cowl_ring"], ["nose_guns"]] };
+  canopy: { style: "open", t: 0.58 }, eng: { k: "nose" }, prop: { n: 2, s: 0.95 }, gear: { k: "fixed", x: 1.15, y: -1.05, h: 1.1, z: 1.3 }, ex: [["cowl_ring"], ["nose_guns"]] };
 F.bi_heavy = mix(F.bi_a, { L: 8.6, fw: 1.25, fh: 1.4, wing: { span: 11.5, root: 2.7 }, prop: { n: 2, s: 1.1 }, ex: [["cowl_ring"], "bomb_rack"] });
 F.bi_torp = mix(F.bi_heavy, { L: 8.8, fh: 1.5, canopy: { style: "open", t: 0.58, rear: true }, ex: [["cowl_ring"], "drop_tank"], gear: { k: "fixed", x: 1.4, y: -1.2 } });
 F.bi_gull = mix(F.bi_a, { wing: { span: 8.8, root: 2.0 }, gear: { k: "fixed", x: 1.0, y: -1.0 }, ex: [["cowl_ring"], ["nose_guns"], "tailhook"] });
 F.bi_fury = mix(F.bi_a, { L: 7.6, prof: "slim", prop: { n: 2, s: 0.95 }, ex: [["cowl_inline"], ["nose_guns"]], gear: { k: "spat", x: 1.15, y: -1.05 } });
-F.tri = mix(F.bi_a, { L: 6.4, bi: { gap: 1.05, stagger: 0.2, tri: true }, wing: { span: 7.8, root: 1.7, tip: 1.5 }, prop: { n: 2, s: 0.95 }, ex: [["cowl_ring"], ["nose_guns"]] });
+F.tri = mix(F.bi_a, { L: 6.4, wingT: 0.72, canopy: { style: "open", t: 0.58 }, bi: { gap: 1.05, stagger: 0.2, tri: true }, wing: { span: 7.8, root: 1.7, tip: 1.5 }, prop: { n: 2, s: 0.95 }, ex: [["cowl_ring"], ["nose_guns"]] });
 
 const monoBase = { k: "p", L: 8.4, fw: 1.05, fh: 1.2, prof: "round", wingT: 0.5,
   wing: { span: 9.8, root: 2.5, tip: 1.2, th: 0.26, segs: 4, y: -0.3 }, tail: { hs: 3.6, hc: 1.15, hy: 0.25, fin: 1.6, fc: 1.2, hz: 0.8 },
@@ -245,6 +245,61 @@ for (const [fam, r] of Object.entries(SPAN_RATIO)) {
   const f = F[fam]; if (!f || seen.has(f)) continue; seen.add(f);
   F[fam] = { ...f, wing: { ...f.wing, span: +(r * f.L).toFixed(2) } };
 }
+
+// ---------------------------------------------------------------- real planforms (root chord at centreline, tip chord, LE sweep rad, te = wing root trailing-edge offset from tail end)
+const fixW = (names, ov) => { for (const n of names.split(/\s+/).filter(Boolean)) if (F[n]) F[n] = mix(F[n], ov); };
+const W_ = (root, tip, sweep, te, x = {}) => ({ wing: { root, tip, sweep, ...(te !== undefined ? { te } : {}), ...x } });
+const ST = { tail: { sw: 0.7, hc: 2.4, taper: 0.45 } };
+// stealth / 5th gen (fat wings, TE forward-swept, TE at the rudder line)
+fixW("f22", { ...W_(7.7, 1.6, 0.73, 1.3), tail: { sw: 0.7, hs: 5.6, hc: 2.6, taper: 0.45, hz: 0.9 } });
+fixW("yf23", W_(7.4, 1.3, 0.7, 1.0));
+fixW("j20", W_(7.5, 1.5, 0.78, 1.2));
+fixW("j35", W_(6.6, 1.4, 0.62, 1.2));
+fixW("f35 f35b", { ...W_(5.8, 1.4, 0.58, 1.2), tail: { sw: 0.6, hs: 5.0, hc: 2.0, taper: 0.5 } });
+fixW("su57", { ...W_(7.0, 1.3, 0.8, 1.6), tail: { sw: 0.6, hc: 2.2 } });
+fixW("su47", W_(7.2, 3.0, -0.35, 1.2));
+fixW("x2", W_(6.0, 1.3, 0.7, 1.2));
+fixW("gcap tempest6", W_(8.2, 1.4, 0.82, 1.0));
+// 4th/4.5 gen
+fixW("eagle eagle_c strike", { ...W_(4.9, 1.7, 0.76, 1.9), tail: { sw: 0.7, hs: 5.6, hc: 1.9, taper: 0.5 } });
+fixW("f16 f2 jf17", { ...W_(4.1, 1.0, 0.70, 0.8), tail: { sw: 0.7, hc: 1.9, taper: 0.45 } });
+fixW("f16xl", W_(7.0, 1.4, 0.62, 0.7, { crank: 0.4, kc: 4.2, sweepIn: 1.15, sweepOut: 0.62 }));
+fixW("hornet", { ...W_(4.6, 1.4, 0.36, 1.5), tail: { sw: 0.5 } });
+fixW("f4 f4e f4_fgr", { ...W_(5.3, 1.6, 0.78, 2.0, { dihOut: 0.2, dihK: 0.45 }), tail: { sw: 0.5, hc: 2.2 } });
+fixW("f104", W_(3.4, 1.35, 0.45, 1.6));
+fixW("mig21 j7", W_(4.6, 0.9, 0.99, 0.9));
+fixW("j8", W_(5.8, 1.0, 0.99, 1.0));
+fixW("mig25 mig31", W_(5.4, 2.0, 0.73, 2.0));
+fixW("mig29", W_(5.0, 1.5, 0.73, 1.5));
+fixW("su27 su30 su35 su34", W_(6.0, 1.4, 0.73, 1.2));
+fixW("typhoon_ef", W_(8.0, 1.0, 0.93, 0.4));
+fixW("gripen", W_(5.5, 0.9, 0.9, 0.4));
+fixW("dragon", W_(5.3, 1.2, 0.85, 0.6));
+fixW("lightning", W_(5.6, 1.2, 1.0, 0.8));
+fixW("su7", W_(6.0, 1.3, 1.08, 1.0));
+fixW("t2", W_(3.8, 1.6, 0.73));
+fixW("alpha", W_(3.6, 1.7, 0.55));
+fixW("sabre cl13", W_(3.6, 1.5, 0.61));
+fixW("mig15", W_(3.3, 1.3, 0.61));
+fixW("mig17 j6", W_(3.6, 1.4, 0.75));
+fixW("cougar", W_(3.8, 1.7, 0.6));
+fixW("hunter swift", W_(4.0, 1.4, 0.64));
+fixW("a4", W_(4.2, 1.5, 0.58));
+fixW("f105", W_(4.8, 1.1, 0.78));
+fixW("harrier seaharrier", W_(3.6, 1.4, 0.5));
+fixW("buccaneer", W_(5.0, 2.1, 0.62));
+fixW("q5 q5l", W_(4.2, 1.4, 0.8));
+fixW("jh7", W_(5.0, 2.0, 0.75, undefined, { swing: false }));
+fixW("vulcan", W_(18.0, 3.0, 0.6, 1.0, { crank: 0.4, sweepIn: 1.05, sweepOut: 0.5 }));
+fixW("h6", W_(8.0, 3.2, 0.5));
+// swing-wing: fixed glove + pivoting panel
+fixW("f14", { wing: { tip: 1.4, te: 5.6, th: 0.22 }, swing: { inner: 2.3, root: 7.6, pivotChord: 3.8, max: 1.15, base: 0.35 } });
+fixW("tornado", { wing: { tip: 1.4, te: 4.0 }, swing: { inner: 1.8, root: 6.2, pivotChord: 3.2, max: 1.1, base: 0.44 } });
+fixW("mig23", { wing: { tip: 1.6, te: 3.4 }, swing: { inner: 1.8, root: 6.4, pivotChord: 3.4, max: 1.1, base: 0.28 } });
+fixW("su24", { wing: { tip: 1.8, te: 3.2 }, swing: { inner: 1.7, root: 6.4, pivotChord: 3.3, max: 1.1, base: 0.35 } });
+fixW("su22", { wing: { tip: 1.6, te: 3.4 }, swing: { inner: 1.7, root: 6.0, pivotChord: 3.4, max: 1.0, base: 0.3 } });
+fixW("b1", { wing: { tip: 2.6, te: 10 }, swing: { inner: 3.0, root: 12, pivotChord: 6.0, max: 1.0, base: 0.26 } });
+fixW("tu160", { wing: { tip: 3.0, te: 11 }, swing: { inner: 3.4, root: 14, pivotChord: 6.5, max: 1.0, base: 0.26 } });
 
 // ---------------------------------------------------------------- MAPPING
 // id -> family (string) or [family, override]
