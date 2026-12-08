@@ -109,17 +109,20 @@ function buildWing(ctx, W, S) {
     const c = chordAt(xm);
     const depth = Math.max(0.3, c * Math.cos(ang));
     const zc = (zMid(x0) + zMid(x1)) / 2;
-    const yo = (W.yprof ? W.yprof[Math.min(W.yprof.length - 1, Math.floor((i / n) * W.yprof.length))] : 0) + Math.tan(dih) * xm;
+    const dK = (W.dihK ?? 0.5) * half, dO = W.dihOut || 0;
+    const outer = dO && xm > dK;
+    const yo = (W.yprof ? W.yprof[Math.min(W.yprof.length - 1, Math.floor((i / n) * W.yprof.length))] : 0) + Math.tan(dih) * xm + (dO ? Math.tan(dO) * Math.max(0, xm - dK) : 0);
+    const rzS = dih + (outer ? dO : 0);
     const thick = th * (1 - 0.42 * (xm / half));
     for (const sg of sgnList) {
-      const parent = i < tipFrom ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
-      bx(ctx, parent, ctx.base, len, thick, depth, sg * xm, W.y + yo, zc, 0, sg * ang, sg * dih);
-      if (i === insI) ctx.H.addWingInsignia(parent, ctx.def.nation, sg * xm, W.y + yo + thick * 0.02, zc, thick);
-      if (i === n - 1) bx(ctx, parent, ctx.teamMat, len * 0.4, thick * 1.08, depth * 0.94, sg * (xm + len * 0.3 * Math.cos(ang)), W.y + yo, zc - 0.04, 0, sg * ang, sg * dih);
+      const parent = (W.rootOnly || i < tipFrom) ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
+      bx(ctx, parent, W.mat || ctx.base, len, thick, depth, sg * xm, W.y + yo, zc, 0, sg * ang, sg * rzS);
+      if (!W.noMarks && i === insI) ctx.H.addWingInsignia(parent, ctx.def.nation, sg * xm, W.y + yo + thick * 0.02, zc, thick);
+      if (!W.noMarks && i === n - 1) bx(ctx, parent, ctx.teamMat, len * 0.4, thick * 1.08, depth * 0.94, sg * (xm + len * 0.3 * Math.cos(ang)), W.y + yo, zc - 0.04, 0, sg * ang, sg * rzS);
     }
     out.push({ xm, cm: c, zc, y: W.y + yo, len, thick });
   }
-  ctx.wingInfo = { half, y: W.y, z: W.z, segs: out, root: rootC };
+  if (!W.noInfo) ctx.wingInfo = { half, y: W.y, z: W.z, segs: out, root: rootC };
   return out;
 }
 
@@ -188,11 +191,7 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
   const kind = T.kind || "conv";
   const stabY = kind === "T" ? hy + fin * 0.95 : hy;
   if (hs > 0 && kind !== "vee") {
-    const mid = hs * 0.5;
-    for (const sg of sgnList) {
-      bx(ctx, ctx.root, ctx.base, hs * 0.26, 0.14, hc, sg * hs * 0.13, stabY, hz);
-      bx(ctx, ctx.root, ctx.base, hs * 0.26, 0.12, hc * 0.76, sg * hs * 0.37, stabY, hz - hc * 0.05, 0, -sg * (T.sw ?? 0.18) * 0.5);
-    }
+    buildWing(ctx, { span: hs, root: hc, tip: hc * (T.taper ?? 0.5), sweep: T.sw ?? 0.3, y: stabY, z: hz, th: 0.14, segs: 3, rootOnly: true, noMarks: true, noInfo: true }, null);
     if (kind === "T") bx(ctx, ctx.tailFin, ctx.teamMat, 0.2, 0.1, 0.1, 0, stabY, hz);
   }
   const sweepFin = T.finSweep ?? -0.22;
@@ -519,31 +518,40 @@ function buildJet(ctx, S) {
   const wingZ = zTail + L * (S.wingT ?? 0.46);
   const W = { span: 10.5, root: 3.0, tip: 1.2, th: 0.24, y: 0, sweep: 0.5, segs: 4, ...S.wing };
   W.z = wingZ + (S.wing?.dz ?? 0);
+  if (W.te !== undefined) W.z = zTail + W.te + (S.swing ? (S.swing.root ?? W.root) : W.root) * 0.5;
   const fW = at(S.wingT ?? 0.46);
   if (S.wing && S.wing.y === undefined) W.y = fW.y + (S.high ? fW.h * 0.2 : S.wing.low ? -fW.h * 0.3 : -fW.h * 0.05);
   if (S.flyingWing) { /* body is the wing */ }
 
-  // swing wing pivots
+  // swing wing: fixed glove (real planform) + pivoting outer panels
   if (S.swing) {
+    const sw = S.swing;
     const half = W.span * 0.5;
-    const innerHalf = S.swing.inner ?? (S.fw * 0.5 + 1.2);
-    const base = 0.26;
+    const innerHalf = sw.inner ?? (S.fw * 0.5 + 1.2);
+    const R0 = sw.root ?? W.root, Ct = sw.pivotChord ?? W.root * 0.55, tipC = W.tip;
+    const base = sw.base ?? 0.26;
+    const gloveTan = (R0 - Ct) / innerHalf;
+    buildWing(ctx, { span: innerHalf * 2, root: R0, tip: Ct, sweep: Math.atan(gloveTan), y: W.y, z: W.z, th: W.th * 1.05, segs: 3, rootOnly: true, noMarks: true, noInfo: true }, S);
+    const teZ = W.z - R0 * 0.5;                  // glove trailing edge (straight)
+    const pivZ = teZ + Ct * 0.65;                // pivot sits at 35% of the outer-panel root chord
     const pivL = new THREE.Group(), pivR = new THREE.Group();
-    pivL.position.set(innerHalf, W.y, W.z + 0.3); pivR.position.set(-innerHalf, W.y, W.z + 0.3);
+    pivL.position.set(innerHalf, W.y, pivZ); pivR.position.set(-innerHalf, W.y, pivZ);
     ctx.root.add(pivL, pivR);
     pivL.add(ctx.wingLTip); pivR.add(ctx.wingRTip);
     pivL.rotation.y = base; pivR.rotation.y = -base;
-    ctx.swing = { left: pivL, right: pivR, baseSweep: base, maxSweep: S.swing.max ?? 0.9, curSweep: base };
-    bx(ctx, ctx.root, ctx.base, innerHalf * 2 + 0.6, W.th, W.root * 1.05, 0, W.y, W.z);
-    const outer = half - innerHalf;
+    ctx.swing = { left: pivL, right: pivR, baseSweep: base, maxSweep: sw.max ?? 0.9, curSweep: base };
+    const outer = half - innerHalf, nS = 5;
     for (const [grp, sg] of [[ctx.wingLTip, 1], [ctx.wingRTip, -1]]) {
-      const a = outer * 0.6, b = outer * 0.4;
-      bx(ctx, grp, ctx.base, a + 0.25, W.th * 0.85, W.root * 0.66, sg * a * 0.5, 0, -0.2);
-      bx(ctx, grp, ctx.base, b + 0.2, W.th * 0.7, W.root * 0.44, sg * (a + b * 0.5), 0, -0.3);
-      bx(ctx, grp, ctx.teamMat, 0.7, W.th * 0.9, W.root * 0.4, sg * (a + b * 0.8), 0, -0.34);
-      H.addWingInsignia(grp, ctx.def.nation, sg * a * 0.55, 0, -0.2, W.th);
+      for (let i = 0; i < nS; i++) {
+        const t0 = i / nS, t1 = (i + 1) / nS, tm = (t0 + t1) / 2;
+        const c = lerp(Ct, tipC, tm);
+        const xm = -0.12 + outer * tm + (outer / nS) * 0.06;
+        bx(ctx, grp, ctx.base, outer / nS + 0.3, W.th * (0.95 - 0.4 * tm), c, sg * xm, 0, Ct * 0.35 - c * 0.5);
+      }
+      bx(ctx, grp, ctx.teamMat, 0.7, W.th * 0.9, tipC * 0.9, sg * (outer - 0.2), 0, Ct * 0.35 - tipC * 0.5);
+      H.addWingInsignia(grp, ctx.def.nation, sg * outer * 0.35, W.th * 0.02, Ct * 0.35 - lerp(Ct, tipC, 0.35) * 0.5, W.th);
     }
-    ctx.wingInfo = { half, y: W.y, z: W.z, segs: [{ xm: innerHalf, cm: W.root, zc: W.z, y: W.y, len: 1, thick: W.th }, { xm: half * 0.6, cm: W.root * 0.6, zc: W.z - 0.4, y: W.y, len: 1, thick: W.th }], root: W.root };
+    ctx.wingInfo = { half, y: W.y, z: W.z, segs: [{ xm: innerHalf * 0.5, cm: R0, zc: W.z, y: W.y, len: 1, thick: W.th }, { xm: half * 0.6, cm: Ct, zc: pivZ - Ct * 0.15, y: W.y, len: 1, thick: W.th }], root: R0 };
   } else if (!S.flyingWing) {
     buildWing(ctx, W, S);
     bx(ctx, ctx.root, ctx.base, fW.w * 1.05, W.th * 1.05, W.root * 0.98, 0, W.y, W.z - 0.02);   // wing-root blend
@@ -556,13 +564,13 @@ function buildJet(ctx, S) {
   // leading-edge root extension (F-16/F/A-18/Su-27 LERX/strakes)
   if (S.lerx) {
     for (const sg of sgnList) {
-      bx(ctx, ctx.root, ctx.base, S.lerx.w ?? 0.8, 0.14, S.lerx.len ?? 2.6, sg * (fW.w * 0.5 + (S.lerx.w ?? 0.8) * 0.4), W.y + 0.08, W.z + W.root * 0.5 + (S.lerx.len ?? 2.6) * 0.18, 0, -sg * 0.12, 0);
+      bx(ctx, ctx.root, ctx.base, S.lerx.w ?? 0.8, 0.14, S.lerx.len ?? 2.6, sg * (fW.w * 0.5 + (S.lerx.w ?? 0.8) * 0.4), W.y + 0.08, W.z + W.root * 0.5 + (S.lerx.len ?? 2.6) * 0.18, 0, sg * 0.2, 0);
     }
   }
   if (S.canards) {
     const cz = zTail + L * (S.canards.t ?? 0.7);
     const cf = at(S.canards.t ?? 0.7);
-    for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, S.canards.span ?? 1.9, 0.12, S.canards.chord ?? 0.9, sg * (cf.w * 0.5 + (S.canards.span ?? 1.9) * 0.46), cf.y + (S.canards.y ?? 0.15), cz, 0, -sg * 0.3, sg * (S.canards.dih ?? 0.0));
+    for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, S.canards.span ?? 1.9, 0.12, S.canards.chord ?? 0.9, sg * (cf.w * 0.5 + (S.canards.span ?? 1.9) * 0.46), cf.y + (S.canards.y ?? 0.15), cz, 0, sg * 0.45, sg * (S.canards.dih ?? 0.0));
   }
 
   // intakes
