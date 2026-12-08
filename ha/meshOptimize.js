@@ -18,6 +18,7 @@ function collectProtected(meshObj) {
   add(meshObj.wingRTip);
   add(meshObj.tailFin);
   add(meshObj.gearGroup);
+  for (const lg of meshObj.gearLegs || []) add(lg);       // every folding gear leg is its own owner so its boxes stay with it
   add(meshObj.vaporCone);
   for (const pv of meshObj.propPivots || []) add(pv);
   for (const ab of meshObj.afterburnerMeshes || []) add(ab);
