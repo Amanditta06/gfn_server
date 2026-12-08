@@ -225,6 +225,27 @@ F.x2 = mix(F.f22, { L: 14.2, wing: { span: 9.4, root: 5.8, tip: 1.6, sweep: 0.8 
 F.tempest6 = mix(F.gcap, { L: 18.0, tail: { kind: "twin", hs: 0, fin: 2.8, fc: 3.0, fx: 0.8, finSweep: -0.6 }, ex: [] });
 F.tornado_adv = F.tornado;
 
+
+// ---------------------------------------------------------------- real-world proportions (wingspan / fuselage length)
+// Wings are re-sized so span = ratio * L for each family (ratios from the real aircraft, spread wings for swing-wing types).
+const SPAN_RATIO = {
+  p80: 1.1, f84: 0.97, f84_late: 0.97, he162: 0.8, me262: 1.15, yak15: 0.95, mig9: 0.9, meteor: 0.96, vampire: 1.22, canberra: 1.0, ar234: 1.1, il28: 1.2,
+  kikka: 1.1, sabre: 0.99, mig15: 0.92, mig17: 0.87, cougar: 0.85, hunter: 0.74, swift: 0.8, g91: 0.83, alpha: 0.77, su7: 0.53, t2: 0.61,
+  f4: 0.62, f4e: 0.62, f4_fgr: 0.62, f104: 0.42, mig21: 0.46, mig23: 0.8, mig25: 0.72, mig31: 0.62, f14: 0.95, tornado: 0.8, lightning: 0.63,
+  f16: 0.66, f16xl: 0.63, hornet: 0.72, eagle: 0.67, eagle_c: 0.67, strike: 0.67, f22: 0.72, f35: 0.68, f35b: 0.68, yf23: 0.65, j20: 0.64, j35: 0.66,
+  su57: 0.7, su47: 0.74, mig29: 0.66, su27: 0.68, su30: 0.68, su35: 0.68, su34: 0.63, su24: 0.77, su25: 0.93, su22: 0.6, a10: 1.07, a4: 0.68, f105: 0.54,
+  harrier: 0.58, seaharrier: 0.58, gripen: 0.62, typhoon_ef: 0.69, dragon: 0.6, jf17: 0.67, buccaneer: 0.69, jaguar: 0.54, f2: 0.7,
+  b1: 0.93, tu160: 1.0, h6: 0.95, vulcan: 1.08, j8: 0.45, q5: 0.63, q5l: 0.63, jh7: 0.58, x2: 0.64, gcap: 0.66, tempest6: 0.66, jh7x: 0.58
+};
+// lengths fixed for proportion: [family, L]
+const LEN_FIX = { b17: 22, b24: 21, lanc: 21, halifax: 21, he177: 20, g8n: 25, pe8: 18, heavy: 22, he111: 16, ju88: 14.4, b25: 15.5, a20: 13.6, welling: 17.5, vulcan: 28, canberra: 17, il28: 16, twinb: 14 };
+for (const [fam, L] of Object.entries(LEN_FIX)) if (F[fam]) F[fam] = { ...F[fam], L };
+const seen = new Set();
+for (const [fam, r] of Object.entries(SPAN_RATIO)) {
+  const f = F[fam]; if (!f || seen.has(f)) continue; seen.add(f);
+  F[fam] = { ...f, wing: { ...f.wing, span: +(r * f.L).toFixed(2) } };
+}
+
 // ---------------------------------------------------------------- MAPPING
 // id -> family (string) or [family, override]
 const M = {};
