@@ -90,6 +90,10 @@ export function getAirfieldAaRange(tier = 1) {
 }
 
 // ==================== DODGEABLE MISSILE DEFINITIONS (REALISTIC IR & RADAR) ====================
+// Radar missile illumination classes (see gameServer stepMissiles):
+//  semi   = SARH: launcher must keep the target in its radar cone for the whole flight
+//  term   = long-range SARH/INS mid-course, goes active (self-guided) inside ~1600 m
+//  active = fire-and-forget: self-guided shortly after launch
 export const MISSILE_TYPES = {
   ir_early: {
     id: "ir_early", name: "Early IR (AIM-9B / R-3S)", guidance: "ir", allAspect: false,
@@ -110,19 +114,19 @@ export const MISSILE_TYPES = {
     damage: 340, blastRadius: 16, flareResist: 0.36, heatSensitivity: 0.68
   },
   radar_sarh: {
-    id: "radar_sarh", name: "Radar SARH (AIM-7 / R-24R)", guidance: "radar", allAspect: true,
+    id: "radar_sarh", name: "Radar SARH (AIM-7 / R-24R)", guidance: "radar", illum: "semi", allAspect: true,
     maxRange: 3400, lockConeCos: 0.900, lockTimeSec: 1.45,
     burnSec: 3.0, speed: 625, turnRate: 1.45, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 350, blastRadius: 17, chaffResist: 0.28, multipathSens: 1.05, cloudSens: 0.95
   },
   radar_phoenix: {
-    id: "radar_phoenix", name: "Long-Range Radar (AIM-54 / R-33)", guidance: "radar", allAspect: true,
+    id: "radar_phoenix", name: "Long-Range Radar (AIM-54 / R-33)", guidance: "radar", illum: "term", allAspect: true,
     maxRange: 4600, lockConeCos: 0.885, lockTimeSec: 1.65,
     burnSec: 5.5, speed: 735, turnRate: 1.25, gimbalCos: 0.58, lifeSec: 15.5,
     damage: 410, blastRadius: 19, chaffResist: 0.34, multipathSens: 1.15, cloudSens: 0.85
   },
   radar_modern: {
-    id: "radar_modern", name: "Active Radar Fox-3 (AMRAAM / R-77)", guidance: "radar", allAspect: true,
+    id: "radar_modern", name: "Active Radar Fox-3 (AMRAAM / R-77)", guidance: "radar", illum: "active", allAspect: true,
     maxRange: 4200, lockConeCos: 0.870, lockTimeSec: 0.98,
     burnSec: 4.0, speed: 710, turnRate: 2.05, gimbalCos: 0.48, lifeSec: 14.0,
     damage: 385, blastRadius: 18, chaffResist: 0.44, multipathSens: 0.90, cloudSens: 0.72
@@ -1126,7 +1130,7 @@ Object.assign(MISSILE_TYPES, {
 
   // --- USA / NATO RADAR MISSILES ---
   aim7e: {
-    id: "aim7e", name: "AIM-7E-2 Sparrow", nation: "usa", guidance: "radar", allAspect: true,
+    id: "aim7e", name: "AIM-7E-2 Sparrow", nation: "usa", guidance: "radar", illum: "semi", allAspect: true,
     price: 0, maxRange: 3300, lockConeCos: 0.905, lockTimeSec: 1.50,
     burnSec: 2.8, speed: 615, turnRate: 1.32, gimbalCos: 0.58, lifeSec: 12.0,
     damage: 345, blastRadius: 17, chaffResist: 0.24, multipathSens: 1.15, cloudSens: 1.0,
@@ -1134,7 +1138,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Sluggish initial turn • Easily fooled by low-altitude ground multipath or clouds"
   },
   aim7m: {
-    id: "aim7m", name: "AIM-7M Monopulse", nation: "usa", guidance: "radar", allAspect: true,
+    id: "aim7m", name: "AIM-7M Monopulse", nation: "usa", guidance: "radar", illum: "semi", allAspect: true,
     price: 4200, maxRange: 3750, lockConeCos: 0.890, lockTimeSec: 1.25,
     burnSec: 3.4, speed: 655, turnRate: 1.62, gimbalCos: 0.52, lifeSec: 13.0,
     damage: 365, blastRadius: 18, chaffResist: 0.36, multipathSens: 0.92, cloudSens: 0.82,
@@ -1142,7 +1146,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Moderate turn rate • Hug the deck to force ground impact"
   },
   aim54a: {
-    id: "aim54a", name: "AIM-54A Phoenix", nation: "usa", guidance: "radar", allAspect: true,
+    id: "aim54a", name: "AIM-54A Phoenix", nation: "usa", guidance: "radar", illum: "term", allAspect: true,
     price: 6800, maxRange: 5200, lockConeCos: 0.885, lockTimeSec: 1.75,
     burnSec: 5.8, speed: 785, turnRate: 1.15, gimbalCos: 0.60, lifeSec: 17.5,
     damage: 430, blastRadius: 21, chaffResist: 0.32, multipathSens: 1.20, cloudSens: 0.85,
@@ -1150,11 +1154,11 @@ Object.assign(MISSILE_TYPES, {
     cons: "Heavy & wide turn radius — a sharp turn at close range easily dodges it"
   },
   aim120c: {
-    id: "aim120c", name: "AIM-120C AMRAAM", nation: "usa", guidance: "radar", allAspect: true,
+    id: "aim120c", name: "AIM-120C AMRAAM", nation: "usa", guidance: "radar", illum: "active", allAspect: true,
     price: 9200, maxRange: 4400, lockConeCos: 0.865, lockTimeSec: 0.92,
     burnSec: 4.1, speed: 730, turnRate: 2.02, gimbalCos: 0.46, lifeSec: 14.5,
     damage: 385, blastRadius: 18, chaffResist: 0.46, multipathSens: 0.85, cloudSens: 0.68,
-    pros: "Fast lock • High Mach energy retention & strong chaff resistance",
+    pros: "Fast lock • High Mach energy retention & strong notch/ECM resistance",
     cons: "Steep dive attacks can still hit ground multipath if target flies low"
   },
 
@@ -1192,7 +1196,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "High drag in sharp turns bleeds speed rapidly past 2.2 km"
   },
   r24r: {
-    id: "r24r", name: "R-24R Apex SARH", nation: "ussr", guidance: "radar", allAspect: true,
+    id: "r24r", name: "R-24R Apex SARH", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
     price: 3800, maxRange: 3500, lockConeCos: 0.898, lockTimeSec: 1.40,
     burnSec: 3.2, speed: 640, turnRate: 1.48, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 365, blastRadius: 18, chaffResist: 0.28, multipathSens: 1.05, cloudSens: 0.95,
@@ -1200,7 +1204,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Affected by cloud cover and low-altitude ground clutter"
   },
   r27er: {
-    id: "r27er", name: "R-27ER Alamo-C", nation: "ussr", guidance: "radar", allAspect: true,
+    id: "r27er", name: "R-27ER Alamo-C", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
     price: 6600, maxRange: 4500, lockConeCos: 0.885, lockTimeSec: 1.25,
     burnSec: 4.8, speed: 765, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 15.0,
     damage: 405, blastRadius: 19, chaffResist: 0.36, multipathSens: 0.98, cloudSens: 0.85,
@@ -1208,7 +1212,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Large airframe struggles against last-second high-G barrel rolls"
   },
   r77: {
-    id: "r77", name: "R-77-1 Adder", nation: "ussr", guidance: "radar", allAspect: true,
+    id: "r77", name: "R-77-1 Adder", nation: "ussr", guidance: "radar", illum: "active", allAspect: true,
     price: 9000, maxRange: 4250, lockConeCos: 0.865, lockTimeSec: 0.92,
     burnSec: 3.9, speed: 725, turnRate: 2.12, gimbalCos: 0.45, lifeSec: 14.0,
     damage: 385, blastRadius: 18, chaffResist: 0.44, multipathSens: 0.86, cloudSens: 0.70,
@@ -1226,7 +1230,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Very short 1.55 km range & 1.5s motor burn"
   },
   skyflash: {
-    id: "skyflash", name: "Skyflash Dogfight", nation: "britain", guidance: "radar", allAspect: true,
+    id: "skyflash", name: "Skyflash Dogfight", nation: "britain", guidance: "radar", illum: "semi", allAspect: true,
     price: 4200, maxRange: 3650, lockConeCos: 0.892, lockTimeSec: 1.25,
     burnSec: 3.3, speed: 650, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 12.8,
     damage: 365, blastRadius: 18, chaffResist: 0.36, multipathSens: 0.88, cloudSens: 0.80,
@@ -1242,7 +1246,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Short-to-medium range • Must close distance vs BVR jets"
   },
   meteor: {
-    id: "meteor", name: "MBDA Meteor Ramjet", nation: "britain", guidance: "radar", allAspect: true,
+    id: "meteor", name: "MBDA Meteor Ramjet", nation: "britain", guidance: "radar", illum: "active", allAspect: true,
     price: 9800, maxRange: 4900, lockConeCos: 0.865, lockTimeSec: 0.95,
     burnSec: 7.2, speed: 755, turnRate: 2.00, gimbalCos: 0.46, lifeSec: 16.5,
     damage: 400, blastRadius: 19, chaffResist: 0.48, multipathSens: 0.84, cloudSens: 0.66,
@@ -1258,11 +1262,11 @@ Object.assign(MISSILE_TYPES, {
     cons: "Medium range • Outranged by active radar missiles"
   },
   aam4: {
-    id: "aam4", name: "Type 99 AAM-4B", nation: "japan", guidance: "radar", allAspect: true,
+    id: "aam4", name: "Type 99 AAM-4B", nation: "japan", guidance: "radar", illum: "active", allAspect: true,
     price: 9200, maxRange: 4450, lockConeCos: 0.865, lockTimeSec: 0.92,
     burnSec: 4.2, speed: 735, turnRate: 2.04, gimbalCos: 0.46, lifeSec: 14.5,
     damage: 390, blastRadius: 18, chaffResist: 0.46, multipathSens: 0.84, cloudSens: 0.66,
-    pros: "AESA active radar seeker • High resistance to chaff & clouds",
+    pros: "AESA active radar seeker • High resistance to notching & clouds",
     cons: "Can be defeated by sharp break turns inside 900 m"
   },
   pl5b: {
@@ -1282,7 +1286,7 @@ Object.assign(MISSILE_TYPES, {
     cons: "Short burn window • Best fired inside 2.3 km"
   },
   pl15: {
-    id: "pl15", name: "PL-15 Dual-Pulse BVR", nation: "china", guidance: "radar", allAspect: true,
+    id: "pl15", name: "PL-15 Dual-Pulse BVR", nation: "china", guidance: "radar", illum: "active", allAspect: true,
     price: 9600, maxRange: 4850, lockConeCos: 0.865, lockTimeSec: 0.94,
     burnSec: 5.5, speed: 765, turnRate: 1.98, gimbalCos: 0.46, lifeSec: 16.0,
     damage: 395, blastRadius: 19, chaffResist: 0.47, multipathSens: 0.85, cloudSens: 0.67,
