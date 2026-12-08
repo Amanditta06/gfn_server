@@ -16,14 +16,14 @@ const mix = (a, b) => {
 const F = {};
 // ---------------------------------------------------------------- PROP FAMILIES
 const gearT = { k: "tail", x: 1.25, y: -1.05, h: 1.25 };
-F.bi_a = { k: "p", L: 7.2, fw: 1.0, fh: 1.15, prof: "round", wingT: 0.74, bi: { gap: 1.45, stagger: 0.35 },
+F.bi_a = { k: "p", L: 7.2, fw: 1.0, fh: 1.15, prof: "round", wingT: 0.70, bi: { gap: 1.45, stagger: 0.35 },
   wing: { span: 9.2, root: 2.1, tip: 1.8, th: 0.2, y: -0.05, segs: 3 }, tail: { hs: 3.2, hc: 1.1, hy: 0.2, fin: 1.3, fc: 1.1, hz: 0.7 },
   canopy: { style: "open", t: 0.58 }, eng: { k: "nose" }, prop: { n: 2, s: 0.95 }, gear: { k: "fixed", x: 1.15, y: -1.05, h: 1.1, z: 1.3 }, ex: [["cowl_ring"], ["nose_guns"]] };
 F.bi_heavy = mix(F.bi_a, { L: 8.6, fw: 1.25, fh: 1.4, wing: { span: 11.5, root: 2.7 }, prop: { n: 2, s: 1.1 }, ex: [["cowl_ring"], "bomb_rack"] });
 F.bi_torp = mix(F.bi_heavy, { L: 8.8, fh: 1.5, canopy: { style: "open", t: 0.58, rear: true }, ex: [["cowl_ring"], "drop_tank"], gear: { k: "fixed", x: 1.4, y: -1.2 } });
 F.bi_gull = mix(F.bi_a, { wing: { span: 8.8, root: 2.0 }, gear: { k: "fixed", x: 1.0, y: -1.0 }, ex: [["cowl_ring"], ["nose_guns"], "tailhook"] });
 F.bi_fury = mix(F.bi_a, { L: 7.6, prof: "slim", prop: { n: 2, s: 0.95 }, ex: [["cowl_inline"], ["nose_guns"]], gear: { k: "spat", x: 1.15, y: -1.05 } });
-F.tri = mix(F.bi_a, { L: 6.4, wingT: 0.72, canopy: { style: "open", t: 0.58 }, bi: { gap: 1.05, stagger: 0.2, tri: true }, wing: { span: 7.8, root: 1.7, tip: 1.5 }, prop: { n: 2, s: 0.95 }, ex: [["cowl_ring"], ["nose_guns"]] });
+F.tri = mix(F.bi_a, { L: 6.4, wingT: 0.68, canopy: { style: "open", t: 0.58 }, bi: { gap: 1.05, stagger: 0.2, tri: true }, wing: { span: 7.8, root: 1.7, tip: 1.5 }, prop: { n: 2, s: 0.95 }, ex: [["cowl_ring"], ["nose_guns"]] });
 
 const monoBase = { k: "p", L: 8.4, fw: 1.05, fh: 1.2, prof: "round", wingT: 0.5,
   wing: { span: 9.8, root: 2.5, tip: 1.2, th: 0.26, segs: 4, y: -0.3 }, tail: { hs: 3.6, hc: 1.15, hy: 0.25, fin: 1.6, fc: 1.2, hz: 0.8 },
@@ -300,6 +300,28 @@ fixW("su24", { wing: { tip: 1.8, te: 3.2 }, swing: { inner: 1.7, root: 6.4, pivo
 fixW("su22", { wing: { tip: 1.6, te: 3.4 }, swing: { inner: 1.7, root: 6.0, pivotChord: 3.4, max: 1.0, base: 0.3 } });
 fixW("b1", { wing: { tip: 2.6, te: 10 }, swing: { inner: 3.0, root: 12, pivotChord: 6.0, max: 1.0, base: 0.26 } });
 fixW("tu160", { wing: { tip: 3.0, te: 11 }, swing: { inner: 3.4, root: 14, pivotChord: 6.5, max: 1.0, base: 0.26 } });
+
+// ---------------------------------------------------------------- wing longitudinal position (real aircraft)
+// jets with `te`: wing-root trailing edge as a fraction of length measured from the NOSE
+const TEF = { f22: .80, f35: .78, f35b: .78, yf23: .80, j20: .80, j35: .78, su57: .78, su47: .78, x2: .78, gcap: .80, tempest6: .80,
+  eagle: .76, eagle_c: .76, strike: .76, f16: .72, f2: .72, jf17: .72, f16xl: .76, hornet: .70, f4: .70, f4e: .70, f4_fgr: .70, f104: .72,
+  mig21: .74, j7: .74, j8: .78, mig25: .75, mig31: .76, mig29: .70, su27: .72, su30: .72, su35: .72, su34: .72, typhoon_ef: .80, gripen: .80,
+  dragon: .78, lightning: .75, su7: .72, f14: .60, tornado: .66, mig23: .66, su24: .66, su22: .66, b1: .66, tu160: .66 };
+for (const [n, fr] of Object.entries(TEF)) if (F[n]) F[n] = mix(F[n], { wing: { te: +((1 - fr) * F[n].L).toFixed(2) } });
+for (const n of ["typhoon_ef", "gripen", "j20", "su47", "su30", "su34"]) if (F[n] && F[n].canards) F[n] = mix(F[n], { canards: { t: 0.76 } });
+// propeller aircraft: move the wing forward (real wing centre ~45% of length from the nose; bombers ~44%)
+{
+  const done = new Set();
+  const skip = new Set(["shinden", "do335", "ho_aircraft"]);
+  for (const [n, f] of Object.entries(F)) {
+    if (!f || f.k !== "p" || f.bi || skip.has(n) || done.has(f)) continue;
+    done.add(f);
+    let wt = (f.wingT ?? 0.52) + (f.L >= 16 ? 0.10 : 0.05);
+    if (n === "p51" || n === "p51_early" || n === "fw190" || n === "fw190d") wt = 0.54;
+    if (n === "corsair" || n === "boomerang") wt = 0.56;
+    F[n] = { ...f, wingT: Math.min(0.64, wt) };
+  }
+}
 
 // ---------------------------------------------------------------- MAPPING
 // id -> family (string) or [family, override]
