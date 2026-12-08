@@ -197,7 +197,7 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
   }
   const sweepFin = T.finSweep ?? -0.22;
   const Lc = ctx.spec.L, isJ = ctx.spec.k === "j";
-  const finH = Math.min(fin, Lc * (isJ ? 0.17 : 0.2));
+  const finH = Math.min(fin, Lc * (T.cap ?? (isJ ? 0.17 : 0.2)));
   const finC = Math.min(fc, Lc * (isJ ? 0.15 : 0.17));
   const fSw = T.fsw ?? (isJ ? 0.72 : (Lc > 12 ? 0.5 : 0.38));
   const fTaper = T.ftaper ?? (isJ ? 0.42 : 0.55);
