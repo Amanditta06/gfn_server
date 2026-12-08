@@ -2829,8 +2829,10 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
   }
 
   const allStates = world.getAllPlaneRenderStates();
+  const C = HA_CONFIG.machSpeed;
   let bestPropLvl = 0, bestPropDoppler = 1.0;
-  let bestJetLvl  = 0, bestJetDoppler  = 1.0;
+  let bestJetLvl  = 0, bestJetDoppler  = 1.0, bestJetBright = 0.5;
+  let bestWhistle = 0, bestWhistleDoppler = 1.0;
 
   const BOOM_MAX_DIST = 2150;
 
@@ -2845,25 +2847,6 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     const acDef = AIRCRAFT[st.data.ac];
     const isJet = Boolean(acDef?.isJet || st.data.jet);
 
-    const maxHearDist = isJet ? 1050 : 580;
-    if (dist < maxHearDist) {
-      const atten = Math.pow(1 - dist / maxHearDist, 1.55);
-      const thrBoost = 0.45 + 0.55 * (st.data.thr || 0.5);
-      const lvl = atten * thrBoost;
-
-      const relVx = st.vx - mySt.vx;
-      const relVy = st.vy - mySt.vy;
-      const relVz = st.vz - mySt.vz;
-      const closingSpd = -((relVx * dx + relVy * dy + relVz * dz) / dist);
-      const doppler = clamp(1 + (closingSpd / HA_CONFIG.machSpeed) * 0.34, 0.72, 1.38);
-
-      if (isJet) {
-        if (lvl > bestJetLvl) { bestJetLvl = lvl; bestJetDoppler = doppler; }
-      } else {
-        if (lvl > bestPropLvl) { bestPropLvl = lvl; bestPropDoppler = doppler; }
-      }
-    }
-
     const spd = Math.max(1, st.speed);
     const vux = st.vx / spd, vuy = st.vy / spd, vuz = st.vz / spd;
     const alongBehind = dx * vux + dy * vuy + dz * vuz;
@@ -2872,6 +2855,38 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     const isSupersonic = st.mach >= 0.99 && !st.data.onG;
     const machSq = Math.max(1.02, st.mach * st.mach);
     const conePhase = alongBehind - perpDist * Math.sqrt(machSq - 1.0);
+
+    // Physical Doppler of a moving source: heard pitch = c / (c - v_toward_listener).
+    const vToward = -((st.vx * dx + st.vy * dy + st.vz * dz) / dist);
+    const doppler = clamp(C / Math.max(C * 0.12, C - vToward), 0.55, 1.5);
+    // A supersonic aircraft outruns its own sound: nothing is heard until the Mach cone sweeps over the listener.
+    const coneReached = !isSupersonic || conePhase >= 0;
+
+    const maxHearDist = isJet ? (isSupersonic && coneReached ? 1700 : 1050) : 580;
+    if (dist < maxHearDist) {
+      const atten = Math.pow(1 - dist / maxHearDist, 1.55);
+      const thrBoost = 0.45 + 0.55 * (st.data.thr || 0.5);
+      let lvl = atten * thrBoost;
+
+      if (isJet) {
+        if (!coneReached) lvl *= 0.025;          // zone of silence ahead of the shock
+        else if (isSupersonic) lvl *= 1.25;      // engine suddenly loud and clear once the cone has passed
+        const rear = clamp(-vToward / (0.5 * C), 0, 1);
+        const front = clamp(vToward / (0.8 * C), 0, 1);
+        const bright = clamp(0.5 + 0.5 * rear - 0.35 * front, 0, 1);
+        if (lvl > bestJetLvl) { bestJetLvl = lvl; bestJetDoppler = doppler; bestJetBright = bright; }
+      } else {
+        if (lvl > bestPropLvl) { bestPropLvl = lvl; bestPropDoppler = doppler; }
+      }
+    }
+
+    // High squeal with falling Doppler pitch: only after a fast jet has gone by (receding, cone passed).
+    if (isJet && coneReached && dist < 2600) {
+      const fast = clamp((spd / C - 0.62) / 0.4, 0, 1);
+      const receding = clamp(-vToward / (0.35 * spd), 0, 1);
+      const wl = fast * fast * (3 - 2 * fast) * receding * Math.pow(1 - dist / 2600, 1.3);
+      if (wl > bestWhistle) { bestWhistle = wl; bestWhistleDoppler = doppler; }
+    }
 
     let sb = sonicBoomState.get(st.id);
     if (!sb) {
@@ -2899,7 +2914,7 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     sb.prevAlong = alongBehind;
   }
 
-  SFX.updateNearbyEngines(bestPropLvl, bestPropDoppler, bestJetLvl, bestJetDoppler);
+  SFX.updateNearbyEngines(bestPropLvl, bestPropDoppler, bestJetLvl, bestJetDoppler, bestWhistle, bestWhistleDoppler, bestJetBright);
 }
 
 // ==================== INPUT CONTROLS (3D HANGAR ORBIT + BRIEFING SAFE + FLIGHT) ====================
