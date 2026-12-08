@@ -37,6 +37,15 @@ const radarCanvas = document.getElementById("radarCanvas");
 const radarCtx = radarCanvas.getContext("2d");
 
 const world = createHeavyAirWorld(canvas);
+world.setAudioHooks({
+  explosion: (x, y, z, isWater) => {
+    // an explosion on our own aircraft already plays the (non-spatial) server-sent impact sound
+    const c = world.getCameraPose();
+    if (Math.hypot(x - c.x, y - c.y, z - c.z) < 45) return;
+    SFX.playAt("explode", x, y, z, isWater ? 0.45 : 0.9);
+  },
+  missileLaunch: (x, y, z) => SFX.playAt("missile_launch", x, y, z, 0.9)
+});
 
 function $(id) { return document.getElementById(id); }
 function showEl(id) { const el = $(id); if (el) el.classList.remove("hidden"); }
@@ -1900,7 +1909,7 @@ const net = createNetClient({
     }
     else if (msg.type === "base_destroyed") {
       world.spawnBombExplosion(msg.x, msg.y, msg.z, false);
-      SFX.play("explode", 0.9);
+      SFX.playAt("explode", msg.x, msg.y, msg.z, 1.0);
       const borderCol = msg.baseTeam === "blue" ? "#60a5fa" : "#f87171";
       const astStr = msg.assistsCount > 0 ? ` (+${msg.assistsCount} ast)` : "";
       addKillFeed(`${msg.attackerName} DESTROYED ${msg.baseTeam.toUpperCase()} ${msg.baseName}${astStr}!`, borderCol);
@@ -1917,6 +1926,8 @@ const net = createNetClient({
         world.spawnWaterSplash(msg.x, msg.y, msg.z);
       } else {
         world.spawnExplosion(msg.x, msg.y, msg.z);
+        // victim already hears its own (server-sent) explosion; everyone else hears it from where it happened
+        if (msg.victimId !== myId) SFX.playAt("explode", msg.x, msg.y, msg.z, 0.8, 0.12);
       }
       const borderCol = msg.victimTeam === "blue" ? "#60a5fa" : "#f87171";
       const assistStr = msg.assistsCount > 0 ? ` (+${msg.assistsCount} ast)` : "";
@@ -2822,6 +2833,9 @@ function drawAirRadar() {
 
 // ==================== EXTERNAL MACH-CONE SONIC BOOM & NEARBY PROP/JET ENGINE AUDIO ====================
 function updateSpatialAudioAndSonicBooms(nowMs) {
+  const cam = world.getCameraPose();
+  SFX.setListener(cam.x, cam.y, cam.z, cam.fx, cam.fy, cam.fz, cam.ux, cam.uy, cam.uz);
+  SFX.updateMissileVoices(world.getMissileAudioStates(), HA_CONFIG.machSpeed);
   const mySt = world.getPlaneRenderState(myId);
   if (!mySt) {
     SFX.updateNearbyEngines(0, 1, 0, 1);
