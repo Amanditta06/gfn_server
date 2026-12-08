@@ -72,6 +72,17 @@ export function createNetClient({ onOpen, onClose, onMessage } = {}) {
     return false;
   }
 
+  // Control packets: a newer one always supersedes an older one, so when the uplink is congested (the browser's own send queue is
+  // backing up) skip this one instead of queueing stale input behind it - the next tick carries the fresh state.
+  function sendLossy(obj, maxBuffered = 1500) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws.bufferedAmount > maxBuffered) return false;
+      ws.send(JSON.stringify(obj));
+      return true;
+    }
+    return false;
+  }
+
   function close() {
     intentionalClose = true;
     if (reconnectTimer) {
@@ -88,7 +99,7 @@ export function createNetClient({ onOpen, onClose, onMessage } = {}) {
     return Boolean(ws && ws.readyState === WebSocket.OPEN);
   }
 
-  return { connect, send, close, isOpen };
+  return { connect, send, sendLossy, close, isOpen };
 }
 
 // ==================== PROCEDURAL WEBAUDIO SYNTHESIZER (ZERO EXTERNAL ASSETS) ====================
