@@ -45,7 +45,10 @@ export function createSkyDome(sunDirection) {
       uZenith: { value: new THREE.Color(0x2f6fb5) },
       uHorizon: { value: new THREE.Color(0x9ec8e6) },
       uSunDir: { value: sunDirection.clone().normalize() },
-      uSunColor: { value: new THREE.Color(0xfffbeb) }
+      uSunColor: { value: new THREE.Color(0xfffbeb) },
+      uSunMul: { value: 1.0 },                       // weather: 0 hides the sun disc/glow (overcast, rain, storm)
+      uMix: { value: new THREE.Color(0xdfe6ee) },    // weather: colour the whole sky is pulled to (inside a cloud / lightning flash)
+      uMixK: { value: 0.0 }
     },
     vertexShader: `
       varying vec3 vDir;
@@ -56,7 +59,7 @@ export function createSkyDome(sunDirection) {
         gl_Position.z = gl_Position.w * 0.99999;
       }`,
     fragmentShader: `
-      uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uSunColor;
+      uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform float uSunMul; uniform vec3 uMix; uniform float uMixK;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -64,7 +67,8 @@ export function createSkyDome(sunDirection) {
         vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.50));
         col = mix(col, uHorizon * 0.86, clamp(-h * 5.0, 0.0, 1.0));
         float s = max(dot(d, normalize(uSunDir)), 0.0);
-        col += uSunColor * (pow(s, 900.0) * 1.4 + pow(s, 40.0) * 0.20 + pow(s, 6.0) * 0.07);
+        col += uSunColor * uSunMul * (pow(s, 900.0) * 1.4 + pow(s, 40.0) * 0.20 + pow(s, 6.0) * 0.07);
+        col = mix(col, uMix, uMixK);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -80,12 +84,18 @@ export function createSkyDome(sunDirection) {
   mesh.frustumCulled = false;
   return {
     mesh,
-    setColors(skyHex, fogHex, sunHex) {
+    setColors(skyHex, fogHex, sunHex, greyHex = null, greyK = 0) {
       const horizon = new THREE.Color(fogHex);
-      const zenith = new THREE.Color(skyHex).lerp(new THREE.Color(0x24569a), 0.50);
+      const zenith = new THREE.Color(skyHex).lerp(new THREE.Color(0x24569a), 0.50 * (1 - greyK));
+      if (greyHex !== null && greyK > 0) zenith.lerp(new THREE.Color(greyHex), greyK * 0.8);
       mat.uniforms.uHorizon.value.copy(horizon);
       mat.uniforms.uZenith.value.copy(zenith);
       mat.uniforms.uSunColor.value.set(sunHex);
+    },
+    setWeather(sunMul, mixColor, mixK) {
+      mat.uniforms.uSunMul.value = sunMul;
+      mat.uniforms.uMix.value.copy(mixColor);
+      mat.uniforms.uMixK.value = mixK;
     },
     follow(cameraPosition) { mesh.position.copy(cameraPosition); },
     dispose() { mesh.geometry.dispose(); mat.dispose(); }
