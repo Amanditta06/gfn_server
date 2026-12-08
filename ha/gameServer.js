@@ -3714,7 +3714,8 @@ export function attachHeavyAir(app, server, db = null) {
     for (const p of match.planes.values()) {
       if (p.isBot) continue;
       const s = sessions.get(p.sessionId);
-      if (s && s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < 24000) {
+      // back-pressure: a congested socket gets NO stale backlog (it would arrive as a burst of old frames) - skip until it drains
+      if (s && s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < Math.max(6000, (teamPrefix[p.team] || teamPrefix.blue).length * 3.5)) {
         const modeCode = p.missileMode === "ir" ? 1 : p.missileMode === "radar" ? 2 : 0;
         const lockTgt = p.lockTargetId ? match.planes.get(p.lockTargetId) : null;
         const lockTgtIdx = lockTgt ? lockTgt.netIdx : -1;
