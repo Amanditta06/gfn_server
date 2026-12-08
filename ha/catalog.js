@@ -1606,7 +1606,7 @@ const TREE_REPAIR_COST = [0, 0,  210,  340,  580,  940,  1400,  2000,  2800,  37
 
 const TIER_XP_MULT     = { 1: 1.00, 2: 1.30, 3: 1.65, 4: 2.05, 5: 2.55, 6: 3.15, 7: 3.85, 8: 4.65, 9: 5.55, 10: 6.50 };
 const TIER_SILVER_MULT = { 1: 1.00, 2: 1.32, 3: 1.70, 4: 2.15, 5: 2.70, 6: 3.35, 7: 4.10, 8: 4.95, 9: 5.90, 10: 6.95 };
-const PREMIUM_USD      = { 1: 4.99, 2: 9.99, 3: 14.99, 4: 24.99, 5: 34.99, 6: 44.99, 7: 54.99, 8: 64.99, 9: 74.99, 10: 84.99 };
+const PREMIUM_USD      = { 1: 1.99, 2: 2.99, 3: 4.99, 4: 6.99, 5: 9.99, 6: 12.99, 7: 16.99, 8: 20.99, 9: 24.99, 10: 29.99 };
 const PREMIUM_REPAIR   = { 1: 110,  2: 180,  3: 290,   4: 440,   5: 650,   6: 950,   7: 1350,  8: 1850,  9: 2450,  10: 3150 };
 
 function buildGunnersForBomber(tier, heavyBomber, isJet) {
@@ -1793,7 +1793,7 @@ function makeAircraft(cfg) {
     afterburner,
     spoolUp: cfg.spoolUp || (isJet ? (tier === 5 ? 0.32 : tier === 6 ? 0.50 : tier <= 8 ? 0.76 : 1.05) : 0.68),
     turnBleed: cfg.turnBleed || (isJet ? (tier >= 9 ? 0.068 : 0.084) : 0.086),
-    realPriceUsd: isPremium ? (PREMIUM_USD[tier] || 84.99) : 0,
+    realPriceUsd: isPremium ? (PREMIUM_USD[tier] || 29.99) : 0,
     prevId: cfg.prevId || null,
     xpCost,
     price,
