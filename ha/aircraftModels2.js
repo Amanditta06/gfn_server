@@ -591,7 +591,7 @@ function buildGear(ctx, G, zWing, L, zTail, zNose) {
   const fixedGear = kind === "fixed" || kind === "spat";
   const jetGear = ctx.spec && ctx.spec.k === "j";
   const legInfo = (lk, sg, gxLeg) => {
-    const o = { kind: lk, side: sg, fixed: fixedGear, wing: lk === "main" && Math.abs(gxLeg) > (ctx.fuseHalf ?? 0.5) + 0.12, axis: "x", dir: 1, ang: 1.45 };
+    const o = { kind: lk, side: sg, fixed: fixedGear, wing: lk === "main" && !G.fuse && Math.abs(gxLeg) > (ctx.fuseHalf ?? 0.5) + 0.12, axis: "x", dir: 1, ang: 1.45 };
     if (lk === "main") {
       const r = G.ret || "in";        // in / out (roll toward / away from the centre-line) | back / fwd (swing along the fuselage)
       if (r === "in" || r === "out") { o.axis = "z"; o.dir = (r === "in" ? -sg : sg); o.ang = 1.5; } else { o.axis = "x"; o.dir = r === "fwd" ? -1 : 1; o.ang = 1.45; }
@@ -613,6 +613,31 @@ function buildGear(ctx, G, zWing, L, zTail, zNose) {
       mainLeg(P, sg, gx, gz, true);
       wheelMesh(ctx, P, sg * gx, wy, gz, d, 0.28);
       door(P, sg, gx, gz, 0.4, 0.08);
+    }
+    if (G.out) {   // wing outriggers (Harrier): slim fairing pod under each wing + a small wheel on a short strut that folds aft into it
+      const ox = G.out.x, od = d * (G.out.d ?? 0.66), gnd = gy - 0.01 - d;            // ground plane the main wheels touch
+      const owy = gnd + od / 2;
+      for (const sg of sgnList) {
+        const oz = G.out.z ?? gz, oty = structUnder(ctx, sg * ox, oz);
+        if (oty === null) continue;
+        const wf = ctx.wingFn, ax = Math.abs(ox);
+        const zA = wf ? wf.zAt(ax, 0.16) : oz - 0.8, zB = wf ? wf.zAt(ax, 1.0) - (G.out.aft ?? 0.9) : oz + 0.8;
+        const pw = G.out.w ?? 0.34, py = oty - pw * 0.42;
+        sculptBody(ctx, ctx.root, ctx.base, [
+          { z: zB - 0.02, w: pw * 0.18, h: pw * 0.2, y: py + 0.02, x: sg * ox }, { z: zB + 0.22, w: pw * 0.62, h: pw * 0.66, y: py, x: sg * ox },
+          { z: (zA + zB) / 2, w: pw, h: pw, y: py, x: sg * ox }, { z: zA + 0.3, w: pw * 0.9, h: pw * 0.9, y: py + 0.02, x: sg * ox },
+          { z: zA, w: pw * 0.4, h: pw * 0.4, y: py + 0.06, x: sg * ox }], { exp: 2.1, K: 16, N: 10 });
+        const topO = py - pw * 0.25;
+        const P = legPivot(ctx, sg > 0 ? "gearOL" : "gearOR", sg * ox, topO, oz, { kind: "main", side: sg, fixed: false, wing: true, axis: "x", dir: 1, ang: 1.5 });
+        cylBetween(ctx, P, steel, [sg * ox, topO, oz], [sg * ox, owy + 0.04, oz], 0.045, 7);
+        wheelMesh(ctx, P, sg * ox, owy, oz, od, 0.14);
+      }
+    }
+    if (G.tailw) {   // tail bumper wheel under the tail boom (Harrier)
+      const tz = G.tailw.z ?? zTail + 1.6, tf = ctx.fuseAt ? ctx.fuseAt(clamp((tz - zTail) / L, 0, 1)) : { y: 0, h: 0.4 }, tb = tf.y - tf.h * 0.5;
+      const TP = legPivot(ctx, "gearT", 0, tb + 0.06, tz, legInfo("tail", 0, 0));
+      cylBetween(ctx, TP, steel, [0, tb + 0.06, tz], [0, tb - (G.tailw.h ?? 0.34), tz], 0.04, 6);
+      wheelMesh(ctx, TP, 0, tb - (G.tailw.h ?? 0.34) - 0.06, tz, 0.26, 0.12);
     }
   } else if (kind === "fixed" || kind === "spat") {
     for (const sg of sgnList) {
@@ -1531,6 +1556,15 @@ function buildJet(ctx, S) {
   const nozPod = (w, h, d, x, y, z) => (N.exp ? sculptPod(ctx, ctx.root, M.MAT_NOZZLE, x, y, z - d / 2, z + d / 2, w, h, { nose: 0.1, tail: 1.0, exp: N.exp, K: 16 }) : podRound(ctx, ctx.root, M.MAT_NOZZLE, w, h, d, x, y, z));
   if (N.n === 0) {
     // rocket planes: no nozzle plume offset needed
+  } else if (N.list) {
+    // explicit nozzle stations (stacked engines of the Lightning, the rear pair of the Harrier): { x, y, dz (forward of the tail tip), w, h }
+    for (const q of N.list) {
+      const w = q.w ?? N.w ?? 0.8, h = q.h ?? w, z = zTail - 0.24 + nOff + (q.dz ?? 0), y = q.y ?? nzY;
+      nozPod(w, h, q.len ?? 0.72, q.x ?? 0, y, z);
+      const ab = H.buildAfterburnerPlume(q.x ?? 0, y, z - 0.26, useBlue, q.s ?? abScale);
+      ctx.root.add(ab); ctx.ab.push(ab);
+      ctx.smoke.push(new THREE.Vector3(q.x ?? 0, y, z - 0.2));
+    }
   } else if (N.n === 1) {
     nozPod(N.w ?? 0.86, N.h ?? 0.86, 0.72, 0, nzY, zTail - 0.2 + nOff);
     const ab = H.buildAfterburnerPlume(0, nzY, zTail - 0.46 + nOff, useBlue, abScale);
@@ -1561,7 +1595,7 @@ function buildJet(ctx, S) {
 
   // underwing engine pods (Me 262, Meteor, Canberra, Il-28, Ar 234 …): lipped intake with centre bullet, bulged body, tail cone + nozzle
   if (S.pods) {
-    for (const sg of sgnList) {
+    for (const sg of (S.pods.x === 0 ? [1] : sgnList)) {      // x = 0: a single centre-line pod (He 162 dorsal engine)
       const px = S.pods.x ?? 2.4, py = S.pods.y ?? (W.y + (S.pods.dy ?? -0.34)), pz = S.pods.z ?? (W.z + (S.pods.dz ?? 0.2));
       const pl = S.pods.len ?? 2.6, pw = S.pods.w ?? 0.92, x = sg * px, zF = pz + pl * 0.5, zR = pz - pl * 0.5;
       sculptBody(ctx, ctx.root, ctx.base, [
@@ -1592,7 +1626,7 @@ function buildJet(ctx, S) {
   // landing gear
   const gw = S.gear || {};
   const gxMain = gw.x ?? Math.max(1.5, S.fw * 0.9);
-  buildGear(ctx, { k: "tri", x: gxMain, z: gw.z ?? (W.z - 0.3), y: gw.y ?? -1.0, nz: gw.nz ?? (zNose - 1.4), wh: 0.62 }, W.z, L, zTail, zNose);
+  buildGear(ctx, { k: "tri", x: gxMain, z: gw.z ?? (W.z - 0.3), y: gw.y ?? -1.0, nz: gw.nz ?? (zNose - 1.4), wh: gw.wh ?? 0.62, fuse: gw.fuse, ret: gw.ret, nret: gw.nret, out: gw.out, tailw: gw.tailw }, W.z, L, zTail, zNose);
   tagNew(ctx, "gear");
 
   const vaporCone = H.buildVaporCone(S.heavy ? 1.45 : S.bomber ? 1.2 : 1.0);
@@ -1702,7 +1736,7 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
         for (const sg of sgnList) {
           const x = sg * (wf.half + 0.1), y = wf.y(wf.half), z = wf.zAt(wf.half, 0.45) - 0.1;
           sculptBody(ctx, ctx.root, ctx.base, [{ z: z - 1.5, w: 0.1, h: 0.1, y, x }, { z: z - 0.9, w: 0.5, h: 0.5, y, x }, { z: z + 0.9, w: 0.62, h: 0.62, y, x }, { z: z + 1.6, w: 0.12, h: 0.12, y, x }], { exp: 2.0, K: 14, N: 12 });
-          bx(ctx, ctx.root, ctx.accent, 0.64, 0.64, 0.5, x, y, z + 0.1);
+          cylBetween(ctx, ctx.root, ctx.accent, [x, y, z - 0.12], [x, y, z + 0.34], 0.325, 14);      // painted band round the tank (a ring, not a box)
         }
         break; }
       case "tip_rails": {          // wing-tip missile rails (F-16, F-18, F-5): a launch rail bridges the tip rib and the missile body
@@ -1736,8 +1770,8 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
         cylBetween(ctx, ctx.root, dark, [x, y0 + 0.16, z0 + 0.4], [x, y0 + 0.16, z0 + 1.1], 0.03, 6);
         break; }
       case "pitot": {
-        const f = at(1);
-        cylBetween(ctx, ctx.root, dark, [0, f.y, zNose - 0.2], [0, f.y, zNose + 0.95], 0.022, 6, 0.012);
+        const f = at(1), ext = (typeof arg === "number" ? arg : Math.max(0.5, 0.05 * L));      // ~5 % of the length (real pitots are short)
+        cylBetween(ctx, ctx.root, dark, [0, f.y, zNose - 0.2], [0, f.y, zNose + ext], 0.022, 6, 0.012);
         break; }
       case "radome": {             // big nose radome (dark cap with a slight reveal line)
         const f = at(0.93);
@@ -1803,12 +1837,38 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
         const f = at(0.55);
         sculptPod(ctx, ctx.root, dark, 0, f.y - f.h * 0.5 - 0.22, zTail + L * 0.5 - 0.75, zTail + L * 0.5 + 0.75, 0.3, 0.3, { nose: 0.3, tail: 0.4 });
         break; }
-      case "bomb_bay_glass": {     // canberra / bombers glazed nose
-        const f = at(1);
-        sculptPod(ctx, ctx.root, M.MAT_GLASS, 0, f.y - 0.1, zNose - 0.4, zNose + 0.8, f.w * 0.9, f.h * 0.7, { nose: 0.5, tail: 0.9, exp: 2.2 });
+      case "bomb_bay_glass": {     // canberra / Il-28 glazed bombardier nose: a glass skin laid over the front of the fuselage (flush, not a pod stuck on the tip)
+        const a = (arg && typeof arg === "object") ? arg : {}, len = Math.min(a.len ?? 2.4, L * 0.22), t0 = 1 - len / L;
+        const st = [];
+        for (let i = 0; i <= 5; i++) { const t = t0 + (0.985 - t0) * (i / 5), f = at(t); st.push({ z: zTail + t * L, w: f.w * 1.02, h: f.h * 1.02, y: f.y }); }
+        const fl = at(0.985), zl = st[st.length - 1].z;
+        st.push({ z: zl + 0.05, w: fl.w * 0.6, h: fl.h * 0.6, y: fl.y }, { z: zl + 0.12, w: fl.w * 0.2, h: fl.h * 0.2, y: fl.y });
+        sculptBody(ctx, ctx.root, M.MAT_GLASS, st, { exp: ctx.fuseExp || 2.3, K: 20, N: 14 });
         break; }
       case "tail_gun": {
         cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [0, at(0.02).y, zTail - 0.1], [0, at(0.02).y, zTail - 1.1], 0.05, 7);
+        break; }
+      case "vtol_noz": {           // Harrier front (cold-stream) nozzle pair: barrel-shaped cheeks on the fuselage sides with a dark exit ring
+        const a = (arg && typeof arg === "object") ? arg : {}, z = a.z ?? zTail + L * 0.55, len = a.len ?? 1.2, r = a.r ?? 0.36;
+        const y = a.y ?? at(clamp((z - zTail) / L, 0, 1)).y - 0.1, x0 = a.x ?? 1.0;
+        for (const sg of sgnList) {
+          const x = sg * x0;
+          sculptPod(ctx, ctx.root, ctx.base, x, y, z - len / 2, z + len / 2, r * 2, r * 2, { nose: 0.45, tail: 0.92, exp: 2.1, K: 18 });
+          sculptBody(ctx, ctx.root, M.MAT_NOZZLE, [{ z: z - len / 2 - 0.1, w: r * 1.66, h: r * 1.66, y, x }, { z: z - len / 2 + 0.02, w: r * 1.8, h: r * 1.8, y, x }, { z: z - len / 2 + 0.12, w: r * 1.9, h: r * 1.9, y, x }], { exp: 2.0, K: 14, N: 4 });
+        }
+        break; }
+      case "wing_intakes": {       // buried-engine intakes in the wing leading edge (Vulcan: two ovals per side): [{x, w, h, len}] lateral stations
+        const wf = ctx.wingFn; if (!wf) break;
+        const a = (arg && typeof arg === "object") ? arg : {};
+        for (const sg of sgnList) for (const xs of (a.xs || [2.4, 4.0])) {
+          const zl = wf.leZ(xs) + (a.fwd ?? 0.0), y = wf.y(xs) + (a.dy ?? 0.0);
+          duct(ctx, { x: sg * xs, y, z: zl, len: a.len ?? 3.2, w: a.w ?? 1.2, h: a.h ?? 1.0, sg, exp: a.exp ?? 2.4, rake: 0.0, yaw: 0, inward: 0.0, merge: 0.8 });
+        }
+        break; }
+      case "belly_pack": {         // ventral fairing / fuel pack under the fuselage (Lightning F.6 kinked belly tank)
+        const a = (arg && typeof arg === "object") ? arg : {}, z0 = a.z0 ?? zTail + L * 0.4, z1 = a.z1 ?? zTail + L * 0.7;
+        const f = at(clamp(((z0 + z1) / 2 - zTail) / L, 0, 1)), w = a.w ?? 0.8, h = a.h ?? 0.5, y = f.y - f.h * 0.5 + (a.dy ?? 0.0) - h * 0.28;
+        sculptPod(ctx, ctx.root, ctx.base, 0, y, z0, z1, w, h, { nose: a.nose ?? 0.4, tail: a.tail ?? 0.5, exp: a.exp ?? 2.2, K: 16 });
         break; }
       default: break;
     }
