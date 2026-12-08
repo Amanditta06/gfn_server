@@ -21,7 +21,7 @@ export const HA_CONFIG = {
   respawnDelaySec: 5.0,
   repairDurationSec: 10.0,   // Stay stopped on friendly runway for 10s to repair & rearm
   ejectHoldSec: 2.0,         // Hold J for 2s to eject
-  botModeRewardMult: 0.30,   // Instant Solo/Squad vs Bots pays 30% Silver
+  botModeRewardMult: 0.60,   // Instant Solo/Squad vs Bots pays 60% Silver and XP
   bomberSpawnAltOffset: 540,
   interceptorSpawnAltOffset: 300,
   bombGravity: 9.81,
