@@ -346,6 +346,8 @@ const CANOPY_STYLES = {
   greenhouse:     { hp: [[0, .08], [.08, .6], [.2, .9], [.5, 1], [.78, .94], [.9, .62], [.97, .3], [1, .08]], wp: [[0, .36], [.08, .82], [.3, 1], [.5, 1], [.78, .96], [.92, .78], [.98, .48], [1, .2]], ex: 3.8, fr: [0.18, 0.38, 0.58, 0.8], spine: 0.7 },
   jet_bubble:     { hp: [[0, .04], [.14, .38], [.35, .84], [.55, 1], [.78, .9], [.9, .55], [.97, .24], [1, .06]], wp: [[0, .2], [.14, .6], [.35, .92], [.55, 1], [.78, .9], [.92, .62], [.98, .34], [1, .12]], ex: 2.1, fr: [0.7, 0.9], spine: 1.2 },
   stealth_bubble: { hp: [[0, .05], [.16, .5], [.38, .88], [.58, 1], [.8, .86], [.93, .5], [1, .1]], wp: [[0, .2], [.16, .66], [.4, .96], [.58, 1], [.8, .86], [.94, .55], [1, .18]], ex: 2.0, fr: [0.9], spine: 0.9 },
+  // boxy flat-roofed hood with near-vertical flanks and a steeply raked screen (Bf 109, Hurricane, Yak-1 ...)
+  box109:         { hp: [[0, .05], [.06, .6], [.15, .94], [.3, 1], [.7, 1], [.86, .92], [.95, .55], [1, .1]], wp: [[0, .4], [.06, .84], [.2, 1], [.72, 1], [.9, .9], [1, .38]], ex: 5.2, fr: [0.22, 0.5, 0.76], spine: 0.8 },
   twin_glaze:     { hp: [[0, .2], [.1, .72], [.3, 1], [.7, .98], [.9, .7], [1, .24]], wp: [[0, .5], [.1, .86], [.3, 1], [.7, 1], [.9, .86], [1, .6]], ex: 3.0, fr: [0.25, 0.5, 0.75], spine: 0 }
 };
 function canopyRings(st, zA, zB, at, zTail, L, hMax, wMax, ex, embed, hp, wp, N = 16, K = 12) {
@@ -1021,6 +1023,11 @@ function buildExtras(ctx, S, geo) {
         ellipsoid(ctx, ctx.root, rad, 0.44, 0.28, 0.08, x, y, z + 0.58, 0, 8);
         sculptPod(ctx, ctx.root, ctx.base, -x, y, z - 0.5, z + 0.5, 0.5, 0.36, { nose: 0.2, tail: 0.5 });
         ellipsoid(ctx, ctx.root, rad, 0.38, 0.24, 0.08, -x, y, z + 0.48, 0, 8);
+        break; }
+      case "wing_bulges": {       // Bf 109 G wheel-well blisters on the upper wing skin
+        const wq = wingPt(ctx, halfW * 0.2, 0.36, 1);
+        if (!wq) break;
+        for (const sg of sgnList) ellipsoid(ctx, ctx.root, ctx.base, 0.3, 0.16, 0.95, sg * wq.x, wq.y - 0.02, wq.z, 0, 8);
         break; }
       case "stacks": {            // exhaust stacks along the cowl (angled stubs)
         const f = at(0.84), z = zTail + L * 0.84;
