@@ -2210,7 +2210,11 @@ export function createHeavyAirWorld(canvas) {
     partAlphaAttr.needsUpdate = true;
   }
 
-  const INTERP_DELAY_MS = 120;
+  // Interpolation delay is adaptive: 110 ms on a clean link, growing with measured arrival jitter (max 300 ms) so a shaky connection
+  // keeps interpolating between real snapshots instead of freezing / extrapolating; it slews slowly so the world never lurches.
+  const INTERP_MIN_MS = 110, INTERP_MAX_MS = 300;
+  let interpDelayMs = 120;
+  let netJitterMs = 0;
   let srvClockInit = false;
   let srvClockOffset = 0;
 
@@ -2286,6 +2290,7 @@ export function createHeavyAirWorld(canvas) {
     camDirInit = false;
     srvClockInit = false;
     srvClockOffset = 0;
+    interpDelayMs = 120; netJitterMs = 0;
     bombSight.group.visible = false;
 
     if (currentMapObj && currentMapObj.baseMeshes) {
@@ -2589,6 +2594,10 @@ export function createHeavyAirWorld(canvas) {
       srvClockOffset = measuredOffset;
       srvClockInit = true;
     } else {
+      const dev = Math.abs(measuredOffset - srvClockOffset);
+      netJitterMs += (dev - netJitterMs) * (dev > netJitterMs ? 0.25 : 0.04);          // jumps up fast, relaxes slowly
+      const want = Math.min(INTERP_MAX_MS, Math.max(INTERP_MIN_MS, 85 + netJitterMs * 3.2));
+      interpDelayMs += Math.max(-1.5, Math.min(3, want - interpDelayMs));          // per-frame slew limit (ms)
       srvClockOffset += (measuredOffset - srvClockOffset) * 0.06;
     }
 
@@ -2799,7 +2808,7 @@ export function createHeavyAirWorld(canvas) {
 
   function render(dt, myId, aimDir, camControl = {}, localPred = null) {
     const mapId = currentMapId || "kursk_fields";
-    const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - INTERP_DELAY_MS;
+    const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - interpDelayMs;
     buffetClock += dt;
 
     // 1. Update all visible active planes
