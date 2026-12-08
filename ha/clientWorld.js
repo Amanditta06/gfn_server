@@ -15,6 +15,7 @@ import { buildAircraftFromSpec as buildSpecSculpt } from "./aircraftModels2.js";
 const USE_SCULPT = (() => { try { if (/[?&]sculpt=0/.test(location.search) || localStorage.getItem("ha_sculpt") === "0") return false; } catch (e) {} return true; })();
 const buildAircraftFromSpec = (...a) => (USE_SCULPT ? buildSpecSculpt : buildSpecBlocky)(...a);
 import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
+import { createWeatherFx } from "./weatherFx.js";
 
 patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile)
 import {
@@ -23,7 +24,6 @@ import {
   AIRCRAFT,
   AIRCRAFT_SKINS,
   getMapDef,
-  getMapClouds,
   getAirfieldAaRange,
   getRunwayAt,
   noise2D,
@@ -214,7 +214,6 @@ const MAT_DRUM_RED   = getSolidMat("#991b1b");
 const MAT_DRUM_OLIVE = getSolidMat("#4d5d3b");
 const MAT_RUINS      = getSolidMat("#1f242c");
 const MAT_SCORCH     = getSolidMat("#14171c");
-const MAT_CLOUD      = new THREE.MeshLambertMaterial({ color: "#f8fafc", transparent: true, opacity: 0.90 });
 const MAT_CHUTE      = getSolidMat("#f8fafc");
 const MAT_CHUTE_TRIM = getSolidMat("#f97316");
 const MAT_CHUTE_CORD = getSolidMat("#cbd5e1");
@@ -720,29 +719,7 @@ function buildAirspaceMap(mapId) {
     disposables.push(cInst);
   }
 
-  // Server-Synced Clouds (exact match with radar occlusion!)
-  const cloudMats = [];
-  const sharedClouds = getMapClouds(mapId);
-  for (const c of sharedClouds) {
-    dummy.position.set(c.cx, c.cy, c.cz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(c.cw, c.ch, c.cd);
-    dummy.updateMatrix();
-    cloudMats.push(dummy.matrix.clone());
-
-    dummy.position.set(c.cx + c.cw * 0.14, c.cy + c.ch * 0.85, c.cz - c.cd * 0.10);
-    dummy.scale.set(c.cw * 0.64, c.ch * 0.78, c.cd * 0.66);
-    dummy.updateMatrix();
-    cloudMats.push(dummy.matrix.clone());
-  }
-
-  if (cloudMats.length > 0) {
-    const cloudInst = new THREE.InstancedMesh(GEO_BOX, MAT_CLOUD, cloudMats.length);
-    cloudMats.forEach((mat, idx) => cloudInst.setMatrixAt(idx, mat));
-    cloudInst.instanceMatrix.needsUpdate = true;
-    group.add(cloudInst);
-    disposables.push(cloudInst);
-  }
+  // Clouds are no longer part of the static map: weatherFx.js builds them (round sphere clusters) from the same shared volumes.
 
   return {
     group,
@@ -1954,6 +1931,12 @@ export function createHeavyAirWorld(canvas) {
 
   const skyDome = createSkyDome(sun.position);
   scene.add(skyDome.mesh);
+  let audioHooks = null;
+  const weatherFx = createWeatherFx(scene, hemi, sun, skyDome, {
+    groundAt: (x, z) => sampleSurfaceHeight(x, z, currentMapId || "kursk_fields"),
+    onThunder: (level, delaySec) => { if (audioHooks && audioHooks.thunder) audioHooks.thunder(level, delaySec); },
+    onRain: (level) => { if (audioHooks && audioHooks.rain) audioHooks.rain(level); }
+  });
   const blobShadows = createBlobShadows(scene, 24);
   const shadowEntries = [];
 
@@ -1968,9 +1951,14 @@ export function createHeavyAirWorld(canvas) {
   let currentMapId = null;
   let currentMapObj = null;
 
-  function setMap(mapId) {
+  let currentWeatherId = "partly";
+  function setMap(mapId, weatherId) {
     const m = getMapDef(mapId);
-    if (currentMapId === m.id && currentMapObj) return;
+    const wx = weatherId || currentWeatherId || "partly";
+    if (currentMapId === m.id && currentMapObj) {
+      if (wx !== currentWeatherId) { currentWeatherId = wx; weatherFx.apply(m, wx); }   // same theatre, new weather
+      return;
+    }
 
     if (currentMapObj) {
       scene.remove(currentMapObj.group);
@@ -1992,6 +1980,8 @@ export function createHeavyAirWorld(canvas) {
 
     currentMapObj = buildAirspaceMap(m.id);
     scene.add(currentMapObj.group);
+    currentWeatherId = wx;
+    weatherFx.apply(m, wx);
   }
 
   setMap("kursk_fields");
@@ -2234,7 +2224,7 @@ export function createHeavyAirWorld(canvas) {
   const tmpLook      = new THREE.Vector3();
   const tmpFxPos     = new THREE.Vector3();
   const tmpV0        = new THREE.Vector3();
-  let audioHooks = null;
+  // (audioHooks is declared above, next to the weather fx)
   const tmpCamFwd = new THREE.Vector3(), tmpCamUp = new THREE.Vector3();
   function setAudioHooks(h) { audioHooks = h || null; }
   function getCameraPose() {
@@ -2806,8 +2796,36 @@ export function createHeavyAirWorld(canvas) {
     }
   }
 
+  // ---- Adaptive render resolution: if the GPU cannot hold ~40 fps, lower the pixel ratio step by step (and thin the weather
+  //      effects); creep back up when there is headroom. A slow GPU then costs sharpness, never responsiveness / net-sync.
+  //      Disable with ?aq=0 or localStorage.ha_aq = "0".
+  const AQ_ON = (() => { try { return !(/[?&]aq=0/.test(location.search) || localStorage.getItem("ha_aq") === "0"); } catch (e) { return true; } })();
+  const AQ_MAX = Math.min(window.devicePixelRatio || 1, 1.5);
+  const AQ_STEPS = [AQ_MAX, AQ_MAX * 0.82, AQ_MAX * 0.68, AQ_MAX * 0.56, AQ_MAX * 0.46].map((v) => Math.max(0.5, Math.round(v * 100) / 100));
+  let aqLevel = 0, aqEma = 16, aqLast = 0, aqSince = 0, aqHold = 0, aqGood = 0;
+  function aqFrame(nowMs) {
+    if (!AQ_ON) return;
+    if (aqLast) {
+      const ms = Math.min(250, nowMs - aqLast);
+      aqEma += (ms - aqEma) * 0.08;
+    }
+    aqLast = nowMs;
+    if (nowMs - aqSince < 1000) return;
+    aqSince = nowMs;
+    if (aqHold > 0) { aqHold--; return; }
+    if (aqEma > 25 && aqLevel < AQ_STEPS.length - 1) { aqLevel++; aqGood = 0; aqHold = 2; applyAq(); }
+    else if (aqEma < 15.5 && aqLevel > 0) { if (++aqGood >= 6) { aqLevel--; aqGood = 0; aqHold = 4; applyAq(); } }
+    else aqGood = 0;
+  }
+  function applyAq() {
+    renderer.setPixelRatio(AQ_STEPS[aqLevel]);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    weatherFx.setQuality(1 - aqLevel / (AQ_STEPS.length - 1));
+  }
+
   function render(dt, myId, aimDir, camControl = {}, localPred = null) {
     const mapId = currentMapId || "kursk_fields";
+    aqFrame(performance.now());
     const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - interpDelayMs;
     buffetClock += dt;
 
@@ -3276,6 +3294,8 @@ export function createHeavyAirWorld(canvas) {
     }
     shadowEntries.length = si;
     blobShadows.update(shadowEntries, (x, z) => sampleSurfaceHeight(x, z, mapId), true);
+    if (debugCam) { camera.position.set(debugCam.x, debugCam.y, debugCam.z); camera.up.set(0, 1, 0); camera.lookAt(debugCam.lx, debugCam.ly, debugCam.lz); camera.updateMatrixWorld(); skyDome.follow(camera.position); }
+    weatherFx.update(dt, camera);
     renderer.render(scene, camera);
   }
 
@@ -3331,6 +3351,9 @@ export function createHeavyAirWorld(canvas) {
     return out;
   }
 
+  let debugCam = null;   // test hook: fixed camera (window.__haWorld.setDebugCamera({x,y,z,lx,ly,lz}) / null)
+  function setDebugCamera(c) { debugCam = c || null; }
+
   function resize() {
     const aspect = window.innerWidth / window.innerHeight;
     camera.aspect = aspect;
@@ -3360,6 +3383,9 @@ export function createHeavyAirWorld(canvas) {
     setAudioHooks,
     getCameraPose,
     getMissileAudioStates,
+    getWeatherInfo: () => weatherFx.info,
+    setDebugCamera,
+    getRendererInfo: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, aqLevel, pixelRatio: renderer.getPixelRatio(), ema: Math.round(aqEma) }),
     resize
   };
 }
