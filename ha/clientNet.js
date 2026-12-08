@@ -396,6 +396,7 @@ function createAudioEngine() {
   let jetWhineOscs = [], jetWhineGain = null;
   let abSrc = null, abFilter = null, abGain = null, abModGain = null;
   let windSrc = null, windFilter = null, windGain = null;
+  let rainSrc = null, rainGain = null, rainHiss = null, rainHissGain = null;
   let stallSrc = null, stallFilter = null, stallGain = null;
 
   // Continuous nearby-aircraft external audio (1 prop bus + 1 jet bus + supersonic-passage whistle)
@@ -613,6 +614,17 @@ function createAudioEngine() {
     windFilter.connect(windGain);
     windGain.connect(engBus);
 
+    // rain on the canopy / airframe: broadband patter + a brighter hiss (level set by updateWeather)
+    rainSrc = loopSrc(pink, 1.35);
+    const rainHp = biquad("highpass", 900, 0.5);
+    const rainLp = biquad("lowpass", 6500, 0.5);
+    rainGain = gainNode(0);
+    rainSrc.connect(rainHp); rainHp.connect(rainLp); rainLp.connect(rainGain); rainGain.connect(engBus);
+    rainHiss = loopSrc(pink, 2.1);
+    const rainHp2 = biquad("highpass", 4200, 0.6);
+    rainHissGain = gainNode(0);
+    rainHiss.connect(rainHp2); rainHp2.connect(rainHissGain); rainHissGain.connect(engBus);
+
     // 3. Aerodynamic stall buffet: low rumble modulated by random turbulence
     stallSrc = loopSrc(pink, 0.6);
     stallFilter = biquad("lowpass", 190, 0.7);
@@ -739,9 +751,42 @@ function createAudioEngine() {
     return muted;
   }
 
+  // Weather: 0..1 rain level (0 = silent). Called a few times per second.
+  function updateWeather(level) {
+    if (!ctx || !engInit || !rainGain) return;
+    const t = ctx.currentTime;
+    const lv = muted ? 0 : clamp(level, 0, 1);
+    rainGain.gain.setTargetAtTime(lv * 0.11, t, 0.5);
+    rainHissGain.gain.setTargetAtTime(lv * lv * 0.045, t, 0.5);
+  }
+
+  // Thunder: a low rolling rumble (filtered pink noise, slow attack, long decay) after `delaySec`; level 0..1 = how close the strike was
+  function playThunder(level = 0.6, delaySec = 0.5) {
+    if (!ctx || !engInit || muted || !pink) return;
+    const lv = clamp(level, 0.05, 1);
+    const t0 = ctx.currentTime + Math.max(0, delaySec);
+    const src = ctx.createBufferSource();
+    src.buffer = pink; src.loop = true; src.playbackRate.value = 0.42 + Math.random() * 0.12;
+    const lp = biquad("lowpass", 160 + lv * 240, 0.9);
+    lp.frequency.setValueAtTime(380 + lv * 320, t0);
+    lp.frequency.exponentialRampToValueAtTime(90, t0 + 3.2);
+    const g = gainNode(0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(0.9 * lv, t0 + 0.07);               // crack
+    g.gain.exponentialRampToValueAtTime(0.35 * lv, t0 + 0.7);
+    // rolling echoes
+    g.gain.linearRampToValueAtTime(0.55 * lv, t0 + 1.1);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + 3.6 + lv * 1.6);
+    src.connect(lp); lp.connect(g); g.connect(sfxBus || masterGain);
+    src.start(t0, Math.random() * 2.0);
+    src.stop(t0 + 5.6);
+    src.onended = () => { try { src.disconnect(); lp.disconnect(); g.disconnect(); } catch (e) {} };
+  }
+
   function silenceEngine() {
     if (!ctx || !engInit) return;
     const t = ctx.currentTime;
+    if (rainGain) { rainGain.gain.setTargetAtTime(0, t, 0.08); rainHissGain.gain.setTargetAtTime(0, t, 0.08); }
     for (const g of [propGain, propChopGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
       g.gain.setTargetAtTime(0, t, 0.04);
     }
@@ -1057,6 +1102,8 @@ function createAudioEngine() {
     toggleMute,
     silenceEngine,
     updateEngine,
+    updateWeather,
+    playThunder,
     updateNearbyEngines,
     updateSeekerTone,
     updateRwrWarning,
