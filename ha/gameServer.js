@@ -59,6 +59,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "clientNet.js",
   "clientWorld.js",
   "meshOptimize.js",
+  "shaderBoost.js",
   "clientMain.js"
 ]);
 
@@ -2020,7 +2021,12 @@ export function attachHeavyAir(app, server, db = null) {
         }
         lockSpeedMult = clamp(0.55 + heatFactor * 0.55, 0.45, 1.25);
       } else {
-        if (now < (other.chaffActiveUntil || 0) && Math.random() > mDef.chaffResist) continue;
+        // Radar lock is NOT affected by chaff. Beaming targets (flying perpendicular to the radar) sit in the
+        // Doppler notch: harder / slower to lock, impossible when perfectly beamed at range.
+        const radialSpd = Math.abs(other.vx * toDir.x + other.vy * toDir.y + other.vz * toDir.z);
+        const notchLock = 1 - clamp(radialSpd / RADAR_NOTCH_SPEED, 0, 1);
+        if (notchLock > 0.88 && dist > 450) continue;
+        lockSpeedMult *= (1 - 0.6 * notchLock);
 
         const otherAgl = other.y - sampleSurfaceHeight(other.x, other.z, mapId);
         if (otherAgl < 48 && dist > 1150) continue;
@@ -2146,6 +2152,74 @@ export function attachHeavyAir(app, server, db = null) {
     return true;
   }
 
+  // ==================== RADAR MISSILE TRACKING (NO CHAFF; NOTCH / JINK / ILLUMINATION) ====================
+  const RADAR_NOTCH_SPEED = 48; // m/s of line-of-sight speed below which the target hides in the Doppler notch
+
+  function radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId) {
+    const dx = target.x - m.x, dy = target.y - m.y, dz = target.z - m.z;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    const lx = dx / dist, ly = dy / dist, lz = dz / dist;
+    const eccm = clamp(mDef.chaffResist ?? 0.3, 0.1, 0.6); // reused as seeker quality (ECCM) 0.24..0.48
+
+    // Tracking filter with lag: newer missiles follow course changes faster.
+    const tau = (0.62 - eccm * 0.75) + clamp(1.6 - (mDef.turnRate || 1.4), 0, 1) * 0.2;
+    if (!m.est) m.est = { vx: target.vx, vy: target.vy, vz: target.vz };
+    const k = 1 - Math.exp(-dt / Math.max(0.12, tau));
+    m.est.vx += (target.vx - m.est.vx) * k;
+    m.est.vy += (target.vy - m.est.vy) * k;
+    m.est.vz += (target.vz - m.est.vz) * k;
+    const errV = Math.hypot(target.vx - m.est.vx, target.vy - m.est.vy, target.vz - m.est.vz);
+
+    const illum = mDef.illum || "semi";
+    const selfGuided =
+      illum === "active" ? (ageSec >= 1.1 || dist <= 2200) :
+      illum === "term" ? dist <= 1600 : false;
+
+    // Semi-active: the launcher must keep the target inside its radar cone with a clear line of sight.
+    if (!selfGuided) {
+      const L = match.planes.get(m.ownerId);
+      let lit = false;
+      if (L && L.alive && !L.waitingDeploy) {
+        const ldx = target.x - L.x, ldy = target.y - L.y, ldz = target.z - L.z;
+        const ld = Math.hypot(ldx, ldy, ldz) || 1;
+        const lb = getPlaneBasis(L.q);
+        const cone = (lb.fwd.x * ldx + lb.fwd.y * ldy + lb.fwd.z * ldz) / ld;
+        lit = cone >= 0.78 && ld <= mDef.maxRange * 1.3 &&
+          hasTerrainLineOfSight(L.x, L.y, L.z, target.x, target.y, target.z, mapId);
+      }
+      if (lit) {
+        m.illumLostAt = 0;
+      } else {
+        if (!m.illumLostAt) m.illumLostAt = now;
+        if (now - m.illumLostAt > 1300) {
+          const L2 = match.planes.get(m.ownerId);
+          if (L2) notifyPilot(L2, "Radar illumination lost — missile unguided!", "#facc15");
+          return true;
+        }
+      }
+    }
+
+    // Doppler notch: target beaming the missile's line of sight (not applicable inside terminal range).
+    if (dist > 450) {
+      const radial = Math.abs(target.vx * lx + target.vy * ly + target.vz * lz);
+      const notch = 1 - clamp(radial / RADAR_NOTCH_SPEED, 0, 1);
+      if (notch > 0) {
+        let notchSens = clamp(1.15 - eccm * 0.9, 0.5, 1.1);
+        if (selfGuided) notchSens *= 0.8;
+        if (Math.random() < notch * notchSens * 1.0 * dt) return true;
+      }
+    }
+
+    // Jink: target changed velocity faster than the (lagged) tracker can follow.
+    const errThresh = 60;
+    if (errV > errThresh) {
+      const jinkSens = clamp(1.25 - eccm * 1.2, 0.55, 1.1) * (illum === "term" ? 1.2 : 1.0);
+      const p = clamp((errV - errThresh) / 130, 0, 1.2) * jinkSens * 1.1;
+      if (Math.random() < p * dt) return true;
+    }
+    return false;
+  }
+
   function stepMissiles(match, dt, now) {
     const mapId = match.mapId || "kursk_fields";
 
@@ -2228,12 +2302,12 @@ export function attachHeavyAir(app, server, db = null) {
               target = null;
             }
           }
-          if (target && now < (target.chaffActiveUntil || 0)) {
-            const spoofProb = (1 - (mDef.chaffResist || 0.30)) * 1.35;
-            if (Math.random() < spoofProb * dt) {
-              m.targetId = null;
-              target = null;
-            }
+          // Chaff no longer spoofs radar missiles. Instead the seeker can lose the track when the target
+          // beams (Doppler notch), jinks harder than the tracking filter can follow, or the launcher stops
+          // illuminating (semi-active only).
+          if (target && radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId)) {
+            m.targetId = null;
+            target = null;
           }
         }
       }
@@ -2258,10 +2332,15 @@ export function attachHeavyAir(app, server, db = null) {
           }
         }
 
+        // Radar seekers lead with a lagged estimate of target velocity: a sudden jink / reversal makes them
+        // overshoot. IR seekers read the angular rate directly (no lag).
+        const leadVx = (m.guidance === "radar" && m.est) ? m.est.vx : target.vx;
+        const leadVz = (m.guidance === "radar" && m.est) ? m.est.vz : target.vz;
+        if (m.guidance === "radar" && m.est) aimY += (m.est.vy - target.vy) * leadT * 0.88;
         const aimDir = normalize3(
-          dx + target.vx * leadT * 0.88,
+          dx + leadVx * leadT * 0.88,
           aimY,
-          dz + target.vz * leadT * 0.88
+          dz + leadVz * leadT * 0.88
         );
 
         const gimbalDot = dirX * aimDir.x + dirY * aimDir.y + dirZ * aimDir.z;
