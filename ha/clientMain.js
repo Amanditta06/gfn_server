@@ -1825,7 +1825,7 @@ const net = createNetClient({
 
       const modeEl = $("matchModeBadge");
       const tierStr = formatTierRange(matchTierMin, matchTierMax);
-      modeEl.textContent = matchIsBotMode ? `BOTS 30% • ${tierStr}` : `PVP • ${tierStr}`;
+      modeEl.textContent = matchIsBotMode ? `BOTS 60% • ${tierStr}` : `PVP • ${tierStr}`;
       modeEl.className = matchIsBotMode ? "badge badge-amber" : "badge badge-slate";
 
       const radarTxt = $("radarMapTxt");
@@ -2003,7 +2003,7 @@ function showMatchEndModal(msg) {
   $("endWinnerTxt").textContent = draw ? "DRAW" : won ? "VICTORY!" : "DEFEAT";
   $("endWinnerTxt").style.color = draw ? "#facc15" : won ? "#4ade80" : "#f87171";
   $("endReasonTxt").textContent = msg.reason || "Battle concluded.";
-  $("endRewardTxt").textContent = `+${msg.reward || 0} SILVER EARNED${msg.isBotMode ? " (BOT MODE — 30%)" : ""}`;
+  $("endRewardTxt").textContent = `+${msg.reward || 0} SILVER EARNED${msg.isBotMode ? " (BOT MODE — 60%)" : ""}`;
 
   const xpEl = $("endXpSummaryTxt");
   if (msg.researchTargetName) {
