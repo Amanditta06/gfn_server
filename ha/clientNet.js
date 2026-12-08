@@ -349,6 +349,18 @@ function renderTouchdown(sr, rnd, hard) {
   return dspNormalize(d, 0.85);
 }
 
+function renderSlop(sr, rnd) {
+  // soft "whump" as the own aircraft punches through the sound barrier
+  const n = Math.floor(sr * 0.42), d = new Float32Array(n);
+  const air = dspLowpass(dspWhite(n, rnd), 520, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const thump = Math.sin(2 * Math.PI * (118 - 90 * Math.min(1, t / 0.25)) * t) * Math.exp(-t / 0.11);
+    d[i] = (thump * 1.0 + air[i] * Math.exp(-t / 0.09) * 1.6) * Math.min(1, t / 0.008);
+  }
+  return dspNormalize(dspLowpass(d, 700, sr), 0.9);
+}
+
 function renderReverbIR(sr, rnd, ch) {
   const dur = 1.9, n = Math.floor(sr * dur), d = new Float32Array(n);
   for (let i = 0; i < n; i++) d[i] = (rnd() * 2 - 1) * Math.exp(-(i / sr) / 0.42);
@@ -388,6 +400,7 @@ function createAudioEngine() {
   let lockClock = 0;
   let rwrClock = 0;
 
+  let engBus = null, engMuffle = null, ownSuper = false, ownSlopAt = 0;
   const MISSILE_VOICES = 4;
   const missileVoices = [];
   let lisX = 0, lisY = 0, lisZ = 0;
@@ -464,6 +477,7 @@ function createAudioEngine() {
       oneShots.land_forced = [mk(renderTouchdown(sr, rnd, true))];
       oneShots.missile_launch = [mk(renderMissileLaunch(sr, rnd))];
       oneShots.flare = [mk(renderFlare(sr, rnd))];
+      oneShots.slop = [mk(renderSlop(sr, rnd))];
       oneShots.sonic_boom = [mk(renderSonicBoom(sr, rnd)), mk(renderSonicBoom(sr, rnd))];
     }
     if (ctx.state === "suspended") {
@@ -514,13 +528,19 @@ function createAudioEngine() {
     if (!ctx || engInit) return;
     engInit = true;
 
+    // Local engine bus: dips + muffles when the own aircraft is supersonic (the cockpit outruns its own noise)
+    engBus = gainNode(1);
+    engMuffle = biquad("lowpass", 20000, 0.6);
+    engBus.connect(engMuffle);
+    engMuffle.connect(masterGain);
+
     // 1. Local piston engine: exhaust-pulse loop (pitch = RPM) + prop wash + RPM hunting
     propSrc = loopSrc(propLoopBuf, 1.0);
     propFilter = biquad("lowpass", 900, 0.8);
     propGain = gainNode(0);
     propSrc.connect(propFilter);
     propFilter.connect(propGain);
-    propGain.connect(masterGain);
+    propGain.connect(engBus);
     wobble(propSrc.playbackRate, 0.012, 0.8);
     wobble(propSrc.playbackRate, 0.006, 6.3);
 
@@ -529,7 +549,7 @@ function createAudioEngine() {
     propChopGain = gainNode(0);
     propWash.connect(propChopFilter);
     propChopFilter.connect(propChopGain);
-    propChopGain.connect(masterGain);
+    propChopGain.connect(engBus);
     wobble(propChopGain.gain, 0.012, 11.5);
 
     // 2. Local jet: broadband roar + hiss + compressor whine partials + afterburner crackle
@@ -538,17 +558,17 @@ function createAudioEngine() {
     jetGain = gainNode(0);
     jetSrc.connect(jetFilter);
     jetFilter.connect(jetGain);
-    jetGain.connect(masterGain);
+    jetGain.connect(engBus);
 
     const jetHiss = loopSrc(pink, 1.07);
     jetHissFilter = biquad("highpass", 2400, 0.6);
     jetHissGain = gainNode(0);
     jetHiss.connect(jetHissFilter);
     jetHissFilter.connect(jetHissGain);
-    jetHissGain.connect(masterGain);
+    jetHissGain.connect(engBus);
 
     jetWhineGain = gainNode(0);
-    jetWhineGain.connect(masterGain);
+    jetWhineGain.connect(engBus);
     jetWhineOscs = [1, 1.986, 3.02].map((mul, i) => {
       const o = ctx.createOscillator();
       o.type = i === 0 ? "triangle" : "sine";
@@ -568,7 +588,7 @@ function createAudioEngine() {
     abSrc.connect(abFilter);
     abFilter.connect(abModGain);
     abModGain.connect(abGain);
-    abGain.connect(masterGain);
+    abGain.connect(engBus);
     const abMod = loopSrc(crackleBuf, 1.0);
     const abModDepth = gainNode(0.12);
     abMod.connect(abModDepth);
@@ -580,7 +600,7 @@ function createAudioEngine() {
     windGain = gainNode(0);
     windSrc.connect(windFilter);
     windFilter.connect(windGain);
-    windGain.connect(masterGain);
+    windGain.connect(engBus);
 
     // 3. Aerodynamic stall buffet: low rumble modulated by random turbulence
     stallSrc = loopSrc(pink, 0.6);
@@ -594,7 +614,7 @@ function createAudioEngine() {
     stallMod.connect(stallGain);
     stallModSrc.connect(stallModDepth);
     stallModDepth.connect(stallMod.gain);
-    stallGain.connect(masterGain);
+    stallGain.connect(engBus);
 
     // 4. External nearby aircraft engines (Prop & Jet) + supersonic passage whistle
     nearPropSrc = loopSrc(propLoopBuf, 1.0);
@@ -728,6 +748,7 @@ function createAudioEngine() {
     const t = ctx.currentTime;
 
     if (!active) {
+      if (ownSuper) setOwnMach(0, false);
       for (const g of [propGain, propChopGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
         g.gain.setTargetAtTime(0, t, 0.06);
       }
@@ -894,6 +915,30 @@ function createAudioEngine() {
     src.start();
   }
 
+  // Own aircraft Mach number. Crossing Mach 1: a little "slop" (dip + thump) and the engine goes muffled;
+  // dropping below Mach 1: the muffling fades back out slowly.
+  function setOwnMach(mach, active = true) {
+    if (!ctx || !engInit) return;
+    const t = ctx.currentTime;
+    const sup = active && mach >= 1.0;
+    const sub = !active || mach < 0.97;
+    if (sup && !ownSuper) {
+      ownSuper = true;
+      engMuffle.frequency.cancelScheduledValues(t);
+      engMuffle.frequency.setTargetAtTime(650, t, 0.07);
+      engBus.gain.cancelScheduledValues(t);
+      engBus.gain.setValueAtTime(0.38, t);
+      engBus.gain.linearRampToValueAtTime(0.82, t + 0.28);
+      if (!muted && t - ownSlopAt > 1.2) { ownSlopAt = t; playSample("slop", 0.34, 1, 0.12); }
+    } else if (sub && ownSuper) {
+      ownSuper = false;
+      engMuffle.frequency.cancelScheduledValues(t);
+      engMuffle.frequency.setTargetAtTime(20000, t, 0.9);   // slow fade-out of the muffling
+      engBus.gain.cancelScheduledValues(t);
+      engBus.gain.setTargetAtTime(1, t, 0.7);
+    }
+  }
+
   // Listener = the camera. Call every frame.
   function setListener(px, py, pz, fx, fy, fz, ux, uy, uz) {
     if (!ctx || !engInit) return;
@@ -1005,6 +1050,7 @@ function createAudioEngine() {
     updateSeekerTone,
     updateRwrWarning,
     setListener,
+    setOwnMach,
     updateMissileVoices,
     playAt,
     play
