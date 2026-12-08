@@ -502,7 +502,7 @@ export function sampleSurfaceHeight(x, z, mapId = "kursk_fields") {
 //   bolt   : thunder & lightning
 export const WEATHER = {
   clear:    { id: "clear",    name: "Clear Skies",      icon: "☀️", cover: 0.30, size: 0.75, thick: 0.85, base:    0, dark: 0.00, rain: 0.00, fog: 1.0, light: 1.00, sun: 1.00, bolt: false, w: 30 },
-  partly:   { id: "partly",   name: "Scattered Clouds", icon: "⛅", cover: 1.00, size: 1.00, thick: 1.00, base:    0, dark: 0.05, rain: 0.00, fog: 1.1, light: 0.97, sun: 0.90, bolt: false, w: 30 },
+  partly:   { id: "partly",   name: "Scattered Clouds", icon: "⛅", cover: 1.00, size: 1.00, thick: 1.00, base:    0, dark: 0.05, rain: 0.00, fog: 1.0, light: 0.97, sun: 0.90, bolt: false, w: 30 },
   overcast: { id: "overcast", name: "Overcast",         icon: "☁️", cover: 1.75, size: 1.55, thick: 1.25, base: -140, dark: 0.38, rain: 0.00, fog: 1.9, light: 0.78, sun: 0.30, bolt: false, w: 16 },
   rain:     { id: "rain",     name: "Rain",             icon: "🌧️", cover: 1.90, size: 1.75, thick: 1.40, base: -200, dark: 0.58, rain: 0.60, fog: 3.2, light: 0.64, sun: 0.12, bolt: false, w: 15 },
   storm:    { id: "storm",    name: "Thunderstorm",     icon: "⛈️", cover: 2.00, size: 2.15, thick: 2.00, base: -250, dark: 0.82, rain: 1.00, fog: 5.0, light: 0.50, sun: 0.00, bolt: true,  w: 9 }
