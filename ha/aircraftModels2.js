@@ -66,11 +66,42 @@ function crSample(pts, t) {
   const u2 = u * u, u3 = u2 * u;
   return (2 * u3 - 3 * u2 + 1) * p1[1] + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2[1] + (u3 - u2) * m2;
 }
-function meshFrom(ctx, parent, mat, pos, idx) {
+// normals smoothed only across faces whose angle is below `crease` (sharp panel lines / leading edges stay sharp)
+function creasedGeometry(pos, idx, crease) {
+  const nT = idx.length / 3;
+  const P = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+  const fn = new Float32Array(nT * 3);
+  const key = (i) => Math.round(pos[i * 3] * 500) + "," + Math.round(pos[i * 3 + 1] * 500) + "," + Math.round(pos[i * 3 + 2] * 500);
+  const byPos = new Map();
+  for (let f = 0; f < nT; f++) {
+    const a = P(idx[f * 3]), b = P(idx[f * 3 + 1]), c = P(idx[f * 3 + 2]);
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    fn[f * 3] = nx / l; fn[f * 3 + 1] = ny / l; fn[f * 3 + 2] = nz / l;
+    for (let k = 0; k < 3; k++) { const kk = key(idx[f * 3 + k]); let arr = byPos.get(kk); if (!arr) byPos.set(kk, arr = []); arr.push(f); }
+  }
+  const cosT = Math.cos(crease);
+  const outP = new Float32Array(nT * 9), outN = new Float32Array(nT * 9);
+  for (let f = 0; f < nT; f++) for (let k = 0; k < 3; k++) {
+    const vi = idx[f * 3 + k];
+    let nx = 0, ny = 0, nz = 0;
+    for (const g of byPos.get(key(vi))) {
+      const d = fn[f * 3] * fn[g * 3] + fn[f * 3 + 1] * fn[g * 3 + 1] + fn[f * 3 + 2] * fn[g * 3 + 2];
+      if (d >= cosT) { nx += fn[g * 3]; ny += fn[g * 3 + 1]; nz += fn[g * 3 + 2]; }
+    }
+    const l = Math.hypot(nx, ny, nz) || 1;
+    const o = (f * 3 + k) * 3;
+    outP[o] = pos[vi * 3]; outP[o + 1] = pos[vi * 3 + 1]; outP[o + 2] = pos[vi * 3 + 2];
+    outN[o] = nx / l; outN[o + 1] = ny / l; outN[o + 2] = nz / l;
+  }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
+  g.setAttribute("position", new THREE.BufferAttribute(outP, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(outN, 3));
+  return g;
+}
+function meshFrom(ctx, parent, mat, pos, idx, crease = 0.62) {
+  const g = creasedGeometry(pos, idx, crease);
   const m = new THREE.Mesh(g, mat);
   parent.add(m);
   return m;
@@ -175,7 +206,9 @@ function buildFuselage(ctx, S, zTail, L) {
   // smooth nose / tail closure
   sts[0].w *= 0.55; sts[0].h *= 0.55;
   const isJet = ctx.spec.k === "j";
-  sculptBody(ctx, ctx.root, ctx.base, sts, { exp: isJet ? 2.4 : 2.15, K: isJet ? 20 : 20, N: Math.max(18, st.length * 4) });
+  const stealth = String(ctx.spec.canopy?.style || "").startsWith("stealth");
+  const expF = S.exp ?? (stealth ? 4.6 : isJet ? 3.3 : 2.3);
+  sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, K: 24, N: Math.max(14, st.length * 3) });
   const at = (t) => {
     let i = 0;
     while (i < st.length - 2 && t > st[i + 1][0]) i++;
@@ -220,23 +253,29 @@ function buildWing(ctx, W, S) {
   const thAt = (x) => th * 1.25 * (1 - 0.45 * (x / half));
   const sec = (x, sg, scale = 1, tw = 1) => ({ o: [sg * x, yAt(x), leZ(x)], c: chordAt(x) * scale, t: thAt(x) * tw, n: [0, 1, 0] });
   const hasTip = !W.rootOnly && tipFrom < n;
-  const innerN = hasTip ? tipFrom : n;
+  const xTip = (tipFrom / n) * half;
+  // sculpt: only as many panels as the planform really has breaks (root, crank, dihedral kink, tip group split, tip)
+  const brk = new Set([0, half]);
+  if (hasTip) brk.add(+xTip.toFixed(4));
+  if (k) brk.add(+kx.toFixed(4));
+  if (dO) brk.add(+dK.toFixed(4));
+  if (W.ell || W.yprof) for (const f of (W.ell ? [0.3, 0.55, 0.78, 0.92] : [0.25, 0.5, 0.75])) brk.add(+(f * half).toFixed(4));
+  const xs = [...brk].sort((p, q) => p - q);
+  const ixTip = hasTip ? xs.indexOf(+xTip.toFixed(4)) : xs.length - 1;
   for (const sg of sgnList) {
     const mat = W.mat || ctx.base;
     const mk = (i0, i1, parent, m, scale = 1) => {
       const secs = [];
-      for (let i = i0; i <= i1; i++) secs.push(sec((i / n) * half, sg, scale));
+      for (let i = i0; i <= i1; i++) secs.push(sec(xs[i], sg, scale));
       loftSections(ctx, parent, m, secs, sg < 0, 8);
     };
-    mk(0, innerN, ctx.root, mat);
+    mk(0, ixTip, ctx.root, mat);
     if (hasTip) {
       const tp = sg > 0 ? ctx.wingLTip : ctx.wingRTip;
-      mk(innerN, n, tp, mat);
+      mk(ixTip, xs.length - 1, tp, mat);
       if (!W.noMarks) {
-        const secs = [];
-        for (let i = n - 1; i <= n; i++) secs.push(sec((i / n) * half - (i === n ? 0 : 0), sg, 1.0, 1.04));
-        secs[0].o[0] = sg * (n - 0.45) / n * half; secs[0].o[2] = leZ(Math.abs(secs[0].o[0])); secs[0].c = chordAt(Math.abs(secs[0].o[0])); secs[0].o[1] = yAt(Math.abs(secs[0].o[0]));
-        secs[1].o[0] = sg * (half + 0.02);
+        const xa = Math.max(xs[ixTip], half - Math.max(0.5, half * 0.07));
+        const secs = [sec(xa, sg, 1.0, 1.04), sec(half + 0.02, sg, 1.0, 1.04)];
         loftSections(ctx, tp, ctx.teamMat, secs, sg < 0, 8);
       }
     }
