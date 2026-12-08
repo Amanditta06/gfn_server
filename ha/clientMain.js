@@ -6,6 +6,8 @@
 // =========================================================================
 
 import {
+  WEATHER_LIST,
+  WEATHER,
   HA_CONFIG,
   NATIONS,
   CLASSES,
@@ -37,6 +39,7 @@ const radarCanvas = document.getElementById("radarCanvas");
 const radarCtx = radarCanvas.getContext("2d");
 
 const world = createHeavyAirWorld(canvas);
+try { window.__haWorld = world; } catch (e) {}   // debugging / test hook
 world.setAudioHooks({
   explosion: (x, y, z, isWater) => {
     // an explosion on our own aircraft already plays the (non-spatial) server-sent impact sound
@@ -44,7 +47,9 @@ world.setAudioHooks({
     if (Math.hypot(x - c.x, y - c.y, z - c.z) < 45) return;
     SFX.playAt("explode", x, y, z, isWater ? 0.45 : 0.9);
   },
-  missileLaunch: (x, y, z) => SFX.playAt("missile_launch", x, y, z, 0.9)
+  missileLaunch: (x, y, z) => SFX.playAt("missile_launch", x, y, z, 0.9),
+  rain: (level) => SFX.updateWeather(level),
+  thunder: (level, delaySec) => SFX.playThunder(level, delaySec)
 });
 
 function $(id) { return document.getElementById(id); }
@@ -178,6 +183,7 @@ let hangarFilterNation = "all";
 let hangarFilterTier   = 0;
 let hangarFilterClass  = "all";
 let selectedMapId      = "random";
+let selectedWeather    = "random";
 let hangarOrbitYaw     = 0.68;
 let hangarOrbitPitch   = 0.24;
 let hangarDragging     = false;
@@ -252,6 +258,8 @@ const PRED_FIXED_DT = 1 / 120;
 let predAccumulator = 0;
 let lastRadarMs = 0;
 let lastHudPredMs = 0;
+// Cheap always-on netcode counters (read from the console: window.__haNet) - frames/slow frames, reconciliations and corrections
+const NETSTAT = (window.__haNet = { frames: 0, slow: 0, lostMs: 0, recon: 0, corr: 0, hard: 0, sumErr: 0, maxErr: 0 });
 
 const markerPool = new Map();
 const baseMarkerPool = new Map();
@@ -296,6 +304,34 @@ function initMapSelector() {
     selectedMapId = sel.value || "random";
     try { localStorage.setItem("ha_map", selectedMapId); } catch (e) {}
     updateMapDescText();
+  };
+
+  // Weather selector: built here (right after the theatre selector) so no HTML change is needed.
+  try {
+    const saved = localStorage.getItem("ha_weather");
+    if (saved && (saved === "random" || WEATHER[saved])) selectedWeather = saved;
+  } catch (e) {}
+  let wsel = $("weatherSelect");
+  if (!wsel) {
+    wsel = document.createElement("select");
+    wsel.id = "weatherSelect";
+    wsel.className = sel.className;
+    wsel.title = "Select Weather";
+    sel.insertAdjacentElement("afterend", wsel);
+  }
+  wsel.innerHTML = "";
+  const wr = document.createElement("option");
+  wr.value = "random"; wr.textContent = "🎲 Random Weather";
+  wsel.appendChild(wr);
+  for (const w of WEATHER_LIST) {
+    const o = document.createElement("option");
+    o.value = w.id; o.textContent = `${w.icon} ${w.name}`;
+    wsel.appendChild(o);
+  }
+  wsel.value = selectedWeather;
+  wsel.onchange = () => {
+    selectedWeather = wsel.value || "random";
+    try { localStorage.setItem("ha_weather", selectedWeather); } catch (e) {}
   };
 }
 
@@ -519,8 +555,11 @@ function reconcileLocalPrediction(serverMe, ackSeq, ackElapsedMs = 0) {
   const dy = serverMe.y - refPose.y;
   const dz = serverMe.z - refPose.z;
   const posErr = Math.hypot(dx, dy, dz);
+  NETSTAT.recon++; NETSTAT.sumErr += posErr; if (posErr > NETSTAT.maxErr) NETSTAT.maxErr = posErr;
+  if (posErr > 2.8) NETSTAT.corr++;
 
   if (posErr > 120) {
+    NETSTAT.hard++;
     localPred = createPredFromServer(serverMe);
     predHistory.length = 0;
     resetCorrectionState();
@@ -1631,12 +1670,12 @@ function updateQueueUI(msg) {
 
 $("queueBtn").onclick = () => {
   SFX.unlock();
-  net.send({ type: "queue_join", mapId: selectedMapId });
+  net.send({ type: "queue_join", mapId: selectedMapId, weather: selectedWeather });
 };
 $("queueCancelBtn").onclick = () => net.send({ type: "queue_leave" });
 $("botModeBtn").onclick = () => {
   SFX.unlock();
-  net.send({ type: "start_bot_mode", mapId: selectedMapId });
+  net.send({ type: "start_bot_mode", mapId: selectedMapId, weather: selectedWeather });
 };
 
 function toggleAudioMute() {
@@ -1825,8 +1864,10 @@ const net = createNetClient({
       const isAirspawn = def.roleClass === "bomber" || def.roleClass === "interceptor";
 
       const mapDef = getMapDef(currentMapId);
-      world.setMap(mapDef.id);
+      const wxDef = WEATHER[msg.weather] || WEATHER.partly;
+      world.setMap(mapDef.id, wxDef.id);
       world.resetMatch();
+      if (wxDef.id !== "clear" && wxDef.id !== "partly") addToast(`${wxDef.icon} Weather: ${wxDef.name}${wxDef.rain ? " — reduced visibility" : " — heavy cloud cover blocks radar"}`, "#93c5fd");
       clearAllWorldMarkers();
       resetAimForSpawn(myTeam, isAirspawn);
 
@@ -3163,8 +3204,10 @@ setInterval(() => {
 // ==================== MAIN 60 FPS HANGAR / BRIEFING / FLIGHT LOOP ====================
 function animate(nowMs) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  const rawDt = Math.max(0.001, (nowMs - lastFrameMs) / 1000);
+  const dt = Math.min(0.05, rawDt);
   lastFrameMs = nowMs;
+  NETSTAT.frames++; if (rawDt > 0.05) { NETSTAT.slow++; NETSTAT.lostMs += (rawDt - 0.05) * 1000; }
 
   if (!inMatch) {
     if (!hangarDragging) hangarOrbitYaw += dt * 0.14;
@@ -3201,7 +3244,9 @@ function animate(nowMs) {
   if (localPred && localPred.alive) {
     const myDef = AIRCRAFT[localPred.aircraftId] || AIRCRAFT.sopwith_camel;
     // Fixed-timestep prediction: constant sub-steps (deterministic, independent of the display frame rate).
-    predAccumulator = Math.min(predAccumulator + dt, PRED_FIXED_DT * 8);
+    // Uses the REAL elapsed time (not the 50 ms-capped render dt): when the frame rate dips below 20 fps the prediction used to run in
+    // slow motion, fall behind the server and get "rolled back" every snapshot. Up to 250 ms of catch-up (30 cheap 1/120 s steps).
+    predAccumulator = Math.min(predAccumulator + rawDt, 0.25);
     while (predAccumulator >= PRED_FIXED_DT) {
       predAccumulator -= PRED_FIXED_DT;
       stepFlightKinematics(localPred, myDef, curInp, PRED_FIXED_DT, currentMapId, true);
