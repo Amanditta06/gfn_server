@@ -114,6 +114,8 @@ function createAudioEngine() {
   // Continuous IR / Radar missile seeker tone
   let seekerOsc = null, seekerGain = null;
   let rwrOsc = null, rwrGain = null;
+  let lockOsc = null, lockGain = null;
+  let lockClock = 0;
   let rwrClock = 0;
 
   function clamp(v, lo, hi) {
@@ -280,6 +282,16 @@ function createAudioEngine() {
     rwrOsc.connect(rwrGain);
     rwrGain.connect(masterGain);
     rwrOsc.start();
+
+    // 7. Radar-lock warning tone (distinct from the missile alarm: soft triangle chirps, higher & rising)
+    lockOsc = ctx.createOscillator();
+    lockOsc.type = "triangle";
+    lockOsc.frequency.value = 1900;
+    lockGain = ctx.createGain();
+    lockGain.gain.value = 0;
+    lockOsc.connect(lockGain);
+    lockGain.connect(masterGain);
+    lockOsc.start();
   }
 
   function unlock() {
@@ -307,6 +319,7 @@ function createAudioEngine() {
     nearJetWhineGain.gain.setTargetAtTime(0, t, 0.05);
     seekerGain.gain.setTargetAtTime(0, t, 0.03);
     rwrGain.gain.setTargetAtTime(0, t, 0.03);
+    if (lockGain) lockGain.gain.setTargetAtTime(0, t, 0.03);
   }
 
   function updateEngine(active, throttle = 0, speedRatio = 0, stallFrac = 0, isHeavy = false, isJet = false, hasAfterburner = false) {
@@ -403,9 +416,32 @@ function createAudioEngine() {
   }
 
   // RWR / Incoming Missile Alert Beep
-  function updateRwrWarning(incomingMissile, dt) {
+  // lockState: 0 none, 1 = tracked by enemy radar (slow single chirp), 2 = solid lock (fast double chirp).
+  // The missile alarm always takes priority over the lock tone.
+  function updateRwrWarning(incomingMissile, dt, lockState = 0) {
     if (!ctx || !engInit || muted) return;
     const t = ctx.currentTime;
+    if (lockGain) {
+      if (lockState > 0 && !incomingMissile) {
+        lockClock += dt;
+        let on = false, f = 1900;
+        if (lockState >= 2) {
+          const ph = lockClock % 0.50;               // two quick rising chirps every 0.5 s
+          on = ph < 0.09 || (ph >= 0.16 && ph < 0.25);
+          const sub = ph < 0.16 ? ph / 0.09 : (ph - 0.16) / 0.09;
+          f = 1750 + 700 * Math.min(1, sub);
+        } else {
+          const ph = lockClock % 1.0;                 // one slower chirp per second
+          on = ph < 0.12;
+          f = 1500 + 500 * Math.min(1, ph / 0.12);
+        }
+        lockOsc.frequency.setTargetAtTime(f, t, 0.005);
+        lockGain.gain.setTargetAtTime(on ? 0.075 : 0.0, t, 0.006);
+      } else {
+        lockGain.gain.setTargetAtTime(0, t, 0.03);
+        lockClock = 0;
+      }
+    }
     if (!incomingMissile) {
       rwrGain.gain.setTargetAtTime(0, t, 0.03);
       return;
