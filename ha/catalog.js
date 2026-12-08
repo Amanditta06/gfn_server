@@ -2435,3 +2435,9 @@ export function getSpotRangeForAircraft(acId) {
   if (tier >= 5) return 2550;
   return def?.roleClass === "interceptor" ? 2000 : 1800;
 }
+
+// Landing gear that hangs from the wing is torn off together with a broken wing (the model builder folds each leg on its own pivot and
+// the client hides a wing-mounted leg when its wing is gone; the server turns it into a forced belly landing). Aircraft listed here keep
+// their main gear in the fuselage, so a broken wing does not take the gear with it. (generated: tools/gen_gear_table.mjs)
+const GEAR_IN_FUSELAGE = new Set(["usa_f4e_phantom","usa_fa18c_hornet","usa_f16c_viper","usa_f22_raptor","usa_f104a_star","usa_f14a_tomcat","usa_f15c_eagle","usa_yf23_widow","usa_f15e_strike","usa_prem_f5c","usa_prem_f14b_iran","usa_prem_f35a","ger_f4f_phantom","ger_mig29a_nva","ger_mig29g","ger_ef2000","ger_f4f_ice","ger_tornado_adv","ger_ef2000_tranche4","ger_tornado_ids","ger_tornado_ecr","ger_prem_tornado_mfg","ger_prem_f4f_kw","ger_prem_ef_tiger","ussr_mig29_913","ussr_su27sm","ussr_su57_felon","ussr_mig23mld","ussr_mig25pd","ussr_mig31bm","ussr_su35s","ussr_su34_fullback","ussr_prem_mig23ml","ussr_prem_su30sm","ussr_prem_su47","uk_phantom_fgr2","uk_gripen_c","uk_typhoon_fgr4","uk_tornado_f3","uk_tornado_f3_late","uk_f35b_raf","uk_tornado_gr4","uk_prem_phantom_fg1","uk_prem_bison_cf188","uk_prem_gripen_uk","jpn_f4ej_kai","jpn_f4ej_super","jpn_f15j_eagle","jpn_f35a_jasdf","jpn_f104j","jpn_f16aj","jpn_f15j_kai","jpn_prem_f4ej_adtw","jpn_prem_f15j_aggr","jpn_prem_f35b_izumo","chn_j10a_dragon","chn_j10c","chn_j20_dragon","chn_j11a","chn_j16_red_eagle","chn_j35a_gyrfalcon","chn_prem_j11b_ace","chn_prem_j20s_twin"]);
+export function gearMountedOnWing(acId) { return !GEAR_IN_FUSELAGE.has(acId); }
