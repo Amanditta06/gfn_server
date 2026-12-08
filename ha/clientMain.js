@@ -2905,20 +2905,6 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
       sonicBoomState.set(st.id, sb);
     }
 
-    // High squeal with falling Doppler pitch: only right after a fast jet has gone by (receding, cone passed),
-    // fading out quickly with time and distance.
-    if (isJet && coneReached && vToward < 0 && dist < 1500) {
-      if (!sb.passAt) sb.passAt = nowMs;
-      const el = (nowMs - sb.passAt) / 1000;
-      const fast = clamp((spd / C - 0.62) / 0.4, 0, 1);
-      const receding = clamp(-vToward / (0.35 * spd), 0, 1);
-      const timeFade = el < 1.6 ? Math.exp(-el / 0.6) : 0;
-      const wl = fast * fast * (3 - 2 * fast) * receding * timeFade * Math.pow(1 - dist / 1500, 1.3);
-      if (wl > bestWhistle) { bestWhistle = wl; bestWhistleDoppler = doppler; }
-    } else if (vToward >= 0 || !coneReached) {
-      sb.passAt = 0;
-    }
-
     const crossedMachCone = isSupersonic && sb.prevConePhase < 0 && conePhase >= 0 && dist <= BOOM_MAX_DIST;
     const brokeMachNearby = !sb.wasSupersonic && isSupersonic && conePhase >= -120 && dist <= BOOM_MAX_DIST;
     const supersonicPassAbreast = isSupersonic && sb.prevAlong < 0 && alongBehind >= 0 && dist <= 950;
@@ -2927,6 +2913,25 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
       sb.lastBoomAt = nowMs;
       const boomVol = clamp(1.12 - (dist / (BOOM_MAX_DIST + 180)), 0.16, 1.0);
       SFX.play("sonic_boom", boomVol);
+      sb.whistleAt = nowMs + 175;          // squeal starts right after the second crack of the boom (~0.135 s + crack)
+      sb.whistleDist = dist;
+    }
+
+    // Falling squeal that follows the boom: starts just after the second crack, lasts ~1.6 s.
+    if (sb.whistleAt && isJet) {
+      const el = (nowMs - sb.whistleAt) / 1000;
+      if (el > 1.7) {
+        sb.whistleAt = 0;
+      } else if (el >= 0) {
+        const wd = Math.max(40, sb.whistleDist || dist);
+        const fast = clamp((spd / C - 0.62) / 0.4, 0, 1);
+        const timeFade = Math.exp(-el / 0.7) * Math.min(1, el / 0.05 + 0.2);
+        const wl = fast * fast * (3 - 2 * fast) * timeFade * clamp(1.12 - wd / 2330, 0.18, 1);
+        if (wl > bestWhistle) {
+          bestWhistle = wl;
+          bestWhistleDoppler = Math.min(doppler, 1) * (1 - 0.32 * clamp(el / 1.5, 0, 1));
+        }
+      }
     }
 
     sb.wasSupersonic = isSupersonic;
@@ -3221,6 +3226,7 @@ function animate(nowMs) {
     const stlVal = (localPred && localPred.alive) ? (localPred.stalling || 0) : (p.stl || 0);
 
     const effThr = engineHp <= 0 ? 0 : thrVal * (0.35 + 0.65 * (engineHp / 100));
+    SFX.setOwnMach(spd / HA_CONFIG.machSpeed, true);
     SFX.updateEngine(true, effThr, spd / def.maxSpeed, stlVal, def.mass >= 4000, Boolean(def.isJet), Boolean(def.afterburner));
     SFX.updateSeekerTone(latestFrame?.missileMode, latestFrame?.lockState || 0, nowMs * 0.001);
     SFX.updateRwrWarning(Boolean(latestFrame?.incomingMissile), dt, rwrLockLevel(latestFrame));
