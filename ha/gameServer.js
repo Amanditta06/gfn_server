@@ -32,6 +32,8 @@ import {
   sampleSurfaceHeight,
   isPointInCloud,
   isSegmentInCloud,
+  resolveWeather,
+  WEATHER,
   hasTerrainLineOfSight,
   getSpotRangeForAircraft,
   gearMountedOnWing,
@@ -67,6 +69,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "aircraftSpecs.js",
   "meshOptimize.js",
   "gearAnim.js",
+  "weatherFx.js",
   "shaderBoost.js",
   "clientMain.js"
 ]);
@@ -1058,7 +1061,7 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   // ==================== SQUAD-AWARE MATCH CREATION (STARTS IN PRE-MATCH BRIEFING!) ====================
-  function createMatch(humanGroups, anchorTier, isBotMode, now, preferredMapId = "random") {
+  function createMatch(humanGroups, anchorTier, isBotMode, now, preferredMapId = "random", preferredWeather = "random") {
     const groups = humanGroups
       .map((g) => g.filter((sid) => sessions.has(sid)))
       .filter((g) => g.length > 0);
@@ -1067,6 +1070,7 @@ export function attachHeavyAir(app, server, db = null) {
     const matchId = `m_${nextMatchId++}`;
     const mapId = resolveMapId(preferredMapId);
     const mapDef = getMapDef(mapId);
+    const weather = resolveWeather(preferredWeather, mapDef);   // one weather per match: clouds (radar!), rain, light
     const tierMin = Math.max(1, anchorTier - 1);
     const tierMax = Math.min(HA_CONFIG.maxTier, anchorTier + 1);
 
@@ -1099,6 +1103,7 @@ export function attachHeavyAir(app, server, db = null) {
     const match = {
       id: matchId,
       mapId,
+      weather,
       isBotMode: Boolean(isBotMode),
       rewardMult: isBotMode ? HA_CONFIG.botModeRewardMult : 1.0,
       tierMin,
@@ -1296,6 +1301,7 @@ export function attachHeavyAir(app, server, db = null) {
         type: "match_start",
         matchId,
         mapId,
+        weather,
         mapName: mapDef.name,
         myId: p.id,
         myIdx: p.netIdx,
@@ -1341,7 +1347,8 @@ export function attachHeavyAir(app, server, db = null) {
       anchor.tier,
       false,
       now,
-      anchor.mapId || "random"
+      anchor.mapId || "random",
+      anchor.weather || "random"
     );
   }
 
@@ -2056,7 +2063,7 @@ export function attachHeavyAir(app, server, db = null) {
         const otherAgl = other.y - sampleSurfaceHeight(other.x, other.z, mapId);
         if (otherAgl < 48 && dist > 1150) continue;
 
-        const inClouds = isSegmentInCloud(plane.x, plane.y, plane.z, other.x, other.y, other.z, mapId);
+        const inClouds = isSegmentInCloud(plane.x, plane.y, plane.z, other.x, other.y, other.z, mapId, match.weather);
         if (inClouds) {
           const cloudPenalty = mDef.cloudSens || 0.85;
           if (dist > mDef.maxRange * (1.0 - cloudPenalty * 0.48)) continue;
@@ -2354,7 +2361,7 @@ export function attachHeavyAir(app, server, db = null) {
             }
           }
         } else {
-          if (isSegmentInCloud(m.x, m.y, m.z, target.x, target.y, target.z, mapId)) {
+          if (isSegmentInCloud(m.x, m.y, m.z, target.x, target.y, target.z, mapId, match.weather)) {
             const cloudDrop = (mDef.cloudSens || 0.85) * 0.95;
             if (Math.random() < cloudDrop * dt) {
               m.targetId = null;
@@ -4968,7 +4975,8 @@ export function attachHeavyAir(app, server, db = null) {
           }
 
           const reqMap = typeof msg.mapId === "string" && MAPS[msg.mapId] ? msg.mapId : "random";
-          queue.push({ id: `q_${s.id}_${now}`, sids: groupSids, leaderSid: s.id, tier: maxTier, mapId: reqMap, joinedAt: now });
+          const reqWx = typeof msg.weather === "string" && WEATHER[msg.weather] ? msg.weather : "random";
+          queue.push({ id: `q_${s.id}_${now}`, sids: groupSids, leaderSid: s.id, tier: maxTier, mapId: reqMap, weather: reqWx, joinedAt: now });
           for (const msid of groupSids) {
             const ms = sessions.get(msid);
             if (ms) sendProfileSync(ms);
@@ -5015,7 +5023,8 @@ export function attachHeavyAir(app, server, db = null) {
 
           removeFromQueue(s.id);
           const reqMap = typeof msg.mapId === "string" && MAPS[msg.mapId] ? msg.mapId : "random";
-          createMatch([groupSids], maxTier, true, now, reqMap);
+          const reqWx = typeof msg.weather === "string" && WEATHER[msg.weather] ? msg.weather : "random";
+          createMatch([groupSids], maxTier, true, now, reqMap, reqWx);
           return;
         }
 
