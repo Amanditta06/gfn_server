@@ -1573,6 +1573,93 @@ export const AIRCRAFT_SKINS = {
   ]
 };
 
+// ---- Paint-system extension: every skin gets a full procedural `paint` (pattern + colours + markings) so skins look truly different.
+// pat: 0 solid 1 splinter 2 mottle 3 waves 4 blotch 5 ghost 6 pixel 7 stripes 8 metal 9 scallop
+(function extendSkins() {
+  const PN = (pat, c, o = {}) => ({ pat, c, scale: 1, wear: 0.5, panel: 1, shine: 14, ...o });
+  const add = (ac, id, name, price, base, accent, paint) => {
+    (AIRCRAFT_SKINS[ac] = AIRCRAFT_SKINS[ac] || []).push({ id, name, price, colorBase: base, colorAccent: accent, paint });
+  };
+  const setPaint = (ac, id, paint) => { const s = (AIRCRAFT_SKINS[ac] || []).find((k) => k.id === id); if (s) s.paint = paint; };
+  // ---- upgrade the existing skins (same ids/prices)
+  setPaint("p51d_mustang", "red_tails", PN(8, ["#cfd5dc", "#a9b0b8", "#e1e6eb", "#8f969e"], { shine: 40, belly: "#d7dce2", wear: 0.35, nose: { col: "#b91c1c", frac: 0.8 }, tail: { col: "#b91c1c", frac: 0.22 }, accent: "#b91c1c" }));
+  setPaint("p51d_mustang", "big_beautiful", PN(8, ["#cbd5e1", "#9aa5b4", "#dde4ec", "#7f8a99"], { shine: 40, belly: "#d3dbe4", nose: { col: "#1d4ed8", frac: 0.82, checker: true }, band: { z0: 0.18, z1: 0.3, n: 1, a: "#1d4ed8", b: "#1d4ed8" }, accent: "#1d4ed8" }));
+  setPaint("usa_f4u1d_corsair", "jolly_corsair", PN(0, ["#1c2f4f", "#16253f", "#27406a", "#101c33"], { belly: "#1c2f4f", shine: 20, wear: 0.55, band: { z0: 0.1, z1: 0.2, n: 1, a: "#f8fafc", b: "#f8fafc" }, nose: { col: "#f8fafc", frac: 0.9 }, accent: "#f8fafc" }));
+  setPaint("usa_f14a_tomcat", "jolly_rogers", PN(0, ["#0f172a", "#1b2438", "#2a3550", "#0a1020"], { belly: "#1b2438", shine: 22, wear: 0.5, tail: { col: "#f8fafc", frac: 0.2 }, band: { z0: 0.1, z1: 0.22, n: 1, a: "#f8fafc", b: "#f8fafc" }, accent: "#f8fafc" }));
+  setPaint("usa_f14a_tomcat", "topgun_aggr", PN(4, ["#c2a878", "#8a7350", "#6f5e3a", "#d3bd8f"], { scale: 0.9, belly: "#c9b88e", wear: 0.7, shine: 8, accent: "#5c4932" }));
+  setPaint("usa_fa18c_hornet", "blue_angels", PN(0, ["#173d8f", "#122f70", "#2455b8", "#0e2456"], { belly: "#f5c814", shine: 38, wear: 0.2, belt: { y0: -0.1, y1: 0.12, col: "#facc15" }, tail: { col: "#facc15", frac: 0.2 }, accent: "#facc15" }));
+  setPaint("usa_fa18c_hornet", "vfa_night", PN(5, ["#1f2933", "#2b3640", "#171e25", "#394652"], { belly: "#2b3640", shine: 18, wear: 0.4, tail: { col: "#eab308", frac: 0.2 }, belt: { y0: 0.04, y1: 0.1, col: "#eab308" }, accent: "#eab308" }));
+  setPaint("usa_f22_raptor", "raptor_gold", PN(8, ["#d8dde3", "#b3bac2", "#eef1f4", "#8f98a2"], { shine: 80, wear: 0.15, panel: 1.6, belly: "#c9ced5", nose: { col: "#f59e0b", frac: 0.9 }, accent: "#f59e0b" }));
+  setPaint("bf109_e", "galland_ace", PN(1, ["#7c8a96", "#5d6c78", "#a7b3bc", "#4a5a66"], { belly: "#b8c4cf", scale: 1.1, wear: 0.7, nose: { col: "#facc15", frac: 0.88 }, band: { z0: 0.08, z1: 0.14, n: 1, a: "#facc15", b: "#facc15" }, accent: "#facc15" }));
+  setPaint("ger_me262_a1a", "jg7_nowotny", PN(1, ["#5d6a5a", "#44503f", "#7a8a73", "#33402f"], { belly: "#9fb0c2", scale: 1.0, wear: 0.65, band: { z0: 0.3, z1: 0.36, n: 1, a: "#dc2626", b: "#dc2626" }, nose: { col: "#dc2626", frac: 0.93 }, accent: "#dc2626" }));
+  setPaint("ger_ef2000", "bronze_tiger", PN(5, ["#3b3f45", "#2c3036", "#4f545b", "#1f2328"], { belly: "#555b63", shine: 24, wear: 0.4, tail: { col: "#f97316", frac: 0.22 }, shark: { z0: 0.78, z1: 0.97, y: -0.1, mouth: "#f97316" }, accent: "#f97316" }));
+  setPaint("yak3", "normandie", PN(1, ["#5a7048", "#3e5233", "#7d6a45", "#4a5c3c"], { belly: "#b7c5d1", scale: 1.0, wear: 0.65, nose: { col: "#ef4444", frac: 0.9 }, band: { z0: 0.12, z1: 0.18, n: 1, a: "#ef4444", b: "#ef4444" }, tail: { col: "#f1f5f9", frac: 0.2 }, accent: "#ef4444" }));
+  setPaint("ussr_mig15bis", "red_23", PN(8, ["#d7dde4", "#aab2bb", "#e9edf1", "#8a929c"], { shine: 38, belly: "#d7dde4", belt: { y0: 0.0, y1: 0.14, col: "#dc2626" }, nose: { col: "#dc2626", frac: 0.86 }, tail: { col: "#dc2626", frac: 0.2 }, accent: "#dc2626" }));
+  setPaint("ussr_su57_felon", "shark_pixel", PN(6, ["#c7d2dc", "#8da3b6", "#e4ebf1", "#5f7589"], { scale: 1.0, belly: "#e4ebf1", shine: 22, wear: 0.3, shark: { z0: 0.78, z1: 0.97, y: -0.12, mouth: "#38bdf8" }, accent: "#38bdf8" }));
+  setPaint("spitfire_mk9", "dday_stripes", PN(4, ["#3f5a3f", "#5a4a32", "#2d422d", "#4b3d28"], { scale: 1.5, belly: "#a9b8aa", wear: 0.7, band: { z0: 0.3, z1: 0.62, n: 3, a: "#f8fafc", b: "#161a1e" }, accent: "#f8fafc" }));
+  setPaint("uk_typhoon_fgr4", "blackjack", PN(0, ["#14181d", "#0d1014", "#1f252c", "#0a0c10"], { belly: "#1a1f25", shine: 40, wear: 0.15, tail: { col: "#ef4444", frac: 0.25 }, belt: { y0: 0.02, y1: 0.08, col: "#ef4444" }, accent: "#ef4444" }));
+  setPaint("a6m2_zero", "pearl_red", PN(0, ["#d9d8c4", "#bdbca6", "#ece9d6", "#a09f8a"], { belly: "#d9d8c4", wear: 0.55, nose: { col: "#0b0f17", frac: 0.88 }, tail: { col: "#dc2626", frac: 0.2 }, band: { z0: 0.3, z1: 0.36, n: 1, a: "#dc2626", b: "#dc2626" }, accent: "#dc2626" }));
+  setPaint("jpn_f15j_eagle", "jasdf_aggr", PN(4, ["#2a4a78", "#4a6fa0", "#8fb0d4", "#1d3558"], { scale: 0.8, belly: "#9bb6d4", shine: 24, wear: 0.45, tail: { col: "#38bdf8", frac: 0.2 }, accent: "#38bdf8" }));
+  setPaint("chn_j20_dragon", "golden_dragon", PN(5, ["#2a2e35", "#1c2026", "#3a3f48", "#14171b"], { belly: "#353b44", shine: 40, wear: 0.2, shark: { z0: 0.7, z1: 0.97, y: 0.0, mouth: "#eab308" }, belt: { y0: 0.05, y1: 0.12, col: "#eab308" }, accent: "#eab308" }));
+
+  // ---- NEW camouflage / livery skins
+  const S = (ac, id, name, price, c, accent, paint) => add(ac, id, name, price, c, accent, paint);
+  // WWII US
+  S("p51d_mustang", "olive_drab", "Olive Drab Theatre Scheme", 3000, "#5a6040", "#f8fafc", PN(4, ["#5a6040", "#44492f", "#6b7249", "#3a3e28"], { scale: 1.5, belly: "#9ea39a", wear: 0.75, band: { z0: 0.15, z1: 0.2, n: 1, a: "#f8fafc", b: "#f8fafc" } }));
+  S("p51d_mustang", "d_day_inv", "D-Day Invasion Stripes", 4000, "#9aa3ad", "#f8fafc", PN(8, ["#c7ccd3", "#9aa3ad", "#dde1e6", "#7f8892"], { shine: 36, wear: 0.5, band: { z0: 0.28, z1: 0.62, n: 3, a: "#f8fafc", b: "#111418" } }));
+  S("usa_f4u1d_corsair", "tri_color", "Tri-Colour Sea Scheme", 3600, "#1e4a7a", "#f8fafc", PN(4, ["#1e4a7a", "#3b6fa5", "#8fb4d6", "#183b61"], { scale: 1.3, belly: "#f1f5f9", wear: 0.6 }));
+  S("usa_f4u1d_corsair", "pacific_gloss", "Glossy Sea Blue", 3200, "#14304f", "#facc15", PN(0, ["#14304f", "#102740", "#1b4068", "#0b1c31"], { shine: 38, belly: "#14304f", wear: 0.3, tail: { col: "#facc15", frac: 0.2 } }));
+  S("p47_thunderbolt", "razorback_ao", "Natural Metal Razorback", 3800, "#cbd2d9", "#dc2626", PN(8, ["#cbd2d9", "#a5adb6", "#dde2e8", "#8a939d"], { shine: 40, nose: { col: "#dc2626", frac: 0.88 } }));
+  S("p47_thunderbolt", "od_blotch", "Olive & Grey Camo", 3400, "#5f6844", "#facc15", PN(4, ["#5f6844", "#4a5233", "#8d9186", "#3b4228"], { scale: 1.5, belly: "#a8adab", wear: 0.7 }));
+  S("usa_f4f_wildcat", "tri_wild", "Tri-Colour Wildcat", 3000, "#1e4a7a", "#f8fafc", PN(4, ["#1e4a7a", "#3b6fa5", "#8fb4d6", "#183b61"], { scale: 1.3, belly: "#f1f5f9" }));
+  // Germany
+  S("bf109_e", "battle_blotch", "Battle of Britain Splinter", 3000, "#6b7a4a", "#facc15", PN(1, ["#5f6b3e", "#42503a", "#8a8d63", "#7f8b95"], { scale: 1.2, belly: "#a8b8c6", wear: 0.75, nose: { col: "#facc15", frac: 0.9 } }));
+  S("bf109_e", "africa_tan", "Afrika Korps Sand", 3500, "#c2a46d", "#f8fafc", PN(2, ["#c2a46d", "#a3865a", "#8a9aa8", "#d3b987"], { scale: 1.4, belly: "#b5c6d4", wear: 0.8, band: { z0: 0.16, z1: 0.22, n: 1, a: "#f8fafc", b: "#f8fafc" } }));
+  S("bf109_e", "winter_ger", "Winter Whitewash", 3300, "#e5e9ec", "#dc2626", PN(4, ["#e9edf0", "#cdd4d9", "#7b8a7a", "#f5f7f8"], { scale: 1.6, belly: "#e9edf0", wear: 0.8, nose: { col: "#dc2626", frac: 0.9 } }));
+  S("bf109_g6", "g6_waves", "Reichsverteidigung Waves", 4000, "#6a7a8a", "#facc15", PN(3, ["#5d6b78", "#7a8a96", "#434f59", "#8e9ea9"], { belly: "#b4c2cc", wear: 0.65, band: { z0: 0.12, z1: 0.17, n: 1, a: "#facc15", b: "#facc15" } }));
+  S("fw190_a5", "a5_mottle", "Mottled Grey Wurger", 4000, "#6e7a82", "#dc2626", PN(2, ["#6e7a82", "#566067", "#8f9aa1", "#434b52"], { scale: 1.5, belly: "#b3bfc8", wear: 0.7, band: { z0: 0.1, z1: 0.16, n: 1, a: "#dc2626", b: "#dc2626" }, nose: { col: "#facc15", frac: 0.9 } }));
+  S("fw190_a5", "a5_desert", "Desert Wurger", 4200, "#c4a770", "#111827", PN(4, ["#c4a770", "#9b8657", "#6f8a6a", "#d6bf8a"], { scale: 1.4, belly: "#b8cad6", wear: 0.8 }));
+  S("ger_me262_a1a", "me262_green", "Black Green Hoodlum", 5500, "#3f5237", "#f8fafc", PN(2, ["#3f5237", "#2d3b29", "#59704f", "#222c20"], { scale: 1.3, belly: "#8fa5bb", wear: 0.7 }));
+  S("ger_me262_a1a", "me262_nat", "Natural Metal Silver", 6500, "#cbd2d9", "#111827", PN(8, ["#cbd2d9", "#a5adb6", "#dde2e8", "#8a939d"], { shine: 38, wear: 0.5, nose: { col: "#111827", frac: 0.92 } }));
+  // USSR / Britain
+  S("yak3", "yak3_winter", "Winter Whitewash", 3300, "#e3e8eb", "#ef4444", PN(4, ["#e3e8eb", "#c8d0d5", "#5f6b4a", "#f3f6f7"], { scale: 1.5, belly: "#e3e8eb", wear: 0.8, nose: { col: "#ef4444", frac: 0.9 } }));
+  S("yak3", "yak3_blue", "Guards Blue Sky", 3800, "#7aa0c4", "#f8fafc", PN(0, ["#7aa0c4", "#5f86ab", "#93b5d3", "#4a6f94"], { belly: "#b9cfe0", shine: 22, wear: 0.5, nose: { col: "#f8fafc", frac: 0.9 }, band: { z0: 0.1, z1: 0.16, n: 1, a: "#ef4444", b: "#ef4444" } }));
+  S("ussr_mig15bis", "mig15_camo", "Korea Green Camo", 7000, "#5b6a4a", "#dc2626", PN(4, ["#5b6a4a", "#7d8a66", "#3e4a34", "#6b7358"], { scale: 1.0, belly: "#9fb0c2", wear: 0.7, nose: { col: "#dc2626", frac: 0.86 } }));
+  S("ussr_mig15bis", "mig15_blue_nose", "Parade Blue Stripe", 7200, "#d7dde4", "#1d4ed8", PN(8, ["#d7dde4", "#aab2bb", "#e9edf1", "#8a929c"], { shine: 38, belt: { y0: -0.02, y1: 0.12, col: "#1d4ed8" }, tail: { col: "#1d4ed8", frac: 0.2 } }));
+  S("spitfire_mk9", "spit_dg", "Dark Green & Earth", 4000, "#4a5d3e", "#1d4ed8", PN(4, ["#44563a", "#5d4a30", "#2d3d27", "#6b5a3c"], { scale: 1.5, belly: "#a8c0bd", wear: 0.7, nose: { col: "#facc15", frac: 0.88 } }));
+  S("spitfire_mk9", "spit_ocean", "Ocean Grey Fleet", 4500, "#6a7c86", "#dc2626", PN(4, ["#6a7c86", "#4a5c4a", "#86979f", "#3c4b45"], { scale: 1.6, belly: "#c9d4d6", wear: 0.7, band: { z0: 0.18, z1: 0.24, n: 1, a: "#dc2626", b: "#dc2626" } }));
+  S("spitfire_mk9", "spit_silver", "PR Silver Recon", 5000, "#c7ccd2", "#1d4ed8", PN(8, ["#c7ccd2", "#9fa6ae", "#dde1e6", "#838b94"], { shine: 38, wear: 0.4, nose: { col: "#1d4ed8", frac: 0.88 } }));
+  S("hurricane_mk2", "hurri_desert", "Desert Hurricane", 3200, "#b79e66", "#1d4ed8", PN(4, ["#b79e66", "#8f7a4f", "#6b7a5d", "#caba88"], { scale: 1.4, belly: "#b7c7cf", wear: 0.8 }));
+  // Japan
+  S("a6m2_zero", "zero_green", "Green Over Grey Camo", 3600, "#5d6e42", "#f8fafc", PN(4, ["#5d6e42", "#47562f", "#7a8a58", "#38442a"], { scale: 1.3, belly: "#cbc9b4", wear: 0.7, nose: { col: "#0b0f17", frac: 0.88 }, tail: { col: "#f8fafc", frac: 0.18 } }));
+  S("a6m2_zero", "zero_blue", "Black Navy Night", 4200, "#1d2733", "#facc15", PN(0, ["#1d2733", "#151d27", "#2a3948", "#0f151d"], { shine: 20, belly: "#1d2733", wear: 0.5, band: { z0: 0.28, z1: 0.34, n: 1, a: "#facc15", b: "#facc15" } }));
+  S("ki61_hien", "ki61_blotch", "Sentai Blotch", 3800, "#59673f", "#dc2626", PN(4, ["#59673f", "#3f4a2d", "#7a8756", "#9aa27a"], { scale: 1.3, belly: "#c2c6b0", wear: 0.7, tail: { col: "#dc2626", frac: 0.2 } }));
+  // Jets USA
+  S("usa_f4e_phantom", "f4_sea", "Navy Gull Grey", 8000, "#a9b2ba", "#f8fafc", PN(0, ["#a9b2ba", "#8e98a2", "#c3cad0", "#78828c"], { belly: "#f1f5f9", shine: 20, wear: 0.5, tail: { col: "#1d4ed8", frac: 0.2 }, belt: { y0: 0.02, y1: 0.08, col: "#1d4ed8" } }));
+  S("usa_f4e_phantom", "f4_sea_camo", "SEA Camouflage", 9000, "#5f6e4a", "#facc15", PN(4, ["#5f6e4a", "#7c6a4a", "#4a5a3a", "#8d8a6a"], { scale: 0.9, belly: "#c5c9cc", wear: 0.7, tail: { col: "#facc15", frac: 0.15 } }));
+  S("usa_f16c_viper", "f16_splinter", "Splinter Aggressor", 12000, "#8a9ab0", "#f8fafc", PN(1, ["#8f9fb0", "#5f6f82", "#b7c3cf", "#3f4f63"], { scale: 0.9, belly: "#b7c3cf", wear: 0.5, shine: 22 }));
+  S("usa_f16c_viper", "f16_snow", "Arctic Aggressor", 12500, "#c9d3da", "#1d4ed8", PN(4, ["#d8dfe4", "#9fb0be", "#6f8296", "#eef2f4"], { scale: 0.9, belly: "#e6ebee", wear: 0.5, shine: 22 }));
+  S("usa_f16c_viper", "f16_desert", "Desert Flanker", 13000, "#b8a57a", "#5c4932", PN(4, ["#c2ad82", "#8a7a56", "#a1946f", "#6c5e3e"], { scale: 0.9, belly: "#d0c4a4", wear: 0.6, shine: 12 }));
+  S("usa_f15c_eagle", "f15_ghost", "Ghost Grey Eagle", 14000, "#8a95a0", "#f8fafc", PN(5, ["#8a95a0", "#6a7681", "#a6b0b9", "#505b66"], { belly: "#a6b0b9", wear: 0.5 }));
+  S("usa_f15c_eagle", "f15_blue_flag", "Blue Flag Aggressor", 15500, "#5c7aa0", "#facc15", PN(4, ["#4a6a96", "#7e9bc0", "#a9bdd6", "#35507a"], { scale: 0.9, belly: "#a9bdd6", wear: 0.5, tail: { col: "#facc15", frac: 0.18 } }));
+  S("usa_a10a_warthog", "a10_shark", "Flying Tigers Shark Mouth", 9000, "#5e6e4a", "#dc2626", PN(4, ["#5e6e4a", "#39422d", "#7a7f84", "#4d5a3f"], { scale: 0.8, belly: "#7a8084", wear: 0.7, shine: 8, shark: { z0: 0.82, z1: 0.99, y: -0.05, mouth: "#dc2626" } }));
+  S("usa_b1b_lancer", "b1_black", "Midnight Black Lancer", 24000, "#1c2128", "#ef4444", PN(0, ["#1c2128", "#14181d", "#272e36", "#0e1115"], { shine: 28, belly: "#14181d", wear: 0.3, tail: { col: "#ef4444", frac: 0.15 } }));
+  // Jets other
+  S("ger_ef2000", "ef_tiger_meet", "Tiger Meet Stripes", 24000, "#41484f", "#f97316", PN(7, ["#41484f", "#2a3036", "#f97316", "#1c2025"], { belly: "#555d66", shine: 22, wear: 0.4, accent: "#f97316" }));
+  S("ger_ef2000", "ef_splinter", "Tarnschema Splinter", 23000, "#7a8793", "#f8fafc", PN(1, ["#7a8793", "#515d68", "#9fabb5", "#38424c"], { scale: 0.9, belly: "#a8b3bc", wear: 0.5 }));
+  S("ussr_su57_felon", "su57_ghost", "Midnight Phantom", 24000, "#2a3038", "#dc2626", PN(5, ["#2a3038", "#1e242a", "#3a424b", "#12161a"], { shine: 36, wear: 0.2, belly: "#2a3038", accent: "#dc2626" }));
+  S("ussr_su27sm", "su27_flanker", "Blue Wave Flanker", 16000, "#5c86b8", "#f8fafc", PN(3, ["#6f98c4", "#4a74a8", "#9fbbd8", "#355a88"], { scale: 0.9, belly: "#b5c9de", wear: 0.5 }));
+  S("ussr_su27sm", "su27_digi", "Digital Pixel Camo", 17000, "#6a7a8c", "#f8fafc", PN(6, ["#7e8da0", "#55657a", "#a8b6c5", "#3a4a5e"], { scale: 1.0, belly: "#b5c1cd", wear: 0.4 }));
+  S("ussr_mig21smt", "mig21_camo", "Warsaw Pact Camo", 8500, "#6a7a52", "#dc2626", PN(4, ["#6a7a52", "#8a7b55", "#4a5a3a", "#a09a78"], { scale: 1.0, belly: "#b3c4d0", wear: 0.7, tail: { col: "#dc2626", frac: 0.18 } }));
+  S("uk_typhoon_fgr4", "ty_sand", "Desert Typhoon", 22000, "#c2ad82", "#1d4ed8", PN(4, ["#c2ad82", "#8f7f5c", "#a6967a", "#d4c39b"], { scale: 0.9, belly: "#d9cfb4", wear: 0.5 }));
+  S("uk_typhoon_fgr4", "ty_tiger", "Tiger Meet Typhoon", 23000, "#8b97a1", "#f97316", PN(5, ["#8b97a1", "#6c7882", "#a7b1ba", "#515c66"], { shark: { z0: 0.78, z1: 0.97, y: -0.1, mouth: "#f97316" }, tail: { col: "#f97316", frac: 0.2 } }));
+  S("jpn_f15j_eagle", "f15j_misty", "Misty Grey Splinter", 21000, "#7d8e9e", "#f8fafc", PN(1, ["#7d8e9e", "#566676", "#a3b2c0", "#3c4a58"], { scale: 0.9, belly: "#a3b2c0", wear: 0.5 }));
+  S("chn_j20_dragon", "j20_red", "Crimson Dragon", 24000, "#5a1f24", "#facc15", PN(5, ["#5a1f24", "#43171b", "#7a2a31", "#2f1013"], { shine: 36, wear: 0.25, belly: "#5a1f24", accent: "#facc15", shark: { z0: 0.72, z1: 0.97, y: 0.0, mouth: "#facc15" } }));
+  S("usa_f22_raptor", "f22_pixel", "Digital Ghost", 25000, "#707d8b", "#38bdf8", PN(6, ["#7b8896", "#5a6773", "#9ba7b3", "#3f4a55"], { shine: 30, wear: 0.3, belly: "#8f9ba7", accent: "#38bdf8" }));
+  S("usa_f14a_tomcat", "tomcat_grey_sea", "Compass Ghost", 13000, "#8d98a3", "#f8fafc", PN(5, ["#8d98a3", "#6c7782", "#adb7c0", "#525d68"], { belly: "#adb7c0", shine: 20, tail: { col: "#facc15", frac: 0.2 } }));
+})();
+
+
 // ==================== TECH TREE AIRCRAFT BUILDER (TIERS I–X • 6 NATIONS) ====================
 const CLASS_BASE_STATS = {
   fighter: {
