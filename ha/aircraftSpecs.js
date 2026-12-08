@@ -251,7 +251,7 @@ const fixW = (names, ov) => { for (const n of names.split(/\s+/).filter(Boolean)
 const W_ = (root, tip, sweep, te, x = {}) => ({ wing: { root, tip, sweep, ...(te !== undefined ? { te } : {}), ...x } });
 const ST = { tail: { sw: 0.7, hc: 2.4, taper: 0.45 } };
 // stealth / 5th gen (fat wings, TE forward-swept, TE at the rudder line)
-fixW("f22", { ...W_(7.7, 1.6, 0.73, 1.3), tail: { sw: 0.7, hs: 5.6, hc: 2.6, taper: 0.45, hz: 0.9 } });
+fixW("f22", { ...W_(8.2, 1.4, 0.73, 1.3), tail: { sw: 0.7, hs: 5.6, hc: 2.6, taper: 0.45, hz: 0.9 } });
 fixW("yf23", W_(7.4, 1.3, 0.7, 1.0));
 fixW("j20", W_(7.5, 1.5, 0.78, 1.2));
 fixW("j35", W_(6.6, 1.4, 0.62, 1.2));
@@ -263,7 +263,7 @@ fixW("gcap tempest6", W_(8.2, 1.4, 0.82, 1.0));
 // 4th/4.5 gen
 fixW("eagle eagle_c strike", { ...W_(4.9, 1.7, 0.76, 1.9), tail: { sw: 0.7, hs: 5.6, hc: 1.9, taper: 0.5 } });
 fixW("f16 f2 jf17", { ...W_(4.1, 1.0, 0.70, 0.8), tail: { sw: 0.7, hc: 1.9, taper: 0.45 } });
-fixW("f16xl", W_(7.0, 1.4, 0.62, 0.7, { crank: 0.4, kc: 4.2, sweepIn: 1.15, sweepOut: 0.62 }));
+fixW("f16xl", W_(7.0, 1.4, 0.62, 0.7, { crank: 0.4, sweepIn: 1.15, sweepOut: 0.62 }));
 fixW("hornet", { ...W_(4.6, 1.4, 0.36, 1.5), tail: { sw: 0.5 } });
 fixW("f4 f4e f4_fgr", { ...W_(5.3, 1.6, 0.78, 2.0, { dihOut: 0.2, dihK: 0.45 }), tail: { sw: 0.5, hc: 2.2 } });
 fixW("f104", W_(3.4, 1.35, 0.45, 1.6));
@@ -290,7 +290,7 @@ fixW("harrier seaharrier", W_(3.6, 1.4, 0.5));
 fixW("buccaneer", W_(5.0, 2.1, 0.62));
 fixW("q5 q5l", W_(4.2, 1.4, 0.8));
 fixW("jh7", W_(5.0, 2.0, 0.75, undefined, { swing: false }));
-fixW("vulcan", W_(18.0, 3.0, 0.6, 1.0, { crank: 0.4, sweepIn: 1.05, sweepOut: 0.5 }));
+fixW("vulcan", W_(19.5, 1.6, 0.5, 0.3, { crank: 0.4, sweepIn: 1.0, sweepOut: 0.5 }));
 fixW("h6", W_(8.0, 3.2, 0.5));
 // swing-wing: fixed glove + pivoting panel
 fixW("f14", { wing: { tip: 1.4, te: 5.6, th: 0.22 }, swing: { inner: 2.3, root: 7.6, pivotChord: 3.8, max: 1.15, base: 0.35 } });
@@ -303,7 +303,7 @@ fixW("tu160", { wing: { tip: 3.0, te: 11 }, swing: { inner: 3.4, root: 14, pivot
 
 // ---------------------------------------------------------------- wing longitudinal position (real aircraft)
 // jets with `te`: wing-root trailing edge as a fraction of length measured from the NOSE
-const TEF = { f22: .80, f35: .78, f35b: .78, yf23: .80, j20: .80, j35: .78, su57: .78, su47: .78, x2: .78, gcap: .80, tempest6: .80,
+const TEF = { f22: .846, f35: .85, f35b: .85, yf23: .80, j20: .80, j35: .78, su57: .78, su47: .78, x2: .78, gcap: .80, tempest6: .80,
   eagle: .76, eagle_c: .76, strike: .76, f16: .72, f2: .72, jf17: .72, f16xl: .76, hornet: .70, f4: .70, f4e: .70, f4_fgr: .70, f104: .72,
   mig21: .74, j7: .74, j8: .78, mig25: .75, mig31: .76, mig29: .70, su27: .72, su30: .72, su35: .72, su34: .72, typhoon_ef: .80, gripen: .80,
   dragon: .78, lightning: .75, su7: .72, f14: .60, tornado: .66, mig23: .66, su24: .66, su22: .66, b1: .66, tu160: .66 };
@@ -325,7 +325,7 @@ for (const n of ["typhoon_ef", "gripen", "j20", "su47", "su30", "su34"]) if (F[n
 
 // ---------------------------------------------------------------- fuselage thickness (min body width/height as a fraction of length, from the real aircraft)
 const BODY = { // [fh/L, fw/L]
-  f14: [0.125, 0.21], f22: [0.105, 0.17], f35: [0.13, 0.15], f35b: [0.13, 0.15], yf23: [0.095, 0.17], j20: [0.105, 0.15], j35: [0.12, 0.14],
+  f14: [0.15, 0.22], f22: [0.105, 0.17], f35: [0.13, 0.15], f35b: [0.13, 0.15], yf23: [0.095, 0.17], j20: [0.105, 0.15], j35: [0.12, 0.14],
   su57: [0.11, 0.16], su47: [0.105, 0.15], su27: [0.115, 0.15], su30: [0.115, 0.15], su35: [0.115, 0.15], su34: [0.12, 0.17], mig29: [0.115, 0.16],
   eagle: [0.115, 0.14], eagle_c: [0.115, 0.14], strike: [0.115, 0.14], hornet: [0.11, 0.13], typhoon_ef: [0.10, 0.11], gripen: [0.105, 0.11],
   dragon: [0.11, 0.11], jf17: [0.12, 0.105], f16: [0.12, 0.105], f2: [0.12, 0.105], f16xl: [0.12, 0.105], f4: [0.115, 0.105], f4e: [0.115, 0.105],
@@ -340,7 +340,7 @@ for (const [n, [rh, rw]] of Object.entries(BODY)) {
   F[n] = { ...f, fh: Math.max(f.fh, +(rh * f.L).toFixed(2)), fw: Math.max(f.fw, +(rw * f.L).toFixed(2)) };
 }
 // twin-fin placement follows the (wider) body
-fixW("f14", { tail: { fx: 0.9, fin: 2.3, fc: 2.2 }, noz: { x: 1.5 } });
+fixW("f14", { tail: { fx: 0.9, fin: 2.3, fc: 2.2 }, noz: { x: 1.9 }, swing: { inner: 2.9 } });
 fixW("f22", { tail: { fx: 0.62 } });
 
 // ---------------------------------------------------------------- MAPPING
