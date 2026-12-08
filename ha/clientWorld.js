@@ -8,7 +8,11 @@
 import * as THREE from "three";
 import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
 import { getPaintMaterials } from "./aircraftPaint.js";
-import { buildAircraftFromSpec, specDims, hasAircraftModel } from "./aircraftModels.js";
+import { buildAircraftFromSpec as buildSpecBlocky, specDims, hasAircraftModel } from "./aircraftModels.js";
+import { buildAircraftFromSpec as buildSpecSculpt } from "./aircraftModels2.js";
+// Sculpt (smooth) models test: add ?sculpt=1 to the URL (or localStorage.ha_sculpt = "1")
+const USE_SCULPT = (() => { try { return /[?&]sculpt=1/.test(location.search) || localStorage.getItem("ha_sculpt") === "1"; } catch (e) { return false; } })();
+const buildAircraftFromSpec = (...a) => (USE_SCULPT ? buildSpecSculpt : buildSpecBlocky)(...a);
 import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
 
 patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile)
