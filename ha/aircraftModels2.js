@@ -4,7 +4,7 @@
 // Returns the exact same object shape as the legacy builders so the rest of the client is unchanged.
 // =========================================================================
 import * as THREE from "three";
-import { MODEL_OF, SPECS, resolveSpec } from "./aircraftSpecs.js";
+import { MODEL_OF, SPECS, resolveSpec } from "./aircraftSpecs2.js";
 
 const TAU = Math.PI * 2;
 const sgnList = [-1, 1];
@@ -198,22 +198,266 @@ const bx = (ctx, parent, mat, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz =
 
 // ------------------------------------------------------------------ fuselage (stepped by stations)
 // returns helper to query fuselage half-height/centre at a given t
+
+// ------------------------------------------------------------------ DETAIL KIT (surface lines, roundels, props, gear, canopies)
+const FLAT = (ctx, hex, sh = 0) => ctx.H.getSolidMat(hex, sh);
+
+// two-sided ribbon between polylines A and B (arrays of [x,y,z])
+function quadStrip(ctx, parent, mat, A, B) {
+  const n = A.length, pos = [], idx = [];
+  for (let side = 0; side < 2; side++) {
+    for (let i = 0; i < n; i++) pos.push(A[i][0], A[i][1], A[i][2]);
+    for (let i = 0; i < n; i++) pos.push(B[i][0], B[i][1], B[i][2]);
+    const o = side * 2 * n;
+    for (let i = 0; i < n - 1; i++) {
+      const a = o + i, b = o + i + 1, c = o + n + i, d = o + n + i + 1;
+      if (side === 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mat);
+  parent.add(m);
+  return m;
+}
+function lineMat(ctx) { return ctx.lineMat || (ctx.lineMat = FLAT(ctx, "#27303a")); }
+
+// cylinder from p0 to p1
+function cylBetween(ctx, parent, mat, p0, p1, r, seg = 8, r1) {
+  const a = new THREE.Vector3(p0[0], p0[1], p0[2]), b = new THREE.Vector3(p1[0], p1[1], p1[2]);
+  const len = Math.max(0.01, a.distanceTo(b));
+  const g = new THREE.CylinderGeometry(r1 ?? r, r, len, seg);   // top (toward p1) radius r1, bottom r
+  const m = new THREE.Mesh(g, mat);
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  parent.add(m);
+  return m;
+}
+// wheel with axis along x
+function wheelMesh(ctx, parent, x, y, z, d, wdt) {
+  const M = ctx.M;
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(d / 2, d / 2, wdt, 18), M.MAT_TIRE); t.geometry.rotateZ(Math.PI / 2);
+  t.position.set(x, y, z); parent.add(t);
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(d * 0.27, d * 0.27, wdt * 1.06, 12), FLAT(ctx, "#8e98a4", 30)); h.geometry.rotateZ(Math.PI / 2);
+  h.position.set(x, y, z); parent.add(h);
+}
+// flat disc / star decals lying on a surface (up=+1 top, -1 bottom)
+function roundel(ctx, parent, nation, x, y, z, r, up = 1) {
+  const gm = (c) => FLAT(ctx, c);
+  const yy = (k) => y + up * (0.012 + k * 0.008);
+  const disc = (rr, col, k) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rr, rr, 0.012, 26), gm(col)); m.position.set(x, yy(k), z); parent.add(m); };
+  const star = (ro, ri, pts, col, k, rot = 0) => {
+    const sh = new THREE.Shape();
+    for (let i = 0; i < pts * 2; i++) { const a = rot + (i / (pts * 2)) * TAU, rr = i % 2 ? ri : ro; const px = Math.sin(a) * rr, py = Math.cos(a) * rr; if (i) sh.lineTo(px, py); else sh.moveTo(px, py); }
+    sh.closePath();
+    const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), gm(col));
+    m.rotation.x = up > 0 ? -Math.PI / 2 : Math.PI / 2;
+    m.position.set(x, yy(k) + up * 0.008, z); parent.add(m);
+  };
+  const rect = (w, d, col, k) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, d), gm(col)); m.position.set(x, yy(k), z); parent.add(m); };
+  const jet = ctx.spec.k === "j";
+  switch (nation) {
+    case "japan": disc(r, "#f1f5f9", 0); disc(r * 0.86, "#c1121f", 1); break;
+    case "germany": rect(r * 2.05, r * 0.7, "#f1f5f9", 0); rect(r * 0.7, r * 2.05, "#f1f5f9", 0); rect(r * 1.85, r * 0.5, "#0f172a", 1); rect(r * 0.5, r * 1.85, "#0f172a", 1); break;
+    case "britain": disc(r, "#1e40af", 0); disc(r * 0.7, "#f1f5f9", 1); disc(r * 0.4, "#b91c1c", 2); break;
+    case "ussr": star(r * 1.08, r * 0.42, 5, "#f1f5f9", 0, Math.PI); star(r * 0.92, r * 0.36, 5, "#b91c1c", 1, Math.PI); break;
+    case "china": disc(r, "#f1f5f9", 0); disc(r * 0.9, "#1e3a8a", 1); star(r * 0.66, r * 0.42, 12, "#f1f5f9", 2); break;
+    default:
+      disc(r, "#1e3a8a", 0); star(r * 0.84, r * 0.33, 5, "#f1f5f9", 1, Math.PI);
+      if (!jet) { const b = (sx) => { const m = new THREE.Mesh(new THREE.BoxGeometry(r * 0.95, 0.012, r * 0.42), gm("#f1f5f9")); m.position.set(x + sx * r * 1.45, yy(0), z); parent.add(m); const m2 = new THREE.Mesh(new THREE.BoxGeometry(r * 1.0, 0.012, r * 0.14), gm("#1e3a8a")); m2.position.set(x + sx * r * 1.45, yy(1), z); parent.add(m2); }; b(1); b(-1); }
+  }
+}
+
+// ---- sculpted propeller (same pivot contract as H.buildPropellerPivot: rotates around z)
+function buildPropSculpt(ctx, spinMat, x, y, z, blades = 3, scale = 1.0, o = {}) {
+  const piv = new THREE.Group(); piv.position.set(x, y, z);
+  const s = scale, M = ctx.M;
+  sculptBody(ctx, piv, spinMat, [
+    { z: 0.0, w: 0.5 * s, h: 0.5 * s }, { z: 0.14 * s, w: 0.54 * s, h: 0.54 * s }, { z: 0.32 * s, w: 0.44 * s, h: 0.44 * s },
+    { z: 0.5 * s, w: 0.21 * s, h: 0.21 * s }, { z: 0.62 * s, w: 0.03 * s, h: 0.03 * s }], { exp: 2.0, K: 16, N: 12 });
+  const bladeMat = FLAT(ctx, o.blade || "#2b2e33", 30);
+  const nat = ctx.def.nation;
+  const tipCol = o.tip || (nat === "usa" || nat === "britain" || nat === "china" ? "#f5c518" : nat === "japan" ? "#c9a227" : null);
+  const tipMat = tipCol ? FLAT(ctx, tipCol) : bladeMat;
+  const R = 1.12 * s, r0 = 0.3 * s, bz = 0.14 * s;
+  const secs = [0, 0.22, 0.5, 0.78, 1.0].map((f, i) => {
+    const r = r0 + (R - r0) * f;
+    return { r, c: [0.15, 0.22, 0.29, 0.27, 0.19][i] * s, t: [0.075, 0.06, 0.048, 0.036, 0.026][i] * s, ph: (38 - 26 * f) * Math.PI / 180 };
+  });
+  const ringAt = (q, scaleC = 1) => {
+    const e1 = [Math.cos(q.ph), 0, Math.sin(q.ph)], nn = [-Math.sin(q.ph), 0, Math.cos(q.ph)];
+    const ring = [], K = 6;
+    for (let k = 0; k <= K; k++) { const u = 0.5 - 0.5 * Math.cos((k / K) * Math.PI), tt = NACA(u) * q.t * 0.5, a = (u - 0.4) * q.c * scaleC; ring.push([e1[0] * a + nn[0] * tt, q.r, bz + e1[2] * a + nn[2] * tt]); }
+    for (let k = K - 1; k >= 1; k--) { const u = 0.5 - 0.5 * Math.cos((k / K) * Math.PI), tt = NACA(u) * q.t * 0.5 * 0.8, a = (u - 0.4) * q.c * scaleC; ring.push([e1[0] * a - nn[0] * tt, q.r, bz + e1[2] * a - nn[2] * tt]); }
+    return ring;
+  };
+  const nB = Math.max(2, blades);
+  for (let i = 0; i < nB; i++) {
+    const h = new THREE.Group(); h.rotation.z = (i / nB) * TAU; piv.add(h);
+    const rings = secs.map((q) => ringAt(q));
+    const cut = rings.length - 2;
+    loftRings(ctx, h, bladeMat, rings.slice(0, cut + 1), false);
+    loftRings(ctx, h, tipMat, rings.slice(cut), false);
+    ellipsoid(ctx, h, M.MAT_DARK_STEEL, 0.15 * s, 0.26 * s, 0.17 * s, 0, 0.32 * s, bz, 0, 8);
+  }
+  const bp = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * s, 0.27 * s, 0.05 * s, 14), M.MAT_DARK_STEEL); bp.rotation.x = Math.PI / 2; bp.position.z = 0.02 * s; piv.add(bp);
+  return piv;
+}
+
+// ------------------------------------------------------------------ canopy v2 (sculpted glass + frames + faired spine)
+const CANOPY_STYLES = {
+  bubble:         { hp: [[0, .05], [.1, .42], [.25, .86], [.45, 1], [.68, .95], [.85, .62], [.95, .26], [1, .05]], wp: [[0, .25], [.1, .68], [.3, .97], [.5, 1], [.7, .96], [.86, .76], [.96, .42], [1, .14]], ex: 2.2, fr: [0.3, 0.62], spine: 1.0 },
+  razor:          { hp: [[0, .06], [.1, .5], [.25, .84], [.5, .94], [.72, .9], [.86, .6], [.95, .28], [1, .06]], wp: [[0, .3], [.1, .74], [.3, .98], [.5, 1], [.72, .96], [.88, .78], [.97, .46], [1, .16]], ex: 2.9, fr: [0.22, 0.48, 0.72], spine: 1.2 },
+  framed:         { hp: [[0, .06], [.1, .54], [.25, .86], [.5, .94], [.74, .9], [.88, .62], [.96, .3], [1, .06]], wp: [[0, .32], [.1, .76], [.3, .98], [.5, 1], [.74, .96], [.9, .78], [.97, .46], [1, .18]], ex: 3.3, fr: [0.2, 0.4, 0.6, 0.8], spine: 1.0 },
+  greenhouse:     { hp: [[0, .08], [.08, .6], [.2, .9], [.5, 1], [.78, .94], [.9, .62], [.97, .3], [1, .08]], wp: [[0, .36], [.08, .82], [.3, 1], [.5, 1], [.78, .96], [.92, .78], [.98, .48], [1, .2]], ex: 3.8, fr: [0.18, 0.38, 0.58, 0.8], spine: 0.7 },
+  jet_bubble:     { hp: [[0, .04], [.14, .38], [.35, .84], [.55, 1], [.78, .9], [.9, .55], [.97, .24], [1, .06]], wp: [[0, .2], [.14, .6], [.35, .92], [.55, 1], [.78, .9], [.92, .62], [.98, .34], [1, .12]], ex: 2.1, fr: [0.7, 0.9], spine: 1.2 },
+  stealth_bubble: { hp: [[0, .05], [.16, .5], [.38, .88], [.58, 1], [.8, .86], [.93, .5], [1, .1]], wp: [[0, .2], [.16, .66], [.4, .96], [.58, 1], [.8, .86], [.94, .55], [1, .18]], ex: 2.0, fr: [0.9], spine: 0.9 },
+  twin_glaze:     { hp: [[0, .2], [.1, .72], [.3, 1], [.7, .98], [.9, .7], [1, .24]], wp: [[0, .5], [.1, .86], [.3, 1], [.7, 1], [.9, .86], [1, .6]], ex: 3.0, fr: [0.25, 0.5, 0.75], spine: 0 }
+};
+function canopyRings(st, zA, zB, at, zTail, L, hMax, wMax, ex, embed, hp, wp, N = 16, K = 12) {
+  const rings = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, z = zA + (zB - zA) * u;
+    const f = at(clamp((z - zTail) / L, 0, 1));
+    const base = f.y + f.h * 0.5 - embed * f.h;
+    const hh = hMax * crSample(hp, u), hw = Math.min(wMax * 0.5 * crSample(wp, u), f.w * 0.48);
+    const ring = [];
+    for (let k = 0; k <= K; k++) {
+      const a = (k / K) * Math.PI, c = Math.cos(a), sn = Math.sin(a);
+      ring.push([hw * Math.sign(c) * Math.pow(Math.abs(c), 2 / ex), base + hh * Math.pow(Math.abs(sn), 2 / ex), z]);
+    }
+    rings.push(ring);
+  }
+  return rings;
+}
+function buildCanopy(ctx, C, at, zTail, L) {
+  const M = ctx.M;
+  const f = at(C.t);
+  const topY = f.y + f.h * 0.5;
+  const z = zTail + C.t * L;
+  const len = C.len || 1.7, h = C.h || 0.55, w = (C.w || 0.62) * f.w;
+  const style = C.style || "framed";
+  const glass = style.startsWith("stealth") ? M.MAT_STEALTH_GLASS : M.MAT_GLASS;
+  if (style === "open") {
+    // open cockpit: coaming + small windscreen + head
+    sculptPod(ctx, ctx.root, ctx.base, 0, topY, z - 0.55, z + 0.5, f.w * 0.78, 0.2, { nose: 0.3, tail: 0.5, exp: 3 });
+    bx(ctx, ctx.root, glass, f.w * 0.62, 0.34, 0.07, 0, topY + 0.22, z + 0.46, -0.45);
+    bx(ctx, ctx.root, ctx.base, f.w * 0.66, 0.05, 0.06, 0, topY + 0.4, z + 0.55, -0.45);
+    ellipsoid(ctx, ctx.root, FLAT(ctx, "#7c6a4f"), 0.3, 0.32, 0.32, 0, topY + 0.28, z - 0.08, 0, 10);
+    if (C.rear) ellipsoid(ctx, ctx.root, FLAT(ctx, "#7c6a4f"), 0.3, 0.32, 0.32, 0, topY + 0.28, z - 1.05, 0, 10);
+    return;
+  }
+  const P = CANOPY_STYLES[style] || CANOPY_STYLES.framed;
+  const embed = 0.16;
+  const build = (zc, ln, hh, ww, frames) => {
+    const zA = zc - ln * 0.5, zB = zc + ln * 0.5;
+    const rings = canopyRings(P, zA, zB, at, zTail, L, hh, ww, P.ex, embed, P.hp, P.wp);
+    loftRings(ctx, ctx.root, glass, rings, false);
+    // frames: thin arcs made of small slats + sill rails
+    const arc = (u, thick) => {
+      const q = rings[Math.round(u * (rings.length - 1))];
+      for (let k = 0; k < q.length - 1; k++) {
+        const a = q[k], b = q[k + 1];
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        bx(ctx, ctx.root, ctx.base, Math.hypot(dx, dy) * 1.08, thick, 0.07, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.01, (a[2] + b[2]) / 2, 0, 0, Math.atan2(dy, dx));
+      }
+    };
+    for (const u of frames) arc(u, 0.045);
+    arc(0.94, 0.075);   // windscreen arch (heavier)
+    const q0 = rings[Math.floor(rings.length * 0.5)];
+    for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, 0.05, 0.07, ln * 0.96, sg * Math.abs(q0[0][0]) * 0.99, q0[0][1] + 0.01, zc);
+    return rings;
+  };
+  const rings = build(z, len, h, w, P.fr);
+  if (C.tandem) build(z - len * 1.0, len * 0.85, h * 0.92, w * 0.96, P.fr.slice(0, 2));
+  // faired spine / turtleback behind the canopy
+  if (C.spine !== false && P.spine > 0) {
+    const zE = z - len * (C.tandem ? 1.45 : 0.5), sl = (C.spineLen ?? len * 1.15) * P.spine;
+    const sp = canopyRings(P, zE - sl, zE + 0.05, at, zTail, L, h * 0.5, w * 0.62, 2.4, embed, [[0, 0.04], [0.45, 0.2], [1, 0.62]], [[0, 0.14], [0.5, 0.42], [1, 0.62]], 8, 10);
+    loftRings(ctx, ctx.root, ctx.base, sp, false);
+  }
+  // pilot's head
+  if (style !== "twin_glaze") ellipsoid(ctx, ctx.root, FLAT(ctx, "#7c6a4f"), 0.26, 0.28, 0.28, 0, topY + h * 0.26, z - len * 0.06, 0, 10);
+}
+
+// ------------------------------------------------------------------ landing gear v2 (cylinders, real wheels, doors)
+function buildGear(ctx, G, zWing, L, zTail, zNose) {
+  const M = ctx.M, gg = ctx.gearGroup;
+  const kind = G.k || "tail";
+  const gx = G.x ?? 1.2, gz = G.z ?? zWing + 0.4, gy = G.y ?? -1.1;
+  const d = G.wh ?? 0.66;
+  const steel = M.MAT_DARK_STEEL, chrome = FLAT(ctx, "#a9b1bb", 40);
+  const topY = gy + 0.66, wy = gy - 0.34 - (d - 0.66) * 0.5;
+  const mainLeg = (sg, x, z, fork) => {
+    cylBetween(ctx, gg, steel, [sg * x, topY, z], [sg * x, (topY + wy) * 0.5 + 0.1, z], 0.085, 8);
+    cylBetween(ctx, gg, chrome, [sg * x, (topY + wy) * 0.5 + 0.1, z], [sg * x, wy + 0.05, z], 0.055, 8);
+    cylBetween(ctx, gg, steel, [sg * x, topY - 0.12, z - 0.14], [sg * x, (topY + wy) * 0.5, z + 0.12], 0.03, 5);   // torque link
+    if (fork) { for (const sd of sgnList) bx(ctx, gg, steel, 0.04, d * 0.62, 0.07, sg * x + sd * 0.17, wy + 0.06, z); }
+  };
+  if (kind === "tri") {
+    const nz = G.nz ?? zNose - 1.2;
+    cylBetween(ctx, gg, steel, [0, gy + 0.55, nz], [0, gy - 0.12, nz], 0.07, 8);
+    cylBetween(ctx, gg, chrome, [0, gy - 0.12, nz], [0, wy + 0.02, nz], 0.05, 8);
+    wheelMesh(ctx, gg, 0, wy + 0.02, nz, d * 0.78, 0.22);
+    bx(ctx, gg, ctx.base, 0.04, 0.5, 0.36, 0.15, gy + 0.38, nz - 0.05);
+    for (const sg of sgnList) {
+      mainLeg(sg, gx, gz, true);
+      wheelMesh(ctx, gg, sg * gx, wy, gz, d, 0.28);
+      bx(ctx, gg, ctx.base, 0.04, 0.7, 0.4, sg * (gx + 0.19), gy + 0.3, gz, 0, 0, sg * 0.08);
+    }
+  } else if (kind === "fixed" || kind === "spat") {
+    for (const sg of sgnList) {
+      if (kind === "spat") {
+        mainLeg(sg, gx, gz, false);
+        sculptPod(ctx, gg, ctx.base, sg * (gx + 0.1), wy + 0.2, gz - d * 0.95, gz + d * 0.85, 0.5, d * 1.4, { nose: 0.45, tail: 0.3, exp: 2.4 });
+        wheelMesh(ctx, gg, sg * (gx + 0.1), wy - 0.05, gz, d * 0.9, 0.2);
+      } else {
+        // open struts: V from the fuselage + axle
+        const ax = sg * (gx + 0.15);
+        cylBetween(ctx, gg, steel, [sg * 0.35, topY + 0.15, gz - 0.28], [ax, wy, gz], 0.05, 6);
+        cylBetween(ctx, gg, steel, [sg * 0.35, topY + 0.15, gz + 0.28], [ax, wy, gz], 0.05, 6);
+        cylBetween(ctx, gg, steel, [sg * gx * 0.9, topY + 0.2, gz], [ax, wy + 0.04, gz], 0.045, 6);
+        wheelMesh(ctx, gg, ax, wy, gz, d * 1.0, 0.2);
+      }
+    }
+    const tz = zTail + 0.35, tf = ctx.fuseAt ? ctx.fuseAt(clamp((tz - zTail) / L, 0, 1)) : { y: 0, h: 0.4 }, tb = tf.y - tf.h * 0.5;
+    cylBetween(ctx, gg, steel, [0, tb + 0.05, tz], [0, tb - 0.28, tz], 0.04, 6);
+    wheelMesh(ctx, gg, 0, tb - 0.33, tz, 0.26, 0.12);
+  } else {   // tail-dragger
+    for (const sg of sgnList) {
+      mainLeg(sg, gx, gz, true);
+      wheelMesh(ctx, gg, sg * gx, wy - 0.02, gz, d, 0.26);
+      bx(ctx, gg, ctx.base, 0.04, 0.62, 0.36, sg * (gx + 0.19), gy + 0.32, gz, 0, 0, sg * 0.06);   // outer gear door
+    }
+    const tz = zTail + 0.45, tf = ctx.fuseAt ? ctx.fuseAt(clamp((tz - zTail) / L, 0, 1)) : { y: 0, h: 0.4 }, tb = tf.y - tf.h * 0.5;
+    cylBetween(ctx, gg, steel, [0, tb + 0.05, tz], [0, tb - 0.3, tz], 0.045, 6);
+    wheelMesh(ctx, gg, 0, tb - 0.36, tz, 0.3, 0.14);
+  }
+  ctx.root.add(gg);
+}
+
 function buildFuselage(ctx, S, zTail, L) {
   const st = resolveProfile(S.prof);
   const fw = S.fw, fh = S.fh;
+  ctx.fuseHalf = fw * 0.5;
   const flip = S.yFlip ? -1 : 1;
   const sts = st.map((a) => ({ z: zTail + a[0] * L, w: fw * a[1], h: fh * a[2], y: fh * a[3] * flip }));
   const isJet = ctx.spec.k === "j";
   sts[0].w *= isJet ? 0.4 : 0.5; sts[0].h *= isJet ? 0.4 : 0.5;
   {   // ogive nose closure (few extra rings only where the surface really curves)
     const n = sts.length, la = sts[n - 1], pv = sts[n - 2];
-    const c = Math.min((isJet ? 0.9 : 0.5) * Math.max(la.w, la.h) + (isJet ? 0.3 : 0), 0.6 * (la.z - pv.z));
+    const noseInt = ctx.spec.intake && ctx.spec.intake.k === "nose";
+    const c = noseInt ? Math.min(0.22, 0.6 * (la.z - pv.z)) : Math.min((isJet ? 0.9 : 0.5) * Math.max(la.w, la.h) + (isJet ? 0.3 : 0), 0.6 * (la.z - pv.z));
     const zn = la.z; la.z -= c;
-    sts.push({ z: zn - c * 0.4, w: la.w * 0.82, h: la.h * 0.82, y: la.y }, { z: zn - c * 0.1, w: la.w * (isJet ? 0.45 : 0.72), h: la.h * (isJet ? 0.45 : 0.72), y: la.y }, { z: zn, w: la.w * (isJet ? 0.12 : 0.5), h: la.h * (isJet ? 0.12 : 0.5), y: la.y });
+    if (noseInt) sts.push({ z: zn - c * 0.4, w: la.w * 1.0, h: la.h * 1.0, y: la.y }, { z: zn, w: la.w * 0.9, h: la.h * 0.9, y: la.y });
+    else sts.push({ z: zn - c * 0.4, w: la.w * 0.82, h: la.h * 0.82, y: la.y }, { z: zn - c * 0.1, w: la.w * (isJet ? 0.45 : 0.72), h: la.h * (isJet ? 0.45 : 0.72), y: la.y }, { z: zn, w: la.w * (isJet ? 0.12 : 0.5), h: la.h * (isJet ? 0.12 : 0.5), y: la.y });
   }
   const stealth = String(ctx.spec.canopy?.style || "").startsWith("stealth");
   const expF = S.exp ?? (stealth ? 4.6 : isJet ? 3.3 : 2.3);
-  sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, K: 24, N: Math.max(14, st.length * 3) });
+  const fMesh = sculptBody(ctx, ctx.root, ctx.base, sts, { exp: expF, K: 24, N: Math.max(14, st.length * 3) });
+  fMesh.name = "fuselage";
   const at = (t) => {
     let i = 0;
     while (i < st.length - 2 && t > st[i + 1][0]) i++;
@@ -221,6 +465,7 @@ function buildFuselage(ctx, S, zTail, L) {
     const u = clamp((t - a[0]) / Math.max(1e-4, b[0] - a[0]), 0, 1);
     return { w: fw * lerp(a[1], b[1], u), h: fh * lerp(a[2], b[2], u), y: fh * lerp(a[3], b[3], u) * flip };
   };
+  ctx.fuseAt = at; ctx.fuseZ = [zTail, L];
   return at;
 }
 
@@ -285,63 +530,80 @@ function buildWing(ctx, W, S) {
       }
     }
   }
+  const topAt = (x, u) => yAt(x) + NACA(u) * thAt(x) * 0.5;
+  const botAt = (x, u) => yAt(x) - NACA(u) * thAt(x) * 0.5 * 0.7;
   for (let i = 0; i < n; i++) {
     const x0 = (i / n) * half, x1 = ((i + 1) / n) * half, xm = (x0 + x1) / 2;
     const c = chordAt(xm), zc = (zMid(x0) + zMid(x1)) / 2, yo = yAt(xm) - W.y;
     const thick = th * (1 - 0.42 * (xm / half));
-    if (!W.noMarks && i === insI) for (const sg of sgnList) {
-      const parent = (W.rootOnly || i < tipFrom) ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
-      ctx.H.addWingInsignia(parent, ctx.def.nation, sg * xm, W.y + yo + thick * 0.55, zc, thick);
-    }
     out.push({ xm, cm: c, zc, y: W.y + yo, len: x1 - x0, thick });
+  }
+  // national markings on the upper (and lower) surface
+  if (!W.noMarks) {
+    const xr = half * 0.42, cr = chordAt(xr), rr = Math.min(0.62, cr * 0.2, half * 0.12);
+    for (const sg of sgnList) {
+      const parent = (W.rootOnly || xr < xTip) ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
+      const zr = leZ(xr) - cr * 0.45;
+      roundel(ctx, parent, ctx.def.nation, sg * xr, topAt(xr, 0.45) + 0.004, zr, rr, 1);
+      if (W.markBottom !== false) roundel(ctx, parent, ctx.def.nation, sg * xr, botAt(xr, 0.45) - 0.004, zr, rr, -1);
+    }
+  }
+  // control-surface lines: flaps / ailerons / slats / elevators (dark ribbons on the lofted surface)
+  if (!W.noLines) {
+    const isJ = ctx.spec.k === "j";
+    const kind = W.ctrl ?? (W.noMarks ? "stab" : (isJ ? ((tipC / rootC < 0.22) ? "delta" : "jet") : "prop"));
+    const lm = lineMat(ctx);
+    const rootX = Math.max((ctx.fuseHalf ?? 0.5) + 0.08, half * 0.1);
+    const par = (sg, xa, xb) => ((W.rootOnly || !hasTip || xb <= xTip + 1e-3) ? ctx.root : (xa >= xTip - 1e-3 ? (sg > 0 ? ctx.wingLTip : ctx.wingRTip) : null));
+    const spanLine = (xa, xb, u, wd, dir) => {
+      if (xb - xa < 0.1) return;
+      const cuts = [xa];
+      if (hasTip && xa < xTip - 1e-3 && xb > xTip + 1e-3) cuts.push(xTip);
+      cuts.push(xb);
+      for (let ci = 0; ci < cuts.length - 1; ci++) {
+        const a = cuts[ci], b = cuts[ci + 1];
+        const pts = [a]; for (const bx_ of xs) if (bx_ > a + 1e-3 && bx_ < b - 1e-3) pts.push(bx_); pts.push(b);
+        for (const sg of sgnList) {
+          const parent = par(sg, a, b); if (!parent) continue;
+          const yf = (x) => (dir > 0 ? topAt(x, u) + 0.013 : botAt(x, u) - 0.013);
+          const A = pts.map((x) => [sg * x, yf(x), leZ(x) - chordAt(x) * u]);
+          const B = pts.map((x) => [sg * x, yf(x), leZ(x) - chordAt(x) * u - wd]);
+          quadStrip(ctx, parent, lm, A, B);
+        }
+      }
+    };
+    const sepLine = (x, u0, u1, dir) => {
+      for (const sg of sgnList) {
+        const parent = par(sg, x, x + 0.05) || (sg > 0 ? ctx.wingLTip : ctx.wingRTip); if (!parent) continue;
+        const yf = (u) => (dir > 0 ? topAt(x, u) + 0.013 : botAt(x, u) - 0.013);
+        const A = [u0, u1].map((u) => [sg * x, yf(u), leZ(x) - chordAt(x) * u]);
+        const B = [u0, u1].map((u) => [sg * (x + 0.05), yf(u), leZ(x + 0.05) - chordAt(x + 0.05) * u]);
+        quadStrip(ctx, parent, lm, A, B);
+      }
+    };
+    const hx = (f) => half * f;
+    if (kind === "prop") {
+      spanLine(rootX, hx(0.5), 0.74, 0.05, 1); spanLine(hx(0.53), hx(0.94), 0.76, 0.05, 1);
+      spanLine(rootX, hx(0.94), 0.76, 0.05, -1);
+      sepLine(hx(0.51), 0.74, 0.985, 1); sepLine(hx(0.94), 0.76, 0.985, 1);
+      spanLine(hx(0.5), hx(0.92), 0.1, 0.035, 1);     // leading-edge panel seam
+    } else if (kind === "jet") {
+      spanLine(hx(0.18), hx(0.96), 0.1, 0.04, 1);      // slat
+      spanLine(rootX, hx(0.5), 0.76, 0.05, 1); spanLine(hx(0.54), hx(0.93), 0.78, 0.05, 1);
+      spanLine(rootX, hx(0.93), 0.78, 0.05, -1);
+      sepLine(hx(0.52), 0.76, 0.985, 1); sepLine(hx(0.93), 0.78, 0.985, 1);
+    } else if (kind === "delta") {
+      spanLine(rootX, hx(0.94), 0.82, 0.05, 1); spanLine(rootX, hx(0.94), 0.82, 0.05, -1);
+      sepLine(hx(0.5), 0.82, 0.985, 1); sepLine(hx(0.7), 0.82, 0.985, 1);
+    } else if (kind === "stab") {
+      spanLine(hx(0.05), hx(0.97), 0.7, 0.045, 1); spanLine(hx(0.05), hx(0.97), 0.7, 0.045, -1);
+    }
   }
   if (!W.noInfo) ctx.wingInfo = { half, y: W.y, z: W.z, segs: out, root: rootC };
   return out;
 }
 
 // ------------------------------------------------------------------ canopy
-function buildCanopy(ctx, C, at, zTail, L) {
-  const M = ctx.M;
-  const f = at(C.t);
-  const topY = f.y + f.h * 0.5;
-  const z = zTail + C.t * L;
-  const len = C.len || 1.7, h = C.h || 0.55, w = (C.w || 0.62) * f.w;
-  const style = C.style || "framed";
-  const glass = style.startsWith("stealth") ? M.MAT_STEALTH_GLASS : M.MAT_GLASS;
-  if (style === "open") {
-    bx(ctx, ctx.root, M.MAT_DARK_STEEL, f.w * 0.7, 0.12, 0.9, 0, topY + 0.04, z);
-    bx(ctx, ctx.root, glass, f.w * 0.62, 0.34, 0.07, 0, topY + 0.22, z + 0.46, -0.45);
-    bx(ctx, ctx.root, M.MAT_WOOD, 0.36, 0.34, 0.34, 0, topY + 0.26, z - 0.08);
-    if (C.rear) bx(ctx, ctx.root, M.MAT_WOOD, 0.34, 0.32, 0.32, 0, topY + 0.26, z - 1.05);
-    return;
-  }
-  const dome = (len_, h_, w_, zz, dy = 0, mat = glass) => ellipsoid(ctx, ctx.root, mat, w_, h_ * 1.25, len_, 0, topY + h_ * 0.28 + dy, zz, 0, 16);
-  const spineMat = ctx.base;
-  if (style === "twin_glaze") {
-    dome(len * 1.05, h, w, z);
-    return;
-  }
-  if (style === "bubble" || style === "stealth_bubble" || style === "jet_bubble") {
-    dome(len, h * 0.95, w, z);
-    if (C.tandem) dome(len * 0.8, h * 0.85, w * 0.95, z - len * 0.95);
-    if (C.spine !== false) {
-      sculptPod(ctx, ctx.root, spineMat, 0, topY + h * 0.12, z - len * (C.tandem ? 2.5 : 1.9), z - len * 0.4, w * 0.5, h * 0.42, { nose: 0.4, tail: 0.15 });
-    }
-    return;
-  }
-  if (style === "razor") {
-    ellipsoid(ctx, ctx.root, glass, w, h * 0.95, len * 1.05, 0, topY + h * 0.3, z, 0.12, 16);
-    sculptPod(ctx, ctx.root, spineMat, 0, topY + h * 0.14, z - len * 1.7, z - len * 0.3, w * 0.55, h * 0.5, { nose: 0.4, tail: 0.15 });
-    return;
-  }
-  if (style === "greenhouse") {
-    ellipsoid(ctx, ctx.root, glass, w, h * 0.9, len * 1.05, 0, topY + h * 0.3, z, 0.05, 16);
-    sculptPod(ctx, ctx.root, spineMat, 0, topY + h * 0.1, z - len * 1.5, z - len * 0.35, w * 0.5, h * 0.4, { nose: 0.4, tail: 0.15 });
-    return;
-  }
-  ellipsoid(ctx, ctx.root, glass, w, h * 0.95, len * 1.05, 0, topY + h * 0.3, z, 0.08, 16);
-  sculptPod(ctx, ctx.root, spineMat, 0, topY + h * 0.1, z - len * 1.5, z - len * 0.35, w * 0.5, h * 0.4, { nose: 0.4, tail: 0.15 });
-}
 
 // ------------------------------------------------------------------ tail surfaces
 function buildTail(ctx, T, zTail, fuseAtTail) {
@@ -377,6 +639,17 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
     const cut = Math.floor(n * 0.78);
     loftSections(ctx, ctx.tailFin, ctx.accent, secs.slice(0, cut + 1), false, 8);
     loftSections(ctx, ctx.tailFin, ctx.teamMat, secs.slice(cut), false, 8);
+    // rudder hinge line on both faces
+    const lm = lineMat(ctx), hu = 0.68;
+    for (const sd of [1, -1]) {
+      const A = [], B = [];
+      for (let i = 0; i <= n - 1; i++) {
+        const q = secs[i], off = sd * (q.t * NACA(hu) * 0.5 + 0.014);
+        A.push([q.o[0] + q.n[0] * off, q.o[1] + q.n[1] * off, q.o[2] - q.c * hu]);
+        B.push([q.o[0] + q.n[0] * off, q.o[1] + q.n[1] * off, q.o[2] - q.c * hu - 0.05]);
+      }
+      quadStrip(ctx, ctx.tailFin, lm, A, B);
+    }
   };
   if (kind === "twin" || kind === "twinc") {
     const fx = (hs || 3) * 0.5 * (T.fx ?? 0.78);
@@ -397,144 +670,175 @@ function buildTail(ctx, T, zTail, fuseAtTail) {
     for (const sg of sgnList) finBox(sg * hs * 0.38, hy - 0.05, 0, fin * 0.85);
   } else {
     finBox(0, hy - 0.05 + (T.finY ?? 0), 0, fin);
-    if (T.fillet) bx(ctx, ctx.root, ctx.base, 0.14, T.fillet * 0.45, T.fillet * 1.8, 0, hy + 0.25, hz + T.fillet * 0.55, 0.12);
+    if (T.fillet) sculptPod(ctx, ctx.root, ctx.base, 0, hy + 0.12, hz - 0.3, hz + T.fillet * 2.6, 0.2, T.fillet * 0.9, { nose: 0.5, tail: 0.1 });
   }
 }
 
 // ------------------------------------------------------------------ landing gear
-function buildGear(ctx, G, zWing, L, zTail, zNose) {
-  const M = ctx.M, gg = ctx.gearGroup;
-  const kind = G.k || "tail";
-  const gx = G.x ?? 1.2, gz = G.z ?? zWing + 0.4, gy = G.y ?? -1.1;
-  const wheel = G.wh ?? 0.66;
-  if (kind === "tri") {
-    bx(ctx, gg, M.MAT_DARK_STEEL, 0.16, 1.05, 0.16, 0, gy + 0.18, G.nz ?? zNose - 1.2);
-    bx(ctx, gg, M.MAT_TIRE, 0.24, 0.54, 0.54, 0, gy - 0.32, G.nz ?? zNose - 1.2);
-    for (const sg of sgnList) {
-      bx(ctx, gg, M.MAT_DARK_STEEL, 0.18, 1.1, 0.18, sg * gx, gy + 0.15, gz);
-      bx(ctx, gg, M.MAT_TIRE, 0.28, wheel, wheel, sg * gx, gy - 0.4, gz);
-    }
-  } else if (kind === "fixed" || kind === "spat") {
-    for (const sg of sgnList) {
-      bx(ctx, gg, M.MAT_DARK_STEEL, 0.12, 1.0, 0.12, sg * gx, gy + 0.2, gz, 0, 0, sg * 0.18);
-      if (kind === "spat") bx(ctx, gg, ctx.base, 0.36, 0.78, 0.98, sg * (gx + 0.14), gy - 0.15, gz);
-      bx(ctx, gg, M.MAT_TIRE, 0.28, wheel, wheel, sg * (gx + 0.18), gy - 0.52, gz);
-    }
-    bx(ctx, gg, M.MAT_DARK_STEEL, 0.1, 0.3, 0.1, 0, -0.34, zTail + 0.25);
-    bx(ctx, gg, M.MAT_TIRE, 0.16, 0.26, 0.26, 0, -0.5, zTail + 0.25);
-  } else {   // tail-dragger
-    const splay = G.splay ?? 0.0;
-    for (const sg of sgnList) {
-      bx(ctx, gg, M.MAT_DARK_STEEL, 0.15, G.h ?? 1.3, 0.15, sg * gx, gy + 0.1, gz, 0, 0, -sg * splay);
-      bx(ctx, gg, M.MAT_TIRE, 0.28, wheel, wheel, sg * (gx + splay * 0.7), gy - 0.62, gz);
-    }
-    bx(ctx, gg, M.MAT_DARK_STEEL, 0.1, 0.34, 0.1, 0, -0.34, zTail + 0.3);
-    bx(ctx, gg, M.MAT_TIRE, 0.16, 0.3, 0.3, 0, -0.52, zTail + 0.3);
-  }
-  ctx.root.add(gg);
-}
 
 // ------------------------------------------------------------------ extras (small recognisable details)
 function buildExtras(ctx, S, geo) {
   const M = ctx.M;
-  const { zTail, zNose, L, at, wing } = geo;
+  const { zTail, zNose, L, at } = geo;
   const wi = ctx.wingInfo;
   const xAt = (frac) => (wi ? wi.half * frac : 2);
-  const wyAt = (frac) => (wi ? (wi.segs[Math.min(wi.segs.length - 1, Math.floor(frac * wi.segs.length))].y) : 0);
-  const wzAt = (frac) => (wi ? (wi.segs[Math.min(wi.segs.length - 1, Math.floor(frac * wi.segs.length))].zc) : 0);
+  const segAt = (frac) => (wi ? wi.segs[Math.min(wi.segs.length - 1, Math.floor(frac * wi.segs.length))] : { y: 0, zc: 0, cm: 2 });
+  const wyAt = (frac) => segAt(frac).y;
+  const wzAt = (frac) => segAt(frac).zc;
+  const wcAt = (frac) => segAt(frac).cm;
+  const dark = M.MAT_DARK_STEEL;
+  const rad = M.MAT_RADIATOR;
+  const belly = (t) => { const f = at(t); return f.y - f.h * 0.5; };
+  const top = (t) => { const f = at(t); return f.y + f.h * 0.5; };
   for (const e of (S.ex || [])) {
     const name = Array.isArray(e) ? e[0] : e, arg = Array.isArray(e) ? e[1] : null;
     switch (name) {
-      case "belly_scoop": {       // P-51 style big radiator scoop under the rear of the wing
-        bx(ctx, ctx.root, ctx.base, 0.78, 0.52, 1.7, 0, at(0.44).y - at(0.44).h * 0.5 - 0.12, zTail + L * 0.44);
-        bx(ctx, ctx.root, M.MAT_RADIATOR, 0.6, 0.38, 0.1, 0, at(0.44).y - at(0.44).h * 0.5 - 0.12, zTail + L * 0.44 + 0.86);
+      case "belly_scoop": {       // P-51 style radiator scoop under the rear of the wing
+        const t = 0.44, z = zTail + L * t, by = belly(t);
+        sculptPod(ctx, ctx.root, ctx.base, 0, by - 0.05, z - 1.0, z + 0.9, 0.74, 0.62, { nose: 0.2, tail: 0.5, exp: 2.6 });
+        ellipsoid(ctx, ctx.root, rad, 0.52, 0.34, 0.12, 0, by - 0.08, z + 0.88, 0, 10);
         break; }
-      case "chin_rad": {          // chin radiator under the engine
-        const f = at(0.86), z = zTail + L * 0.88;
-        bx(ctx, ctx.root, ctx.base, f.w * 0.62, 0.42, 1.1, 0, f.y - f.h * 0.5 - 0.12, z);
-        bx(ctx, ctx.root, M.MAT_RADIATOR, f.w * 0.46, 0.3, 0.08, 0, f.y - f.h * 0.5 - 0.12, z + 0.56);
+      case "chin_rad": {          // chin radiator / oil cooler under the engine (Hurricane, P-40, Bf 109, Fw 190D…)
+        const t = 0.84, f = at(t), z = zTail + L * 0.88, a = arg || {};
+        const w = (a.w ?? 0.6) * f.w, hh = a.h ?? 0.5, ln = a.len ?? 1.35;
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y - f.h * 0.5 - hh * 0.2, z - ln * 0.5, z + ln * 0.5, w, hh, { nose: 0.25, tail: 0.5, exp: 2.6 });
+        ellipsoid(ctx, ctx.root, rad, w * 0.8, hh * 0.65, 0.1, 0, f.y - f.h * 0.5 - hh * 0.2, z + ln * 0.5 - 0.02, 0, 10);
         break; }
-      case "wing_rad": {          // Spitfire-style radiators under each wing (left big, right smaller)
-        const x = xAt(0.28), y = wyAt(0.1) - 0.32, z = wzAt(0.1) - 0.05;
-        bx(ctx, ctx.root, ctx.base, 0.56, 0.4, 0.96, x, y, z); bx(ctx, ctx.root, M.MAT_RADIATOR, 0.44, 0.3, 0.07, x, y, z + 0.5);
-        bx(ctx, ctx.root, ctx.base, 0.5, 0.36, 0.84, -x, y, z); bx(ctx, ctx.root, M.MAT_RADIATOR, 0.38, 0.26, 0.07, -x, y, z + 0.44);
+      case "wing_rad": {          // Spitfire-style radiators under each wing (left big/right smaller)
+        const x = xAt(0.28), y = wyAt(0.28) - 0.26, z = wzAt(0.28) - 0.05;
+        sculptPod(ctx, ctx.root, ctx.base, x, y, z - 0.55, z + 0.6, 0.58, 0.4, { nose: 0.2, tail: 0.5 });
+        ellipsoid(ctx, ctx.root, rad, 0.44, 0.28, 0.08, x, y, z + 0.58, 0, 8);
+        sculptPod(ctx, ctx.root, ctx.base, -x, y, z - 0.5, z + 0.5, 0.5, 0.36, { nose: 0.2, tail: 0.5 });
+        ellipsoid(ctx, ctx.root, rad, 0.38, 0.24, 0.08, -x, y, z + 0.48, 0, 8);
         break; }
-      case "stacks": {            // exhaust stacks along the cowl
+      case "stacks": {            // exhaust stacks along the cowl (angled stubs)
         const f = at(0.84), z = zTail + L * 0.84;
         const n = arg || 3;
-        for (const sg of sgnList) for (let i = 0; i < n; i++) bx(ctx, ctx.root, M.MAT_EXHAUST, 0.1, 0.2, 0.22, sg * (f.w * 0.5 + 0.03), f.y + 0.02, z + 0.2 - i * 0.34);
+        for (const sg of sgnList) for (let i = 0; i < n; i++) {
+          const zz = z + 0.2 - i * 0.3, x0 = sg * (f.w * 0.5 - 0.03), y0 = f.y + 0.04;
+          cylBetween(ctx, ctx.root, M.MAT_EXHAUST, [x0, y0, zz + 0.1], [x0 + sg * 0.16, y0 - 0.02, zz - 0.14], 0.045, 6, 0.06);
+        }
         break; }
-      case "cowl_ring": {         // radial cowling front ring + cooling gills
-        const f = at(1.0), z = zTail + L;
-        bx(ctx, ctx.root, ctx.accent, f.w * 1.04, f.h * 1.04, 0.3, 0, f.y, z - 0.08);
-        bx(ctx, ctx.root, M.MAT_RADIATOR, f.w * 0.62, f.h * 0.62, 0.1, 0, f.y, z + 0.1);
-        for (const sg of sgnList) for (let i = 0; i < 3; i++) bx(ctx, ctx.root, M.MAT_RADIATOR, 0.06, f.h * 0.5, 0.2, sg * (f.w * 0.52), f.y, z - 0.55 - i * 0.2);
+      case "cowl_ring": {         // radial engine: rolled cowl lip, engine face with cylinder heads, cowl flaps
+        const f = at(1.0), zn = zTail + L;
+        const rw = f.w * 0.5, rh = f.h * 0.5;
+        sculptBody(ctx, ctx.root, ctx.base, [
+          { z: zn - 0.42, w: f.w * 1.01, h: f.h * 1.01, y: f.y }, { z: zn - 0.12, w: f.w * 1.05, h: f.h * 1.05, y: f.y },
+          { z: zn - 0.01, w: f.w * 0.93, h: f.h * 0.93, y: f.y }, { z: zn + 0.04, w: f.w * 0.7, h: f.h * 0.7, y: f.y }], { exp: 2.1, K: 22, N: 8 });
+        const face = new THREE.Mesh(new THREE.CylinderGeometry(rw * 0.78, rw * 0.78, 0.02, 22), rad);
+        face.rotation.x = Math.PI / 2; face.scale.set(1, 1, rh / rw); face.position.set(0, f.y, zn + 0.045); ctx.root.add(face);
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * TAU + 0.2;
+          bx(ctx, ctx.root, dark, 0.13, 0.13, 0.1, Math.cos(a) * rw * 0.52, f.y + Math.sin(a) * rh * 0.52, zn + 0.08, 0, 0, a);
+        }
+        for (let i = 0; i < 18; i++) {   // cowl flaps (gills)
+          const a = (i / 18) * TAU;
+          bx(ctx, ctx.root, rad, 0.1, 0.05, 0.22, Math.cos(a) * rw * 1.02, f.y + Math.sin(a) * rh * 1.02, zn - 0.62, 0, 0, a + Math.PI / 2);
+        }
         break; }
-      case "cowl_inline": {       // inline engine nose: dark intake lip on top + chin
+      case "cowl_inline": {       // inline engine: twin gun troughs on the nose
         const f = at(0.92), z = zTail + L * 0.94;
-        bx(ctx, ctx.root, M.MAT_RADIATOR, f.w * 0.46, 0.16, 0.4, 0, f.y + f.h * 0.5 + 0.02, z);
+        for (const sg of sgnList) ellipsoid(ctx, ctx.root, ctx.base, 0.16, 0.12, 0.9, sg * f.w * 0.2, f.y + f.h * 0.5 - 0.02, z - 0.1, 0, 8);
         break; }
       case "nose_guns": {         // two small barrels over the nose
-        for (const sg of sgnList) bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.6, sg * 0.32, at(0.9).y + at(0.9).h * 0.5 - 0.02, zTail + L * 0.97);
+        for (const sg of sgnList) { const f = at(0.9); cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * 0.3, f.y + f.h * 0.5 - 0.04, zTail + L * 0.93], [sg * 0.3, f.y + f.h * 0.5 - 0.04, zTail + L * 0.93 + 0.42], 0.03, 6); }
         break; }
       case "wing_guns": {         // barrels poking from the wing leading edge
         const n = arg || 2;
         for (const sg of sgnList) for (let i = 0; i < n; i++) {
-          const fx = 0.2 + i * 0.12;
-          bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.09, 0.09, 0.66, sg * xAt(fx), wyAt(fx), wzAt(fx) + (wi.segs[0].cm * 0.5) + 0.12);
+          const fx = 0.2 + i * 0.1, zl = wzAt(fx) + wcAt(fx) * 0.5 - 0.18;
+          cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * xAt(fx), wyAt(fx), zl], [sg * xAt(fx), wyAt(fx), zl + 0.42], 0.03, 6);
         }
         break; }
-      case "cannon_wing": {
-        for (const sg of sgnList) for (const fx of [0.24, 0.4]) bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.13, 0.13, 0.95, sg * xAt(fx), wyAt(fx) - 0.04, wzAt(fx) + (wi.segs[0].cm * 0.5) + 0.2);
+      case "cannon_wing": {       // 20 mm cannon barrels + fairing bulges
+        for (const sg of sgnList) for (const fx of [0.24, 0.4]) {
+          const zl = wzAt(fx) + wcAt(fx) * 0.5 - 0.2;
+          cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * xAt(fx), wyAt(fx) - 0.02, zl], [sg * xAt(fx), wyAt(fx) - 0.02, zl + 0.62], 0.05, 7);
+          ellipsoid(ctx, ctx.root, ctx.base, 0.26, 0.17, 0.9, sg * xAt(fx), wyAt(fx) + 0.14, zl - 0.3, 0, 8);
+        }
+        break; }
+      case "gun_bulges": {        // Bf 109G / Fw 190 wing gondola cannon bulges (under the wing)
+        for (const sg of sgnList) {
+          const fx = 0.34, zl = wzAt(fx);
+          sculptPod(ctx, ctx.root, ctx.base, sg * xAt(fx), wyAt(fx) - 0.28, zl - 0.55, zl + 0.75, 0.34, 0.3, { nose: 0.25, tail: 0.4 });
+          cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * xAt(fx), wyAt(fx) - 0.28, zl + 0.6], [sg * xAt(fx), wyAt(fx) - 0.28, zl + 1.15], 0.04, 6);
+        }
         break; }
       case "drop_tank": {
-        const f = at(0.5);
-        bx(ctx, ctx.root, ctx.accent, 0.46, 0.46, 1.5, 0, f.y - f.h * 0.5 - 0.4, zTail + L * 0.5);
+        const f = at(0.5), z = zTail + L * 0.5, y = f.y - f.h * 0.5 - 0.34;
+        sculptBody(ctx, ctx.root, ctx.accent, [{ z: z - 0.85, w: 0.1, h: 0.1, y }, { z: z - 0.5, w: 0.44, h: 0.44, y }, { z: z + 0.45, w: 0.48, h: 0.48, y }, { z: z + 0.85, w: 0.14, h: 0.14, y }], { exp: 2.0, K: 12, N: 10 });
+        bx(ctx, ctx.root, dark, 0.06, 0.36, 0.6, 0, y + 0.3, z);
         break; }
       case "wing_tanks": {
-        for (const sg of sgnList) bx(ctx, ctx.root, ctx.accent, 0.4, 0.4, 1.4, sg * xAt(0.38), wyAt(0.38) - 0.38, wzAt(0.38) + 0.1);
+        for (const sg of sgnList) {
+          const x = sg * xAt(0.38), y = wyAt(0.38) - 0.4, z = wzAt(0.38) + 0.1;
+          sculptBody(ctx, ctx.root, ctx.accent, [{ z: z - 0.75, w: 0.08, h: 0.08, y }, { z: z - 0.4, w: 0.4, h: 0.4, y, x }, { z: z + 0.4, w: 0.42, h: 0.42, y, x }, { z: z + 0.75, w: 0.1, h: 0.1, y, x }].map((q) => ({ ...q, x })), { exp: 2.0, K: 12, N: 8 });
+          bx(ctx, ctx.root, dark, 0.06, 0.3, 0.5, x, y + 0.26, z);
+        }
         break; }
-      case "bomb_rack": {
-        for (const sg of sgnList) bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.34, 0.34, 0.9, sg * xAt(0.3), wyAt(0.3) - 0.3, wzAt(0.3));
+      case "bomb_rack": {         // wing bomb racks with real bombs
+        for (const sg of sgnList) {
+          const x = sg * xAt(0.3), y = wyAt(0.3) - 0.4, z = wzAt(0.3);
+          bx(ctx, ctx.root, dark, 0.06, 0.34, 0.5, x, y + 0.22, z);
+          sculptBody(ctx, ctx.root, FLAT(ctx, "#4b5563"), [{ z: z - 0.5, w: 0.2, h: 0.2, y, x }, { z: z - 0.25, w: 0.3, h: 0.3, y, x }, { z: z + 0.25, w: 0.34, h: 0.34, y, x }, { z: z + 0.5, w: 0.1, h: 0.1, y, x }], { exp: 2.0, K: 10, N: 8 });
+        }
         break; }
       case "rockets": {
-        for (const sg of sgnList) for (const fx of [0.4, 0.55, 0.7]) bx(ctx, ctx.root, M.MAT_WHITE, 0.08, 0.08, 0.95, sg * xAt(fx), wyAt(fx) - 0.2, wzAt(fx) + 0.1);
+        for (const sg of sgnList) for (const fx of [0.4, 0.55, 0.7]) {
+          const x = sg * xAt(fx), y = wyAt(fx) - 0.22, z = wzAt(fx) + 0.1;
+          cylBetween(ctx, ctx.root, M.MAT_WHITE, [x, y, z - 0.45], [x, y, z + 0.5], 0.05, 6, 0.035);
+          bx(ctx, ctx.root, dark, 0.04, 0.18, 0.3, x, y + 0.1, z);
+        }
         break; }
       case "turtle": {            // fairing behind a bubble canopy
         const f = at(0.62), z = zTail + L * 0.5;
-        bx(ctx, ctx.root, ctx.base, f.w * 0.5, 0.3, 1.9, 0, f.y + f.h * 0.5 + 0.1, z);
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y + f.h * 0.5 + 0.06, z - 1.0, z + 0.9, f.w * 0.5, 0.34, { nose: 0.4, tail: 0.15 });
         break; }
       case "dorsal_fin": {
-        bx(ctx, ctx.root, ctx.base, 0.13, 0.5, 2.0, 0, at(0.16).y + at(0.16).h * 0.5 + 0.2, zTail + L * 0.2, 0.15);
+        const t = 0.18, z = zTail + L * t;
+        sculptPod(ctx, ctx.root, ctx.base, 0, top(t) + 0.02, z - 1.0, z + 1.0, 0.16, 0.5, { nose: 0.5, tail: 0.1 });
         break; }
       case "hump": {              // Hurricane-style humpback
-        const f = at(0.55);
-        bx(ctx, ctx.root, ctx.base, f.w * 0.82, 0.4, 2.8, 0, f.y + f.h * 0.5 + 0.05, zTail + L * 0.52);
+        const t = 0.55, f = at(t);
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y + f.h * 0.5 - 0.02, zTail + L * 0.52 - 1.4, zTail + L * 0.52 + 1.2, f.w * 0.82, 0.55, { nose: 0.4, tail: 0.2, exp: 2.4 });
+        break; }
+      case "dorsal_scoop": {      // P-39 engine air intake behind the cockpit
+        const t = arg || 0.46, z = zTail + L * t, ty = top(t);
+        sculptPod(ctx, ctx.root, ctx.base, 0, ty + 0.12, z - 0.55, z + 0.5, 0.36, 0.36, { nose: 0.3, tail: 0.5 });
+        ellipsoid(ctx, ctx.root, rad, 0.24, 0.2, 0.08, 0, ty + 0.14, z + 0.48, 0, 8);
+        break; }
+      case "root_scoops": {       // P-39/P-63 wing-root radiator scoops
+        for (const sg of sgnList) {
+          const x = sg * (at(0.5).w * 0.5 + 0.22), y = wyAt(0.1) - 0.05, z = wzAt(0.1) + 0.2;
+          sculptPod(ctx, ctx.root, ctx.base, x, y, z - 0.6, z + 0.7, 0.4, 0.36, { nose: 0.25, tail: 0.5 });
+          ellipsoid(ctx, ctx.root, rad, 0.3, 0.26, 0.08, x, y, z + 0.68, 0, 8);
+        }
         break; }
       case "tailhook": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.07, 0.07, 0.8, 0, at(0.04).y - 0.15, zTail + 0.2, 0.15);
+        cylBetween(ctx, ctx.root, dark, [0, belly(0.05) + 0.05, zTail + 0.9], [0, belly(0.05) - 0.12, zTail - 0.2], 0.035, 6);
         break; }
       case "pitot": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.05, 0.05, 0.9, xAt(0.5), wyAt(0.5) + 0.05, wzAt(0.5) + (wi.segs[0].cm * 0.5) + 0.35);
+        cylBetween(ctx, ctx.root, dark, [xAt(0.5), wyAt(0.5) - 0.02, wzAt(0.5) + wcAt(0.5) * 0.5 - 0.1], [xAt(0.5), wyAt(0.5) + 0.03, wzAt(0.5) + wcAt(0.5) * 0.5 + 0.55], 0.018, 5);
         break; }
       case "mast": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.05, 0.5, 0.05, 0, at(0.4).y + at(0.4).h * 0.5 + 0.3, zTail + L * 0.38);
+        cylBetween(ctx, ctx.root, dark, [0, top(0.4) - 0.05, zTail + L * 0.38], [0, top(0.4) + 0.42, zTail + L * 0.38 - 0.05], 0.025, 5);
         break; }
       case "radar_bulge": {       // under-nose or wing radome (night fighters/bombers)
-        const f = at(0.5);
-        bx(ctx, ctx.root, ctx.base, f.w * 0.7, 0.4, 1.4, 0, f.y - f.h * 0.5 - 0.1, zTail + L * 0.5);
+        const t = 0.5, f = at(t);
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y - f.h * 0.5 - 0.1, zTail + L * t - 0.8, zTail + L * t + 0.7, f.w * 0.7, 0.46, { nose: 0.4, tail: 0.3 });
         break; }
       case "antenna_array": {     // Bf 110 / Ju 88 nose Lichtenstein antennas
         const z = zNose + 0.1;
-        for (const sx of [-0.3, 0.3]) for (const sy of [-0.15, 0.15]) bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.05, 0.05, 0.7, sx, sy, z + 0.3);
+        for (const sx of [-0.3, 0.3]) for (const sy of [-0.15, 0.15]) cylBetween(ctx, ctx.root, dark, [sx, sy, z], [sx, sy, z + 0.7], 0.02, 5);
         break; }
-      case "supercharger": {      // P-47 style turbo duct beneath fuselage
-        const f = at(0.5);
-        bx(ctx, ctx.root, ctx.base, 0.5, 0.34, 3.6, 0, f.y - f.h * 0.5 - 0.12, zTail + L * 0.42);
-        bx(ctx, ctx.root, M.MAT_EXHAUST, 0.5, 0.36, 0.5, 0, f.y - f.h * 0.5 - 0.12, zTail + L * 0.12);
+      case "supercharger": {      // P-47 turbo duct under the fuselage + exhaust gate
+        const t = 0.4, f = at(t), y = f.y - f.h * 0.5 + 0.02, z = zTail + L * 0.42;
+        sculptPod(ctx, ctx.root, ctx.base, 0, y, z - 1.9, z + 1.6, 0.52, 0.4, { nose: 0.4, tail: 0.5, exp: 2.4 });
+        bx(ctx, ctx.root, M.MAT_EXHAUST, 0.42, 0.06, 0.55, 0, y - 0.18, zTail + L * 0.14);
         break; }
       case "ventral_gun_pod": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.5, 0.45, 1.2, 0, at(0.5).y - at(0.5).h * 0.5 - 0.22, zTail + L * 0.58);
+        const t = 0.58, f = at(t);
+        sculptPod(ctx, ctx.root, dark, 0, f.y - f.h * 0.5 - 0.2, zTail + L * t - 0.6, zTail + L * t + 0.7, 0.46, 0.4, { nose: 0.3, tail: 0.4 });
         break; }
       default: break;
     }
@@ -554,7 +858,7 @@ function buildProp(ctx, S) {
   if (S.bi) buildBiplaneWings(ctx, S, W, fAtWing, wingZ);
   else buildWing(ctx, W, S);
   // wing root fillet
-  if (!S.bi) bx(ctx, ctx.root, ctx.base, fAtWing.w * 1.08, 0.26, W.root * 0.96, 0, W.y + 0.02, W.z - 0.05);
+  if (!S.bi) for (const sg of sgnList) sculptPod(ctx, ctx.root, ctx.base, sg * Math.max(0.1, fAtWing.w * 0.5 - 0.05), W.y + 0.03, W.z - W.root * 0.5 + 0.25, W.z + W.root * 0.5 - 0.35, 0.6, Math.max(0.34, (W.th || 0.26) * 1.5), { nose: 0.25, tail: 0.3, exp: 2.6 });
 
   if (S.canopy) buildCanopy(ctx, S.canopy, at, zTail, L);
   buildTail(ctx, { hz: 0.8, ...S.tail }, zTail, at(0.1));
@@ -563,24 +867,24 @@ function buildProp(ctx, S) {
   const eng = S.eng || { k: "nose" };
   if (eng.k === "nose") {
     const blades = S.prop?.n ?? 3, ps = S.prop?.s ?? 1.0;
-    const pv = H.buildPropellerPivot(S.prop?.dark ? M.MAT_DARK_STEEL : ctx.accent, 0, at(1).y, zNose + (S.prop?.dz ?? 0.02), blades, ps);
+    const pv = buildPropSculpt(ctx, S.prop?.dark ? M.MAT_DARK_STEEL : ctx.accent, 0, at(1).y, zNose + (S.prop?.dz ?? 0.02), blades, ps);
     ctx.root.add(pv);
     ctx.propPivots.push(pv);
     ctx.smoke.push(new THREE.Vector3(0, at(0.9).y + 0.1, zNose - 0.6));
   } else if (eng.k === "twin" || eng.k === "quad") {
     buildWingEngines(ctx, S, eng, wingZ, at);
   } else if (eng.k === "mid_push") {   // Do 335 / P-39 style rear or mid engine: prop at tail
-    const pv = H.buildPropellerPivot(ctx.accent, 0, at(0.02).y + 0.1, zTail - 0.3, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
+    const pv = buildPropSculpt(ctx, ctx.accent, 0, at(0.02).y + 0.1, zTail - 0.3, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
     pv.rotation.y = Math.PI;
     ctx.root.add(pv);
     ctx.propPivots.push(pv);
     ctx.smoke.push(new THREE.Vector3(0, at(0.1).y, zTail + 0.2));
     if (eng.front) {
-      const pv2 = H.buildPropellerPivot(ctx.accent, 0, at(1).y, zNose + 0.02, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
+      const pv2 = buildPropSculpt(ctx, ctx.accent, 0, at(1).y, zNose + 0.02, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
       ctx.root.add(pv2); ctx.propPivots.push(pv2);
     }
   } else if (eng.k === "pusher") {
-    const pv = H.buildPropellerPivot(ctx.accent, 0, at(0.05).y, zTail - 0.2, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
+    const pv = buildPropSculpt(ctx, ctx.accent, 0, at(0.05).y, zTail - 0.2, S.prop?.n ?? 3, S.prop?.s ?? 1.0);
     pv.rotation.y = Math.PI;
     ctx.root.add(pv); ctx.propPivots.push(pv);
     ctx.smoke.push(new THREE.Vector3(0, at(0.1).y, zTail + 0.3));
@@ -589,8 +893,8 @@ function buildProp(ctx, S) {
   // guns from catalog (barrels at the exact firing positions)
   for (const off of (ctx.def.gunOffsets || [])) {
     const heavy = ctx.def.damage >= 36;
-    const bl = heavy ? 1.05 : 0.72, bw = heavy ? 0.13 : 0.09;
-    bx(ctx, ctx.root, M.MAT_GUN_BARREL, bw, bw, bl, off[0], off[1], off[2] + bl * 0.25);
+    const bl = heavy ? 1.05 : 0.72, bw = heavy ? 0.07 : 0.045;
+    cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [off[0], off[1], off[2] - 0.2], [off[0], off[1], off[2] - 0.2 + bl], bw, 7);
   }
 
   buildExtras(ctx, S, { zTail, zNose, L, at });
@@ -647,42 +951,83 @@ function buildWingEngines(ctx, S, eng, wingZ, at) {
     sculptPod(ctx, ctx.root, ctx.base, sg * x, wy, zR - (tailLen ? tailLen : nl * 0.2), zF, nw, nh, { nose: 0.12, tail: tailLen ? 0.55 : 0.5 });
     ellipsoid(ctx, ctx.root, ctx.accent, nw * 0.98, nh * 0.98, 0.7, sg * x, wy, zF - 0.1, 0, 14);
     ellipsoid(ctx, ctx.root, ctx.M.MAT_RADIATOR, nw * 0.5, nh * 0.5, 0.35, sg * x, wy, zF + 0.28, 0, 10);
-    const pv = H.buildPropellerPivot(ctx.accent, sg * x, wy, zF + 0.5, S.prop?.n ?? 3, S.prop?.s ?? 0.95);
+    const pv = buildPropSculpt(ctx, ctx.accent, sg * x, wy, zF + 0.5, S.prop?.n ?? 3, S.prop?.s ?? 0.95);
     ctx.root.add(pv);
     ctx.propPivots.push(pv);
     ctx.smoke.push(new THREE.Vector3(sg * x, wy + 0.05, nz));
   }
 }
 
+// full-circle frame ring (glazing bars) made of slats
+function frameRing(ctx, parent, mat, z, w, h, y, thick = 0.045, n = 16, x0 = 0) {
+  for (let k = 0; k < n; k++) {
+    const a0 = (k / n) * TAU, a1 = ((k + 1) / n) * TAU;
+    const p0 = [x0 + Math.cos(a0) * w / 2, y + Math.sin(a0) * h / 2], p1 = [x0 + Math.cos(a1) * w / 2, y + Math.sin(a1) * h / 2];
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+    bx(ctx, parent, mat, Math.hypot(dx, dy) * 1.1, thick, 0.06, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, z, 0, 0, Math.atan2(dy, dx));
+  }
+}
 function buildGlazedNose(ctx, S, at, zNose) {
   const M = ctx.M, G = S.glazedNose;
-  const w = G.w ?? 1.5, h = G.h ?? 1.3, len = G.len ?? 1.6, y = G.y ?? 0.0;
-  bx(ctx, ctx.root, M.MAT_GLASS, w, h, len, 0, y, zNose + len * 0.5 - 0.15);
-  bx(ctx, ctx.root, ctx.base, w + 0.04, 0.08, 0.1, 0, y + h * 0.3, zNose + len * 0.5 - 0.15);
-  bx(ctx, ctx.root, ctx.base, 0.08, h + 0.04, 0.1, 0, y, zNose + len * 0.5 - 0.15);
-  bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.7, 0.18, y - 0.1, zNose + len + 0.1);
+  const f = at(1);
+  const w = G.w ?? f.w, h = G.h ?? f.h, len = G.len ?? 1.6, y = G.y ?? f.y;
+  const z0 = zNose - 0.2;
+  const tip = G.tip ?? 0.4;
+  const st = [
+    { z: z0, w: f.w * 0.98, h: f.h * 0.98, y: f.y },
+    { z: z0 + len * 0.3, w: w * 0.96, h: h * 0.92, y: lerp(f.y, y, 0.4) },
+    { z: z0 + len * 0.65, w: w * 0.78, h: h * 0.74, y: lerp(f.y, y, 0.8) },
+    { z: z0 + len * 0.9, w: w * 0.46, h: h * 0.46, y },
+    { z: z0 + len, w: w * tip, h: h * tip, y }
+  ];
+  sculptBody(ctx, ctx.root, M.MAT_GLASS, st, { exp: 2.2, K: 20, N: 14 });
+  // glazing bars
+  for (const t of [0.42, 0.78]) {
+    const zz = z0 + len * t;
+    const ww = crSample(st.map((s_) => [s_.z, s_.w]), zz), hh = crSample(st.map((s_) => [s_.z, s_.h]), zz), yy = crSample(st.map((s_) => [s_.z, s_.y]), zz);
+    frameRing(ctx, ctx.root, ctx.base, zz, ww * 1.02, hh * 1.02, yy, 0.03, 14);
+  }
+  for (const a of [Math.PI * 0.5, 0, Math.PI]) {   // longitudinal bars (top, sides)
+    const ww = st[1].w * 0.51, hh = st[1].h * 0.51;
+    cylBetween(ctx, ctx.root, ctx.base, [Math.cos(a) * ww, st[1].y + Math.sin(a) * hh, z0], [Math.cos(a) * ww * 0.3, y + Math.sin(a) * hh * 0.3, z0 + len * 0.95], 0.025, 5);
+  }
+  // bombardier / gun
+  ellipsoid(ctx, ctx.root, FLAT(ctx, "#7c6a4f"), 0.26, 0.28, 0.3, 0, y - h * 0.12, z0 + len * 0.45, 0, 8);
+  if (G.gun !== false) cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [0.1, y - h * 0.05, z0 + len * 0.7], [0.1, y - h * 0.05, z0 + len + 0.35], 0.03, 6);
 }
 
 function buildTurrets(ctx, S, at, zTail, L) {
-  const M = ctx.M;
+  const M = ctx.M, glass = M.MAT_GLASS, gun = M.MAT_GUN_BARREL;
   for (const t of S.turrets) {
     const kind = t[0], tt = t[1];
     const f = at(tt), z = zTail + tt * L;
-    if (kind === "dorsal") {
-      bx(ctx, ctx.root, M.MAT_GLASS, 0.9, 0.62, 1.0, 0, f.y + f.h * 0.5 + 0.28, z);
-      bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.7, 0.14, f.y + f.h * 0.5 + 0.3, z - 0.7);
-    } else if (kind === "ball") {
-      bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.9, 0.9, 0.9, 0, f.y - f.h * 0.5 - 0.3, z);
-      bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.5, 0.08, 0.14, f.y - f.h * 0.5 - 0.8, z);
-    } else if (kind === "tail") {
-      bx(ctx, ctx.root, M.MAT_GLASS, 0.62, 0.62, 0.9, 0, f.y, z - 0.3);
-      bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.7, 0.12, f.y, z - 0.95);
-      bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.7, -0.12, f.y, z - 0.95);
-    } else if (kind === "waist") {
-      for (const sg of sgnList) bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.1, 0.42, 0.62, sg * (f.w * 0.5 + 0.02), f.y + 0.05, z);
-    } else if (kind === "nose") {
-      bx(ctx, ctx.root, M.MAT_GLASS, 0.7, 0.6, 0.8, 0, f.y + 0.1, z);
-      bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.08, 0.08, 0.7, 0.1, f.y + 0.1, z + 0.7);
+    const topY = f.y + f.h * 0.5, botY = f.y - f.h * 0.5;
+    if (kind === "dorsal") {         // Sperry-style top turret: base ring + glass dome + twin guns
+      sculptBody(ctx, ctx.root, ctx.base, [{ z: z - 0.5, w: 0.7, h: 0.18, y: topY - 0.02 }, { z: z, w: 0.82, h: 0.22, y: topY + 0.03 }, { z: z + 0.5, w: 0.7, h: 0.18, y: topY - 0.02 }], { exp: 2.0, K: 14, N: 6 });
+      ellipsoid(ctx, ctx.root, glass, 0.78, 0.7, 0.9, 0, topY + 0.3, z, 0, 14);
+      frameRing(ctx, ctx.root, ctx.base, z, 0.8, 0.72, topY + 0.28, 0.035, 14);
+      for (const sg of sgnList) cylBetween(ctx, ctx.root, gun, [sg * 0.12, topY + 0.38, z + 0.1], [sg * 0.12, topY + 0.42, z - 0.78], 0.035, 6);
+    } else if (kind === "ball") {    // ball turret below the fuselage
+      ellipsoid(ctx, ctx.root, M.MAT_DARK_STEEL, 0.9, 0.9, 0.9, 0, botY - 0.22, z, 0, 14);
+      ellipsoid(ctx, ctx.root, glass, 0.4, 0.3, 0.3, 0, botY - 0.4, z + 0.28, 0, 8);
+      for (const sg of sgnList) cylBetween(ctx, ctx.root, gun, [sg * 0.12, botY - 0.5, z], [sg * 0.12, botY - 0.86, z - 0.28], 0.035, 6);
+    } else if (kind === "tail") {    // tail gunner cone with twin guns
+      sculptPod(ctx, ctx.root, glass, 0, f.y + 0.02, z - 1.05, z + 0.25, Math.min(0.72, f.w * 1.1 + 0.1), Math.min(0.72, f.h + 0.2), { nose: 0.1, tail: 0.1, exp: 2.2 });
+      frameRing(ctx, ctx.root, ctx.base, z - 0.5, 0.62, 0.62, f.y + 0.02, 0.035, 12);
+      for (const sg of sgnList) cylBetween(ctx, ctx.root, gun, [sg * 0.12, f.y, z - 0.7], [sg * 0.12, f.y, z - 1.5], 0.035, 6);
+    } else if (kind === "waist") {   // open waist gun windows
+      for (const sg of sgnList) {
+        bx(ctx, ctx.root, M.MAT_RADIATOR, 0.05, 0.42, 0.66, sg * (f.w * 0.5 - 0.01), f.y + 0.1, z);
+        cylBetween(ctx, ctx.root, gun, [sg * (f.w * 0.5 - 0.05), f.y + 0.1, z + 0.1], [sg * (f.w * 0.5 + 0.22), f.y + 0.14, z + 0.45], 0.03, 6);
+      }
+    } else if (kind === "nose") {    // small nose turret
+      ellipsoid(ctx, ctx.root, glass, 0.7, 0.6, 0.8, 0, f.y + 0.12, z, 0, 12);
+      frameRing(ctx, ctx.root, ctx.base, z, 0.72, 0.62, f.y + 0.12, 0.035, 12);
+      for (const sg of sgnList) cylBetween(ctx, ctx.root, gun, [sg * 0.1, f.y + 0.1, z + 0.3], [sg * 0.1, f.y + 0.1, z + 0.95], 0.03, 6);
+    } else if (kind === "rear_gun") { // dive-bomber / light-bomber rear gunner position (glazed hood + flexible gun)
+      sculptPod(ctx, ctx.root, glass, 0, topY + 0.1, z - 0.7, z + 0.55, f.w * 0.82, 0.5, { nose: 0.4, tail: 0.3, exp: 2.4 });
+      frameRing(ctx, ctx.root, ctx.base, z, f.w * 0.84, 0.5, topY + 0.1, 0.04, 12);
+      cylBetween(ctx, ctx.root, gun, [0, topY + 0.28, z - 0.2], [0, topY + 0.34, z - 1.0], 0.03, 6);
     }
   }
 }
@@ -723,7 +1068,7 @@ function buildJet(ctx, S) {
       const mk = (x, c, t) => ({ o: [sg * x, 0, lz], c, t, n: [0, 1, 0] });
       loftSections(ctx, grp, ctx.base, [mk(-0.12, Ct, W.th * 1.2), mk(outer - 0.55, lerp(Ct, tipC, 0.92), W.th * 0.78)], sg < 0, 8);
       loftSections(ctx, grp, ctx.teamMat, [mk(outer - 0.55, lerp(Ct, tipC, 0.92), W.th * 0.8), mk(outer, tipC, W.th * 0.62)], sg < 0, 8);
-      H.addWingInsignia(grp, ctx.def.nation, sg * outer * 0.35, W.th * 0.02, Ct * 0.35 - lerp(Ct, tipC, 0.35) * 0.5, W.th);
+      roundel(ctx, grp, ctx.def.nation, sg * outer * 0.35, W.th * 0.3, Ct * 0.35 - lerp(Ct, tipC, 0.35) * 0.45, 0.42, 1);
     }
     ctx.wingInfo = { half, y: W.y, z: W.z, segs: [{ xm: innerHalf * 0.5, cm: R0, zc: W.z, y: W.y, len: 1, thick: W.th }, { xm: half * 0.6, cm: Ct, zc: pivZ - Ct * 0.15, y: W.y, len: 1, thick: W.th }], root: R0 };
   } else if (!S.flyingWing) {
@@ -814,7 +1159,7 @@ function buildJet(ctx, S) {
   // guns / catalog barrels
   for (const off of (ctx.def.gunOffsets || [])) {
     const heavy = ctx.def.damage >= 36;
-    bx(ctx, ctx.root, M.MAT_GUN_BARREL, heavy ? 0.14 : 0.1, heavy ? 0.14 : 0.1, heavy ? 1.0 : 0.7, off[0], off[1], off[2] + 0.2);
+    cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [off[0], off[1], off[2] - 0.2], [off[0], off[1], off[2] - 0.2 + (heavy ? 1.0 : 0.7)], heavy ? 0.07 : 0.05, 7);
   }
 
   // jet extras
@@ -838,57 +1183,76 @@ function buildJet(ctx, S) {
   return finish(ctx, fireOffsets, true);
 }
 
+// sculpted intake duct. Group origin = centre of the lip; the body runs back along -z and blends into the fuselage.
+//  o: {x,y,z (lip), len, w, h, sg, exp, cant (roll, rad), rake (tilt of the mouth), yaw (sweep of the mouth), merge, inward, rearY, mat, dark}
+function duct(ctx, o) {
+  const M = ctx.M, sg = o.sg || 1, w = o.w, h = o.h, len = o.len, exp = o.exp ?? 3.0;
+  const g = new THREE.Group();
+  g.position.set(o.x, o.y, o.z);
+  g.rotation.z = o.cant || 0;
+  ctx.root.add(g);
+  const mx = -sg * w * (o.inward ?? 0.3), ry = o.rearY ?? 0;
+  sculptBody(ctx, g, o.mat || ctx.base, [
+    { z: -len, w: w * (o.merge ?? 0.34), h: h * 0.82, y: ry, x: mx },
+    { z: -len * 0.62, w: w * 0.84, h: h * 0.95, y: ry * 0.45, x: mx * 0.42 },
+    { z: -0.16, w, h, y: 0, x: 0 },
+    { z: 0, w: w * 0.97, h: h * 0.97, y: 0, x: 0 }
+  ], { exp, K: 20, N: 10 });
+  // dark mouth (slightly proud of the lip so the rim stays in base colour)
+  const m = new THREE.Group();
+  m.position.set(0, 0, 0.01); m.rotation.x = o.rake || 0; m.rotation.y = o.yaw || 0;
+  g.add(m);
+  sculptBody(ctx, m, o.dark || M.MAT_RADIATOR, [
+    { z: 0, w: w * 0.78, h: h * 0.76, y: 0 }, { z: 0.035, w: w * 0.78, h: h * 0.76, y: 0 }
+  ], { exp: exp + 0.3, K: 20, N: 1 });
+  return g;
+}
+
 function buildIntakes(ctx, S, at, zTail, L, fW) {
   const M = ctx.M;
   const I = S.intake;
   if (!I) return;
   const kind = I.k;
-  const t = I.t ?? 0.72, f = at(t), z = zTail + t * L;
+  const t = I.t ?? 0.72, f = at(t), zc = zTail + t * L;
   const len = I.len ?? 2.4;
+  const zl = zc + len * 0.5;                   // lip z for the intakes that were specified by centre
   if (kind === "nose") {
-    // open nose intake: lip + dark hole (MiG-15/F-86/Meteor-style)
+    // open nose intake: rounded lip + dark duct (MiG-15/F-86/Meteor/F-104/MiG-21 style)
     const fn = at(1.0), zn = zTail + L;
-    bx(ctx, ctx.root, ctx.accent, fn.w * 0.92, fn.h * 0.92, 0.3, 0, fn.y, zn - 0.1);
-    bx(ctx, ctx.root, M.MAT_RADIATOR, fn.w * 0.58, fn.h * 0.58, 0.08, 0, fn.y, zn + 0.08);
-    if (I.cone) podBox(ctx, ctx.root, ctx.base, fn.w * 0.28, fn.h * 0.28, 0.55, 0, fn.y, zn + 0.28);   // shock cone (MiG-21)
-  } else if (kind === "side") {  // F-4 / F-15 / MiG-25 / Tornado: rectangular side intakes
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(fn.w * 0.36, fn.w * 0.36, 0.05, 20), M.MAT_RADIATOR);
+    face.rotation.x = Math.PI / 2; face.scale.set(1, 1, fn.h / fn.w); face.position.set(0, fn.y, zn + 0.02); ctx.root.add(face);
+    sculptBody(ctx, ctx.root, ctx.base, [{ z: zn - 0.18, w: fn.w * 0.98, h: fn.h * 0.98, y: fn.y }, { z: zn, w: fn.w * 0.9, h: fn.h * 0.9, y: fn.y }, { z: zn + 0.05, w: fn.w * 0.74, h: fn.h * 0.74, y: fn.y }], { exp: 2.1, K: 20, N: 6 });
+    const face2 = new THREE.Mesh(new THREE.CylinderGeometry(fn.w * 0.34, fn.w * 0.34, 0.02, 20), M.MAT_RADIATOR);
+    face2.rotation.x = Math.PI / 2; face2.scale.set(1, 1, fn.h / fn.w); face2.position.set(0, fn.y, zn + 0.075); ctx.root.add(face2);
+    if (I.cone) sculptBody(ctx, ctx.root, ctx.base, [{ z: zn, w: fn.w * 0.3, h: fn.w * 0.3, y: fn.y }, { z: zn + 0.35, w: fn.w * 0.26, h: fn.w * 0.26, y: fn.y }, { z: zn + 0.9, w: 0.04, h: 0.04, y: fn.y }], { exp: 2.0, K: 12, N: 8 });   // shock cone (MiG-21)
+    if (I.split) {                              // central splitter / bullet (MiG-9 style twin-barrel nose)
+      sculptBody(ctx, ctx.root, ctx.base, [{ z: zn - 0.1, w: fn.w * 0.16, h: fn.h * 0.7, y: fn.y }, { z: zn + 0.06, w: fn.w * 0.12, h: fn.h * 0.66, y: fn.y }], { exp: 2.4, K: 12, N: 2 });
+    }
+  } else if (kind === "side") {  // F-4 / F-15 / MiG-25 / Tornado: rectangular side intakes (raked mouth)
     const iw = I.w ?? 0.82, ih = I.h ?? f.h * 0.78;
     for (const sg of sgnList) {
-      const x = sg * (f.w * 0.5 + iw * 0.36);
-      podBox(ctx, ctx.root, ctx.base, iw, ih, len, x, f.y - 0.04, z);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, iw * 0.78, ih * 0.74, 0.1, x, f.y - 0.04, z + len * 0.5 + 0.02);
-      if (I.ramp) bx(ctx, ctx.root, ctx.accent, iw * 0.9, 0.08, 0.7, x, f.y + ih * 0.5 + 0.03, z + len * 0.35);
+      duct(ctx, { x: sg * (f.w * 0.5 + iw * 0.3), y: f.y - 0.04, z: zl, len, w: iw, h: ih, sg, exp: 4.2, rake: I.ramp ? 0.16 : 0.08, yaw: -sg * 0.1, inward: 0.34 });
+      if (I.ramp) {                                // F-4 / F-15 style angled ramp above the mouth
+        const x = sg * (f.w * 0.5 + iw * 0.3);
+        bx(ctx, ctx.root, ctx.base, iw * 0.92, 0.07, 0.8, x, f.y - 0.04 + ih * 0.5 + 0.035, zl - 0.4, 0.14);
+      }
     }
-  } else if (kind === "chin") {   // F-16 / MiG-29 chin
-    const fy = f.y - f.h * 0.5 - 0.22;
-    podBox(ctx, ctx.root, ctx.base, f.w * (I.wMul ?? 0.74), 0.62, len, 0, fy, z);
-    bx(ctx, ctx.root, M.MAT_RADIATOR, f.w * (I.wMul ?? 0.74) * 0.82, 0.48, 0.1, 0, fy, z + len * 0.5 + 0.02);
-  } else if (kind === "cheek") {  // F/A-18 / Su-27 under-LERX
+  } else if (kind === "chin") {   // F-16 / MiG-29 chin: oval mouth under the nose, rear merges into the belly
+    const w = f.w * (I.wMul ?? 0.74), h = 0.64;
+    duct(ctx, { x: 0, y: f.y - f.h * 0.5 - 0.2, z: zl, len, w, h, sg: 1, exp: 2.7, rake: 0.1, inward: 0, rearY: h * 0.42, merge: 0.62 });
+  } else if (kind === "cheek") {  // F/A-18 / Su-27 under-LERX D-shaped intakes
     const iw = I.w ?? 0.75;
-    for (const sg of sgnList) {
-      podBox(ctx, ctx.root, ctx.base, iw, f.h * 0.7, len, sg * (f.w * 0.5 + iw * 0.3), f.y - f.h * 0.22, z);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, iw * 0.78, f.h * 0.54, 0.1, sg * (f.w * 0.5 + iw * 0.3), f.y - f.h * 0.22, z + len * 0.5 + 0.02);
-    }
-  } else if (kind === "wingroot") {  // Meteor / Vampire / Hunter / Canberra / Swift: wing-root intakes
-    const iw = I.w ?? 0.6;
-    for (const sg of sgnList) {
-      bx(ctx, ctx.root, ctx.accent, iw, 0.5, 0.5, sg * (fW.w * 0.5 + 0.05), fW.y + 0.1, z + 0.4);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, iw * 0.7, 0.36, 0.08, sg * (fW.w * 0.5 + 0.05), fW.y + 0.1, z + 0.66);
-    }
-  } else if (kind === "dorsal") {  // buried dorsal (A-10 style engines are separate)
-    podBox(ctx, ctx.root, ctx.base, f.w * 0.6, 0.5, len, 0, f.y + f.h * 0.5 + 0.2, z);
-    bx(ctx, ctx.root, M.MAT_RADIATOR, f.w * 0.5, 0.36, 0.1, 0, f.y + f.h * 0.5 + 0.2, z + len * 0.5 + 0.02);
-  } else if (kind === "diamond") { // F-22 / F-35 / J-20 style, shaped cheek intakes
+    for (const sg of sgnList) duct(ctx, { x: sg * (f.w * 0.5 + iw * 0.3), y: f.y - f.h * 0.2, z: zl, len, w: iw, h: f.h * 0.72, sg, exp: 3.2, cant: sg * 0.13, rake: 0.14, yaw: -sg * 0.18, inward: 0.3 });
+  } else if (kind === "wingroot") {  // Vampire / Hunter / G.91 / A-4: oval wing-root / fuselage-side intakes
+    const iw = I.w ?? 0.6, lip = zc + 0.62, wi = ctx.wingInfo;
+    for (const sg of sgnList) duct(ctx, { x: sg * (fW.w * 0.5 + iw * 0.22), y: fW.y + 0.06, z: lip, len: 1.7, w: iw, h: Math.min(fW.h * 0.7, 0.62), sg, exp: 2.4, rake: 0.1, yaw: -sg * 0.12, inward: 0.28 });
+  } else if (kind === "dorsal") {  // buried dorsal scoop
+    duct(ctx, { x: 0, y: f.y + f.h * 0.5 + 0.16, z: zl, len, w: f.w * 0.6, h: 0.5, sg: 1, exp: 2.8, inward: 0, rearY: -0.18, merge: 0.6 });
+  } else if (kind === "diamond") { // F-22 / F-35 / J-20 / Su-57: canted, swept-lip intakes
     const iw = I.w ?? 0.7;
-    for (const sg of sgnList) {
-      podBox(ctx, ctx.root, ctx.base, iw, f.h * 0.72, len, sg * (f.w * 0.5 + iw * 0.2), f.y - 0.05, z, 0, 0, sg * 0.18);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, iw * 0.72, f.h * 0.5, 0.08, sg * (f.w * 0.5 + iw * 0.2), f.y - 0.05, z + len * 0.5 + 0.02, 0, 0, sg * 0.18);
-    }
-  } else if (kind === "twin_belly") {   // Typhoon / Tornado under-fuselage twin
-    for (const sg of sgnList) {
-      podBox(ctx, ctx.root, ctx.base, 0.66, 0.66, len, sg * 0.42, f.y - f.h * 0.5 - 0.2, z);
-      bx(ctx, ctx.root, M.MAT_RADIATOR, 0.5, 0.5, 0.1, sg * 0.42, f.y - f.h * 0.5 - 0.2, z + len * 0.5 + 0.02);
-    }
+    for (const sg of sgnList) duct(ctx, { x: sg * (f.w * 0.5 + iw * 0.22), y: f.y - 0.05, z: zl, len, w: iw, h: f.h * 0.74, sg, exp: 3.6, cant: sg * 0.2, rake: 0.12, yaw: -sg * 0.4, inward: 0.26 });
+  } else if (kind === "twin_belly") {   // Typhoon / Tornado under-fuselage twin intakes
+    for (const sg of sgnList) duct(ctx, { x: sg * 0.44, y: f.y - f.h * 0.5 - 0.18, z: zl, len, w: 0.7, h: 0.62, sg, exp: 2.8, rake: 0.1, inward: 0, rearY: 0.26, merge: 0.7 });
   }
 }
 
@@ -896,79 +1260,108 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
   const M = ctx.M;
   const wi = ctx.wingInfo;
   const half = wi ? wi.half : 5;
+  const dark = M.MAT_DARK_STEEL;
+  const store = (kind, x, y, z, col) => {      // under-wing / belly store: kind tank | bomb | missile
+    if (kind === "tank") {
+      sculptBody(ctx, ctx.root, col || ctx.accent, [{ z: z - 0.95, w: 0.12, h: 0.12, y, x }, { z: z - 0.55, w: 0.44, h: 0.44, y, x }, { z: z + 0.5, w: 0.48, h: 0.48, y, x }, { z: z + 0.95, w: 0.14, h: 0.14, y, x }], { exp: 2.0, K: 12, N: 10 });
+      for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) bx(ctx, ctx.root, dark, 0.04, 0.2, 0.3, x + Math.sin(a) * 0.22, y + Math.cos(a) * 0.22, z - 0.78, 0, 0, -a);
+    } else if (kind === "bomb") {
+      sculptBody(ctx, ctx.root, col || FLAT(ctx, "#4b5563"), [{ z: z - 0.5, w: 0.16, h: 0.16, y, x }, { z: z - 0.25, w: 0.3, h: 0.3, y, x }, { z: z + 0.25, w: 0.34, h: 0.34, y, x }, { z: z + 0.5, w: 0.1, h: 0.1, y, x }], { exp: 2.0, K: 10, N: 8 });
+    } else {
+      cylBetween(ctx, ctx.root, col || M.MAT_WHITE, [x, y, z - 0.7], [x, y, z + 0.75], 0.07, 8);
+      for (const a of [0, Math.PI / 2]) { bx(ctx, ctx.root, dark, 0.03, 0.34, 0.26, x, y, z - 0.6, 0, 0, a); bx(ctx, ctx.root, dark, 0.03, 0.26, 0.2, x, y, z + 0.45, 0, 0, a); }
+      ellipsoid(ctx, ctx.root, dark, 0.12, 0.12, 0.2, x, y, z + 0.8, 0, 8);
+    }
+  };
   for (const e of (S.ex || [])) {
     const name = Array.isArray(e) ? e[0] : e, arg = Array.isArray(e) ? e[1] : null;
     switch (name) {
-      case "tip_tanks": {          // F-84 / Meteor / Sabre fixed tip tanks
-        for (const sg of sgnList) bx(ctx, ctx.root, ctx.accent, 0.6, 0.6, 2.6, sg * (half + 0.15), W.y, W.z - 0.4);
+      case "tip_tanks": {          // fixed tip tanks (F-84, Meteor, Sabre-late)
+        for (const sg of sgnList) {
+          const x = sg * (half + 0.12), y = W.y, z = W.z - 0.5;
+          sculptBody(ctx, ctx.root, ctx.base, [{ z: z - 1.5, w: 0.1, h: 0.1, y, x }, { z: z - 0.9, w: 0.5, h: 0.5, y, x }, { z: z + 0.9, w: 0.62, h: 0.62, y, x }, { z: z + 1.6, w: 0.12, h: 0.12, y, x }], { exp: 2.0, K: 14, N: 12 });
+          bx(ctx, ctx.root, ctx.accent, 0.64, 0.64, 0.5, x, y, z + 0.1);
+        }
         break; }
-      case "tip_rails": {          // Sidewinder wing-tip rails (F-16, F-18, F-5)
-        for (const sg of sgnList) { bx(ctx, ctx.root, M.MAT_WHITE, 0.14, 0.14, 2.1, sg * (half + 0.1), W.y, W.z - 0.4); bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.12, 0.12, 0.3, sg * (half + 0.1), W.y, W.z + 0.7); }
+      case "tip_rails": {          // wing-tip missile rails (F-16, F-18, F-5)
+        for (const sg of sgnList) {
+          const x = sg * (half + 0.1), y = W.y;
+          cylBetween(ctx, ctx.root, M.MAT_WHITE, [x, y, W.z - 1.3], [x, y, W.z + 0.8], 0.065, 8);
+          for (const a of [0, Math.PI / 2]) bx(ctx, ctx.root, dark, 0.03, 0.34, 0.22, x, y, W.z - 1.2, 0, 0, a);
+          ellipsoid(ctx, ctx.root, dark, 0.12, 0.12, 0.22, x, y, W.z + 0.85, 0, 8);
+        }
         break; }
       case "pylons": {             // under-wing stores
         const n = arg || 2;
         for (const sg of sgnList) for (let i = 0; i < n; i++) {
-          const fx = 0.28 + i * 0.2;
-          bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.14, 0.4, 0.9, sg * half * fx, W.y - 0.28, W.z - fx * 0.8);
-          bx(ctx, ctx.root, i % 2 ? M.MAT_WHITE : ctx.accent, 0.24, 0.24, 1.6, sg * half * fx, W.y - 0.58, W.z - fx * 0.8);
+          const fx = 0.28 + i * 0.2, x = sg * half * fx, y = W.y - 0.62, z = W.z - fx * 0.8;
+          sculptPod(ctx, ctx.root, ctx.base, x, W.y - 0.28, z - 0.5, z + 0.5, 0.12, 0.42, { nose: 0.3, tail: 0.6 });
+          store(i % 2 ? "missile" : "tank", x, y, z, i % 2 ? null : undefined);
         }
         break; }
       case "bombs": {
         const n = arg || 3;
-        for (const sg of sgnList) for (let i = 0; i < n; i++) bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.26, 0.26, 0.9, sg * (0.45 + i * 0.4) * Math.min(1, half * 0.3), W.y - 0.55, W.z - 0.2 + (i % 2) * 0.4);
+        for (const sg of sgnList) for (let i = 0; i < n; i++) store("bomb", sg * (0.45 + i * 0.4) * Math.min(1, half * 0.3), W.y - 0.55, W.z - 0.2 + (i % 2) * 0.4);
         break; }
       case "belly_tank": {
-        bx(ctx, ctx.root, ctx.accent, 0.5, 0.5, 2.2, 0, at(0.5).y - at(0.5).h * 0.5 - 0.35, zTail + L * 0.45);
+        const f = at(0.5);
+        store("tank", 0, f.y - f.h * 0.5 - 0.4, zTail + L * 0.45);
         break; }
-      case "probe": {              // refuelling probe
-        const f = at(0.82);
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.07, 0.07, 1.1, f.w * 0.34, f.y + f.h * 0.5 + 0.05, zTail + L * 0.86);
+      case "probe": {              // refuelling probe: boom with a bend
+        const f = at(0.82), x = f.w * 0.34, y0 = f.y + f.h * 0.5 + 0.05, z0 = zTail + L * 0.82;
+        cylBetween(ctx, ctx.root, dark, [x, y0, z0 - 0.4], [x, y0 + 0.12, z0 + 0.4], 0.04, 6);
+        cylBetween(ctx, ctx.root, dark, [x, y0 + 0.12, z0 + 0.4], [x, y0 + 0.12, z0 + 1.1], 0.03, 6);
         break; }
       case "pitot": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.06, 0.06, 1.1, 0, at(1).y, zNose + 0.5);
+        const f = at(1);
+        cylBetween(ctx, ctx.root, dark, [0, f.y, zNose - 0.2], [0, f.y, zNose + 0.95], 0.022, 6, 0.012);
         break; }
-      case "radome": {             // big nose radome
+      case "radome": {             // big nose radome (dark cap with a slight reveal line)
         const f = at(0.93);
-        bx(ctx, ctx.root, M.MAT_STEALTH_GLASS, f.w * 0.84, f.h * 0.82, 0.9, 0, f.y, zTail + L * 0.97);
+        ellipsoid(ctx, ctx.root, M.MAT_STEALTH_GLASS, f.w * 0.78, f.h * 0.76, 1.1, 0, f.y, zTail + L * 0.96, 0, 14);
         break; }
       case "irst": {
         const f = at(0.88);
-        bx(ctx, ctx.root, M.MAT_GLASS, 0.3, 0.3, 0.3, 0, f.y + f.h * 0.5 + 0.15, zTail + L * 0.9);
+        ellipsoid(ctx, ctx.root, M.MAT_GLASS, 0.3, 0.3, 0.36, 0, f.y + f.h * 0.5 + 0.1, zTail + L * 0.9, 0, 10);
         break; }
-      case "airbrake": {           // dorsal airbrake (F-15 / Su-27 / F-4)
+      case "airbrake": {           // dorsal airbrake
         const f = at(0.4);
-        bx(ctx, ctx.root, ctx.base, f.w * 0.5, 0.18, 1.5, 0, f.y + f.h * 0.5 + 0.1, zTail + L * 0.38);
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y + f.h * 0.5 + 0.06, zTail + L * 0.38 - 0.8, zTail + L * 0.38 + 0.8, f.w * 0.5, 0.16, { nose: 0.3, tail: 0.4, exp: 3 });
         break; }
-      case "spine": {              // dorsal spine (Su-27 / Su-30 / F-16)
-        const f = at(0.45);
-        bx(ctx, ctx.root, ctx.base, f.w * 0.55, 0.36, L * 0.38, 0, f.y + f.h * 0.5 + 0.1, zTail + L * 0.36);
+      case "spine": {              // dorsal spine
+        const f = at(0.45), z = zTail + L * 0.36;
+        sculptPod(ctx, ctx.root, ctx.base, 0, f.y + f.h * 0.5 + 0.1, z - L * 0.2, z + L * 0.2, f.w * 0.55, 0.4, { nose: 0.4, tail: 0.3, exp: 2.6 });
         break; }
-      case "boom_tail": {          // MiG-29/Su-27 style tail stinger / Su-30 boom
-        bx(ctx, ctx.root, ctx.base, 0.3, 0.3, 2.1, 0, at(0.2).y + 0.1, zTail - 1.0);
+      case "boom_tail": {          // tail stinger
+        sculptPod(ctx, ctx.root, ctx.base, 0, at(0.2).y + 0.1, zTail - 2.0, zTail + 0.1, 0.34, 0.34, { nose: 0.1, tail: 0.15 });
         break; }
       case "ventral_fins": {
-        for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, 0.1, 0.8, 1.2, sg * 0.7, at(0.1).y - 0.45, zTail + 0.9, 0, 0, sg * 0.3);
+        for (const sg of sgnList) loftSections(ctx, ctx.root, ctx.base, [
+          { o: [sg * 0.7, at(0.1).y - 0.1, zTail + 1.6], c: 1.4, t: 0.12, n: [1, 0, 0] },
+          { o: [sg * 0.95, at(0.1).y - 0.8, zTail + 1.2], c: 0.8, t: 0.08, n: [1, 0, 0] }], sg < 0, 6);
         break; }
       case "hook": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.07, 0.07, 0.9, 0, at(0.06).y - 0.2, zTail + 0.3, 0.18);
+        cylBetween(ctx, ctx.root, dark, [0, at(0.06).y - 0.05, zTail + 0.9], [0, at(0.06).y - 0.25, zTail - 0.1], 0.035, 6);
         break; }
       case "drag_chute": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.34, 0.3, 0.5, 0, at(0.1).y + 0.2, zTail - 0.3);
+        sculptPod(ctx, ctx.root, dark, 0, at(0.1).y + 0.2, zTail - 0.5, zTail + 0.3, 0.34, 0.3, { nose: 0.3, tail: 0.7 });
         break; }
-      case "gun_nose": {            // A-10 gigantic cannon
-        bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.34, 0.34, 1.6, 0.14, at(1).y - 0.35, zNose + 0.55);
+      case "gun_nose": {           // A-10 giant cannon
+        for (const k of [0, 1]) cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [0.14, at(1).y - 0.35, zNose - 0.4], [0.14, at(1).y - 0.35, zNose + 1.4], 0.12, 10);
         break; }
       case "conformal": {
-        for (const sg of sgnList) bx(ctx, ctx.root, ctx.base, 0.4, 0.34, L * 0.28, sg * (at(0.5).w * 0.5 + 0.2), at(0.5).y + at(0.5).h * 0.32, zTail + L * 0.4);
+        for (const sg of sgnList) sculptPod(ctx, ctx.root, ctx.base, sg * (at(0.5).w * 0.5 + 0.2), at(0.5).y + at(0.5).h * 0.32, zTail + L * 0.4 - L * 0.14, zTail + L * 0.4 + L * 0.14, 0.4, 0.34, { nose: 0.3, tail: 0.5 });
         break; }
       case "pod_belly": {
-        bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.3, 0.3, 1.5, 0, at(0.55).y - at(0.55).h * 0.5 - 0.22, zTail + L * 0.5);
+        const f = at(0.55);
+        sculptPod(ctx, ctx.root, dark, 0, f.y - f.h * 0.5 - 0.22, zTail + L * 0.5 - 0.75, zTail + L * 0.5 + 0.75, 0.3, 0.3, { nose: 0.3, tail: 0.4 });
         break; }
       case "bomb_bay_glass": {     // canberra / bombers glazed nose
-        bx(ctx, ctx.root, M.MAT_GLASS, at(1).w * 0.9, at(1).h * 0.7, 0.8, 0, at(1).y - 0.1, zNose + 0.2);
+        const f = at(1);
+        sculptPod(ctx, ctx.root, M.MAT_GLASS, 0, f.y - 0.1, zNose - 0.4, zNose + 0.8, f.w * 0.9, f.h * 0.7, { nose: 0.5, tail: 0.9, exp: 2.2 });
         break; }
       case "tail_gun": {
-        bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.1, 0.1, 0.9, 0, at(0.02).y, zTail - 0.9);
+        cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [0, at(0.02).y, zTail - 0.1], [0, at(0.02).y, zTail - 1.1], 0.05, 7);
         break; }
       default: break;
     }
@@ -1020,7 +1413,7 @@ function buildP38(ctx, S) {
     ellipsoid(ctx, ctx.root, ctx.base, 0.55, 0.36, 1.3, sg * nx, ny + nh * 0.5, nz + 0.1, 0, 10);
     const bl = bz0 - bEnd;
     sculptPod(ctx, ctx.root, ctx.base, sg * nx, ny + 0.12, bEnd, bz0, 0.62, 0.62, { nose: 0.1, tail: 0.5 });
-    const pv = H.buildPropellerPivot(ctx.accent, sg * nx, ny, nfront + 0.5, 3, 1.15);
+    const pv = buildPropSculpt(ctx, ctx.accent, sg * nx, ny, nfront + 0.5, 3, 1.15);
     pv.rotation.z = 0;
     ctx.root.add(pv); ctx.propPivots.push(pv);
     ctx.smoke.push(new THREE.Vector3(sg * nx, ny + 0.05, nz));
