@@ -2305,3 +2305,12 @@ export function calcRepairCost(def, damageFraction = 1.0) {
   const f = clamp(damageFraction, 0, 1.5);
   return Math.max(0, Math.round(def.repairCost * f));
 }
+// Spotting range (m) by aircraft — shared by client HUD/visibility and the server's per-team interest management.
+export function getSpotRangeForAircraft(acId) {
+  const def = AIRCRAFT[acId];
+  const tier = def?.tier || 1;
+  if (tier >= 9) return 4600;
+  if (tier >= 7) return 3500;
+  if (tier >= 5) return 2550;
+  return def?.roleClass === "interceptor" ? 2000 : 1800;
+}
