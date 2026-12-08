@@ -346,6 +346,43 @@ fixW("f14", { fw: 4.0, fh: 1.95, prof: [[0, 0.82, 0.55, 0], [0.12, 1, 0.6, 0], [
   canopy: { style: "bubble", t: 0.74, len: 3.0, h: 0.6, tandem: true, w: 1.0 }, wing: { y: 0.05 } });
 fixW("f22", { tail: { fx: 0.62 } });
 
+// ---------------------------------------------------------------- wing area vs real aircraft
+// REAL: [real length m, real wing area m2]. Chords are scaled so that wing area / length^2 matches the real aircraft
+// (sweep is scaled with the chords so trailing-edge diagonals stay the same). BOOST: extra visual size for wings that
+// are partly hidden by wide bodies (stealth fighters).
+const REAL = { f22: [18.9, 78], f35: [15.7, 42.7], f35b: [15.6, 42.7], f16: [15, 27.9], f16xl: [16.5, 61.1], f2: [15.5, 34.8], jf17: [14.9, 24.4], hornet: [17.1, 37.2],
+  eagle: [19.43, 56.5], eagle_c: [19.43, 56.5], strike: [19.43, 56.5], f4: [19.2, 49.2], f4e: [19.2, 49.2], f4_fgr: [19.2, 49.2], f104: [16.7, 18.2], mig21: [15.8, 23], mig25: [19.75, 61.4], mig31: [22.7, 61.6],
+  mig29: [17.3, 38], su27: [21.9, 62], su30: [21.9, 62], su35: [21.9, 62], su34: [23.3, 62], su57: [20.1, 78.8], su47: [22.6, 56], typhoon_ef: [15.96, 51.2], gripen: [14.1, 30], dragon: [16.4, 33.1],
+  j20: [20.3, 78], j35: [16.9, 45], sabre: [11.4, 26.8], mig15: [11.05, 20.6], mig17: [11.26, 22.6], hunter: [14, 32.4], lightning: [16.8, 35.3], su7: [17.4, 34], a4: [12.3, 24.15],
+  f105: [19.6, 35.8], harrier: [14.1, 18.7], seaharrier: [14.5, 18.7], buccaneer: [19.3, 47.8], jaguar: [16.8, 24.2], su25: [15.5, 33.7], a10: [16.3, 47], canberra: [19.9, 89], il28: [17.65, 60.8],
+  vulcan: [30.5, 368], me262: [10.6, 21.7], meteor: [13.6, 34.7], vampire: [9.4, 24.3], p80: [10.5, 22.1], f84: [11.4, 24.1], ar234: [12.6, 26.4], he162: [9.05, 14.5],
+  p51: [9.83, 21.8], spit: [9.12, 22.5], zero: [9.06, 22.4], bf109: [8.95, 16.4], fw190: [8.84, 18.3], p47: [11.0, 27.9], corsair: [10.2, 29.2], hurri: [9.55, 24.2], il2: [11.6, 38.5], b24: [20.5, 97.4] };
+const BOOST = { f22: 1.14, f35: 1.08, f35b: 1.08, yf23: 1.06, j20: 1.06, su57: 1.04, f16xl: 1.0 };
+const wingArea = (W) => {
+  const half = W.span / 2, k = W.crank || 0;
+  const kc = W.kc ?? (k ? Math.max(W.tip * 1.2, Math.min(W.root, W.root - k * half * Math.tan(W.sweepIn ?? W.sweep ?? 0))) : W.root * 0.62);
+  let a = 0; const N = 120;
+  for (let i = 0; i < N; i++) {
+    const t = (i + 0.5) / N; let c;
+    if (W.ell) c = Math.max(W.tip, W.root * Math.sqrt(Math.max(0, 1 - Math.pow(t * 0.97, 2.2))));
+    else if (k) c = t < k ? W.root + (kc - W.root) * t / k : kc + (W.tip - kc) * (t - k) / (1 - k);
+    else c = W.root + (W.tip - W.root) * t;
+    a += c * half / N;
+  }
+  return 2 * a;
+};
+for (const [n, [Lr, Ar]] of Object.entries(REAL)) {
+  const f = F[n]; if (!f || !f.wing || f.swing) continue;
+  const W = f.wing, mine = wingArea(W), want = (Ar / (Lr * Lr)) * f.L * f.L * (BOOST[n] || 1);
+  const sc = Math.max(0.74, Math.min(1.22, want / mine));
+  if (Math.abs(sc - 1) < 0.03) continue;
+  const nw = { ...W, root: +(W.root * sc).toFixed(2), tip: +(W.tip * sc).toFixed(2) };
+  if (W.kc !== undefined) nw.kc = +(W.kc * sc).toFixed(2);
+  for (const key of ["sweep", "sweepIn", "sweepOut"]) if (W[key] !== undefined) nw[key] = +Math.atan(Math.tan(W[key]) * sc).toFixed(3);
+  F[n] = { ...f, wing: nw };
+}
+if (F.f22) F.f22 = mix(F.f22, { wing: { th: 0.26 } });
+
 // ---------------------------------------------------------------- MAPPING
 // id -> family (string) or [family, override]
 const M = {};
