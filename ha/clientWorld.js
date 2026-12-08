@@ -7,6 +7,7 @@
 
 import * as THREE from "three";
 import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
+import { applyGearLegs } from "./gearAnim.js";
 import { getPaintMaterials } from "./aircraftPaint.js";
 import { buildAircraftFromSpec as buildSpecBlocky, specDims, hasAircraftModel } from "./aircraftModels.js";
 import { buildAircraftFromSpec as buildSpecSculpt } from "./aircraftModels2.js";
@@ -2907,8 +2908,9 @@ export function createHeavyAirWorld(canvas) {
         }
       }
 
-      // Landing gear animation
+      // Landing gear animation: each leg folds on its own pivot (see applyGearLegs); wing-mounted legs go with a broken wing
       const gearDownVal = isLocalPred ? localPred.gearDown : Boolean(p.gd);
+      const gLegs = ent.meshObj.gearLegs;
       if (p.gb) {
         ent.gearAnim = 0;
         ent.meshObj.gearGroup.visible = false;
@@ -2917,15 +2919,23 @@ export function createHeavyAirWorld(canvas) {
         ent.meshObj.gearGroup.visible = true;
         ent.meshObj.gearGroup.scale.y = 1;
         ent.meshObj.gearGroup.position.y = 0;
+        if (gLegs && gLegs.length) applyGearLegs(gLegs, 1, wingLHp > 0, wingRHp > 0);
       } else {
         const tgtG = gearDownVal ? 1 : 0;
         const stepG = 1.65 * dt;
         if (ent.gearAnim < tgtG) ent.gearAnim = Math.min(tgtG, ent.gearAnim + stepG);
         else if (ent.gearAnim > tgtG) ent.gearAnim = Math.max(tgtG, ent.gearAnim - stepG);
 
-        ent.meshObj.gearGroup.visible = ent.gearAnim > 0.04;
-        ent.meshObj.gearGroup.scale.y = Math.max(0.05, ent.gearAnim);
-        ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
+        if (gLegs && gLegs.length) {
+          ent.meshObj.gearGroup.visible = ent.gearAnim > 0.02;
+          ent.meshObj.gearGroup.scale.y = 1;
+          ent.meshObj.gearGroup.position.y = 0;
+          applyGearLegs(gLegs, ent.gearAnim, wingLHp > 0, wingRHp > 0);
+        } else {        // legacy blocky models (no leg pivots): old squash animation
+          ent.meshObj.gearGroup.visible = ent.gearAnim > 0.04;
+          ent.meshObj.gearGroup.scale.y = Math.max(0.05, ent.gearAnim);
+          ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
+        }
       }
 
       // Onboard fires & engine smoke
