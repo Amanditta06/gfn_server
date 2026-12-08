@@ -703,11 +703,11 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   plane.gForce = (plane.gForce ?? 1.0) + (rawG - (plane.gForce ?? 1.0)) * Math.min(1, 8.5 * dt);
 
   const tierStep = clamp((def.tier || 1) - 1, 0, 9);
-  const gOnset = 4.2 + tierStep * 0.44;
-  const negOnset = -(1.6 + tierStep * 0.22);
-  const gRateScale = clamp(1.0 - tierStep * 0.078, 0.28, 1.0);
-  const gRecScale = 1.0 + tierStep * 0.14;
-  const glocDurScale = clamp(1.0 - tierStep * 0.068, 0.38, 1.0);
+  const gOnset = 4.9 + tierStep * 0.42;
+  const negOnset = -(2.1 + tierStep * 0.22);
+  const gRateScale = clamp(0.76 - tierStep * 0.042, 0.36, 0.80);
+  const gRecScale = 1.15 + tierStep * 0.15;
+  const glocDurScale = clamp(0.88 - tierStep * 0.055, 0.35, 0.90);
 
   if (plane.onGround || plane.isBot) {
     plane.gBlack = Math.max(0, (plane.gBlack || 0) - 0.55 * gRecScale * dt);
