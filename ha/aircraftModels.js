@@ -75,49 +75,51 @@ function buildFuselage(ctx, S, zTail, L) {
 }
 
 // ------------------------------------------------------------------ wings
-// W: { span, root, tip, y, z, th, sweep, dih, ell, segs, yprof, fwd }
+// Planform-accurate: leading-edge sweep (tan), piecewise chord (root -> kink -> tip), real segment yaw so edges are straight.
+// W: { span, root, tip, y, z, th, sweep, sweepIn, sweepOut, crank, kc, dih, ell, segs, yprof }
 function buildWing(ctx, W, S) {
   const half = W.span * 0.5;
-  const n = W.segs || 4;
-  const out = [];
-  const swp = W.sweep || 0;
-  const tanS = Math.tan(swp);
   const th = W.th || 0.24;
-  const rootChord = W.root, tipChord = W.tip;
+  const rootC = W.root, tipC = W.tip;
   const dih = W.dih || 0;
+  const k = W.crank || 0, kx = k * half, kc = W.kc ?? rootC * 0.62;
+  const n = Math.min(12, Math.max(W.segs || 4, Math.ceil(half / 1.3)));
+  const tIn = Math.tan(W.sweepIn ?? W.sweep ?? 0);
+  const tOut = Math.tan(k ? (W.sweepOut ?? W.sweep ?? 0) : (W.sweep ?? 0));
+  const chordAt = (x) => {
+    const t = clamp(x / half, 0, 1);
+    if (W.ell) return Math.max(tipC, rootC * Math.sqrt(Math.max(0, 1 - Math.pow(t * 0.97, 2.2))));
+    if (k) return t < k ? lerp(rootC, kc, t / k) : lerp(kc, tipC, (t - k) / (1 - k));
+    return lerp(rootC, tipC, t);
+  };
+  const leBack = (x) => {
+    let b = k ? (x <= kx ? x * tIn : kx * tIn + (x - kx) * tOut) : x * tOut;
+    if (W.ell) b += (rootC - chordAt(x)) * 0.25;
+    return b;
+  };
+  const zMid = (x) => W.z + rootC * 0.5 - leBack(x) - chordAt(x) * 0.5;
+  const out = [];
+  const insI = Math.max(1, Math.round(n * 0.4));
+  const tipFrom = Math.max(1, Math.ceil(n * 0.25));
   for (let i = 0; i < n; i++) {
-    const t0 = i / n, t1 = (i + 1) / n, tm = (t0 + t1) / 2;
-    let c0, c1;
-    if (W.ell) {
-      const ch = (t) => Math.max(tipChord, rootChord * Math.sqrt(Math.max(0, 1 - Math.pow(t * 0.97, 2.2))));
-      c0 = ch(t0); c1 = ch(t1);
-    } else if (W.crank) {   // cranked arrow (delta with kink): root chord stays long until crank
-      const k = W.crank;
-      const ch = (t) => t < k ? lerp(rootChord, rootChord * 0.62, t / k) : lerp(rootChord * 0.62, tipChord, (t - k) / (1 - k));
-      c0 = ch(t0); c1 = ch(t1);
-    } else {
-      c0 = lerp(rootChord, tipChord, t0); c1 = lerp(rootChord, tipChord, t1);
-    }
-    const cm = (c0 + c1) * 0.5;
-    const xm = half * tm;
-    const segSweep = W.crank ? (tm < W.crank ? (W.sweepIn ?? 1.05) : (W.sweepOut ?? 0.5)) : swp;
-    const tanSeg = Math.tan(segSweep);
-    const zLE = W.z + rootChord * 0.5 - (W.crank ? tanSeg * xm * 0.75 : tanS * xm);
-    const zc = zLE - cm * 0.5;
-    const yo = (W.yprof ? W.yprof[Math.min(W.yprof.length - 1, i)] : 0) + Math.tan(dih) * xm;
-    const segLen = (half / n) * 1.07 / Math.max(0.6, Math.cos(segSweep * 0.5));
-    const thick = th * (1 - 0.42 * tm);
-    const yaw = (W.crank ? segSweep : swp) * 0.5;
-    const grp = i === 0 ? null : null;
+    const x0 = (i / n) * half, x1 = ((i + 1) / n) * half, xm = (x0 + x1) / 2;
+    const dx = x1 - x0, dz = zMid(x1) - zMid(x0);
+    const ang = Math.atan2(-dz, dx);
+    const len = Math.hypot(dx, dz) * 1.07 + 0.04;
+    const c = chordAt(xm);
+    const depth = Math.max(0.3, c * Math.cos(ang));
+    const zc = (zMid(x0) + zMid(x1)) / 2;
+    const yo = (W.yprof ? W.yprof[Math.min(W.yprof.length - 1, Math.floor((i / n) * W.yprof.length))] : 0) + Math.tan(dih) * xm;
+    const thick = th * (1 - 0.42 * (xm / half));
     for (const sg of sgnList) {
-      const parent = i === 0 ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
-      bx(ctx, parent, ctx.base, segLen, thick, cm, sg * xm, W.y + yo, zc, 0, -sg * yaw, sg * dih);
-      if (i === 1 || (n <= 2 && i === n - 1)) ctx.H.addWingInsignia(parent, ctx.def.nation, sg * xm, W.y + yo + thick * 0.02, zc, thick);
-      if (i === n - 1) bx(ctx, parent, ctx.teamMat, segLen * 0.42, thick * 1.08, cm * 0.92, sg * (xm + segLen * 0.32), W.y + yo, zc - 0.04, 0, -sg * yaw, sg * dih);
+      const parent = i < tipFrom ? ctx.root : (sg > 0 ? ctx.wingLTip : ctx.wingRTip);
+      bx(ctx, parent, ctx.base, len, thick, depth, sg * xm, W.y + yo, zc, 0, sg * ang, sg * dih);
+      if (i === insI) ctx.H.addWingInsignia(parent, ctx.def.nation, sg * xm, W.y + yo + thick * 0.02, zc, thick);
+      if (i === n - 1) bx(ctx, parent, ctx.teamMat, len * 0.4, thick * 1.08, depth * 0.94, sg * (xm + len * 0.3 * Math.cos(ang)), W.y + yo, zc - 0.04, 0, sg * ang, sg * dih);
     }
-    out.push({ xm, cm, zc, y: W.y + yo, len: segLen, thick });
+    out.push({ xm, cm: c, zc, y: W.y + yo, len, thick });
   }
-  ctx.wingInfo = { half, y: W.y, z: W.z, segs: out, root: rootChord };
+  ctx.wingInfo = { half, y: W.y, z: W.z, segs: out, root: rootC };
   return out;
 }
 
@@ -547,7 +549,7 @@ function buildJet(ctx, S) {
     bx(ctx, ctx.root, ctx.base, fW.w * 1.05, W.th * 1.05, W.root * 0.98, 0, W.y, W.z - 0.02);   // wing-root blend
   } else {
     // pure flying wing (Ho 229): wide body + tapered wings
-    buildWing(ctx, { ...W, root: S.fw * 1.4, th: 0.5 }, S);
+    buildWing(ctx, { ...W, th: 0.42 }, S);
     ctx.wingInfo = ctx.wingInfo;
   }
 
