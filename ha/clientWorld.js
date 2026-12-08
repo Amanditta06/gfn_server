@@ -10,8 +10,8 @@ import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
 import { getPaintMaterials } from "./aircraftPaint.js";
 import { buildAircraftFromSpec as buildSpecBlocky, specDims, hasAircraftModel } from "./aircraftModels.js";
 import { buildAircraftFromSpec as buildSpecSculpt } from "./aircraftModels2.js";
-// Sculpt (smooth) models test: add ?sculpt=1 to the URL (or localStorage.ha_sculpt = "1")
-const USE_SCULPT = (() => { try { return /[?&]sculpt=1/.test(location.search) || localStorage.getItem("ha_sculpt") === "1"; } catch (e) { return false; } })();
+// Sculpt (smooth) models are the DEFAULT now. Force the old blocky models with ?sculpt=0 (or localStorage.ha_sculpt = "0").
+const USE_SCULPT = (() => { try { if (/[?&]sculpt=0/.test(location.search) || localStorage.getItem("ha_sculpt") === "0") return false; } catch (e) {} return true; })();
 const buildAircraftFromSpec = (...a) => (USE_SCULPT ? buildSpecSculpt : buildSpecBlocky)(...a);
 import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
 
