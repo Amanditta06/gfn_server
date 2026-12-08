@@ -7,6 +7,8 @@
 
 import * as THREE from "three";
 import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
+import { getPaintMaterials } from "./aircraftPaint.js";
+import { buildAircraftFromSpec, specDims, hasAircraftModel } from "./aircraftModels.js";
 import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
 
 patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile)
@@ -1255,16 +1257,23 @@ function buildBlockyPlaneMeshRaw(aircraftId, team = "blue", skinId = "default") 
   const id = def.id;
   const { colorBase, colorAccent } = resolveAircraftColors(def, skinId);
 
-  const baseMat   = getSolidMat(colorBase, 14);
-  const accentMat = getSolidMat(colorAccent, 20);
+  const isJetModel = def.isJet || String(def.shape || "").startsWith("jet_");
+  const heavyModel = /b1b|tu160|h6k|vulcan|b17|b24|lancaster|halifax|he177|pe8|g8n/.test(id);
+  const paintDims = isJetModel ? (heavyModel ? { zBack: -7.6, zFront: 7.4 } : { zBack: -5.6, zFront: 5.4 }) : (heavyModel ? { zBack: -6.5, zFront: 6.0 } : { zBack: -4.5, zFront: 4.0 });
+  const specD = hasAircraftModel(id) ? specDims(id) : null;
+  const paintMats = getPaintMaterials(def, skinId, AIRCRAFT_SKINS, specD || paintDims);
+  if (specD) {
+    const H = { addBox, getSolidMat, buildPropellerPivot, buildAfterburnerPlume, buildVaporCone, addWingInsignia,
+      M: { MAT_GLASS, MAT_STEALTH_GLASS, MAT_DARK_STEEL, MAT_NOZZLE, MAT_RADIATOR, MAT_EXHAUST, MAT_TIRE, MAT_GUN_BARREL, MAT_WHITE, MAT_WOOD } };
+    try {
+      const built = buildAircraftFromSpec(H, def, team, () => paintMats);
+      if (built) return built;
+    } catch (e) { console.warn("spec model failed", id, e); }
+  }
+  const baseMat   = paintMats.base;
+  const accentMat = paintMats.accent;
   const teamMat   = getSolidMat(team === "red" ? "#ef4444" : "#3b82f6");
-  const bellyMat  = getSolidMat(
-    id === "p51d_mustang" || id === "chn_p51k" ? "#e2e8f0" :
-    id === "a6m2_zero"    ? "#b8bdb0" :
-    def.nation === "germany" ? "#94a3b8" :
-    def.nation === "ussr"    ? "#7dd3fc" : "#9ca3af",
-    10
-  );
+  const bellyMat  = paintMats.base;
 
   if (def.isJet || String(def.shape || "").startsWith("jet_")) {
     return buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat);
