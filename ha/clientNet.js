@@ -182,20 +182,20 @@ function renderPropLoop(sr, rnd) {
   const n = sr, pulses = 50;
   const d = new Float32Array(n);
   for (let k = 0; k < pulses; k++) {
-    const jitter = (rnd() - 0.5) * 0.06 / pulses;
-    const amp = (0.72 + rnd() * 0.55) * (k % 3 === 0 ? 1.18 : 0.92);
+    const jitter = (rnd() - 0.5) * 0.03 / pulses;
+    const amp = (0.92 + rnd() * 0.16) * (k % 3 === 0 ? 1.05 : 0.98);
     const start = Math.floor((k / pulses + jitter) * sr);
     const len = Math.floor(0.032 * sr);
     for (let j = 0; j < len; j++) {
       const t = j / sr;
-      let v = (rnd() * 2 - 1) * 0.5 * Math.exp(-t / 0.0045);
+      let v = (rnd() * 2 - 1) * 0.18 * Math.exp(-t / 0.0045);
       v += Math.sin(2 * Math.PI * 92 * t) * Math.exp(-t / 0.011) * 0.95;
       v += Math.sin(2 * Math.PI * 188 * t + 0.6) * Math.exp(-t / 0.007) * 0.5;
       v += Math.sin(2 * Math.PI * 305 * t + 1.1) * Math.exp(-t / 0.005) * 0.32;
       d[(start + j + n) % n] += v * amp;
     }
   }
-  dspLowpass(d, 2400, sr);
+  dspLowpass(d, 1500, sr);
   return dspNormalize(d, 0.8);
 }
 
@@ -227,31 +227,33 @@ function renderCannon(sr, rnd) {
 }
 
 function renderHitSelf(sr, rnd) {
-  const n = Math.floor(sr * 0.45), d = new Float32Array(n);
-  const noise = dspLowpass(dspWhite(n, rnd), 3200, sr);
-  const partials = [[410, 0.05], [980, 0.035], [1630, 0.028], [2470, 0.02]];
+  // dull metallic crunch: filtered noise + body thump, no ringing partials
+  const n = Math.floor(sr * 0.32), d = new Float32Array(n);
+  const noise = dspLowpass(dspWhite(n, rnd), 2200, sr);
+  const grit = dspHighpass(dspWhite(n, rnd), 1500, sr);
   for (let i = 0; i < n; i++) {
     const t = i / sr;
-    let v = noise[i] * Math.exp(-t / 0.018) * 1.0;
-    for (const [f, tau] of partials) v += Math.sin(2 * Math.PI * f * t + f) * Math.exp(-t / tau) * 0.28;
-    v += Math.sin(2 * Math.PI * (150 - 180 * t) * t) * Math.exp(-t / 0.05) * 0.7;
+    let v = noise[i] * Math.exp(-t / 0.035) * 1.1 + grit[i] * Math.exp(-t / 0.008) * 0.5;
+    v += Math.sin(2 * Math.PI * (135 - 220 * t) * t) * Math.exp(-t / 0.045) * 0.9;
+    if (t > 0.03 && t < 0.07) v += (rnd() * 2 - 1) * 0.18 * Math.exp(-(t - 0.03) / 0.012); // secondary rattle
     d[i] = v;
   }
   return dspNormalize(d, 0.9);
 }
 
-function renderPing(sr, notes) {
-  // soft metallic "tink": a few slightly inharmonic partials with fast decay
-  const dur = 0.5, n = Math.floor(sr * dur), d = new Float32Array(n);
-  for (const [f0, at, vol] of notes) {
-    for (const [mul, tau, a] of [[1, 0.09, 1], [2.76, 0.05, 0.45], [5.4, 0.03, 0.22]]) {
-      for (let i = Math.floor(at * sr); i < n; i++) {
-        const t = i / sr - at;
-        d[i] += Math.sin(2 * Math.PI * f0 * mul * t) * Math.exp(-t / tau) * a * vol * Math.min(1, t / 0.002);
-      }
+function renderTap(sr, rnd, taps) {
+  // short dry "thud + tick" (hit marker / kill) - no tonal ring
+  const n = Math.floor(sr * 0.3), d = new Float32Array(n);
+  for (const [at, amp, hz] of taps) {
+    const s = Math.floor(at * sr);
+    for (let i = s; i < n; i++) {
+      const t = (i - s) / sr;
+      d[i] += (Math.sin(2 * Math.PI * (hz - hz * 1.6 * t) * t) * Math.exp(-t / 0.035) * 0.9 +
+               (rnd() * 2 - 1) * Math.exp(-t / 0.004) * 0.35) * amp * Math.min(1, t / 0.0015);
     }
   }
-  return dspNormalize(d, 0.8);
+  dspLowpass(d, 2600, sr);
+  return dspNormalize(d, 0.85);
 }
 
 function renderExplosion(sr, rnd) {
@@ -423,14 +425,14 @@ function createAudioEngine() {
         return b;
       };
       pink = mk(dspPink(sr * 4, rnd));
-      crackleBuf = mk(dspSmoothRandom(sr * 2, 34, sr, rnd, 1.6));
+      crackleBuf = mk(dspSmoothRandom(sr * 2, 26, sr, rnd, 1.0));
       buffetBuf = mk(dspSmoothRandom(sr * 2, 13, sr, rnd, 1.0));
       propLoopBuf = mk(renderPropLoop(sr, rnd));
       oneShots.mg = [mk(renderMg(sr, rnd)), mk(renderMg(sr, rnd)), mk(renderMg(sr, rnd))];
       oneShots.cannon = [mk(renderCannon(sr, rnd)), mk(renderCannon(sr, rnd))];
       oneShots.hit_self = [mk(renderHitSelf(sr, rnd)), mk(renderHitSelf(sr, rnd))];
-      oneShots.hit_confirm = [mk(renderPing(sr, [[1560, 0, 1]]))];
-      oneShots.kill = [mk(renderPing(sr, [[880, 0, 1], [1318, 0.11, 1]]))];
+      oneShots.hit_confirm = [mk(renderTap(sr, rnd, [[0, 1, 320]]))];
+      oneShots.kill = [mk(renderTap(sr, rnd, [[0, 0.8, 240], [0.085, 1, 330]]))];
       oneShots.explode = [mk(renderExplosion(sr, rnd)), mk(renderExplosion(sr, rnd))];
       oneShots.land_clean = [mk(renderTouchdown(sr, rnd, false))];
       oneShots.land_forced = [mk(renderTouchdown(sr, rnd, true))];
@@ -536,13 +538,13 @@ function createAudioEngine() {
     abSrc = loopSrc(pink, 0.8);
     abFilter = biquad("lowpass", 380, 0.7);
     abGain = gainNode(0);
-    abModGain = gainNode(0.55);
+    abModGain = gainNode(0.85);
     abSrc.connect(abFilter);
     abFilter.connect(abModGain);
     abModGain.connect(abGain);
     abGain.connect(masterGain);
     const abMod = loopSrc(crackleBuf, 1.0);
-    const abModDepth = gainNode(0.5);
+    const abModDepth = gainNode(0.12);
     abMod.connect(abModDepth);
     abModDepth.connect(abModGain.gain);
 
