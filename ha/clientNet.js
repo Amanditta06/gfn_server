@@ -92,24 +92,282 @@ export function createNetClient({ onOpen, onClose, onMessage } = {}) {
 }
 
 // ==================== PROCEDURAL WEBAUDIO SYNTHESIZER (ZERO EXTERNAL ASSETS) ====================
+// ---------------------------------------------------------------------------
+// Procedural sample rendering (pure JS -> Float32Array). Everything is "recorded" once at start-up
+// from physical-ish models (exhaust pulses, pink noise, N-waves, resonances) instead of raw oscillators.
+// ---------------------------------------------------------------------------
+function makeRng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+function dspNormalize(d, peak = 0.9) {
+  let m = 0;
+  for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > m) m = a; }
+  if (m > 1e-9) { const k = peak / m; for (let i = 0; i < d.length; i++) d[i] *= k; }
+  return d;
+}
+
+function dspLowpass(d, fc, sr) {
+  const a = 1 - Math.exp(-2 * Math.PI * fc / sr);
+  let y = 0;
+  for (let i = 0; i < d.length; i++) { y += a * (d[i] - y); d[i] = y; }
+  return d;
+}
+
+function dspHighpass(d, fc, sr) {
+  const a = Math.exp(-2 * Math.PI * fc / sr);
+  let y = 0, x1 = 0;
+  for (let i = 0; i < d.length; i++) { const x = d[i]; y = a * (y + x - x1); x1 = x; d[i] = y; }
+  return d;
+}
+
+// lowpass whose cutoff follows fcAt(t) (seconds)
+function dspSweepLowpass(d, fcAt, sr) {
+  let y = 0;
+  for (let i = 0; i < d.length; i++) {
+    const a = 1 - Math.exp(-2 * Math.PI * Math.max(20, fcAt(i / sr)) / sr);
+    y += a * (d[i] - y);
+    d[i] = y;
+  }
+  return d;
+}
+
+function dspPink(n, rnd) {
+  const d = new Float32Array(n);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < n; i++) {
+    const w = rnd() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.96900 * b2 + w * 0.1538520;
+    b3 = 0.86650 * b3 + w * 0.3104856;
+    b4 = 0.55000 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.0168980;
+    d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+    b6 = w * 0.115926;
+  }
+  return d;
+}
+
+function dspWhite(n, rnd) {
+  const d = new Float32Array(n);
+  for (let i = 0; i < n; i++) d[i] = rnd() * 2 - 1;
+  return d;
+}
+
+// Smooth random 0..1 control signal (for crackle / buffet / flutter modulation). Loops seamlessly.
+function dspSmoothRandom(n, rateHz, sr, rnd, sharp = 1) {
+  const pts = Math.max(4, Math.round(n / sr * rateHz));
+  const knots = new Float32Array(pts);
+  for (let i = 0; i < pts; i++) knots[i] = Math.pow(rnd(), sharp);
+  const d = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / n) * pts;
+    const i0 = Math.floor(x) % pts, i1 = (i0 + 1) % pts;
+    const f = x - Math.floor(x);
+    const s = f * f * (3 - 2 * f);
+    d[i] = knots[i0] * (1 - s) + knots[i1] * s;
+  }
+  return d;
+}
+
+// Loopable piston-engine exhaust train: 50 irregular firing pulses per second (1 s loop).
+function renderPropLoop(sr, rnd) {
+  const n = sr, pulses = 50;
+  const d = new Float32Array(n);
+  for (let k = 0; k < pulses; k++) {
+    const jitter = (rnd() - 0.5) * 0.06 / pulses;
+    const amp = (0.72 + rnd() * 0.55) * (k % 3 === 0 ? 1.18 : 0.92);
+    const start = Math.floor((k / pulses + jitter) * sr);
+    const len = Math.floor(0.032 * sr);
+    for (let j = 0; j < len; j++) {
+      const t = j / sr;
+      let v = (rnd() * 2 - 1) * 0.5 * Math.exp(-t / 0.0045);
+      v += Math.sin(2 * Math.PI * 92 * t) * Math.exp(-t / 0.011) * 0.95;
+      v += Math.sin(2 * Math.PI * 188 * t + 0.6) * Math.exp(-t / 0.007) * 0.5;
+      v += Math.sin(2 * Math.PI * 305 * t + 1.1) * Math.exp(-t / 0.005) * 0.32;
+      d[(start + j + n) % n] += v * amp;
+    }
+  }
+  dspLowpass(d, 2400, sr);
+  return dspNormalize(d, 0.8);
+}
+
+function renderMg(sr, rnd) {
+  const n = Math.floor(sr * 0.22), d = new Float32Array(n);
+  const crack = dspHighpass(dspWhite(n, rnd), 900, sr);
+  const body = dspLowpass(dspWhite(n, rnd), 1400, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const thump = Math.sin(2 * Math.PI * (210 - 700 * t) * t) * Math.exp(-t / 0.018);
+    d[i] = crack[i] * Math.exp(-t / 0.0028) * 1.0 + body[i] * Math.exp(-t / 0.028) * 0.85 + thump * 0.55;
+    if (t > 0.045 && t < 0.075) d[i] += (rnd() * 2 - 1) * 0.07 * Math.exp(-(t - 0.045) / 0.01); // bolt clack
+  }
+  return dspNormalize(d, 0.9);
+}
+
+function renderCannon(sr, rnd) {
+  const n = Math.floor(sr * 0.55), d = new Float32Array(n);
+  const crack = dspHighpass(dspWhite(n, rnd), 500, sr);
+  const body = dspLowpass(dspWhite(n, rnd), 900, sr);
+  const tail = dspLowpass(dspWhite(n, rnd), 380, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const thump = Math.sin(2 * Math.PI * (130 - 260 * t) * t) * Math.exp(-t / 0.05);
+    d[i] = crack[i] * Math.exp(-t / 0.004) * 1.0 + body[i] * Math.exp(-t / 0.05) * 1.1 +
+           thump * 0.9 + tail[i] * Math.exp(-t / 0.16) * 0.8;
+  }
+  return dspNormalize(d, 0.92);
+}
+
+function renderHitSelf(sr, rnd) {
+  const n = Math.floor(sr * 0.45), d = new Float32Array(n);
+  const noise = dspLowpass(dspWhite(n, rnd), 3200, sr);
+  const partials = [[410, 0.05], [980, 0.035], [1630, 0.028], [2470, 0.02]];
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    let v = noise[i] * Math.exp(-t / 0.018) * 1.0;
+    for (const [f, tau] of partials) v += Math.sin(2 * Math.PI * f * t + f) * Math.exp(-t / tau) * 0.28;
+    v += Math.sin(2 * Math.PI * (150 - 180 * t) * t) * Math.exp(-t / 0.05) * 0.7;
+    d[i] = v;
+  }
+  return dspNormalize(d, 0.9);
+}
+
+function renderPing(sr, notes) {
+  // soft metallic "tink": a few slightly inharmonic partials with fast decay
+  const dur = 0.5, n = Math.floor(sr * dur), d = new Float32Array(n);
+  for (const [f0, at, vol] of notes) {
+    for (const [mul, tau, a] of [[1, 0.09, 1], [2.76, 0.05, 0.45], [5.4, 0.03, 0.22]]) {
+      for (let i = Math.floor(at * sr); i < n; i++) {
+        const t = i / sr - at;
+        d[i] += Math.sin(2 * Math.PI * f0 * mul * t) * Math.exp(-t / tau) * a * vol * Math.min(1, t / 0.002);
+      }
+    }
+  }
+  return dspNormalize(d, 0.8);
+}
+
+function renderExplosion(sr, rnd) {
+  const dur = 2.6, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const body = dspSweepLowpass(dspPink(n, rnd), (t) => 2600 * Math.exp(-t * 3.0) + 70, sr);
+  const crack = dspHighpass(dspWhite(n, rnd), 700, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const sub = Math.sin(2 * Math.PI * (72 - 30 * (1 - Math.exp(-t * 2.2))) * t) * Math.exp(-t / 0.55);
+    const rise = Math.min(1, t / 0.012);
+    d[i] = (crack[i] * Math.exp(-t / 0.014) * 0.9 + body[i] * Math.exp(-t / 0.62) * 3.2 + sub * 0.85) * rise;
+  }
+  // falling debris: sparse clicks decaying over ~1.6 s
+  for (let k = 0; k < 90; k++) {
+    const at = 0.08 + Math.pow(rnd(), 1.6) * 1.7, s = Math.floor(at * sr), amp = (0.12 + rnd() * 0.3) * Math.exp(-at / 0.9);
+    for (let j = 0; j < 220 && s + j < n; j++) d[s + j] += (rnd() * 2 - 1) * amp * Math.exp(-j / 55);
+  }
+  return dspNormalize(d, 0.95);
+}
+
+// N-wave sonic boom: sharp over-pressure, linear decay through under-pressure, snap back; then a rolling rumble.
+function renderSonicBoom(sr, rnd) {
+  const dur = 3.6, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const addN = (at, amp, len) => {
+    const s = Math.floor(at * sr), L = Math.floor(len * sr);
+    for (let j = 0; j < L && s + j < n; j++) {
+      const x = j / L;
+      const rise = Math.min(1, j / (0.0009 * sr));
+      d[s + j] += amp * rise * (1 - 2 * x) * (x < 0.97 ? 1 : (1 - x) / 0.03);
+    }
+  };
+  addN(0.0, 1.0, 0.095);
+  addN(0.074, 0.62, 0.085);       // tail shock
+  dspLowpass(d, 3800, sr);
+  const rumble = dspSweepLowpass(dspPink(n, rnd), (t) => 330 * Math.exp(-t * 1.5) + 60, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const roll = (1 - Math.exp(-t / 0.05)) * Math.exp(-t / 0.95);
+    const sub = Math.sin(2 * Math.PI * (58 - 14 * Math.min(1, t / 1.5)) * t) * Math.exp(-t / 0.7);
+    d[i] += rumble[i] * roll * 4.0 + sub * 0.5 * (1 - Math.exp(-t / 0.03));
+  }
+  return dspNormalize(d, 0.95);
+}
+
+function renderMissileLaunch(sr, rnd) {
+  const dur = 2.0, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const n1 = dspPink(n, rnd), n2 = dspWhite(n, rnd);
+  let y1 = 0, y2 = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const fc = 700 + 2600 * Math.exp(-t * 2.2), a = 1 - Math.exp(-2 * Math.PI * fc / sr);
+    y1 += a * (n1[i] * 3.2 - y1);
+    y2 += (1 - Math.exp(-2 * Math.PI * 5200 / sr)) * (n2[i] - y2);
+    const env = Math.min(1, t / 0.035) * Math.exp(-t / 0.75);
+    d[i] = (y1 * 1.0 + (n2[i] - y2) * 0.12) * env + Math.sin(2 * Math.PI * 62 * t) * 0.22 * Math.exp(-t / 0.5);
+  }
+  return dspNormalize(d, 0.85);
+}
+
+function renderFlare(sr, rnd) {
+  const dur = 0.9, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const hiss = dspHighpass(dspWhite(n, rnd), 1800, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    d[i] = hiss[i] * Math.min(1, t / 0.02) * Math.exp(-t / 0.28) * (0.75 + 0.25 * Math.sin(t * 190));
+    if (rnd() < 0.012 * Math.exp(-t / 0.4)) d[i] += (rnd() * 2 - 1) * 0.9;  // sparkler crackle
+  }
+  return dspNormalize(d, 0.7);
+}
+
+function renderTouchdown(sr, rnd, hard) {
+  const dur = hard ? 0.9 : 0.4, n = Math.floor(sr * dur), d = new Float32Array(n);
+  const rub = dspLowpass(dspWhite(n, rnd), hard ? 700 : 1900, sr);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const thump = Math.sin(2 * Math.PI * (hard ? 70 : 105) * t) * Math.exp(-t / (hard ? 0.09 : 0.04));
+    d[i] = rub[i] * Math.exp(-t / (hard ? 0.28 : 0.1)) * (hard ? 1.7 : 1.0) + thump * (hard ? 1.0 : 0.7);
+    if (hard) {
+      const g = 0.5 + 0.5 * Math.sin(t * 95 + Math.sin(t * 31) * 4); // scrape / rattle
+      d[i] += (rnd() * 2 - 1) * 0.16 * g * Math.exp(-t / 0.4);
+    }
+  }
+  return dspNormalize(d, 0.85);
+}
+
+function renderReverbIR(sr, rnd, ch) {
+  const dur = 1.9, n = Math.floor(sr * dur), d = new Float32Array(n);
+  for (let i = 0; i < n; i++) d[i] = (rnd() * 2 - 1) * Math.exp(-(i / sr) / 0.42);
+  dspSweepLowpass(d, (t) => 7000 * Math.exp(-t * 1.8) + 500 + ch * 60, sr);
+  for (let i = 0; i < Math.floor(0.004 * sr); i++) d[i] *= i / (0.004 * sr);
+  return d;
+}
+
 function createAudioEngine() {
   let ctx = null;
   let masterGain = null;
-  let noiseBuf = null;
+  let sfxBus = null;
+  let reverbIn = null;
   let muted = false;
+  let pink = null, crackleBuf = null, buffetBuf = null, propLoopBuf = null;
+  const oneShots = {};
 
-  // Continuous local engine nodes (Prop + Jet + Stall Buffet)
+  // Continuous local engine nodes (Prop + Jet + wind + Stall Buffet)
   let engInit = false;
-  let propOsc = null, propSubOsc = null, propFilter = null, propGain = null;
-  let jetNoise = null, jetFilter = null, jetGain = null;
-  let jetWhineOsc = null, jetWhineGain = null;
-  let abNoise = null, abFilter = null, abGain = null;
-  let stallNoise = null, stallFilter = null, stallGain = null;
+  let propSrc = null, propFilter = null, propGain = null, propChopFilter = null, propChopGain = null;
+  let jetSrc = null, jetFilter = null, jetGain = null, jetHissFilter = null, jetHissGain = null;
+  let jetWhineOscs = [], jetWhineGain = null;
+  let abSrc = null, abFilter = null, abGain = null, abModGain = null;
+  let windSrc = null, windFilter = null, windGain = null;
+  let stallSrc = null, stallFilter = null, stallGain = null;
 
-  // Continuous nearby-aircraft external audio (1 prop bus + 1 jet bus -> zero GC!)
-  let nearPropOsc = null, nearPropFilter = null, nearPropGain = null;
-  let nearJetNoise = null, nearJetFilter = null, nearJetGain = null;
-  let nearJetWhine = null, nearJetWhineGain = null;
+  // Continuous nearby-aircraft external audio (1 prop bus + 1 jet bus + supersonic-passage whistle)
+  let nearPropSrc = null, nearPropFilter = null, nearPropGain = null;
+  let nearJetSrc = null, nearJetFilter = null, nearJetGain = null, nearJetHissFilter = null, nearJetHissGain = null;
+  let nearWhineOscs = [], nearJetWhineGain = null;
+  let whistleOsc = null, whistleNoiseFilter = null, whistleGain = null, whistleNoiseGain = null, whistleLfo = null;
 
   // Continuous IR / Radar missile seeker tone
   let seekerOsc = null, seekerGain = null;
@@ -127,17 +385,58 @@ function createAudioEngine() {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       ctx = new AudioCtx();
+      // master -> soft limiter -> speakers (protects against clipping when many sounds stack)
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -9;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 6;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.18;
+      limiter.connect(ctx.destination);
       masterGain = ctx.createGain();
       masterGain.gain.value = muted ? 0 : 0.72;
-      masterGain.connect(ctx.destination);
+      masterGain.connect(limiter);
 
-      // Shared 2-second white noise buffer
       const sr = ctx.sampleRate;
-      noiseBuf = ctx.createBuffer(1, sr * 2, sr);
-      const data = noiseBuf.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
+      const rnd = makeRng(0x5eed1234);
+
+      // shared reverb (outdoor-ish tail) for explosions, guns, booms
+      const conv = ctx.createConvolver();
+      const irL = renderReverbIR(sr, rnd, 0), irR = renderReverbIR(sr, rnd, 1);
+      const ir = ctx.createBuffer(2, irL.length, sr);
+      ir.copyToChannel(irL, 0); ir.copyToChannel(irR, 1);
+      conv.buffer = ir;
+      reverbIn = ctx.createGain();
+      reverbIn.gain.value = 1;
+      const reverbOut = ctx.createGain();
+      reverbOut.gain.value = 0.55;
+      reverbIn.connect(conv);
+      conv.connect(reverbOut);
+      reverbOut.connect(masterGain);
+      sfxBus = ctx.createGain();
+      sfxBus.gain.value = 1;
+      sfxBus.connect(masterGain);
+
+      const mk = (data) => {
+        const b = ctx.createBuffer(1, data.length, sr);
+        b.copyToChannel(data, 0);
+        return b;
+      };
+      pink = mk(dspPink(sr * 4, rnd));
+      crackleBuf = mk(dspSmoothRandom(sr * 2, 34, sr, rnd, 1.6));
+      buffetBuf = mk(dspSmoothRandom(sr * 2, 13, sr, rnd, 1.0));
+      propLoopBuf = mk(renderPropLoop(sr, rnd));
+      oneShots.mg = [mk(renderMg(sr, rnd)), mk(renderMg(sr, rnd)), mk(renderMg(sr, rnd))];
+      oneShots.cannon = [mk(renderCannon(sr, rnd)), mk(renderCannon(sr, rnd))];
+      oneShots.hit_self = [mk(renderHitSelf(sr, rnd)), mk(renderHitSelf(sr, rnd))];
+      oneShots.hit_confirm = [mk(renderPing(sr, [[1560, 0, 1]]))];
+      oneShots.kill = [mk(renderPing(sr, [[880, 0, 1], [1318, 0.11, 1]]))];
+      oneShots.explode = [mk(renderExplosion(sr, rnd)), mk(renderExplosion(sr, rnd))];
+      oneShots.land_clean = [mk(renderTouchdown(sr, rnd, false))];
+      oneShots.land_forced = [mk(renderTouchdown(sr, rnd, true))];
+      oneShots.missile_launch = [mk(renderMissileLaunch(sr, rnd))];
+      oneShots.flare = [mk(renderFlare(sr, rnd))];
+      oneShots.sonic_boom = [mk(renderSonicBoom(sr, rnd)), mk(renderSonicBoom(sr, rnd))];
     }
     if (ctx.state === "suspended") {
       ctx.resume().catch(() => {});
@@ -146,117 +445,181 @@ function createAudioEngine() {
     return ctx;
   }
 
-  function makeLoopedNoise() {
+  function loopSrc(buffer, rate = 1) {
     const src = ctx.createBufferSource();
-    src.buffer = noiseBuf;
+    src.buffer = buffer;
     src.loop = true;
-    src.start();
+    src.playbackRate.value = rate;
+    // each looping source starts at a random offset so layers never phase-lock
+    src.start(0, Math.random() * Math.max(0.1, buffer.duration - 0.05));
     return src;
+  }
+
+  function biquad(type, freq, q = 0.7) {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    return f;
+  }
+
+  function gainNode(v = 0) {
+    const g = ctx.createGain();
+    g.gain.value = v;
+    return g;
+  }
+
+  // slow organic wobble (RPM hunting / turbulence) applied to an AudioParam
+  function wobble(param, depth, hz, type = "sine") {
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = hz;
+    const g = ctx.createGain();
+    g.gain.value = depth;
+    o.connect(g);
+    g.connect(param);
+    o.start();
+    return o;
   }
 
   function initContinuousNodes() {
     if (!ctx || engInit) return;
     engInit = true;
 
-    // 1. Local Propeller Engine
-    propOsc = ctx.createOscillator();
-    propOsc.type = "sawtooth";
-    propOsc.frequency.value = 52;
-
-    propSubOsc = ctx.createOscillator();
-    propSubOsc.type = "triangle";
-    propSubOsc.frequency.value = 26;
-
-    propFilter = ctx.createBiquadFilter();
-    propFilter.type = "lowpass";
-    propFilter.frequency.value = 240;
-
-    propGain = ctx.createGain();
-    propGain.gain.value = 0;
-
-    propOsc.connect(propFilter);
-    propSubOsc.connect(propFilter);
+    // 1. Local piston engine: exhaust-pulse loop (pitch = RPM) + prop wash + RPM hunting
+    propSrc = loopSrc(propLoopBuf, 1.0);
+    propFilter = biquad("lowpass", 900, 0.8);
+    propGain = gainNode(0);
+    propSrc.connect(propFilter);
     propFilter.connect(propGain);
     propGain.connect(masterGain);
-    propOsc.start();
-    propSubOsc.start();
+    wobble(propSrc.playbackRate, 0.012, 0.8);
+    wobble(propSrc.playbackRate, 0.006, 6.3);
 
-    // 2. Local Jet Turbine Roar + Compressor Whine + Afterburner Rumble
-    jetNoise = makeLoopedNoise();
-    jetFilter = ctx.createBiquadFilter();
-    jetFilter.type = "bandpass";
-    jetFilter.frequency.value = 420;
-    jetFilter.Q.value = 0.75;
-    jetGain = ctx.createGain();
-    jetGain.gain.value = 0;
-    jetNoise.connect(jetFilter);
+    const propWash = loopSrc(pink, 1.0);
+    propChopFilter = biquad("bandpass", 480, 0.9);
+    propChopGain = gainNode(0);
+    propWash.connect(propChopFilter);
+    propChopFilter.connect(propChopGain);
+    propChopGain.connect(masterGain);
+    wobble(propChopGain.gain, 0.012, 11.5);
+
+    // 2. Local jet: broadband roar + hiss + compressor whine partials + afterburner crackle
+    jetSrc = loopSrc(pink, 1.0);
+    jetFilter = biquad("lowpass", 900, 0.7);
+    jetGain = gainNode(0);
+    jetSrc.connect(jetFilter);
     jetFilter.connect(jetGain);
     jetGain.connect(masterGain);
 
-    jetWhineOsc = ctx.createOscillator();
-    jetWhineOsc.type = "sine";
-    jetWhineOsc.frequency.value = 620;
-    jetWhineGain = ctx.createGain();
-    jetWhineGain.gain.value = 0;
-    jetWhineOsc.connect(jetWhineGain);
+    const jetHiss = loopSrc(pink, 1.07);
+    jetHissFilter = biquad("highpass", 2400, 0.6);
+    jetHissGain = gainNode(0);
+    jetHiss.connect(jetHissFilter);
+    jetHissFilter.connect(jetHissGain);
+    jetHissGain.connect(masterGain);
+
+    jetWhineGain = gainNode(0);
     jetWhineGain.connect(masterGain);
-    jetWhineOsc.start();
+    jetWhineOscs = [1, 1.986, 3.02].map((mul, i) => {
+      const o = ctx.createOscillator();
+      o.type = i === 0 ? "triangle" : "sine";
+      o.frequency.value = 900 * mul;
+      const pg = gainNode(i === 0 ? 1 : i === 1 ? 0.55 : 0.3);
+      o.connect(pg);
+      pg.connect(jetWhineGain);
+      o.start();
+      wobble(o.frequency, 4 + i * 3, 0.37 + i * 0.21);
+      return o;
+    });
 
-    abNoise = makeLoopedNoise();
-    abFilter = ctx.createBiquadFilter();
-    abFilter.type = "lowpass";
-    abFilter.frequency.value = 220;
-    abGain = ctx.createGain();
-    abGain.gain.value = 0;
-    abNoise.connect(abFilter);
-    abFilter.connect(abGain);
+    abSrc = loopSrc(pink, 0.8);
+    abFilter = biquad("lowpass", 380, 0.7);
+    abGain = gainNode(0);
+    abModGain = gainNode(0.55);
+    abSrc.connect(abFilter);
+    abFilter.connect(abModGain);
+    abModGain.connect(abGain);
     abGain.connect(masterGain);
+    const abMod = loopSrc(crackleBuf, 1.0);
+    const abModDepth = gainNode(0.5);
+    abMod.connect(abModDepth);
+    abModDepth.connect(abModGain.gain);
 
-    // 3. Aerodynamic Stall Buffet
-    stallNoise = makeLoopedNoise();
-    stallFilter = ctx.createBiquadFilter();
-    stallFilter.type = "lowpass";
-    stallFilter.frequency.value = 140;
-    stallGain = ctx.createGain();
-    stallGain.gain.value = 0;
-    stallNoise.connect(stallFilter);
-    stallFilter.connect(stallGain);
+    // airframe wind noise (rises with speed)
+    windSrc = loopSrc(pink, 0.93);
+    windFilter = biquad("bandpass", 1100, 0.5);
+    windGain = gainNode(0);
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(masterGain);
+
+    // 3. Aerodynamic stall buffet: low rumble modulated by random turbulence
+    stallSrc = loopSrc(pink, 0.6);
+    stallFilter = biquad("lowpass", 190, 0.7);
+    stallGain = gainNode(0);
+    const stallMod = gainNode(0.5);
+    const stallModSrc = loopSrc(buffetBuf, 1.0);
+    const stallModDepth = gainNode(0.5);
+    stallSrc.connect(stallFilter);
+    stallFilter.connect(stallMod);
+    stallMod.connect(stallGain);
+    stallModSrc.connect(stallModDepth);
+    stallModDepth.connect(stallMod.gain);
     stallGain.connect(masterGain);
 
-    // 4. External Nearby Aircraft Engines (Prop & Jet)
-    nearPropOsc = ctx.createOscillator();
-    nearPropOsc.type = "sawtooth";
-    nearPropOsc.frequency.value = 78;
-    nearPropFilter = ctx.createBiquadFilter();
-    nearPropFilter.type = "bandpass";
-    nearPropFilter.frequency.value = 210;
-    nearPropFilter.Q.value = 1.1;
-    nearPropGain = ctx.createGain();
-    nearPropGain.gain.value = 0;
-    nearPropOsc.connect(nearPropFilter);
+    // 4. External nearby aircraft engines (Prop & Jet) + supersonic passage whistle
+    nearPropSrc = loopSrc(propLoopBuf, 1.0);
+    nearPropFilter = biquad("lowpass", 700, 0.8);
+    nearPropGain = gainNode(0);
+    nearPropSrc.connect(nearPropFilter);
     nearPropFilter.connect(nearPropGain);
     nearPropGain.connect(masterGain);
-    nearPropOsc.start();
+    wobble(nearPropSrc.playbackRate, 0.01, 0.9);
 
-    nearJetNoise = makeLoopedNoise();
-    nearJetFilter = ctx.createBiquadFilter();
-    nearJetFilter.type = "bandpass";
-    nearJetFilter.frequency.value = 540;
-    nearJetFilter.Q.value = 0.65;
-    nearJetGain = ctx.createGain();
-    nearJetGain.gain.value = 0;
-    nearJetNoise.connect(nearJetFilter);
+    nearJetSrc = loopSrc(pink, 1.0);
+    nearJetFilter = biquad("lowpass", 1100, 0.7);
+    nearJetGain = gainNode(0);
+    nearJetSrc.connect(nearJetFilter);
     nearJetFilter.connect(nearJetGain);
     nearJetGain.connect(masterGain);
 
-    nearJetWhine = ctx.createOscillator();
-    nearJetWhine.type = "triangle";
-    nearJetWhine.frequency.value = 780;
-    nearJetWhineGain = ctx.createGain();
-    nearJetWhineGain.gain.value = 0;
-    nearJetWhine.connect(nearJetWhineGain);
+    const nearHiss = loopSrc(pink, 1.11);
+    nearJetHissFilter = biquad("highpass", 2600, 0.6);
+    nearJetHissGain = gainNode(0);
+    nearHiss.connect(nearJetHissFilter);
+    nearJetHissFilter.connect(nearJetHissGain);
+    nearJetHissGain.connect(masterGain);
+
+    nearJetWhineGain = gainNode(0);
     nearJetWhineGain.connect(masterGain);
-    nearJetWhine.start();
+    nearWhineOscs = [1, 2.01].map((mul, i) => {
+      const o = ctx.createOscillator();
+      o.type = i === 0 ? "triangle" : "sine";
+      o.frequency.value = 1300 * mul;
+      const pg = gainNode(i === 0 ? 1 : 0.4);
+      o.connect(pg);
+      pg.connect(nearJetWhineGain);
+      o.start();
+      return o;
+    });
+
+    // the "squeal": a thin, high, slightly unstable resonance heard only after a fast jet has gone by
+    whistleOsc = ctx.createOscillator();
+    whistleOsc.type = "sine";
+    whistleOsc.frequency.value = 3200;
+    whistleGain = gainNode(0);
+    whistleOsc.connect(whistleGain);
+    whistleGain.connect(masterGain);
+    whistleOsc.start();
+    wobble(whistleOsc.frequency, 38, 5.2);
+    wobble(whistleOsc.frequency, 22, 13.0);
+    const wsrc = loopSrc(pink, 1.0);
+    whistleNoiseFilter = biquad("bandpass", 3200, 18);
+    whistleNoiseGain = gainNode(0);
+    wsrc.connect(whistleNoiseFilter);
+    whistleNoiseFilter.connect(whistleNoiseGain);
+    whistleNoiseGain.connect(masterGain);
 
     // 5. IR / Radar Seeker Tone
     seekerOsc = ctx.createOscillator();
@@ -309,14 +672,12 @@ function createAudioEngine() {
   function silenceEngine() {
     if (!ctx || !engInit) return;
     const t = ctx.currentTime;
-    propGain.gain.setTargetAtTime(0, t, 0.04);
-    jetGain.gain.setTargetAtTime(0, t, 0.04);
-    jetWhineGain.gain.setTargetAtTime(0, t, 0.04);
-    abGain.gain.setTargetAtTime(0, t, 0.04);
-    stallGain.gain.setTargetAtTime(0, t, 0.04);
-    nearPropGain.gain.setTargetAtTime(0, t, 0.05);
-    nearJetGain.gain.setTargetAtTime(0, t, 0.05);
-    nearJetWhineGain.gain.setTargetAtTime(0, t, 0.05);
+    for (const g of [propGain, propChopGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
+      g.gain.setTargetAtTime(0, t, 0.04);
+    }
+    for (const g of [nearPropGain, nearJetGain, nearJetHissGain, nearJetWhineGain, whistleGain, whistleNoiseGain]) {
+      g.gain.setTargetAtTime(0, t, 0.05);
+    }
     seekerGain.gain.setTargetAtTime(0, t, 0.03);
     rwrGain.gain.setTargetAtTime(0, t, 0.03);
     if (lockGain) lockGain.gain.setTargetAtTime(0, t, 0.03);
@@ -327,11 +688,9 @@ function createAudioEngine() {
     const t = ctx.currentTime;
 
     if (!active) {
-      propGain.gain.setTargetAtTime(0, t, 0.06);
-      jetGain.gain.setTargetAtTime(0, t, 0.06);
-      jetWhineGain.gain.setTargetAtTime(0, t, 0.06);
-      abGain.gain.setTargetAtTime(0, t, 0.06);
-      stallGain.gain.setTargetAtTime(0, t, 0.06);
+      for (const g of [propGain, propChopGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
+        g.gain.setTargetAtTime(0, t, 0.06);
+      }
       return;
     }
 
@@ -341,52 +700,76 @@ function createAudioEngine() {
 
     if (isJet) {
       propGain.gain.setTargetAtTime(0, t, 0.05);
+      propChopGain.gain.setTargetAtTime(0, t, 0.05);
 
-      // Jet turbine roar + high-frequency compressor whine
-      const jetLvl = 0.045 + thr * 0.13 + spd * 0.04;
-      jetFilter.frequency.setTargetAtTime(280 + thr * 680 + spd * 220, t, 0.06);
-      jetGain.gain.setTargetAtTime(jetLvl, t, 0.06);
+      // turbine roar (spool: low rumble at idle -> bright roar at military power), exhaust hiss, compressor whine
+      jetFilter.frequency.setTargetAtTime(420 + thr * 1500 + spd * 380, t, 0.12);
+      jetGain.gain.setTargetAtTime(0.06 + thr * 0.11 + spd * 0.02, t, 0.12);
+      jetHissFilter.frequency.setTargetAtTime(2000 + thr * 1400, t, 0.12);
+      jetHissGain.gain.setTargetAtTime(0.002 + thr * thr * 0.025, t, 0.12);
 
-      jetWhineOsc.frequency.setTargetAtTime(480 + thr * 820 + spd * 140, t, 0.06);
-      jetWhineGain.gain.setTargetAtTime(0.012 + thr * 0.028, t, 0.06);
+      const whine = 760 + thr * 1750 + spd * 160;
+      jetWhineOscs.forEach((o, i) => o.frequency.setTargetAtTime(whine * [1, 1.986, 3.02][i], t, 0.14));
+      jetWhineGain.gain.setTargetAtTime(0.003 + thr * 0.009, t, 0.12);
 
-      // Afterburner deep roar when throttle > 88%
+      // Afterburner: deep crackling roar when throttle > 88%
       const abFrac = hasAfterburner && thr > 0.88 ? clamp((thr - 0.88) / 0.12, 0, 1) : 0;
-      abFilter.frequency.setTargetAtTime(160 + abFrac * 240, t, 0.05);
-      abGain.gain.setTargetAtTime(abFrac * 0.20, t, 0.06);
+      abFilter.frequency.setTargetAtTime(260 + abFrac * 380, t, 0.08);
+      abGain.gain.setTargetAtTime(abFrac * 0.20, t, 0.10);
     } else {
       jetGain.gain.setTargetAtTime(0, t, 0.05);
+      jetHissGain.gain.setTargetAtTime(0, t, 0.05);
       jetWhineGain.gain.setTargetAtTime(0, t, 0.05);
       abGain.gain.setTargetAtTime(0, t, 0.05);
 
-      const baseHz = isHeavy ? 36 : 48;
-      const pitchHz = baseHz + thr * (isHeavy ? 52 : 76) + spd * 24;
-      propOsc.frequency.setTargetAtTime(pitchHz, t, 0.05);
-      propSubOsc.frequency.setTargetAtTime(pitchHz * 0.5, t, 0.05);
-      propFilter.frequency.setTargetAtTime(170 + thr * 420 + spd * 150, t, 0.05);
-      propGain.gain.setTargetAtTime(0.035 + thr * 0.095, t, 0.06);
+      const rate = (isHeavy ? 0.64 : 0.80) + thr * (isHeavy ? 0.78 : 1.0) + spd * 0.2;
+      propSrc.playbackRate.setTargetAtTime(rate, t, 0.09);
+      propFilter.frequency.setTargetAtTime(520 + thr * 1500 + spd * 300, t, 0.08);
+      propGain.gain.setTargetAtTime(0.16 + thr * 0.17, t, 0.07);
+      propChopFilter.frequency.setTargetAtTime(300 + thr * 520, t, 0.08);
+      propChopGain.gain.setTargetAtTime(0.02 + thr * 0.07, t, 0.08);
     }
 
-    stallGain.gain.setTargetAtTime(stl > 0.25 ? (stl - 0.25) * 0.22 : 0, t, 0.05);
+    // wind rush grows with airspeed
+    windFilter.frequency.setTargetAtTime(700 + spd * 1200, t, 0.1);
+    windGain.gain.setTargetAtTime(spd * spd * 0.08, t, 0.12);
+
+    stallGain.gain.setTargetAtTime(stl > 0.25 ? (stl - 0.25) * 0.2 : 0, t, 0.05);
   }
 
-  // Mix external audio of closest nearby prop & jet aircraft (subtle spatial flyby presence)
-  function updateNearbyEngines(propLevel = 0, propDoppler = 1.0, jetLevel = 0, jetDoppler = 1.0) {
+  // External aircraft audio.
+  //   propLevel/jetLevel 0..1, doppler = frequency ratio heard (physical c/(c - v_toward_listener)).
+  //   jetBright 0..1: how open the jet noise is (rear aspect after passing = bright, hidden zone = dull).
+  //   whistleLevel/whistleDoppler: high squeal heard only after a fast jet has passed.
+  function updateNearbyEngines(propLevel = 0, propDoppler = 1.0, jetLevel = 0, jetDoppler = 1.0,
+                               whistleLevel = 0, whistleDoppler = 1.0, jetBright = 0.5) {
     if (!ctx || !engInit || muted) return;
     const t = ctx.currentTime;
 
     const pLvl = clamp(propLevel, 0, 1);
     const jLvl = clamp(jetLevel, 0, 1);
+    const wLvl = clamp(whistleLevel, 0, 1);
+    const br = clamp(jetBright, 0, 1);
 
-    nearPropOsc.frequency.setTargetAtTime(clamp(74 * propDoppler, 42, 165), t, 0.06);
-    nearPropFilter.frequency.setTargetAtTime(clamp(220 * propDoppler, 120, 520), t, 0.06);
-    nearPropGain.gain.setTargetAtTime(pLvl * 0.11, t, 0.08);
+    nearPropSrc.playbackRate.setTargetAtTime(clamp(1.35 * propDoppler, 0.6, 2.4), t, 0.07);
+    nearPropFilter.frequency.setTargetAtTime(clamp(900 * propDoppler, 350, 1800), t, 0.07);
+    nearPropGain.gain.setTargetAtTime(pLvl * 0.10, t, 0.08);
 
-    nearJetFilter.frequency.setTargetAtTime(clamp(540 * jetDoppler, 220, 1450), t, 0.06);
-    nearJetGain.gain.setTargetAtTime(jLvl * 0.17, t, 0.08);
+    nearJetSrc.playbackRate.setTargetAtTime(clamp(0.85 + 0.15 * jetDoppler, 0.7, 1.3), t, 0.08);
+    nearJetFilter.frequency.setTargetAtTime(clamp((650 + 1100 * br) * jetDoppler, 250, 3200), t, 0.07);
+    nearJetGain.gain.setTargetAtTime(jLvl * 0.15, t, 0.08);
+    nearJetHissFilter.frequency.setTargetAtTime(clamp(2600 * jetDoppler, 1500, 4600), t, 0.07);
+    nearJetHissGain.gain.setTargetAtTime(jLvl * br * 0.02, t, 0.08);
 
-    nearJetWhine.frequency.setTargetAtTime(clamp(760 * jetDoppler, 340, 1850), t, 0.06);
-    nearJetWhineGain.gain.setTargetAtTime(jLvl * 0.036, t, 0.08);
+    const whine = clamp(1300 * jetDoppler, 600, 2800);
+    nearWhineOscs.forEach((o, i) => o.frequency.setTargetAtTime(whine * (i === 0 ? 1 : 2.01), t, 0.06));
+    nearJetWhineGain.gain.setTargetAtTime(jLvl * 0.008, t, 0.08);
+
+    const wf = clamp(3300 * whistleDoppler, 1100, 4600);
+    whistleOsc.frequency.setTargetAtTime(wf, t, 0.05);
+    whistleNoiseFilter.frequency.setTargetAtTime(wf, t, 0.05);
+    whistleGain.gain.setTargetAtTime(wLvl * 0.014, t, 0.12);
+    whistleNoiseGain.gain.setTargetAtTime(wLvl * 0.22, t, 0.12);
   }
 
   // Missile seeker tone: state 0=off, 1=searching (low growl), 2=acquiring (pulsing), 3=LOCKED (solid high tone)
@@ -452,121 +835,42 @@ function createAudioEngine() {
     rwrGain.gain.setTargetAtTime(on ? 0.065 : 0.0, t, 0.01);
   }
 
-  function playNoiseBurst(dur, filterFreq, filterType, vol, pitchDrop = false) {
+  function playSample(bank, gain, rate = 1, send = 0) {
+    const list = oneShots[bank];
+    if (!list || !list.length) return;
     const src = ctx.createBufferSource();
-    src.buffer = noiseBuf;
-    const flt = ctx.createBiquadFilter();
-    flt.type = filterType;
-    flt.frequency.setValueAtTime(filterFreq, ctx.currentTime);
-    if (pitchDrop) {
-      flt.frequency.exponentialRampToValueAtTime(Math.max(45, filterFreq * 0.22), ctx.currentTime + dur);
-    }
+    src.buffer = list[(Math.random() * list.length) | 0];
+    src.playbackRate.value = rate;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(vol, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    src.connect(flt);
-    flt.connect(g);
-    g.connect(masterGain);
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(sfxBus);
+    if (send > 0) {
+      const s = ctx.createGain();
+      s.gain.value = send;
+      g.connect(s);
+      s.connect(reverbIn);
+    }
     src.start();
-    src.stop(ctx.currentTime + dur + 0.02);
-  }
-
-  function playTone(type, startHz, endHz, dur, vol, delay = 0) {
-    const t0 = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(startHz, t0);
-    if (endHz !== startHz) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endHz), t0 + dur);
-    }
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t0);
-    g.gain.linearRampToValueAtTime(vol, t0 + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    osc.connect(g);
-    g.connect(masterGain);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
-  }
-
-  // External Double N-Wave Sonic Boom (ONLY played when another jet breaks Mach near you!)
-  function playExternalSonicBoom(vol = 0.8) {
-    const v = clamp(vol, 0.08, 1.0);
-    const t0 = ctx.currentTime;
-
-    // 1st shockwave crack (bow wave) + 2nd crack 65ms later (tail wave)
-    for (const delay of [0, 0.068]) {
-      const src = ctx.createBufferSource();
-      src.buffer = noiseBuf;
-      const flt = ctx.createBiquadFilter();
-      flt.type = "lowpass";
-      flt.frequency.setValueAtTime(1600, t0 + delay);
-      flt.frequency.exponentialRampToValueAtTime(95, t0 + delay + 0.34);
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t0 + delay);
-      g.gain.linearRampToValueAtTime(0.55 * v, t0 + delay + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + delay + 0.42);
-
-      src.connect(flt);
-      flt.connect(g);
-      g.connect(masterGain);
-      src.start(t0 + delay);
-      src.stop(t0 + delay + 0.45);
-    }
-
-    // Deep atmospheric sub-bass thunder roll
-    playTone("sine", 95, 28, 0.78, 0.50 * v, 0);
-    playTone("triangle", 64, 24, 0.65, 0.28 * v, 0.065);
   }
 
   function play(kind, vol = 0.85) {
     if (muted) return;
     if (!ensureContext()) return;
     const v = clamp(vol, 0.05, 1.0);
+    const jit = (a) => 1 + (Math.random() - 0.5) * a;   // per-shot variation so repeats never sound identical
 
-    if (kind === "mg") {
-      playNoiseBurst(0.055, 1450, "bandpass", 0.16 * v, true);
-      playTone("square", 210, 75, 0.045, 0.09 * v);
-    }
-    else if (kind === "cannon") {
-      playNoiseBurst(0.09, 680, "lowpass", 0.24 * v, true);
-      playTone("sawtooth", 145, 42, 0.085, 0.18 * v);
-    }
-    else if (kind === "hit_confirm") {
-      playTone("triangle", 1550, 1980, 0.055, 0.14 * v);
-    }
-    else if (kind === "hit_self") {
-      playNoiseBurst(0.11, 950, "bandpass", 0.28 * v, true);
-      playTone("sawtooth", 160, 52, 0.10, 0.20 * v);
-    }
-    else if (kind === "kill") {
-      playTone("triangle", 520, 780, 0.14, 0.18 * v, 0);
-      playTone("triangle", 780, 1040, 0.20, 0.20 * v, 0.10);
-    }
-    else if (kind === "explode") {
-      playNoiseBurst(0.75, 420, "lowpass", 0.44 * v, true);
-      playTone("sine", 110, 26, 0.65, 0.35 * v);
-    }
-    else if (kind === "land_clean") {
-      playNoiseBurst(0.14, 1800, "bandpass", 0.12 * v, true);
-      playTone("sine", 190, 90, 0.12, 0.12 * v);
-    }
-    else if (kind === "land_forced") {
-      playNoiseBurst(0.32, 620, "lowpass", 0.28 * v, true);
-      playTone("sawtooth", 120, 40, 0.28, 0.20 * v);
-    }
-    else if (kind === "missile_launch") {
-      playNoiseBurst(0.55, 1650, "bandpass", 0.32 * v, true);
-      playTone("sawtooth", 420, 110, 0.35, 0.14 * v);
-    }
-    else if (kind === "flare") {
-      playNoiseBurst(0.14, 2400, "highpass", 0.20 * v, false);
-      playTone("triangle", 620, 220, 0.08, 0.12 * v);
-    }
-    else if (kind === "sonic_boom") {
-      playExternalSonicBoom(v);
-    }
+    if (kind === "mg") playSample("mg", 0.15 * v * jit(0.25), jit(0.14), 0.10);
+    else if (kind === "cannon") playSample("cannon", 0.20 * v * jit(0.2), jit(0.10), 0.18);
+    else if (kind === "hit_confirm") playSample("hit_confirm", 0.09 * v, 1, 0);
+    else if (kind === "hit_self") playSample("hit_self", 0.19 * v * jit(0.2), jit(0.12), 0.08);
+    else if (kind === "kill") playSample("kill", 0.18 * v, 1, 0.05);
+    else if (kind === "explode") playSample("explode", 0.34 * v, jit(0.12), 0.35);
+    else if (kind === "land_clean") playSample("land_clean", 0.15 * v, jit(0.1), 0.04);
+    else if (kind === "land_forced") playSample("land_forced", 0.15 * v, jit(0.1), 0.12);
+    else if (kind === "missile_launch") playSample("missile_launch", 0.13 * v, jit(0.08), 0.22);
+    else if (kind === "flare") playSample("flare", 0.10 * v, jit(0.1), 0.08);
+    else if (kind === "sonic_boom") playSample("sonic_boom", 0.55 * v, jit(0.08), 0.5);
   }
 
   return {
