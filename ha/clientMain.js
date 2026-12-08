@@ -2793,12 +2793,14 @@ function drawAirRadar() {
     const locked = l[1] >= 2;
     const blink = locked || (Math.floor(performance.now() / 300) % 2 === 0);
     if (!blink) continue;
-    const tx = cx + Math.sin(rel) * (rad - 3);
+    // the world is x-LEFT for a plane flying +z (same mapping as toRadar: right = -sin(rel)), so the scope's lateral axis is negated
+    const lat = -Math.sin(rel);
+    const tx = cx + lat * (rad - 3);
     const ty = cy - Math.cos(rel) * (rad - 3);
     ctx.save();
     ctx.globalAlpha = 1.0;
     ctx.translate(tx, ty);
-    ctx.rotate(rel);
+    ctx.rotate(-rel);
     ctx.fillStyle = locked ? "#fde047" : "#fbbf24";
     ctx.strokeStyle = "rgba(0,0,0,0.55)";
     ctx.lineWidth = 1;
@@ -2816,7 +2818,7 @@ function drawAirRadar() {
     ctx.setLineDash(locked ? [] : [4, 3]);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.sin(rel) * (rad - 12), cy - Math.cos(rel) * (rad - 12));
+    ctx.lineTo(cx + lat * (rad - 12), cy - Math.cos(rel) * (rad - 12));
     ctx.stroke();
     ctx.restore();
   }
@@ -2864,6 +2866,10 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     const spd = Math.max(1, st.speed);
     const vux = st.vx / spd, vuy = st.vy / spd, vuz = st.vz / spd;
     const alongBehind = dx * vux + dy * vuy + dz * vuz;
+    // How fast the source pulls AHEAD of the listener along its own heading. A Mach cone can only sweep over a listener the
+    // source is flying past; a listener who overtakes the source (faster along its heading) just slides out of the cone.
+    const pullAhead = (st.vx - mySt.vx) * vux + (st.vy - mySt.vy) * vuy + (st.vz - mySt.vz) * vuz;
+    const coneSweeps = pullAhead > 6;
     const perpDist = Math.sqrt(Math.max(0, dist * dist - alongBehind * alongBehind));
 
     const isSupersonic = st.mach >= 0.99 && !st.data.onG;
@@ -2898,18 +2904,25 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     if (!sb) {
       sb = {
         wasSupersonic: isSupersonic,
-        prevConePhase: conePhase,
+        outside: conePhase < 0,       // listener currently ahead of / beside the shock (hysteresis flag: re-arms only when clearly outside)
         prevAlong: alongBehind,
         lastBoomAt: 0
       };
       sonicBoomState.set(st.id, sb);
     }
+    // re-arm only once the listener is clearly outside the cone, so a listener skimming the cone surface (or a jittery heading) cannot re-trigger
+    const armMargin = 20 + dist * 0.03;
+    if (conePhase < -armMargin) sb.outside = true;
 
-    const crossedMachCone = isSupersonic && sb.prevConePhase < 0 && conePhase >= 0 && dist <= BOOM_MAX_DIST;
-    const brokeMachNearby = !sb.wasSupersonic && isSupersonic && conePhase >= -120 && dist <= BOOM_MAX_DIST;
-    const supersonicPassAbreast = isSupersonic && sb.prevAlong < 0 && alongBehind >= 0 && dist <= 950;
+    // 1) the shock front reaches the listener (outside -> inside) while the source is really flying past him
+    const crossedMachCone = isSupersonic && coneSweeps && sb.outside && conePhase >= 0 && dist <= BOOM_MAX_DIST;
+    // 2) the source breaks Mach 1 right beside / ahead of the listener: only a listener already inside the young cone hears it
+    const brokeMachNearby = !sb.wasSupersonic && isSupersonic && coneSweeps && conePhase >= -40 && dist <= BOOM_MAX_DIST;
+    // 3) supersonic flyby: the source passes abeam of the listener (the cone lands a moment later; this just keeps the crack close to the pass)
+    const supersonicPassAbreast = isSupersonic && coneSweeps && sb.outside && sb.prevAlong < 0 && alongBehind >= 0 && dist <= 950;
 
     if ((crossedMachCone || brokeMachNearby || supersonicPassAbreast) && (nowMs - sb.lastBoomAt > 3800)) {
+      sb.outside = false;
       sb.lastBoomAt = nowMs;
       const boomVol = clamp(1.12 - (dist / (BOOM_MAX_DIST + 180)), 0.16, 1.0);
       SFX.play("sonic_boom", boomVol);
@@ -2935,7 +2948,7 @@ function updateSpatialAudioAndSonicBooms(nowMs) {
     }
 
     sb.wasSupersonic = isSupersonic;
-    sb.prevConePhase = conePhase;
+    if (conePhase >= 0 && !coneSweeps) sb.outside = false;     // listener is inside (or overtaking out of) the cone: nothing to re-arm until he is clearly outside
     sb.prevAlong = alongBehind;
   }
 
