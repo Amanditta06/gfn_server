@@ -33,6 +33,7 @@ import {
   isSegmentInCloud,
   hasTerrainLineOfSight,
   getSpotRangeForAircraft,
+  gearMountedOnWing,
   stepFlightKinematics,
   quatNormalize,
   quatMultiply,
@@ -1752,7 +1753,9 @@ export function attachHeavyAir(app, server, db = null) {
         return;
       }
 
-      const gearReady = plane.gearDown && !plane.gearBroken;
+      // a wing torn off takes its landing gear with it (when the gear hangs from the wing): the landing becomes a belly landing
+      const wingGearLost = gearMountedOnWing(plane.aircraftId) && ((parts.wingL ?? 100) <= 0 || (parts.wingR ?? 100) <= 0);
+      const gearReady = plane.gearDown && !plane.gearBroken && !wingGearLost;
       if (rw && gearReady && sinkRate <= 7.8 && upright >= 0.80) {
         plane.onGround = true;
         plane.landStatus = "runway";
@@ -1769,7 +1772,7 @@ export function attachHeavyAir(app, server, db = null) {
           }
         }
       } else {
-        const forgotGear = rw && !gearReady;
+        const forgotGear = rw && !gearReady && !wingGearLost;
         plane.onGround = true;
         plane.landStatus = "forced";
         plane.gearBroken = true;
@@ -1791,7 +1794,9 @@ export function attachHeavyAir(app, server, db = null) {
         }
         notifyPilot(
           plane,
-          forgotGear
+          wingGearLost
+            ? `LANDING GEAR TORN OFF WITH THE WING — BELLY LANDING! (-${impactDmg} HP) ${rw ? "Stop 10s on runway to repair!" : "Hold S to stop for base recovery!"}`
+            : forgotGear
             ? `BELLY LANDING — GEAR WAS UP [G]! (-${impactDmg} HP) Stop 10s on runway to repair!`
             : `FORCED LANDING! (-${impactDmg} HP) ${rw ? "Stop completely for 10s to repair!" : "Hold S to stop for base recovery!"}`,
           "#f97316"
