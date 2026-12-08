@@ -640,10 +640,10 @@ function createAudioEngine() {
     whistleOsc.connect(whistleGain);
     whistleGain.connect(masterGain);
     whistleOsc.start();
-    wobble(whistleOsc.frequency, 38, 5.2);
+    wobble(whistleOsc.frequency, 55, 5.2);
     wobble(whistleOsc.frequency, 22, 13.0);
     const wsrc = loopSrc(pink, 1.0);
-    whistleNoiseFilter = biquad("bandpass", 3200, 18);
+    whistleNoiseFilter = biquad("bandpass", 3200, 8);
     whistleNoiseGain = gainNode(0);
     wsrc.connect(whistleNoiseFilter);
     whistleNoiseFilter.connect(whistleNoiseGain);
@@ -805,11 +805,11 @@ function createAudioEngine() {
     nearWhineOscs.forEach((o, i) => o.frequency.setTargetAtTime(whine * (i === 0 ? 1 : 2.01), t, 0.06));
     nearJetWhineGain.gain.setTargetAtTime(jLvl * 0.008, t, 0.08);
 
-    const wf = clamp(4300 * whistleDoppler, 1500, 6000);
+    const wf = clamp(3500 * whistleDoppler, 1300, 5200);
     whistleOsc.frequency.setTargetAtTime(wf, t, 0.05);
     whistleNoiseFilter.frequency.setTargetAtTime(wf, t, 0.05);
-    whistleGain.gain.setTargetAtTime(wLvl * 0.04, t, 0.07);
-    whistleNoiseGain.gain.setTargetAtTime(wLvl * 0.60, t, 0.07);
+    whistleGain.gain.setTargetAtTime(wLvl * 0.032, t, 0.07);
+    whistleNoiseGain.gain.setTargetAtTime(wLvl * 0.78, t, 0.07);
   }
 
   // Missile seeker tone: state 0=off, 1=searching (low growl), 2=acquiring (pulsing), 3=LOCKED (solid high tone)
@@ -993,7 +993,7 @@ function createAudioEngine() {
     else if (kind === "land_forced") playSample("land_forced", 0.15 * v, jit(0.1), 0.12);
     else if (kind === "missile_launch") playSample("missile_launch", 0.13 * v, jit(0.08), 0.22);
     else if (kind === "flare") playSample("flare", 0.10 * v, jit(0.1), 0.08);
-    else if (kind === "sonic_boom") playSample("sonic_boom", 0.55 * v, jit(0.06), 0.10);
+    else if (kind === "sonic_boom") playSample("sonic_boom", 0.66 * v, jit(0.06), 0.10);
   }
 
   return {
