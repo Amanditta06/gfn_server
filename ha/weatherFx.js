@@ -9,7 +9,7 @@
 //   * bolts   = one reusable Line, regenerated only when a strike happens.
 // =========================================================================
 import * as THREE from "three";
-import { getMapClouds, getWeatherDef, isPointInCloud } from "./catalog.js";
+import { getMapClouds, getWeatherDef } from "./catalog.js";
 
 function rngFrom(seed) {
   let s = (seed >>> 0) || 1;
@@ -274,10 +274,26 @@ export function createWeatherFx(scene, hemi, sun, skyDome, opts = {}) {
 
     if (layer) layer.updateLod(dt, cp);
 
-    // inside a cloud: thick white/grey fog + the sky turns the same colour
-    const inside = isPointInCloud(cp.x, cp.y, cp.z, mapId, weatherId) ? 1 : 0;
-    inK += (inside - inK) * Math.min(1, dt * (inside ? 3.5 : 1.4));
-    if (inK < 0.002) inK = 0;
+    // inside / right next to a cloud: white/grey fog proportional to how deep in the (round) cloud the camera is. Smooth in both
+    // directions and quick to clear, so it is gone ~0.3 s after leaving.
+    let target = 0;
+    if (layer) {
+      const cl = layer.clouds;
+      if (cp.y > cl.minY - 20 && cp.y < cl.maxY + 20) {
+        for (let i = 0; i < cl.length; i++) {
+          const c = cl[i];
+          const dx = (cp.x - c.cx) / (c.cw * 0.5), dz = (cp.z - c.cz) / (c.cd * 0.5);
+          const h2 = dx * dx + dz * dz;
+          if (h2 > 1.7) continue;
+          const dy = (cp.y - (c.cy + c.ch * 0.45)) / (c.ch * 0.95);
+          const d = Math.sqrt(h2 + dy * dy);
+          const k = 1 - smooth(0.62, 0.98, d);
+          if (k > target) { target = k; if (k >= 1) break; }
+        }
+      }
+    }
+    inK += (target - inK) * Math.min(1, dt * 8);
+    if (inK < 0.003) inK = 0;
 
     // lightning
     let flashK = 0;
