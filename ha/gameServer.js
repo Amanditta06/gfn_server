@@ -5,6 +5,7 @@
 // Dodgeable IR/Radar Missiles • Squads • Skins • DEV Admin & Redeem Codes (Part 1/2)
 // =========================================================================
 
+import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
@@ -65,9 +66,23 @@ const ALLOWED_CLIENT_FILES = new Set([
   "aircraftSpecs2.js",
   "aircraftSpecs.js",
   "meshOptimize.js",
+  "gearAnim.js",
   "shaderBoost.js",
   "clientMain.js"
 ]);
+
+// Safety net (startup, warning only): every module that a served client file imports must be listed above and present on disk,
+// otherwise the browser gets a 404 for it, the module graph never loads and the login page hangs on "Connecting to Heavy Air server...".
+for (const f of ALLOWED_CLIENT_FILES) {
+  try {
+    if (!fs.existsSync(path.join(__dirname, f))) { console.warn(`[HEAVY AIR] WARNING: ${f} is listed in ALLOWED_CLIENT_FILES but is missing from ${__dirname} (browsers will get a 404).`); continue; }
+    if (!f.endsWith(".js")) continue;
+    const src = fs.readFileSync(path.join(__dirname, f), "utf8");
+    for (const m of src.matchAll(/from\s+["']\.\/([A-Za-z0-9_]+\.js)["']/g)) {
+      if (!ALLOWED_CLIENT_FILES.has(m[1])) console.warn(`[HEAVY AIR] WARNING: ${f} imports ${m[1]}, which is not in ALLOWED_CLIENT_FILES (browsers will get a 404 and the login page will hang on "Connecting...").`);
+    }
+  } catch (e) { /* the check must never stop the server */ }
+}
 
 const BOT_CALLSIGNS = [
   "Baron_Otto", "Viper_Ace", "Red_Sparrow", "Hawk_Hans", "Sky_Burt",
