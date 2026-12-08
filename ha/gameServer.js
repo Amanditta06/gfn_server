@@ -60,6 +60,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "clientWorld.js",
   "aircraftPaint.js",
   "aircraftModels.js",
+  "aircraftModels2.js",
   "aircraftSpecs.js",
   "meshOptimize.js",
   "shaderBoost.js",
