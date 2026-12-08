@@ -6,6 +6,7 @@
 // =========================================================================
 
 import * as THREE from "three";
+import { optimizeAircraftMesh, disposeAircraftMesh } from "./meshOptimize.js";
 import {
   HA_CONFIG,
   TEAM_BASES,
@@ -1246,7 +1247,7 @@ function buildBlockyJetMesh(def, baseMat, accentMat, teamMat, bellyMat) {
 }
 
 // ==================== BLOCKY AIRCRAFT MODELS (PROPS WITH REAL SILHOUETTES + HEAVY BOMBERS + JETS) ====================
-function buildBlockyPlaneMesh(aircraftId, team = "blue", skinId = "default") {
+function buildBlockyPlaneMeshRaw(aircraftId, team = "blue", skinId = "default") {
   const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
   const id = def.id;
   const { colorBase, colorAccent } = resolveAircraftColors(def, skinId);
@@ -1841,6 +1842,10 @@ function buildBlockyPlaneMesh(aircraftId, team = "blue", skinId = "default") {
     retractableGear: !(isBiplane || isTriplane || isStuka)
   };
 }
+function buildBlockyPlaneMesh(aircraftId, team = "blue", skinId = "default") {
+  return optimizeAircraftMesh(buildBlockyPlaneMeshRaw(aircraftId, team, skinId));
+}
+
 // ==================== BLOCKY EJECTION PARACHUTE, MISSILE & BALLISTIC BOMB SIGHT ====================
 function buildParachuteMesh() {
   const g = new THREE.Group();
@@ -1974,6 +1979,7 @@ export function createHeavyAirWorld(canvas) {
   let miniHolder = null;
   let miniPlaneKey = null;
   let miniProps = [];
+  let miniBuilt = null;
 
   function renderHoverMiniPreview(destCanvas, aircraftId, yaw = 0.65, skinId = "default") {
     if (!destCanvas || !aircraftId) return;
@@ -1997,8 +2003,10 @@ export function createHeavyAirWorld(canvas) {
     if (miniPlaneKey !== key) {
       miniPlaneKey = key;
       miniHolder.clear();
+      disposeAircraftMesh(miniBuilt);
       const def = AIRCRAFT[aircraftId] || AIRCRAFT.sopwith_camel;
       const built = buildBlockyPlaneMesh(aircraftId, "blue", skinId || "default");
+      miniBuilt = built;
       if (built.swingPivots) {
         built.swingPivots.left.rotation.y  =  built.swingPivots.baseSweep;
         built.swingPivots.right.rotation.y = -built.swingPivots.baseSweep;
@@ -2035,6 +2043,7 @@ export function createHeavyAirWorld(canvas) {
       hangarPlaneId = def.id;
       hangarSkinId = reqSkin;
       fullHangar.planeHolder.clear();
+      disposeAircraftMesh(hangarBuiltObj);
       hangarBuiltObj = buildBlockyPlaneMesh(def.id, "blue", reqSkin);
 
       if (hangarBuiltObj.swingPivots) {
@@ -2128,16 +2137,52 @@ export function createHeavyAirWorld(canvas) {
     flarePool.push({ mesh, active: false, vx: 0, vy: 0, vz: 0, age: 0, life: 2.2, smokeCd: 0 });
   }
 
+  // Particles: one InstancedMesh (1 draw call) instead of 340 individual meshes/materials.
+  // Per-instance colour via instanceColor, per-instance fade via an injected `instAlpha` attribute.
   const MAX_PARTICLES = 340;
   const particlePool = [];
   let particleCursor = 0;
+  const partAlphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1);
+  partAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  const GEO_PARTICLE = GEO_BOX.clone();
+  GEO_PARTICLE.setAttribute("instAlpha", partAlphaAttr);
+  const partMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1.0, depthWrite: false });
+  partMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float instAlpha;\nvarying float vInstAlpha;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvInstAlpha = instAlpha;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vInstAlpha;")
+      .replace("vec4 diffuseColor = vec4( diffuse, opacity );", "vec4 diffuseColor = vec4( diffuse, opacity * vInstAlpha );");
+  };
+  const particleInst = new THREE.InstancedMesh(GEO_PARTICLE, partMat, MAX_PARTICLES);
+  particleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  particleInst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
+  particleInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  particleInst.count = 0;
+  particleInst.frustumCulled = false;
+  scene.add(particleInst);
+  const _pColor = new THREE.Color();
+  const _pMat = new THREE.Matrix4();
   for (let i = 0; i < MAX_PARTICLES; i++) {
-    const mat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.90 });
-    const mesh = new THREE.Mesh(GEO_BOX, mat);
-    mesh.visible = false;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    particlePool.push({ mesh, mat, active: false, vx: 0, vy: 0, vz: 0, size: 1, grow: 1.5, grav: 0, age: 0, life: 1 });
+    particlePool.push({ active: false, x: 0, y: 0, z: 0, r: 1, g: 1, b: 1, vx: 0, vy: 0, vz: 0, size: 1, grow: 1.5, grav: 0, age: 0, life: 1, alpha: 0, scale: 1 });
+  }
+  function flushParticleInstances() {
+    let n = 0;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const pt = particlePool[i];
+      if (!pt.active) continue;
+      _pMat.makeScale(pt.scale, pt.scale, pt.scale);
+      _pMat.setPosition(pt.x, pt.y, pt.z);
+      particleInst.setMatrixAt(n, _pMat);
+      particleInst.instanceColor.setXYZ(n, pt.r, pt.g, pt.b);
+      partAlphaAttr.setX(n, pt.alpha);
+      n++;
+    }
+    particleInst.count = n;
+    particleInst.instanceMatrix.needsUpdate = true;
+    particleInst.instanceColor.needsUpdate = true;
+    partAlphaAttr.needsUpdate = true;
   }
 
   const INTERP_DELAY_MS = 120;
@@ -2192,7 +2237,7 @@ export function createHeavyAirWorld(canvas) {
   }
 
   function resetMatch() {
-    for (const ent of planeEnts.values()) scene.remove(ent.meshObj.root);
+    for (const ent of planeEnts.values()) { scene.remove(ent.meshObj.root); disposeAircraftMesh(ent.meshObj); }
     planeEnts.clear();
     planeEntsByIdx.clear();
 
@@ -2227,8 +2272,8 @@ export function createHeavyAirWorld(canvas) {
     }
     for (let i = 0; i < MAX_PARTICLES; i++) {
       particlePool[i].active = false;
-      particlePool[i].mesh.visible = false;
     }
+    particleInst.count = 0;
     for (const ch of parachutes) scene.remove(ch.mesh);
     parachutes.length = 0;
   }
@@ -2284,11 +2329,11 @@ export function createHeavyAirWorld(canvas) {
     const slot = particlePool[particleCursor];
     particleCursor = (particleCursor + 1) % MAX_PARTICLES;
 
-    slot.mat.color.setHex(hex);
-    slot.mat.opacity = 0.90;
-    slot.mesh.position.set(x, y, z);
-    slot.mesh.scale.setScalar(size);
-    slot.mesh.visible = true;
+    _pColor.setHex(hex);
+    slot.r = _pColor.r; slot.g = _pColor.g; slot.b = _pColor.b;
+    slot.x = x; slot.y = y; slot.z = z;
+    slot.scale = size;
+    slot.alpha = 0.90;
 
     slot.active = true;
     slot.vx = vx; slot.vy = vy; slot.vz = vz;
@@ -2509,6 +2554,16 @@ export function createHeavyAirWorld(canvas) {
     const seen = new Set();
     for (const p of frame.planes) {
       seen.add(p.id);
+      if (p.hid) {
+        // Server withheld this enemy's position (not spotted by anyone on my team): keep scoreboard data only.
+        const hEnt = planeEnts.get(p.id);
+        if (hEnt) {
+          hEnt.hidden = true;
+          hEnt.data = { ...hEnt.data, alive: 0, wd: 1, hid: 1, k: p.k, d: p.d, resp: p.resp, assists: p.assists, hp: p.hp };
+          hEnt.meshObj.root.visible = false;
+        }
+        continue;
+      }
       const qLen = Math.hypot(p.qx, p.qy, p.qz, p.qw) || 1;
       const snap = {
         t: snapTime,
@@ -2547,7 +2602,7 @@ export function createHeavyAirWorld(canvas) {
       } else {
         // Dynamically swap 3D aircraft skin if pilot changed camouflage in Pre-Match Briefing!
         if (ent.skinId !== reqSkin) {
-          scene.remove(ent.meshObj.root);
+          scene.remove(ent.meshObj.root); disposeAircraftMesh(ent.meshObj);
           const rebuilt = buildBlockyPlaneMesh(p.ac, p.team, reqSkin);
           if (rebuilt.swingPivots) {
             rebuilt.swingPivots.left.rotation.y  =  rebuilt.swingPivots.baseSweep;
@@ -2562,7 +2617,8 @@ export function createHeavyAirWorld(canvas) {
 
         const prevSnap = ent.snaps[ent.snaps.length - 1];
         const jumpDist = prevSnap ? Math.hypot(p.x - prevSnap.x, p.z - prevSnap.z) : 0;
-        const respawned = ((!ent.data.alive || ent.data.wd) && p.alive && !p.wd) || jumpDist > 260;
+        const respawned = ((!ent.data.alive || ent.data.wd) && p.alive && !p.wd) || jumpDist > 260 || ent.hidden;
+        ent.hidden = false;
 
         ent.data = p;
         ent.vel.set(p.vx, p.vy, p.vz);
@@ -2587,7 +2643,7 @@ export function createHeavyAirWorld(canvas) {
     for (const [id, ent] of Array.from(planeEnts.entries())) {
       if (!seen.has(id)) {
         if (ent.data?.netIdx !== undefined) planeEntsByIdx.delete(ent.data.netIdx);
-        scene.remove(ent.meshObj.root);
+        scene.remove(ent.meshObj.root); disposeAircraftMesh(ent.meshObj);
         planeEnts.delete(id);
       }
     }
@@ -3005,25 +3061,24 @@ export function createHeavyAirWorld(canvas) {
       }
     }
 
-    // 7. Step Pooled Particles
+    // 7. Step Pooled Particles (written into the single particle InstancedMesh)
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const pt = particlePool[i];
       if (!pt.active) continue;
       pt.age += dt;
       if (pt.age >= pt.life) {
         pt.active = false;
-        pt.mesh.visible = false;
       } else {
         if (pt.grav) pt.vy -= pt.grav * dt;
-        const pos = pt.mesh.position;
-        pos.x += pt.vx * dt;
-        pos.y += pt.vy * dt;
-        pos.z += pt.vz * dt;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.z += pt.vz * dt;
         const frac = pt.age / pt.life;
-        pt.mesh.scale.setScalar(pt.size * (1 + frac * pt.grow));
-        pt.mat.opacity = Math.max(0, 0.90 * (1 - frac));
+        pt.scale = pt.size * (1 + frac * pt.grow);
+        pt.alpha = Math.max(0, 0.90 * (1 - frac));
       }
     }
+    flushParticleInstances();
 
     // 8. Step Descending Parachutes
     for (let i = parachutes.length - 1; i >= 0; i--) {
