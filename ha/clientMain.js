@@ -1087,7 +1087,7 @@ function renderBriefingScreen() {
 
   const modeBadge = $("briefModeBadge");
   const tierStr = formatTierRange(matchTierMin, matchTierMax);
-  modeBadge.textContent = matchIsBotMode ? `BOTS 30% • ${tierStr}` : `PVP • ${tierStr}`;
+  modeBadge.textContent = matchIsBotMode ? `BOTS 60% • ${tierStr}` : `PVP • ${tierStr}`;
   modeBadge.className = matchIsBotMode ? "badge badge-amber" : "badge badge-slate";
 
   const styleTxt = mapDef.mountainous ? "Mountainous" : "Flat";
