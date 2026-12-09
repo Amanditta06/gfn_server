@@ -9,10 +9,10 @@
 //   high : everything on, <= 1.5x resolution, adaptive resolution when the frame rate dips.
 // =========================================================================
 export const QUALITY_PRESETS = {
-  low:  { id: "low",  name: "Low (fastest)",  maxPR: 1.0,  aa: false, tone: false, boost: false, sculpt: false, terrainSegs: 128, props: 120, particles: 170, rain: 0.45, cloudNear: 0.0, adaptive: false, lodPx: 26 },
-  lowplus: { id: "lowplus", name: "Low+ (detailed aircraft)", maxPR: 1.0, aa: false, tone: false, boost: false, sculpt: true, terrainSegs: 128, props: 120, particles: 170, rain: 0.45, cloudNear: 0.0, adaptive: false, lodPx: 22 },
-  med:  { id: "med",  name: "Medium",         maxPR: 1.0,  aa: true,  tone: true,  boost: true,  sculpt: true,  terrainSegs: 192, props: 180, particles: 260, rain: 0.7, cloudNear: 0.6, adaptive: false, lodPx: 16 },
-  high: { id: "high", name: "High",           maxPR: 1.5,  aa: true,  tone: true,  boost: true,  sculpt: true,  terrainSegs: 256, props: 220, particles: 340, rain: 1.0,  cloudNear: 1.0, adaptive: true, lodPx: 12 }
+  low:  { id: "low",  name: "Low (fastest)",  maxPR: 1.0,  aa: false, tone: false, boost: false, sculpt: false, terrainSegs: 128, props: 120, particles: 170, rain: 0.45, cloudNear: 0.0, adaptive: false, lodPx: 10 },
+  lowplus: { id: "lowplus", name: "Low+ (detailed aircraft)", maxPR: 1.0, aa: false, tone: false, boost: false, sculpt: true, terrainSegs: 128, props: 120, particles: 170, rain: 0.45, cloudNear: 0.0, adaptive: false, lodPx: 8 },
+  med:  { id: "med",  name: "Medium",         maxPR: 1.0,  aa: true,  tone: true,  boost: true,  sculpt: true,  terrainSegs: 192, props: 180, particles: 260, rain: 0.7, cloudNear: 0.6, adaptive: false, lodPx: 6 },
+  high: { id: "high", name: "High",           maxPR: 1.5,  aa: true,  tone: true,  boost: true,  sculpt: true,  terrainSegs: 256, props: 220, particles: 340, rain: 1.0,  cloudNear: 1.0, adaptive: true, lodPx: 5 }
 };
 export const QUALITY_LIST = [QUALITY_PRESETS.low, QUALITY_PRESETS.lowplus, QUALITY_PRESETS.med, QUALITY_PRESETS.high];
 
