@@ -37,6 +37,14 @@ import {
   hasTerrainLineOfSight,
   getSpotRangeForAircraft,
   gearMountedOnWing,
+  hasFlaps,
+  nextFlapStage,
+  flapSpeedLimit,
+  flapStageTarget,
+  hasAirbrake,
+  runwayRestY,
+  FLAP_UP,
+  FLAP_LAND,
   stepFlightKinematics,
   quatNormalize,
   quatMultiply,
@@ -71,6 +79,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "gearAnim.js",
   "weatherFx.js",
   "quality.js",
+  "keybinds.js",
   "shaderBoost.js",
   "clientMain.js"
 ]);
@@ -818,6 +827,9 @@ export function attachHeavyAir(app, server, db = null) {
     plane.alive = !holdInBriefing;
     plane.gearBroken = false;
     plane.gearRetractable = !(def.shape === "biplane" || def.shape === "triplane");
+    plane.flapStage = 0; plane.flapL = 0; plane.flapR = 0; plane.flapBrokenL = false; plane.flapBrokenR = false;
+    plane.abOn = false; plane.brk = 0; plane.wbk = 0; plane.noseOver = 0; plane.noseOverT = 0; plane.tipStress = 0; plane.propBroken = false; plane.tipLuck = 0.7 + Math.random() * 0.9;
+    plane.cobraT = 0; plane.cobraCool = 0; plane.touchT = 0; plane.liftGrace = 0; plane.hardNoted = false;
     plane.stalling = 0;
     plane.stallDropSign = Math.random() < 0.5 ? -1 : 1;
     plane.manualRollBlend = 0;
@@ -891,11 +903,10 @@ export function attachHeavyAir(app, server, db = null) {
       const alongStart = (rw.length * 0.5 - 42) - (forceRunwayStart ? 0 : slotIdx * 22);
       const x = rw.x + latOffset;
       const z = isBlue ? (rw.z + alongStart) : (rw.z - alongStart);
-      const groundY = sampleTerrainHeight(x, z, mapId);
       const restPitch = def.groundPitch || 0;
 
       plane.x = x;
-      plane.y = groundY + 1.85;
+      plane.y = runwayRestY(def.id, rw.y);          // wheels on the drawn runway slab, struts settled under the weight
       plane.z = z;
       plane.vx = 0;
       plane.vy = 0;
@@ -1678,11 +1689,10 @@ export function attachHeavyAir(app, server, db = null) {
     const alongStart = rw.length * 0.5 - 42;
     const x = rw.x;
     const z = isBlue ? (rw.z + alongStart) : (rw.z - alongStart);
-    const groundY = sampleTerrainHeight(x, z, mapId);
     const restPitch = def.groundPitch || 0;
 
     plane.x = x;
-    plane.y = groundY + 1.85;
+    plane.y = runwayRestY(def.id, rw.y);
     plane.z = z;
     plane.vx = 0;
     plane.vy = 0;
@@ -1710,6 +1720,9 @@ export function attachHeavyAir(app, server, db = null) {
     plane.gunnerMode = false;
     plane.gearBroken = false;
     plane.gearDown = true;
+    plane.flapStage = 0; plane.flapL = 0; plane.flapR = 0; plane.flapBrokenL = false; plane.flapBrokenR = false;
+    plane.abOn = false; plane.brk = 0; plane.wbk = 0; plane.noseOver = 0; plane.noseOverT = 0; plane.tipStress = 0; plane.propBroken = false; plane.tipLuck = 0.7 + Math.random() * 0.9;
+    plane.cobraT = 0; plane.touchT = 0; plane.liftGrace = 0;
     plane.onGround = true;
     plane.landStatus = "runway";
     plane.stalling = 0;
@@ -1728,6 +1741,15 @@ export function attachHeavyAir(app, server, db = null) {
     }
   }
 
+  function breakFlap(plane, side, why) {
+    if (side === "L") { if (plane.flapBrokenL) return; plane.flapBrokenL = true; }
+    else { if (plane.flapBrokenR) return; plane.flapBrokenR = true; }
+    if (plane.isBot) return;
+    const s = sessions.get(plane.sessionId);
+    if (s) sendJson(s.ws, { type: "sfx", k: "hit_self" });
+    notifyPilot(plane, `${side === "L" ? "LEFT" : "RIGHT"} FLAP LOST (${why})! ${plane.flapStage ? "The aircraft will roll toward the working flap — counter with aileron." : "Repair on your runway."}`, "#f87171");
+  }
+
   // ==================== AUTHORITATIVE FLIGHT STEP ====================
   function stepPlanePhysics(match, plane, dt, now) {
     const mapId = match.mapId || "kursk_fields";
@@ -1739,10 +1761,10 @@ export function attachHeavyAir(app, server, db = null) {
         initPlaneSpawnState(plane, plane.slot, mapId, false, false);
         const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
         const msgTxt = def.roleClass === "bomber"
-          ? "Bomber airborne at high altitude! Hold X to drop bombs, press T to switch Gunners."
+          ? "Bomber airborne at high altitude! Hold X to drop bombs, press Y to switch Gunners."
           : def.roleClass === "interceptor"
             ? "Interceptor airborne! Climb and hunt enemy threats!"
-            : "Cleared for takeoff! Hold W for full throttle, press G after liftoff to raise gear.";
+            : "Cleared for takeoff! Hold R (throttle up), press S to rotate, G after liftoff to raise gear.";
         notifyPilot(plane, msgTxt, "#38bdf8");
       }
       return;
@@ -1765,6 +1787,7 @@ export function attachHeavyAir(app, server, db = null) {
     }
 
     if (res.touchedDown) {
+      plane.tipLuck = 0.7 + Math.random() * 0.9;      // how readily THIS landing's braking tips the nose over
       const { bellyY, rw, sinkRate, upright, nosePitch, finalSpd } = res;
       const crashSinkLimit = def.maxHp >= 260 ? 18.0 : def.maxHp >= 170 ? 15.5 : 13.0;
       const fatalCrash =
@@ -1787,14 +1810,21 @@ export function attachHeavyAir(app, server, db = null) {
         plane.landStatus = "runway";
         plane.repairTimer = 0;
         plane.repairNotified = false;
-        plane.y = bellyY;
-        plane.vy = 0;
-        if (rw.team === plane.team && !plane.isBot) {
+        // no snap: the struts absorb the sink rate (see stepFlightKinematics), the aircraft settles by itself
+        const freshLanding = now - (plane.lastLandingAt || 0) > 8000;     // a bounce is not a second landing
+        plane.lastLandingAt = now;
+        if (!plane.isBot) {
           const s = sessions.get(plane.sessionId);
           if (s) {
-            if (!match.isBotMode) s.acc.profile.landings = (s.acc.profile.landings || 0) + 1;
-            sendJson(s.ws, { type: "sfx", k: "land_clean" });
-            notifyPilot(plane, "Clean Runway Touchdown! Come to a full stop (S) for 10s to repair & rearm.", "#4ade80");
+            sendJson(s.ws, { type: "sfx", k: sinkRate > 5.2 ? "land_forced" : "land_clean" });
+            if (rw.team === plane.team && freshLanding) {
+              if (!match.isBotMode) s.acc.profile.landings = (s.acc.profile.landings || 0) + 1;
+              notifyPilot(
+                plane,
+                sinkRate > 5.2 ? "Hard touchdown! Come to a full stop (S) for 10s to repair & rearm." : sinkRate < 2.2 ? "Smooth Touchdown! Come to a full stop (S) for 10s to repair & rearm." : "Clean Runway Touchdown! Come to a full stop (S) for 10s to repair & rearm.",
+                sinkRate > 5.2 ? "#facc15" : "#4ade80"
+              );
+            }
           }
         }
       } else {
@@ -1804,8 +1834,8 @@ export function attachHeavyAir(app, server, db = null) {
         plane.gearBroken = true;
         plane.repairTimer = 0;
         plane.repairNotified = false;
-        plane.y = bellyY;
-        plane.vy = 0;
+        plane.lastLandingAt = now;
+        plane.hardNoted = true;
         const impactDmg = Math.round(
           Math.max(12, sinkRate * 3.8 + (rw ? (forgotGear ? 16 : 0) : 18) + (1 - upright) * 35)
         );
@@ -1831,6 +1861,50 @@ export function attachHeavyAir(app, server, db = null) {
       return;
     }
 
+    // ---- flaps: a shot-up wing takes its flap along; flying a lowered flap too fast rips it off (one side first, the other a moment later)
+    if (hasFlaps(def)) {
+      if (!plane.flapBrokenL && (parts.wingL ?? 100) < 40) breakFlap(plane, "L", "wing damage");
+      if (!plane.flapBrokenR && (parts.wingR ?? 100) < 40) breakFlap(plane, "R", "wing damage");
+      const stg = plane.flapStage || 0;
+      if (stg && !(plane.flapBrokenL && plane.flapBrokenR)) {
+        const lim = flapSpeedLimit(def, stg);
+        const spdNow = Math.hypot(plane.vx, plane.vy, plane.vz);
+        if (spdNow > lim) {
+          plane.flapOverT = (plane.flapOverT || 0) + dt;
+          if (plane.flapOverT > 0.35) {
+            breakFlap(plane, plane.flapBrokenL ? "R" : plane.flapBrokenR ? "L" : (Math.random() < 0.5 ? "L" : "R"), "over-speed");
+            plane.flapOverT = -(0.35 + Math.random() * 0.6);
+          }
+        } else {
+          plane.flapOverT = 0;
+          if (spdNow > lim * 0.92 && now - (plane.flapWarnAt || 0) > 2500) {
+            plane.flapWarnAt = now;
+            notifyPilot(plane, "FLAP OVER-SPEED — slow down or retract flaps [F]!", "#facc15");
+          }
+        }
+      }
+    }
+
+    if (res.onGroundRoll && res.hardImpact > 4.6 && !plane.hardNoted && plane.landStatus !== "forced") {
+      plane.hardNoted = true;                       // the struts bottomed out
+      const dmgH = Math.round((res.hardImpact - 4.6) * 9);
+      plane.hp = Math.max(1, plane.hp - dmgH);
+      if (!plane.isBot) {
+        const s = sessions.get(plane.sessionId);
+        if (s) sendJson(s.ws, { type: "sfx", k: "land_forced" });
+        notifyPilot(plane, `HARD LANDING! Struts bottomed out (-${dmgH} HP)`, "#f97316");
+      }
+    }
+
+    if (res.noseOverStart) {
+      plane.tipLuck = 0.7 + Math.random() * 0.9;
+      if (!plane.isBot) {
+        const s = sessions.get(plane.sessionId);
+        if (s) sendJson(s.ws, { type: "sfx", k: "land_forced" });
+        notifyPilot(plane, def.isJet || String(def.shape || "").startsWith("jet_") ? "Braked too hard — the nose dipped onto the ground!" : "NOSED OVER! Braked too hard — propeller broken. Stop on your runway to repair.", "#f97316");
+      }
+    }
+
     if (res.onGroundRoll) {
       if (res.liftedOff) {
         plane.repairTimer = 0;
@@ -1849,6 +1923,8 @@ export function attachHeavyAir(app, server, db = null) {
         plane.radarCount < plane.radarMax ||
         plane.flares < plane.maxFlares ||
         plane.gearBroken ||
+        plane.flapBrokenL || plane.flapBrokenR ||
+        plane.propBroken ||
         hasFire ||
         parts.wingL < 100 || parts.wingR < 100 || parts.tail < 100 || parts.engine < 100;
 
@@ -1864,7 +1940,7 @@ export function attachHeavyAir(app, server, db = null) {
         plane.repairTimer = (plane.repairTimer || 0) + dt;
         if (plane.repairTimer >= HA_CONFIG.repairDurationSec) {
           resetPlaneToRunwayStart(plane, mapId);
-          notifyPilot(plane, "Repaired & Rearmed at Runway Start! Hold W for takeoff!", "#4ade80");
+          notifyPilot(plane, "Repaired & Rearmed at Runway Start! Hold the throttle key (R) for takeoff!", "#4ade80");
         }
       } else {
         plane.repairTimer = 0;
@@ -2107,7 +2183,7 @@ export function attachHeavyAir(app, server, db = null) {
       return false;
     }
     if (plane.lockState < 3 || !plane.lockTargetId) {
-      if (!plane.isBot) notifyPilot(plane, `Wait for solid ${mDef.guidance.toUpperCase()} LOCK before firing [F]!`, "#facc15");
+      if (!plane.isBot) notifyPilot(plane, `Wait for solid ${mDef.guidance.toUpperCase()} LOCK before firing [Space]!`, "#facc15");
       return false;
     }
 
@@ -3629,7 +3705,14 @@ export function attachHeavyAir(app, server, db = null) {
         (p.landStatus === "forced" ? 16 : 0) |
         ((fm & 15) << 5) |
         (p.gunnerMode ? 512 : 0) |
-        (p.waitingDeploy ? 1024 : 0);
+        (p.waitingDeploy ? 1024 : 0) |
+        (((p.flapStage || 0) & 3) << 12) |
+        (p.flapBrokenL ? 16384 : 0) |
+        (p.flapBrokenR ? 32768 : 0) |
+        ((p.brk || 0) > 0.5 ? 65536 : 0) |
+        (p.propBroken ? 131072 : 0) |
+        (p.noseOver ? 262144 : 0) |
+        (p.abOn ? 524288 : 0);
 
       const fullRow = [
         p.netIdx,
@@ -4217,6 +4300,9 @@ export function attachHeavyAir(app, server, db = null) {
           const bomb = msg.type === "fi" ? msg.b : msg.bombing;
           const fl   = msg.type === "fi" ? msg.fl : msg.freeLook;
           const seq  = msg.type === "fi" ? msg.s : msg.seq;
+          const rud  = msg.type === "fi" ? msg.y : msg.rudder;
+          const pit  = msg.type === "fi" ? msg.p : msg.pitch;
+          const brk  = msg.type === "fi" ? msg.d : msg.brake;
 
           const aim = normalize3(
             Number.isFinite(ax) ? ax : 0,
@@ -4232,6 +4318,9 @@ export function attachHeavyAir(app, server, db = null) {
             firing: Boolean(fire),
             bombing: Boolean(bomb),
             freeLook: Boolean(fl),
+            rudder: Number.isFinite(rud) ? clamp(rud, -1, 1) : 0,
+            pitch: Number.isFinite(pit) ? clamp(pit, -1, 1) : 0,
+            brake: Boolean(brk),
             gunnerMode: plane.gunnerMode
           };
           if (Number.isInteger(seq) && seq > (plane.lastInputSeq || 0)) {
@@ -4322,8 +4411,8 @@ export function attachHeavyAir(app, server, db = null) {
           notifyPilot(
             plane,
             plane.gunnerMode
-              ? "MANUAL GUNNER VIEW — Aim & Fire Turrets! (Press T to return to Pilot Controls)"
-              : "PILOT FLIGHT CONTROLS — Mouse steers aircraft & AI Gunners defend! (Press T for Manual Gunners)",
+              ? "MANUAL GUNNER VIEW — Aim & Fire Turrets! (Press Y to return to Pilot Controls)"
+              : "PILOT FLIGHT CONTROLS — Mouse steers aircraft & AI Gunners defend! (Press Y for Manual Gunners)",
             plane.gunnerMode ? "#f59e0b" : "#38bdf8"
           );
           return;
@@ -5075,11 +5164,53 @@ export function attachHeavyAir(app, server, db = null) {
             return;
           }
           plane.gearDown = !plane.gearDown;
-          sendJson(ws, { type: "sfx", k: "land_clean" });
           notifyPilot(
             plane,
             plane.gearDown ? "Landing Gear LOWERED [G] (Extra drag in flight)" : "Landing Gear RETRACTED [G]",
             plane.gearDown ? "#4ade80" : "#38bdf8"
+          );
+          return;
+        }
+
+        if (msg.type === "toggle_airbrake") {
+          if (!s.matchId) return;
+          const match = matches.get(s.matchId);
+          const plane = match?.planes?.get(s.id);
+          if (!plane || !plane.alive || plane.waitingDeploy) return;
+          if ((plane.glocTimer || 0) > 0) return;
+          const adef = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
+          if (!hasAirbrake(adef)) {
+            notifyPilot(plane, "This aircraft has no air brakes.", "#94a3b8");
+            return;
+          }
+          plane.abOn = !plane.abOn;
+          notifyPilot(plane, plane.abOn ? "AIR BRAKES OUT" : "Air brakes retracted", plane.abOn ? "#facc15" : "#38bdf8");
+          return;
+        }
+
+        if (msg.type === "cycle_flaps") {
+          if (!s.matchId) return;
+          const match = matches.get(s.matchId);
+          const plane = match?.planes?.get(s.id);
+          if (!plane || !plane.alive || plane.waitingDeploy) return;
+          if ((plane.glocTimer || 0) > 0) return;
+          const fdef = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
+          if (!hasFlaps(fdef)) {
+            notifyPilot(plane, "This aircraft has no flaps.", "#94a3b8");
+            return;
+          }
+          if (plane.flapBrokenL && plane.flapBrokenR) {
+            notifyPilot(plane, "Both flaps are gone! Stop 10s on your runway to repair.", "#f87171");
+            return;
+          }
+          plane.flapStage = nextFlapStage(fdef, plane.flapStage || 0, Boolean(plane.gearDown));
+          const nm = plane.flapStage === FLAP_UP ? "UP" : plane.flapStage === FLAP_LAND ? "TAKEOFF / LANDING" : "COMBAT";
+          const lim = flapSpeedLimit(fdef, plane.flapStage);
+          const brokenSide = plane.flapBrokenL ? "LEFT" : plane.flapBrokenR ? "RIGHT" : null;
+          notifyPilot(
+            plane,
+            `Flaps ${nm}${plane.flapStage ? ` (max ${Math.round(lim * 3.6)} km/h)` : ""}${brokenSide && plane.flapStage ? ` — ${brokenSide} FLAP BROKEN, expect a roll!` : ""}`,
+            plane.flapStage === FLAP_UP ? "#38bdf8" : brokenSide ? "#f87171" : "#4ade80"
           );
           return;
         }
