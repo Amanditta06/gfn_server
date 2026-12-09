@@ -1,7 +1,7 @@
 // ha/keybinds.js — HEAVY AIR remappable keyboard controls (client only, no dependencies).
-// Bindings are stored per browser (localStorage "ha_keybinds_v2") as KeyboardEvent.code values, so they survive layouts / reloads.
+// Bindings are stored per browser (localStorage "ha_keybinds_v3") as KeyboardEvent.code values, so they survive layouts / reloads.
 // Shift, Ctrl, Alt, Meta, Escape, Tab and the F-keys can NEVER be bound: Ctrl+W / Shift tricks close or break the page in browsers, which is a
-// disaster in the middle of a dogfight. Mouse controls (aim, wheel throttle, left click fire, right drag look) are not remappable.
+// disaster in the middle of a dogfight. Mouse controls (aim, wheel throttle, left click fire, wheel-click free look, right drag look) are not remappable.
 
 export const ACTIONS = [
   { id: "pitchUp",      group: "Flight",  label: "Pitch up (nose up)",          def: ["KeyS", "ArrowDown"] },
@@ -14,19 +14,18 @@ export const ACTIONS = [
   { id: "rudderRight",  group: "Flight",  label: "Rudder right (yaw)",          def: ["KeyE"] },
   { id: "flaps",        group: "Flight",  label: "Flaps",                       def: ["KeyF"] },
   { id: "gear",         group: "Flight",  label: "Landing gear",                def: ["KeyG"] },
-  { id: "airbrake",     group: "Flight",  label: "Air brakes (toggle)",         def: ["KeyX"] },
+  { id: "airbrake",     group: "Flight",  label: "Air brakes (toggle)",         def: ["KeyZ"] },
   { id: "fireGuns",     group: "Weapons", label: "Fire guns (besides mouse)",   def: [] },
   { id: "missileFire",  group: "Weapons", label: "Fire locked missile",         def: ["Space"] },
   { id: "bombs",        group: "Weapons", label: "Drop bombs (hold)",           def: ["KeyB"] },
   { id: "missileMode",  group: "Weapons", label: "Missile mode (IR / radar)",   def: ["KeyT"] },
-  { id: "flares",       group: "Weapons", label: "Flares",                      def: ["KeyZ"] },
+  { id: "flares",       group: "Weapons", label: "Flares",                      def: ["KeyX"] },
   { id: "gunner",       group: "Weapons", label: "Switch pilot / gunners",      def: ["KeyY"] },
-  { id: "freeLook",     group: "View",    label: "Free look (hold)",            def: ["KeyL"] },
   { id: "cockpit",      group: "View",    label: "Cockpit / chase view",        def: ["KeyV"] },
   { id: "eject",        group: "Other",   label: "Eject (hold 2 s)",            def: ["KeyJ"] }
 ];
 const BY_ID = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
-const STORE_KEY = "ha_keybinds_v2";
+const STORE_KEY = "ha_keybinds_v3";
 const FORBIDDEN = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^(Escape|Tab|ContextMenu|PrintScreen|ScrollLock|Pause|NumLock|CapsLock|F\d{1,2}|Insert|Home|End|PageUp|PageDown|AudioVolume|Media|Launch|Browser)/;
 export function isForbiddenCode(code) { return !code || FORBIDDEN.test(code); }
 
@@ -128,7 +127,7 @@ function buildModal() {
   document.body.appendChild(btn);
   modalEl = document.createElement("div");
   modalEl.id = "haKeys";
-  modalEl.innerHTML = `<div class="box"><h2>Controls</h2><div class="sub">Click a key box, then press the new key. <b>Esc</b> cancels · <b>Backspace</b> clears. Shift / Ctrl / Alt can't be used (they can close or freeze the page).</div><div id="haKeysList"></div><div class="msg" id="haKeysMsg"></div><div class="mouse">Mouse (fixed): move = aim · left click = guns · right drag = look around · wheel = throttle.</div><div class="foot"><button class="b" id="haKeysReset" type="button">Reset to defaults</button><button class="b p" id="haKeysClose" type="button">Close</button></div></div>`;
+  modalEl.innerHTML = `<div class="box"><h2>Controls</h2><div class="sub">Click a key box, then press the new key. <b>Esc</b> cancels · <b>Backspace</b> clears. Shift / Ctrl / Alt can't be used (they can close or freeze the page).</div><div id="haKeysList"></div><div class="msg" id="haKeysMsg"></div><div class="mouse">Mouse (fixed): move = aim · left click = guns · hold wheel click = free look · right drag = look around · wheel scroll = throttle.</div><div class="foot"><button class="b" id="haKeysReset" type="button">Reset to defaults</button><button class="b p" id="haKeysClose" type="button">Close</button></div></div>`;
   document.body.appendChild(modalEl);
   modalEl.addEventListener("mousedown", (e) => { if (e.target === modalEl) toggleKeybinds(false); });
   modalEl.querySelector("#haKeysClose").addEventListener("click", () => toggleKeybinds(false));
