@@ -10,6 +10,7 @@
 // =========================================================================
 import * as THREE from "three";
 import { getMapClouds, getWeatherDef } from "./catalog.js";
+import { Q } from "./quality.js";
 
 function rngFrom(seed) {
   let s = (seed >>> 0) || 1;
@@ -223,11 +224,11 @@ export function createWeatherFx(scene, hemi, sun, skyDome, opts = {}) {
 
     if (layer) { scene.remove(layer.group); layer.dispose(); }
     layer = createCloudLayer(mapId, weatherId, wd);
-    layer.setLodScale(0.55 + 0.45 * quality);
+    layer.setLodScale(Q.cloudNear * (0.55 + 0.45 * quality));
     scene.add(layer.group);
 
     rain.mesh.visible = wd.rain > 0;
-    rain.geo.setDrawRange(0, Math.round(RAIN_MAX * wd.rain * (0.4 + 0.6 * quality)) * 2);
+    rain.geo.setDrawRange(0, Math.round(RAIN_MAX * wd.rain * Q.rain * (0.4 + 0.6 * quality)) * 2);
     flash = 0; flashQ.length = 0; nextBolt = 5 + Math.random() * 6; boltLife = 0; bolt.visible = false;
     inK = 0; camInit = false;
     applyFog(0);
@@ -335,8 +336,8 @@ export function createWeatherFx(scene, hemi, sun, skyDome, opts = {}) {
 
   function setQuality(q) {
     quality = clamp01(q);
-    rain.geo.setDrawRange(0, Math.round(RAIN_MAX * wd.rain * (0.4 + 0.6 * quality)) * 2);
-    if (layer) layer.setLodScale(0.55 + 0.45 * quality);
+    rain.geo.setDrawRange(0, Math.round(RAIN_MAX * wd.rain * Q.rain * (0.4 + 0.6 * quality)) * 2);
+    if (layer) layer.setLodScale(Q.cloudNear * (0.55 + 0.45 * quality));
   }
 
   function dispose() {
