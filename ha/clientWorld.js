@@ -1870,8 +1870,63 @@ function buildBlockyPlaneMeshRaw(aircraftId, team = "blue", skinId = "default") 
     retractableGear: !(isBiplane || isTriplane || isStuka)
   };
 }
+// ---- Distance LOD: when an aircraft is only a few pixels on screen it is swapped for a 3-box proxy (1 draw call, ~100 tris).
+//      All original children move under `holder` (so every animation keeps working on them) and the holder is simply hidden.
+const LOD_PROXY_MATS = new Map();
+function mergeBoxes(parts) {
+  let vn = 0, inn = 0;
+  const gs = parts.map(([w, h, l, x, y, z]) => { const g = new THREE.BoxGeometry(w, h, l); g.translate(x, y, z); vn += g.attributes.position.count; inn += g.index.count; return g; });
+  const pos = new Float32Array(vn * 3), nor = new Float32Array(vn * 3), idx = new Uint16Array(inn);
+  let vo = 0, io = 0;
+  for (const g of gs) {
+    pos.set(g.attributes.position.array, vo * 3); nor.set(g.attributes.normal.array, vo * 3);
+    for (let k = 0; k < g.index.count; k++) idx[io++] = g.index.array[k] + vo;
+    vo += g.attributes.position.count; g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  return geo;
+}
+function attachPlaneLod(meshObj) {
+  const root = meshObj.root;
+  if (!root || meshObj.lod) return meshObj;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root, true);
+  const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  if (!(size.x > 0.1 && size.z > 0.1)) return meshObj;
+  // colour of the biggest paint material (so the dot matches the aircraft)
+  let best = null, bestN = 0;
+  root.traverse((o) => { if (o.isMesh && o.material && o.material.color && o.geometry.attributes.position.count > bestN) { bestN = o.geometry.attributes.position.count; best = o.material.color; } });
+  const hex = best ? best.getHex() : 0x667788;
+  let mat = LOD_PROXY_MATS.get(hex);
+  if (!mat) { mat = new THREE.MeshLambertMaterial({ color: hex }); LOD_PROXY_MATS.set(hex, mat); }
+  const L = size.z, span = size.x, H = Math.max(size.y, L * 0.12);
+  const geo = mergeBoxes([
+    [Math.max(span * 0.09, 0.5), H * 0.55, L, c.x, c.y, c.z],                          // fuselage
+    [span, H * 0.07, L * 0.26, c.x, c.y, c.z + L * 0.06],                               // wing
+    [span * 0.34, H * 0.06, L * 0.13, c.x, c.y, c.z - L * 0.42],                        // tailplane
+    [Math.max(span * 0.03, 0.2), H * 0.8, L * 0.15, c.x, c.y + H * 0.3, c.z - L * 0.42] // fin
+  ]);
+  const proxy = new THREE.Mesh(geo, mat);
+  proxy.visible = false;
+  const holder = new THREE.Group();
+  for (const k of root.children.slice()) holder.add(k);
+  root.add(holder, proxy);
+  (meshObj.mergedGeometries = meshObj.mergedGeometries || []).push(geo);
+  meshObj.lod = { holder, proxy, size: Math.max(L, span), lite: false };
+  return meshObj;
+}
+// called every frame per remote aircraft: px = approximate size on screen
+function updatePlaneLod(meshObj, distance, focalPx, thresholdPx) {
+  const lod = meshObj.lod;
+  if (!lod) return;
+  const px = (lod.size * focalPx) / Math.max(1, distance);
+  if (!lod.lite && px < thresholdPx) { lod.lite = true; lod.holder.visible = false; lod.proxy.visible = true; }
+  else if (lod.lite && px > thresholdPx * 1.35) { lod.lite = false; lod.holder.visible = true; lod.proxy.visible = false; }
+}
+
 function buildBlockyPlaneMesh(aircraftId, team = "blue", skinId = "default") {
-  return optimizeAircraftMesh(buildBlockyPlaneMeshRaw(aircraftId, team, skinId));
+  return attachPlaneLod(optimizeAircraftMesh(buildBlockyPlaneMeshRaw(aircraftId, team, skinId)));
 }
 
 // ==================== BLOCKY EJECTION PARACHUTE, MISSILE & BALLISTIC BOMB SIGHT ====================
@@ -2860,6 +2915,7 @@ export function createHeavyAirWorld(canvas) {
     const mapId = currentMapId || "kursk_fields";
     aqFrame(performance.now());
     const renderTime = (srvClockInit ? (performance.now() - srvClockOffset) : performance.now()) - interpDelayMs;
+    const lodFocalPx = (window.innerHeight * 0.5) / Math.tan((camera.fov * Math.PI / 180) * 0.5);
     buffetClock += dt;
 
     // 1. Update all visible active planes
@@ -2883,6 +2939,11 @@ export function createHeavyAirWorld(canvas) {
 
       ent.meshObj.root.position.copy(ent.curPos);
       ent.meshObj.root.quaternion.copy(ent.curQuat);
+
+      if (ent.meshObj.lod) {   // own aircraft always full detail; others drop to the proxy when only a few pixels wide
+        if (isLocalPred || ent.id === myId) updatePlaneLod(ent.meshObj, 1, 1e9, 1);
+        else updatePlaneLod(ent.meshObj, camera.position.distanceTo(ent.curPos), lodFocalPx, Q.lodPx);
+      }
 
       const pt = Array.isArray(p.pt) ? p.pt : [100, 100, 100, 100];
       const wingLHp  = pt[0];
