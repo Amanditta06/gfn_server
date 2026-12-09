@@ -70,6 +70,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "meshOptimize.js",
   "gearAnim.js",
   "weatherFx.js",
+  "quality.js",
   "shaderBoost.js",
   "clientMain.js"
 ]);
@@ -3912,14 +3913,22 @@ export function attachHeavyAir(app, server, db = null) {
       console.error("[HEAVY AIR] serverTick CRASH:", err);
     }
   }
+  // Server load diagnostics (answered to clients in "pong"): average ms spent per physics tick, and the worst gap between
+  // scheduler wake-ups in the last ~5 s (a starved / throttled host shows up here as gaps far above the 10 ms interval).
+  let srvTickEma = 0, srvGapMax = 0, srvGapShown = 0, srvGapAt = Date.now();
   setInterval(() => {
     const wall = Date.now();
-    tickAccumulator += Math.min(0.2, Math.max(0, (wall - lastTickAt) / 1000));
+    const gap = wall - lastTickAt;
+    if (gap > srvGapMax) srvGapMax = gap;
+    if (wall - srvGapAt > 5000) { srvGapShown = srvGapMax; srvGapMax = 0; srvGapAt = wall; }
+    tickAccumulator += Math.min(0.2, Math.max(0, gap / 1000));
     lastTickAt = wall;
     tickAccumulator = Math.min(tickAccumulator, FIXED_DT * 3);
     while (tickAccumulator >= FIXED_DT - 1e-4) {
       tickAccumulator -= FIXED_DT;
+      const t0 = performance.now();
       runFixedTick();
+      srvTickEma += (performance.now() - t0 - srvTickEma) * 0.05;
     }
   }, 10);
 
@@ -4075,6 +4084,12 @@ export function attachHeavyAir(app, server, db = null) {
       let msg;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+
+      // latency probe: echo the client's timestamp + server tick cost / worst scheduler gap
+      if (msg.type === "ping") {
+        try { ws.send(JSON.stringify({ type: "pong", t: msg.t, tk: Math.round(srvTickEma * 100) / 100, gap: Math.round(Math.max(srvGapShown, srvGapMax)) })); } catch (e) {}
+        return;
+      }
 
       if (msg.type === "login" || msg.type === "register") {
         rl.authTimes = rl.authTimes.filter((x) => rlNow - x < 30000);
