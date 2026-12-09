@@ -23,9 +23,8 @@ function readId() {
     const s = localStorage.getItem("ha_quality");
     if (s && QUALITY_PRESETS[s]) return s;
   } catch (e) {}
-  // first visit: weak-looking machines (<= 4 logical cores, phones/tablets) start on Low, everything else on Medium
-  try { if ((navigator.hardwareConcurrency || 8) <= 4 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return "low"; } catch (e) {}
-  return "med";
+  // first visit: everyone starts on Low+
+  return "lowplus";
 }
 export const QUALITY_ID = readId();
 export const Q = { ...QUALITY_PRESETS[QUALITY_ID] };
