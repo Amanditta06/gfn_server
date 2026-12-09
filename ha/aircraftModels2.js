@@ -5,6 +5,7 @@
 // =========================================================================
 import * as THREE from "three";
 import { MODEL_OF, SPECS, resolveSpec } from "./aircraftSpecs2.js";
+import { hasAirbrake } from "./catalog.js";
 
 const TAU = Math.PI * 2;
 const sgnList = [-1, 1];
@@ -1876,10 +1877,107 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
   }
 }
 
+
+
+// ------------------------------------------------------------------ air / dive brakes
+// jets: a dorsal brake plate on the rear fuselage that swings up from its front edge; dive bombers: a plate under each wing that swings down.
+// Each is its own pivot (userData.axis, userData.dir * maxAng * deployment); hidden while stowed.
+function hexPivot(ctx, c, name, axisSign) {
+  const h0 = c[0].clone().add(c[1]).multiplyScalar(0.5), h1 = c[4].clone().add(c[5]).multiplyScalar(0.5);
+  const origin = h0.clone().add(h1).multiplyScalar(0.5);
+  const axis = h1.clone().sub(h0); axis.y = 0; if (axis.x < 0) axis.negate(); if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0); axis.normalize();
+  const v = c.map((q) => q.clone().sub(origin));
+  const cen = new THREE.Vector3(); for (const q of v) cen.add(q); cen.multiplyScalar(1 / 8);
+  const quads = [[0, 2, 6, 4], [1, 5, 7, 3], [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6]];
+  const pos = [];
+  for (const q of quads) {
+    const [a, b, cc, d] = q.map((i) => v[i]);
+    const n = b.clone().sub(a).cross(cc.clone().sub(a));
+    const fc = a.clone().add(b).add(cc).add(d).multiplyScalar(0.25).sub(cen);
+    const ord = n.dot(fc) >= 0 ? [a, b, cc, d] : [a, d, cc, b];
+    for (const t of [[0, 1, 2], [0, 2, 3]]) for (const i of t) pos.push(ord[i].x, ord[i].y, ord[i].z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.computeVertexNormals();
+  const piv = new THREE.Group(); piv.name = name; piv.position.copy(origin);
+  piv.add(new THREE.Mesh(g, ctx.base)); piv.visible = false;
+  piv.userData.axis = axis;
+  ctx.root.add(piv);
+  return piv;
+}
+function buildAirbrakes(ctx) {
+  const def = ctx.def || {}, shape = String(def.shape || "");
+  if (!hasAirbrake(def)) return null;
+  const isJet = Boolean(def.isJet) || shape.startsWith("jet_");
+  const out = [];
+  if (isJet) {
+    const f = ctx.fuseCh; if (!f) return null;
+    const L = f.z1 - f.z0, zr = f.z0 + L * 0.17, zf = f.z0 + L * 0.31;
+    const sr = fuseSec(ctx, zr), sf = fuseSec(ctx, zf); if (!sr || !sf) return null;
+    const topR = sr.y + sr.h * 0.5 + 0.03, topF = sf.y + sf.h * 0.5 + 0.03;
+    const w = Math.max(0.5, Math.min(sr.w, sf.w) * 0.42), t = 0.07;
+    const c = [new THREE.Vector3(-w, topF + t, zf), new THREE.Vector3(-w, topF, zf), new THREE.Vector3(-w, topR + t, zr), new THREE.Vector3(-w, topR, zr),
+               new THREE.Vector3(w, topF + t, zf), new THREE.Vector3(w, topF, zf), new THREE.Vector3(w, topR + t, zr), new THREE.Vector3(w, topR, zr)];
+    out.push({ pivot: hexPivot(ctx, c, "airbrake", 1), dir: 1, maxAng: 1.0 });
+  } else {
+    const wf = ctx.wingFn; if (!wf || ctx.swing) return null;
+    const xa = wf.half * 0.26, xb = wf.half * 0.5, u0 = 0.52, u1 = 0.78, t = 0.06;
+    for (const sg of [1, -1]) {
+      const P = (x, u, dy) => { const xx = Math.abs(x); return new THREE.Vector3(sg * xx, wf.bot(xx, u) - 0.015 + dy, wf.zAt(xx, u)); };
+      const c = [P(xa, u0, 0), P(xa, u0, -t), P(xa, u1, 0), P(xa, u1, -t), P(xb, u0, 0), P(xb, u0, -t), P(xb, u1, 0), P(xb, u1, -t)];
+      out.push({ pivot: hexPivot(ctx, c, sg > 0 ? "dbrakeL" : "dbrakeR", sg), dir: -1, maxAng: 1.35 });
+    }
+  }
+  return out.length ? out : null;
+}
+
+// ------------------------------------------------------------------ trailing-edge flaps
+// Two hinged flap panels (one per wing) cut from the exact wing planform: the client rotates each pivot about its hinge line, so a
+// torn flap / wing can be hidden and an asymmetric deployment really looks asymmetric. Hidden until deployed (the wing's own skin shows).
+function buildFlaps(ctx) {
+  const wf = ctx.wingFn, shape = ctx.def && ctx.def.shape;
+  if (!wf || ctx.swing || shape === "biplane" || shape === "triplane" || wf.half < 1.6) return null;
+  const xa = wf.half * 0.2, xb = wf.half * 0.63, u0 = 0.7, u1 = 0.995, e = 0.012;
+  const mk = (sg) => {
+    const P = (x, u, top) => { const xx = Math.abs(x); return new THREE.Vector3(sg * xx, (top ? wf.top(xx, u) + e : wf.bot(xx, u) - e), wf.zAt(xx, u)); };
+    const c = [P(xa, u0, 1), P(xa, u0, 0), P(xa, u1, 1), P(xa, u1, 0), P(xb, u0, 1), P(xb, u0, 0), P(xb, u1, 1), P(xb, u1, 0)];
+    // hinge = front edge mid line; axis points towards +x so a negative rotation always drops the trailing edge
+    const h0 = c[0].clone().add(c[1]).multiplyScalar(0.5), h1 = c[4].clone().add(c[5]).multiplyScalar(0.5);
+    const origin = h0.clone().add(h1).multiplyScalar(0.5);
+    const axis = (sg > 0 ? h1.clone().sub(h0) : h0.clone().sub(h1)); axis.y = 0; axis.normalize();
+    const v = c.map((q) => q.clone().sub(origin));
+    const cen = new THREE.Vector3(); for (const q of v) cen.add(q); cen.multiplyScalar(1 / 8);
+    const quads = [[0, 2, 6, 4], [1, 5, 7, 3], [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6]];   // top, bottom, root end, tip end, front, rear
+    const pos = [];
+    for (const q of quads) {
+      let [a, b, cc, d] = q.map((i) => v[i]);
+      const n = b.clone().sub(a).cross(cc.clone().sub(a));
+      const fc = a.clone().add(b).add(cc).add(d).multiplyScalar(0.25).sub(cen);
+      const ord = n.dot(fc) >= 0 ? [a, b, cc, d] : [a, d, cc, b];
+      for (const t of [[0, 1, 2], [0, 2, 3]]) for (const i of t) pos.push(ord[i].x, ord[i].y, ord[i].z);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, ctx.base);
+    const piv = new THREE.Group(); piv.name = sg > 0 ? "flapL" : "flapR"; piv.position.copy(origin);
+    piv.add(mesh); piv.visible = false;
+    piv.userData.axis = axis;
+    ctx.root.add(piv);
+    return piv;
+  };
+  return { left: mk(1), right: mk(-1) };
+}
+
 // ------------------------------------------------------------------ finish
 function finish(ctx, fireOffsets, retractable) {
   ctx.root.add(ctx.gearGroup.parent ? new THREE.Group() : ctx.gearGroup);
+  let flaps = null; try { flaps = buildFlaps(ctx); } catch (e) { flaps = null; }
+  let airbrakes = null; try { airbrakes = buildAirbrakes(ctx); } catch (e) { airbrakes = null; }
   return {
+    flaps,
+    airbrakes,
     root: ctx.root,
     propPivots: ctx.propPivots,
     afterburnerMeshes: ctx.ab,
