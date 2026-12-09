@@ -40,6 +40,7 @@ import {
   quatMultiply
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
+import { createIntroCinematic } from "./cinematic.js";
 import { createHeavyAirWorld, renderBriefingTacticalMap } from "./clientWorld.js";
 
 const canvas = document.getElementById("gameCanvas");
@@ -177,6 +178,25 @@ function addKillFeed(text, borderColor = "#f59e0b") {
 // ==================== CLIENT STATE ====================
 let authMode = "login";
 let loggedIn = false;
+let introCin = null;           // intro cinematic (cinematic.js) — plays after every fresh login / account creation, before the hangar
+function startIntroCinematic() {
+  if (introCin && introCin.active) return;
+  hideEl("hangarScreen");
+  try {
+    introCin = createIntroCinematic({
+      world, SFX,
+      onReveal() { if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); } },
+      onDone() { introCin = null; }
+    });
+    introCin.start();
+  } catch (e) {          // the film must never be able to lock a player out of the game
+    console.error("intro cinematic failed", e);
+    try { world.setDebugCamera(null); world.resetMatch(); } catch (e2) { /* ignore */ }
+    introCin = null;
+    if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); }
+  }
+}
+function cancelIntroCinematic() { if (introCin) { try { introCin.cancel(); } catch (e) { /* ignore */ } introCin = null; } }
 let savedNick = "", savedPass = "";
 
 let myId = null;
@@ -1817,12 +1837,16 @@ const net = createNetClient({
       showEl("authError");
     }
     else if (msg.type === "auth_ok") {
+      const freshLogin = !loggedIn;          // false on a silent reconnect (the "welcome" handler re-sends the saved login)
       loggedIn = true;
       myId = msg.id;
       myName = msg.name;
       hideEl("loginScreen");
-      if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); }
       SFX.unlock();
+      if (!inMatch) {
+        if (freshLogin) startIntroCinematic();
+        else if (!introCin) { showEl("hangarScreen"); dockSettingsButton("hangar"); }
+      }
     }
     else if (msg.type === "squad_sync") {
       currentSquad = msg.squad || null;
@@ -1869,6 +1893,7 @@ const net = createNetClient({
       }
     }
     else if (msg.type === "match_start") {
+      cancelIntroCinematic();
       inQueue = false;
       inMatch = true;
       dockSettingsButton("match");
@@ -2048,6 +2073,7 @@ const net = createNetClient({
     }
     else if (msg.type === "force_banned") {
       loggedIn = false;
+      cancelIntroCinematic();
       inMatch = false;
       inQueue = false;
       waitingDeploy = false;
@@ -3360,6 +3386,10 @@ function animate(nowMs) {
   NETSTAT.frames++; if (rawDt > 0.05) { NETSTAT.slow++; NETSTAT.lostMs += (rawDt - 0.05) * 1000; }
 
   if (!inMatch) {
+    if (introCin && introCin.active) {          // intro film: it renders the world itself while worldActive, then hands over to the hangar
+      introCin.frame(rawDt);
+      if (introCin && introCin.worldActive) return;
+    }
     if (!hangarDragging) hangarOrbitYaw += dt * 0.14;
     const eqId = myProfile?.selectedPlane || "sopwith_camel";
     const isBroken = !myProfile?.isDev && Boolean((myProfile?.broken?.[eqId] || 0) > 0);
