@@ -3071,14 +3071,28 @@ export function createHeavyAirWorld(canvas) {
           tgtComp = gearCompression(p.ac, ent.curPos.y, gY, ent.gearAnim > 0.95);
         }
         ent.gearComp = (ent.gearComp || 0) + (tgtComp - (ent.gearComp || 0)) * Math.min(1, 14 * dt);
-        const cmp = ent.gearComp < 0.004 ? 0 : ent.gearComp;
+        const cmp = ent.gearComp < 0.004 ? 0 : Math.min(ent.gearComp, 0.17);
         const gLg = ent.meshObj.gearLegs;
         if (gLg && gLg.length) {
+          // the strut telescopes: each leg is shortened from its TOP (which stays buried in the wing / fuselage), so nothing pokes through the skin
           for (const pv of gLg) {
-            if (pv.userData.baseY === undefined) pv.userData.baseY = pv.position.y;
-            pv.position.y = pv.userData.baseY + cmp;
+            if (pv.userData.legLen === undefined) {
+              let minY = 0;
+              try {
+                pv.updateWorldMatrix(true, true);
+                const inv = pv.matrixWorld.clone().invert();
+                pv.traverse((o) => {
+                  if (!o.isMesh || !o.geometry) return;
+                  if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+                  const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld.clone().premultiply(inv));
+                  if (bb.min.y < minY) minY = bb.min.y;
+                });
+              } catch (e) {}
+              pv.userData.legLen = Math.max(0.6, -minY);
+            }
+            pv.scale.y = pv.scale.x * ((pv.userData.leg && pv.userData.leg.fixed) || ent.gearAnim > 0.95 ? 1 - cmp / pv.userData.legLen : 1);
           }
-        } else if (ent.meshObj.retractableGear === false || ent.gearAnim >= 0.99) ent.meshObj.gearGroup.position.y = cmp;
+        } else if (cmp > 0 && (ent.meshObj.retractableGear === false || ent.gearAnim >= 0.99)) ent.meshObj.gearGroup.scale.y *= 1 - cmp / 1.7;
       }
 
       // Trailing-edge flaps: one hinged panel per wing, rotated about its hinge; hidden when retracted or when that wing / flap is gone
