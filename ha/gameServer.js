@@ -2204,7 +2204,7 @@ export function attachHeavyAir(app, server, db = null) {
     const sy = plane.y + basis.left.y * side - basis.up.y * 0.65 + basis.fwd.y * 1.4;
     const sz = plane.z + basis.left.z * side - basis.up.z * 0.65 + basis.fwd.z * 1.4;
 
-    const launchSpd = Math.max(Math.hypot(plane.vx, plane.vy, plane.vz) + 65, mDef.speed * 0.56);
+    const launchSpd = Math.max(Math.hypot(plane.vx, plane.vy, plane.vz) + 65, mDef.speed * MISSILE_SPEED_SCALE * 0.56);
     match.missiles.push({
       id: nextMissileId++,
       ownerId: plane.id,
@@ -2228,6 +2228,9 @@ export function attachHeavyAir(app, server, db = null) {
     }
     return true;
   }
+
+  // Missile top speed is scaled for the size of our maps (catalog speeds were too fast for the available space). 1.0 = catalog values.
+  const MISSILE_SPEED_SCALE = 0.78;
 
   // ---- countermeasure balance (tuning knobs) ----
   // Goal: a missile is deadly if you ignore it, but a *well-timed* defence (flare/chaff + a hard break, ideally beaming the missile)
@@ -2402,7 +2405,7 @@ export function attachHeavyAir(app, server, db = null) {
 
       const burnSec = mDef.burnSec || 2.8;
       if (ageSec <= burnSec) {
-        curSpd += (mDef.speed - curSpd) * Math.min(1, 3.0 * dt);
+        curSpd += (mDef.speed * MISSILE_SPEED_SCALE - curSpd) * Math.min(1, 3.0 * dt);
       } else {
         curSpd = Math.max(190, curSpd - 34 * dt);
       }
@@ -2525,8 +2528,8 @@ export function attachHeavyAir(app, server, db = null) {
           // short time after launch (MISSILE_GUIDANCE_DELAY) so a hard break at launch is meaningful.
           // Radar missiles are heavy: available g falls with dynamic pressure (speed^2), so a missile that bled its
           // energy after burnout or in earlier turns cannot pull hard anymore.
-          const aeroScale = m.guidance === "radar" ? clamp((curSpd / (mDef.speed * 0.8)) ** 2, 0.12, 1)
-            : (ageSec > burnSec ? clamp((curSpd / (mDef.speed * 0.72)) ** 1.5, IR_ENERGY_FLOOR, 1) : 1);   // IR: after burnout the g available falls with speed
+          const aeroScale = m.guidance === "radar" ? clamp((curSpd / (mDef.speed * MISSILE_SPEED_SCALE * 0.8)) ** 2, 0.12, 1)
+            : (ageSec > burnSec ? clamp((curSpd / (mDef.speed * MISSILE_SPEED_SCALE * 0.72)) ** 1.5, IR_ENERGY_FLOOR, 1) : 1);   // IR: after burnout the g available falls with speed
           const gPer = m.guidance === "radar" ? MISSILE_G_PER_TURNRATE_RADAR : MISSILE_G_PER_TURNRATE;
           const gLimit = (mDef.gLimit || mDef.turnRate * gPer) * 9.81 * aeroScale;
           const wMax = Math.min(mDef.turnRate * motorTurnMult, gLimit / Math.max(140, curSpd));
@@ -5288,4 +5291,4 @@ export function attachHeavyAir(app, server, db = null) {
     }
     if (saveDirty) await saveAllToDb();
   }, 15000);
-}
+}
