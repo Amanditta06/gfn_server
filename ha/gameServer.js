@@ -1071,7 +1071,10 @@ export function attachHeavyAir(app, server, db = null) {
     const matchId = `m_${nextMatchId++}`;
     const mapId = resolveMapId(preferredMapId);
     const mapDef = getMapDef(mapId);
-    const weather = resolveWeather(preferredWeather, mapDef);   // one weather per match: clouds (radar!), rain, light
+    let weather;
+    if (preferredWeather === "random_calm") {
+      do { weather = resolveWeather("random", mapDef); } while (weather === "rain" || weather === "storm");
+    } else weather = resolveWeather(preferredWeather, mapDef);   // one weather per match: clouds (radar!), rain, light
     const tierMin = Math.max(1, anchorTier - 1);
     const tierMax = Math.min(HA_CONFIG.maxTier, anchorTier + 1);
 
@@ -1348,8 +1351,8 @@ export function attachHeavyAir(app, server, db = null) {
       anchor.tier,
       false,
       now,
-      anchor.mapId || "random",
-      anchor.weather || "random"
+      "random",          // PVP: always a random map
+      "random_calm"      // PVP: random weather, never rain or thunderstorm
     );
   }
 
