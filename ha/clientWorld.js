@@ -27,6 +27,8 @@ import {
   getMapDef,
   getAirfieldAaRange,
   getRunwayAt,
+  gearCompression,
+  flapStageTarget,
   noise2D,
   sampleRoadMask,
   sampleTerrainHeight,
@@ -3043,7 +3045,7 @@ export function createHeavyAirWorld(canvas) {
         if (gLegs && gLegs.length) applyGearLegs(gLegs, 1, wingLHp > 0, wingRHp > 0);
       } else {
         const tgtG = gearDownVal ? 1 : 0;
-        const stepG = 1.65 * dt;
+        const stepG = 0.5 * dt;                    // ~2 s stroke, in step with the actuator sound
         if (ent.gearAnim < tgtG) ent.gearAnim = Math.min(tgtG, ent.gearAnim + stepG);
         else if (ent.gearAnim > tgtG) ent.gearAnim = Math.max(tgtG, ent.gearAnim - stepG);
 
@@ -3057,6 +3059,64 @@ export function createHeavyAirWorld(canvas) {
           ent.meshObj.gearGroup.scale.y = Math.max(0.05, ent.gearAnim);
           ent.meshObj.gearGroup.position.y = (1 - ent.gearAnim) * 0.65;
         }
+      }
+
+      // Strut compression: the legs shorten by the physics compression so the tyres stay on the surface instead of sinking into it
+      {
+        let tgtComp = 0;
+        if (onG && !p.gb) {
+          const rwS = getRunwayAt(ent.curPos.x, ent.curPos.z, 0, 0);
+          const terr = sampleTerrainHeight(ent.curPos.x, ent.curPos.z, mapId);
+          const gY = rwS ? Math.max(terr, rwS.y + 0.26) : terr;
+          tgtComp = gearCompression(p.ac, ent.curPos.y, gY, ent.gearAnim > 0.95);
+        }
+        ent.gearComp = (ent.gearComp || 0) + (tgtComp - (ent.gearComp || 0)) * Math.min(1, 14 * dt);
+        const cmp = ent.gearComp < 0.004 ? 0 : ent.gearComp;
+        const gLg = ent.meshObj.gearLegs;
+        if (gLg && gLg.length) {
+          for (const pv of gLg) {
+            if (pv.userData.baseY === undefined) pv.userData.baseY = pv.position.y;
+            pv.position.y = pv.userData.baseY + cmp;
+          }
+        } else if (ent.meshObj.retractableGear === false || ent.gearAnim >= 0.99) ent.meshObj.gearGroup.position.y = cmp;
+      }
+
+      // Trailing-edge flaps: one hinged panel per wing, rotated about its hinge; hidden when retracted or when that wing / flap is gone
+      const fl = ent.meshObj.flaps;
+      if (fl) {
+        let posL, posR, brL, brR;
+        if (isLocalPred) { posL = localPred.flapL; posR = localPred.flapR; brL = localPred.flapBrokenL; brR = localPred.flapBrokenR; }
+        else {
+          const tgt = flapStageTarget(p.fs || 0), st = 0.42 * dt;
+          ent.flapPosL = ent.flapPosL ?? tgt; ent.flapPosR = ent.flapPosR ?? tgt;
+          ent.flapPosL += Math.max(-st, Math.min(st, (p.fbl ? 0 : tgt) - ent.flapPosL));
+          ent.flapPosR += Math.max(-st, Math.min(st, (p.fbr ? 0 : tgt) - ent.flapPosR));
+          posL = ent.flapPosL; posR = ent.flapPosR; brL = p.fbl; brR = p.fbr;
+        }
+        for (const [pv, pos, br, hp] of [[fl.left, posL, brL, wingLHp], [fl.right, posR, brR, wingRHp]]) {
+          const a = br || hp <= 0 ? 0 : pos;
+          pv.visible = a > 0.03;
+          if (pv.visible) pv.quaternion.setFromAxisAngle(pv.userData.axis, -a * 0.74);
+        }
+      }
+
+      // Air / dive brakes: the panels swing out with the deployment (0..1); dive-brake plates go with a broken wing
+      const abk = ent.meshObj.airbrakes;
+      if (abk) {
+        let tgtB;
+        if (isLocalPred) ent.brkPos = localPred.brk || 0;
+        else { tgtB = p.ba ? 1 : 0; ent.brkPos = (ent.brkPos || 0) + Math.max(-2.2 * dt, Math.min(2.2 * dt, tgtB - (ent.brkPos || 0))); }
+        for (let i = 0; i < abk.length; i++) {
+          const a = abk[i];
+          const wingGone = abk.length > 1 && ((i === 0 && wingLHp <= 0) || (i === 1 && wingRHp <= 0));
+          a.pivot.visible = ent.brkPos > 0.03 && !wingGone;
+          if (a.pivot.visible) a.pivot.quaternion.setFromAxisAngle(a.pivot.userData.axis, a.dir * a.maxAng * ent.brkPos);
+        }
+      }
+      // a propeller that struck the ground when the aircraft nosed over is gone
+      if (ent.meshObj.propPivots && ent.meshObj.propPivots.length) {
+        const pb = isLocalPred ? Boolean(localPred.propBroken) : Boolean(p.pb);
+        for (const pv of ent.meshObj.propPivots) pv.visible = !pb;
       }
 
       // Onboard fires & engine smoke
