@@ -81,6 +81,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "quality.js",
   "keybinds.js",
   "shaderBoost.js",
+  "cinematic.js",
   "clientMain.js"
 ]);
 
