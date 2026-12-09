@@ -258,6 +258,7 @@ let ejectSent = false;
 // External Sonic Boom Tracking (Mach cone shockwave crossing for OTHER jets only!)
 const sonicBoomState = new Map();
 
+let midLook = false;
 const keys = { pu: false, pd: false, w: false, s: false, a: false, d: false, q: false, e: false, c: false, j: false, x: false, space: false };
 
 let hitMarkerTimer = 0;
@@ -1748,6 +1749,7 @@ function enterHangarView() {
   ejectSent = false;
   resetCorrectionState();
   resetGVisuals();
+  midLook = false;
   keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
 
   if (document.pointerLockElement === canvas) {
@@ -3060,6 +3062,7 @@ let bombTapQueued = false;
 
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
+  midLook = false;
   keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
   firing = false;
   isRightDragging = false;
@@ -3082,6 +3085,12 @@ canvas.addEventListener("mousedown", (e) => {
 
   SFX.unlock();
 
+  if (e.button === 1) {                      // wheel click (hold) = free look
+    e.preventDefault();
+    if (!midLook) { midLook = true; keys.c = true; freeYaw = aimYaw; freePitch = aimPitch; }
+    return;
+  }
+
   if (e.button === 2) {
     isRightDragging = true;
     lastDragX = e.clientX;
@@ -3098,6 +3107,7 @@ canvas.addEventListener("mousedown", (e) => {
 });
 
 window.addEventListener("mouseup", (e) => {
+  if (e.button === 1) { midLook = false; keys.c = false; }
   if (e.button === 0) {
     firing = false;
     hangarDragging = false;
@@ -3154,8 +3164,7 @@ function applyHeldKeys() {
   keys.a = held("rollLeft"); keys.d = held("rollRight");
   keys.q = held("rudderLeft"); keys.e = held("rudderRight");
   keys.x = held("bombs"); keys.space = held("fireGuns");
-  const c0 = keys.c; keys.c = held("freeLook");
-  if (keys.c && !c0) { freeYaw = aimYaw; freePitch = aimPitch; }
+  keys.c = midLook;                          // free look is the held wheel click (mouse controls are fixed)
   const j0 = keys.j; keys.j = held("eject");
   if (!keys.j && j0) { ejectHoldSec = 0; ejectSent = false; }
 }
