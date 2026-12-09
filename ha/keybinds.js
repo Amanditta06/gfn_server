@@ -1,7 +1,7 @@
 // ha/keybinds.js — HEAVY AIR remappable keyboard controls (client only, no dependencies).
-// Bindings are stored per browser (localStorage "ha_keybinds_v3") as KeyboardEvent.code values, so they survive layouts / reloads.
+// Bindings are stored per browser (localStorage "ha_keybinds_v4") as KeyboardEvent.code values, so they survive layouts / reloads.
 // Shift, Ctrl, Alt, Meta, Escape, Tab and the F-keys can NEVER be bound: Ctrl+W / Shift tricks close or break the page in browsers, which is a
-// disaster in the middle of a dogfight. Mouse controls (aim, wheel throttle, left click fire, wheel-click free look, right drag look) are not remappable.
+// disaster in the middle of a dogfight. Mouse movement (aim), wheel throttle and left-click guns are fixed; free look and other actions may be bound to the other mouse buttons ("MouseN" codes).
 
 export const ACTIONS = [
   { id: "pitchUp",      group: "Flight",  label: "Pitch up (nose up)",          def: ["KeyS", "ArrowDown"] },
@@ -21,13 +21,14 @@ export const ACTIONS = [
   { id: "missileMode",  group: "Weapons", label: "Missile mode (IR / radar)",   def: ["KeyT"] },
   { id: "flares",       group: "Weapons", label: "Flares",                      def: ["KeyX"] },
   { id: "gunner",       group: "Weapons", label: "Switch pilot / gunners",      def: ["KeyY"] },
+  { id: "freeLook",     group: "View",    label: "Free look (hold)",            def: ["Mouse2"] },
   { id: "cockpit",      group: "View",    label: "Cockpit / chase view",        def: ["KeyV"] },
   { id: "eject",        group: "Other",   label: "Eject (hold 2 s)",            def: ["KeyJ"] }
 ];
 const BY_ID = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
-const STORE_KEY = "ha_keybinds_v3";
+const STORE_KEY = "ha_keybinds_v4";
 const FORBIDDEN = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^(Escape|Tab|ContextMenu|PrintScreen|ScrollLock|Pause|NumLock|CapsLock|F\d{1,2}|Insert|Home|End|PageUp|PageDown|AudioVolume|Media|Launch|Browser)/;
-export function isForbiddenCode(code) { return !code || FORBIDDEN.test(code); }
+export function isForbiddenCode(code) { return !code || code === "Mouse0" || FORBIDDEN.test(code); }   // Mouse0 (left click) is always the guns
 
 let bindings = {};
 let reverse = new Map();      // code -> action id
@@ -69,6 +70,9 @@ export function codeLabel(code) {
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);
   if (/^Numpad/.test(code)) return "Num " + code.slice(6).replace("Add", "+").replace("Subtract", "−").replace("Multiply", "×").replace("Divide", "÷").replace("Decimal", ".").replace("Enter", "Enter");
+  const mb = { Mouse1: "Wheel click", Mouse2: "Right click", Mouse3: "Mouse 4", Mouse4: "Mouse 5" };
+  if (mb[code]) return mb[code];
+  if (/^Mouse\d+$/.test(code)) return "Mouse " + (+code.slice(5) + 1);
   const map = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Space: "Space", Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Enter: "Enter", Backspace: "Backspace", Delete: "Del" };
   return map[code] || code;
 }
@@ -127,7 +131,7 @@ function buildModal() {
   document.body.appendChild(btn);
   modalEl = document.createElement("div");
   modalEl.id = "haKeys";
-  modalEl.innerHTML = `<div class="box"><h2>Controls</h2><div class="sub">Click a key box, then press the new key. <b>Esc</b> cancels · <b>Backspace</b> clears. Shift / Ctrl / Alt can't be used (they can close or freeze the page).</div><div id="haKeysList"></div><div class="msg" id="haKeysMsg"></div><div class="mouse">Mouse (fixed): move = aim · left click = guns · hold wheel click = free look · right drag = look around · wheel scroll = throttle.</div><div class="foot"><button class="b" id="haKeysReset" type="button">Reset to defaults</button><button class="b p" id="haKeysClose" type="button">Close</button></div></div>`;
+  modalEl.innerHTML = `<div class="box"><h2>Controls</h2><div class="sub">Click a key box, then press the new key. <b>Esc</b> cancels · <b>Backspace</b> clears. Shift / Ctrl / Alt can't be used (they can close or freeze the page).</div><div id="haKeysList"></div><div class="msg" id="haKeysMsg"></div><div class="mouse">Mouse (fixed): move = aim · left click = guns · wheel scroll = throttle. Free look (and any other action) can be bound to the right / wheel / side mouse buttons: click a box, then press the key or mouse button.</div><div class="foot"><button class="b" id="haKeysReset" type="button">Reset to defaults</button><button class="b p" id="haKeysClose" type="button">Close</button></div></div>`;
   document.body.appendChild(modalEl);
   modalEl.addEventListener("mousedown", (e) => { if (e.target === modalEl) toggleKeybinds(false); });
   modalEl.querySelector("#haKeysClose").addEventListener("click", () => toggleKeybinds(false));
@@ -135,6 +139,16 @@ function buildModal() {
   // capture phase: swallow every key while a slot is waiting, so the game never sees it
   window.addEventListener("keydown", onCaptureKey, true);
   window.addEventListener("keyup", (e) => { if (openFlag) e.stopPropagation(); }, true);
+  window.addEventListener("contextmenu", (e) => { if (openFlag) e.preventDefault(); }, true);
+  window.addEventListener("mousedown", (e) => {
+    if (!openFlag || !captureTarget || e.button === 0) return;           // left click keeps working for the UI (and is the guns)
+    e.preventDefault(); e.stopPropagation();
+    const code = "Mouse" + e.button;
+    const r = setBinding(captureTarget.id, captureTarget.slot, code);
+    captureTarget = null;
+    setMsg(r.ok ? (r.displaced ? `${codeLabel(code)} moved here from "${BY_ID[r.displaced].label}" (now unbound).` : "") : "Could not bind that button.");
+    render();
+  }, true);
 }
 function setMsg(t) { const m = modalEl && modalEl.querySelector("#haKeysMsg"); if (m) m.textContent = t || ""; }
 function render() {
@@ -152,7 +166,7 @@ function render() {
     html += `<div class="row"><div class="nm">${a.label}</div>` + [0, 1].map((s) => {
       const code = b[s] || "";
       const cap = captureTarget && captureTarget.id === a.id && captureTarget.slot === s;
-      return `<button class="k${cap ? " cap" : ""}${code ? "" : " empty"}" data-a="${a.id}" data-s="${s}" type="button">${cap ? "press a key…" : (code ? codeLabel(code) : "—")}</button>`;
+      return `<button class="k${cap ? " cap" : ""}${code ? "" : " empty"}" data-a="${a.id}" data-s="${s}" type="button">${cap ? "press key / mouse btn…" : (code ? codeLabel(code) : "—")}</button>`;
     }).join("") + `</div>`;
   }
   list.innerHTML = html;
