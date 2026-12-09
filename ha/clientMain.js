@@ -5,6 +5,7 @@
 // Airfield AAA Domes • Base Destruction Assists • DEV Admin & Redeem Codes
 // =========================================================================
 
+import { QUALITY_LIST, QUALITY_ID, setQualityAndReload } from "./quality.js";
 import {
   WEATHER_LIST,
   WEATHER,
@@ -333,6 +334,24 @@ function initMapSelector() {
     selectedWeather = wsel.value || "random";
     try { localStorage.setItem("ha_weather", selectedWeather); } catch (e) {}
   };
+
+  // Graphics quality selector (applied by reloading the page: antialiasing / shader patches are fixed per WebGL context)
+  let qsel = $("qualitySelect");
+  if (!qsel) {
+    qsel = document.createElement("select");
+    qsel.id = "qualitySelect";
+    qsel.className = sel.className;
+    qsel.title = "Graphics quality (reloads the page)";
+    wsel.insertAdjacentElement("afterend", qsel);
+  }
+  qsel.innerHTML = "";
+  for (const q of QUALITY_LIST) {
+    const o = document.createElement("option");
+    o.value = q.id; o.textContent = `🖥️ Graphics: ${q.name}`;
+    qsel.appendChild(o);
+  }
+  qsel.value = QUALITY_ID;
+  qsel.onchange = () => { addToast("Applying graphics quality… the page will reload (sign in again).", "#93c5fd"); setTimeout(() => setQualityAndReload(qsel.value), 600); };
 }
 
 function updateMapDescText() {
@@ -1753,6 +1772,7 @@ const net = createNetClient({
     if (loggedIn) addToast("Lost connection to Heavy Air — reconnecting...", "#f87171");
   },
   onMessage: (msg) => {
+    if (msg.type === "pong") { onPong(msg); return; }
     if (msg.type === "f") {
       if (!inMatch) return;
       const decoded = decodeCompactFrame(msg);
@@ -3162,6 +3182,35 @@ window.addEventListener("keyup", (e) => {
   else if (k === "c") keys.c = false;
   else if (k === " ") keys.space = false;
 });
+
+// ==================== LIVE NET / PERF READOUT (ping, server load, fps) ====================
+// Tells at a glance whether lag comes from the network/host or from the PC. F3 hides/shows it.
+const netInfoEl = (() => {
+  const el = document.createElement("div");
+  el.id = "netInfo";
+  el.style.cssText = "position:fixed;left:8px;top:6px;z-index:9999;font:11px/1.2 ui-monospace,Consolas,monospace;color:#cbd5e1;background:rgba(2,6,23,0.55);padding:3px 7px;border-radius:5px;pointer-events:none;white-space:nowrap";
+  el.textContent = "…";
+  document.body.appendChild(el);
+  return el;
+})();
+let netInfoOn = true, pingMs = -1, pingAvg = -1, srvTickMs = 0, srvGapMs = 0, fpsShown = 0, fpsFramesPrev = 0, fpsAtPrev = performance.now();
+window.addEventListener("keydown", (e) => { if (e.key === "F3") { e.preventDefault(); netInfoOn = !netInfoOn; netInfoEl.style.display = netInfoOn ? "block" : "none"; } });
+setInterval(() => { try { net.send({ type: "ping", t: Date.now() }); } catch (e) {} }, 2000);
+function onPong(msg) {
+  const rtt = Date.now() - (msg.t || 0);
+  if (rtt < 0 || rtt > 20000) return;
+  pingMs = rtt; pingAvg = pingAvg < 0 ? rtt : pingAvg + (rtt - pingAvg) * 0.3;
+  srvTickMs = msg.tk || 0; srvGapMs = msg.gap || 0;
+}
+setInterval(() => {
+  const now = performance.now();
+  fpsShown = Math.round((NETSTAT.frames - fpsFramesPrev) * 1000 / Math.max(1, now - fpsAtPrev));
+  fpsFramesPrev = NETSTAT.frames; fpsAtPrev = now;
+  if (!netInfoOn) return;
+  const c = pingAvg < 0 ? "#94a3b8" : pingAvg < 90 ? "#4ade80" : pingAvg < 170 ? "#facc15" : "#f87171";
+  const fc = !inMatch ? "#94a3b8" : fpsShown >= 50 ? "#4ade80" : fpsShown >= 30 ? "#facc15" : "#f87171";
+  netInfoEl.innerHTML = `<span style="color:${c}">PING ${pingAvg < 0 ? "--" : Math.round(pingAvg)} ms</span> · SRV ${srvTickMs.toFixed(1)} ms${srvGapMs > 60 ? ` <span style="color:#f87171">(gap ${srvGapMs})</span>` : ""} · <span style="color:${fc}">${inMatch ? fpsShown + " FPS" : "—"}</span> · Q:${QUALITY_ID}`;
+}, 1000);
 
 // Send Compact Flight Control Inputs ("fi") at 25 Hz
 setInterval(() => {
