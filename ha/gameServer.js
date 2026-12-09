@@ -2230,7 +2230,7 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   // Missile top speed is scaled for the size of our maps (catalog speeds were too fast for the available space). 1.0 = catalog values.
-  const MISSILE_SPEED_SCALE = 0.78;
+  const MISSILE_SPEED_SCALE = 0.84;
 
   // ---- countermeasure balance (tuning knobs) ----
   // Goal: a missile is deadly if you ignore it, but a *well-timed* defence (flare/chaff + a hard break, ideally beaming the missile)
