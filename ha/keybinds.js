@@ -105,6 +105,7 @@ function buildModal() {
   const css = document.createElement("style");
   css.textContent = `
   #haKeysBtn{position:fixed;right:12px;top:10px;z-index:10050;width:38px;height:38px;border-radius:10px;border:1px solid rgba(148,163,184,.45);background:rgba(2,6,23,.72);color:#e2e8f0;font:20px/1 system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px)}
+  #haKeysBtn.docked{position:static;width:auto;height:auto;min-width:30px;padding:4px 9px;border-radius:8px;font-size:15px;line-height:1.1;backdrop-filter:none;flex:0 0 auto}
   #haKeysBtn:hover{background:rgba(30,41,59,.9);border-color:#38bdf8}
   #haKeys{position:fixed;inset:0;z-index:10060;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.72);font:14px/1.35 system-ui,sans-serif;color:#e2e8f0}
   #haKeys .box{width:min(640px,94vw);max-height:90vh;overflow:auto;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:16px 18px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -116,6 +117,8 @@ function buildModal() {
   #haKeys .foot{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap}
   #haKeys button.b{padding:7px 14px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#f1f5f9;cursor:pointer;font-size:13px} #haKeys button.b:hover{border-color:#38bdf8}
   #haKeys button.p{background:#0369a1;border-color:#0ea5e9}
+  #haKeys select.gfx{flex:0 0 auto;min-width:230px;padding:6px 8px;border-radius:7px;border:1px solid #475569;background:#1e293b;color:#f1f5f9;font-size:13px} #haKeys select.gfx:disabled{opacity:.55;cursor:not-allowed}
+  #haKeys .gfxnote{color:#94a3b8;font-size:11px;margin:3px 0 0}
   #haKeys .msg{min-height:16px;font-size:12px;color:#facc15;margin-top:6px} #haKeys .mouse{color:#94a3b8;font-size:12px;margin-top:10px}`;
   document.head.appendChild(css);
   const btn = document.createElement("button");
@@ -138,6 +141,12 @@ function setMsg(t) { const m = modalEl && modalEl.querySelector("#haKeysMsg"); i
 function render() {
   const list = modalEl.querySelector("#haKeysList");
   let html = "", group = "";
+  if (gfx) {
+    const can = Boolean(gfx.canChange && gfx.canChange());
+    html += `<h3>Graphics</h3><div class="row"><div class="nm">Graphics quality</div><select class="gfx" id="haGfxSel"${can ? "" : " disabled"}>` +
+      gfx.options.map((o) => `<option value="${o.id}"${o.id === gfx.current ? " selected" : ""}>${o.name}</option>`).join("") + `</select></div>` +
+      `<div class="gfxnote">${can ? "Changing it reloads the page (you will sign in again)." : "Can only be changed in the hangar (not during a match)."}</div>`;
+  }
   for (const a of ACTIONS) {
     if (a.group !== group) { group = a.group; html += `<h3>${group}</h3>`; }
     const b = bindings[a.id] || [];
@@ -148,13 +157,15 @@ function render() {
     }).join("") + `</div>`;
   }
   list.innerHTML = html;
+  const gs = list.querySelector("#haGfxSel");
+  if (gs) gs.addEventListener("change", () => { if (gfx && gfx.canChange && gfx.canChange() && gs.value !== gfx.current) { toggleKeybinds(false); gfx.onChange(gs.value); } else render(); });
   for (const el of list.querySelectorAll("button.k")) {
     el.addEventListener("click", () => { captureTarget = { id: el.dataset.a, slot: +el.dataset.s }; setMsg(""); render(); });
   }
 }
 function onCaptureKey(e) {
   if (!openFlag) return;
-  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || (e.target.tagName === "SELECT" && !captureTarget && e.key !== "Escape"))) return;
   e.stopPropagation();
   const code = codeOf(e);
   if (!captureTarget) { if (e.key === "Escape") toggleKeybinds(false); e.preventDefault(); return; }
@@ -172,7 +183,20 @@ export function toggleKeybinds(force) {
   const next = typeof force === "boolean" ? force : !openFlag;
   openFlag = next; captureTarget = null;
   modalEl.style.display = next ? "flex" : "none";
-  if (next) { setMsg(""); render(); try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) {} }
+  if (next) { setMsg(""); render(); try { modalEl.querySelector(".box").scrollTop = 0; } catch (e) {} try { if (document.pointerLockElement) document.exitPointerLock(); } catch (e) {} }
   window.dispatchEvent(new CustomEvent("ha-keys-modal", { detail: next }));
 }
-export function installKeybindsUi() { if (!modalEl) buildModal(); }
+let gfx = null;   // { options:[{id,name}], current, canChange():bool, onChange(id) } — supplied by the game (graphics quality lives here, editable in the hangar only)
+export function installKeybindsUi(opts) { if (opts && opts.graphics) gfx = opts.graphics; if (!modalEl) buildModal(); }
+/** moves the ⚙ button into a toolbar (hangar header / match HUD); null puts it back to the fixed top-right corner */
+export function dockKeysButton(container, first = false) {
+  if (!modalEl) buildModal();
+  const btn = document.getElementById("haKeysBtn"); if (!btn) return;
+  if (container) {
+    btn.classList.add("docked", "btn", "btn-sm");
+    if (first && container.firstChild) container.insertBefore(btn, container.firstChild); else container.appendChild(btn);
+  } else {
+    btn.classList.remove("docked", "btn", "btn-sm");
+    document.body.appendChild(btn);
+  }
+}
