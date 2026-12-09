@@ -12,12 +12,13 @@ import { getPaintMaterials } from "./aircraftPaint.js";
 import { buildAircraftFromSpec as buildSpecBlocky, specDims, hasAircraftModel } from "./aircraftModels.js";
 import { buildAircraftFromSpec as buildSpecSculpt } from "./aircraftModels2.js";
 // Sculpt (smooth) models are the DEFAULT now. Force the old blocky models with ?sculpt=0 (or localStorage.ha_sculpt = "0").
-const USE_SCULPT = (() => { try { if (/[?&]sculpt=0/.test(location.search) || localStorage.getItem("ha_sculpt") === "0") return false; } catch (e) {} return true; })();
+const USE_SCULPT = (() => { try { if (/[?&]sculpt=0/.test(location.search) || localStorage.getItem("ha_sculpt") === "0") return false; if (/[?&]sculpt=1/.test(location.search)) return true; } catch (e) {} return Q.sculpt; })();
 const buildAircraftFromSpec = (...a) => (USE_SCULPT ? buildSpecSculpt : buildSpecBlocky)(...a);
 import { patchLitShaders, applyToneMapping, createSkyDome, createBlobShadows } from "./shaderBoost.js";
 import { createWeatherFx } from "./weatherFx.js";
+import { Q } from "./quality.js";
 
-patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile)
+if (Q.boost) patchLitShaders(); // top/bottom shading + rim light on every Lambert/Phong material (must precede first compile; skipped on Low)
 import {
   HA_CONFIG,
   TEAM_BASES,
@@ -588,7 +589,7 @@ function buildAirspaceMap(mapId) {
 
   const half = HA_CONFIG.mapHalfSize;
   const full = half * 2;
-  const segs = 256;   // 2x the height grid: the mesh follows the (bilinear) gameplay terrain closely, so the shore cut by the water is accurate
+  const segs = Q.terrainSegs;   // 2x the height grid: the mesh follows the (bilinear) gameplay terrain closely, so the shore cut by the water is accurate
 
   const geo = new THREE.PlaneGeometry(full, full, segs, segs);
   geo.rotateX(-Math.PI * 0.5);
@@ -668,7 +669,7 @@ function buildAirspaceMap(mapId) {
   const crownMats = [];
   const dummy = new THREE.Object3D();
   const s = m.seed || 11.3;
-  const maxProps = 220;
+  const maxProps = Q.props;
 
   for (let i = 0; i < 420 && crownMats.length < maxProps; i++) {
     const h1 = Math.sin(i * 53.7 + s * 2.1) * 43758.5453;
@@ -1945,10 +1946,10 @@ function isLargeStrategicJet(def) {
 
 // ==================== MAIN EXPORTED 3D FLIGHT & HANGAR WORLD CONTROLLER ====================
 export function createHeavyAirWorld(canvas) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.aa, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.maxPR));
   renderer.setSize(window.innerWidth, window.innerHeight);
-  applyToneMapping(renderer, 1.0);
+  if (Q.tone) applyToneMapping(renderer, 1.0);
 
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.5, 8600);
   const hangarCamera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 260);
@@ -2187,7 +2188,7 @@ export function createHeavyAirWorld(canvas) {
 
   // Particles: one InstancedMesh (1 draw call) instead of 340 individual meshes/materials.
   // Per-instance colour via instanceColor, per-instance fade via an injected `instAlpha` attribute.
-  const MAX_PARTICLES = 340;
+  const MAX_PARTICLES = Q.particles;
   const particlePool = [];
   let particleCursor = 0;
   const partAlphaAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1);
@@ -2833,8 +2834,8 @@ export function createHeavyAirWorld(canvas) {
   // ---- Adaptive render resolution: if the GPU cannot hold ~40 fps, lower the pixel ratio step by step (and thin the weather
   //      effects); creep back up when there is headroom. A slow GPU then costs sharpness, never responsiveness / net-sync.
   //      Disable with ?aq=0 or localStorage.ha_aq = "0".
-  const AQ_ON = (() => { try { return !(/[?&]aq=0/.test(location.search) || localStorage.getItem("ha_aq") === "0"); } catch (e) { return true; } })();
-  const AQ_MAX = Math.min(window.devicePixelRatio || 1, 1.5);
+  const AQ_ON = Q.adaptive && (() => { try { return !(/[?&]aq=0/.test(location.search) || localStorage.getItem("ha_aq") === "0"); } catch (e) { return true; } })();
+  const AQ_MAX = Math.min(window.devicePixelRatio || 1, Q.maxPR);
   const AQ_STEPS = [AQ_MAX, AQ_MAX * 0.88, AQ_MAX * 0.77, AQ_MAX * 0.67].map((v) => Math.max(0.6, Math.round(v * 100) / 100));
   let aqLevel = 0, aqEma = 16, aqLast = 0, aqSince = 0, aqBad = 0, aqGood = 0, aqSkipUntil = 0;
   function aqFrame(nowMs) {
