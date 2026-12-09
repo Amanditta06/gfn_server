@@ -40,7 +40,6 @@ import {
   quatMultiply
 } from "./catalog.js";
 import { createNetClient, SFX } from "./clientNet.js";
-import { createIntroCinematic } from "./cinematic.js";
 import { createHeavyAirWorld, renderBriefingTacticalMap } from "./clientWorld.js";
 
 const canvas = document.getElementById("gameCanvas");
@@ -181,20 +180,25 @@ let loggedIn = false;
 let introCin = null;           // intro cinematic (cinematic.js) — plays after every fresh login / account creation, before the hangar
 function startIntroCinematic() {
   if (introCin && introCin.active) return;
+  const showHangarNow = () => { if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); } };
   hideEl("hangarScreen");
-  try {
-    introCin = createIntroCinematic({
-      world, SFX,
-      onReveal() { if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); } },
-      onDone() { introCin = null; }
-    });
-    introCin.start();
-  } catch (e) {          // the film must never be able to lock a player out of the game
-    console.error("intro cinematic failed", e);
-    try { world.setDebugCamera(null); world.resetMatch(); } catch (e2) { /* ignore */ }
-    introCin = null;
-    if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); }
-  }
+  // The film is loaded lazily and defensively: if cinematic.js is missing / not whitelisted on the server, or anything in it throws,
+  // the player simply lands in the hangar — it can never block the module graph (the "Connecting to server..." hang) or the login.
+  import("./cinematic.js").then((mod) => {
+    if (!loggedIn || inMatch) { showHangarNow(); return; }
+    try {
+      introCin = mod.createIntroCinematic({
+        world, SFX,
+        onReveal() { showHangarNow(); },
+        onDone() { introCin = null; }
+      });
+      introCin.start();
+    } catch (e) {
+      console.error("intro cinematic failed", e);
+      try { world.setDebugCamera(null); world.resetMatch(); } catch (e2) { /* ignore */ }
+      introCin = null; showHangarNow();
+    }
+  }).catch((e) => { console.warn("intro cinematic unavailable", e); introCin = null; showHangarNow(); });
 }
 function cancelIntroCinematic() { if (introCin) { try { introCin.cancel(); } catch (e) { /* ignore */ } introCin = null; } }
 let savedNick = "", savedPass = "";
