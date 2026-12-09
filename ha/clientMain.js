@@ -6,6 +6,7 @@
 // =========================================================================
 
 import { QUALITY_LIST, QUALITY_ID, setQualityAndReload } from "./quality.js";
+import { actionForCode, codeOf, keyLabel, installKeybindsUi, isKeybindsOpen, isForbiddenCode } from "./keybinds.js";
 import {
   WEATHER_LIST,
   WEATHER,
@@ -28,6 +29,12 @@ import {
   sampleSurfaceHeight,
   hasTerrainLineOfSight,
   stepFlightKinematics,
+  hasFlaps,
+  hasAirbrake,
+  getPlaneBasis,
+  nextFlapStage,
+  FLAP_UP,
+  FLAP_LAND,
   getSpotRangeForAircraft,
   quatNormalize,
   quatMultiply
@@ -250,9 +257,13 @@ let ejectSent = false;
 // External Sonic Boom Tracking (Mach cone shockwave crossing for OTHER jets only!)
 const sonicBoomState = new Map();
 
-const keys = { w: false, s: false, a: false, d: false, c: false, j: false, x: false, space: false };
+const keys = { pu: false, pd: false, w: false, s: false, a: false, d: false, q: false, e: false, c: false, j: false, x: false, space: false };
 
 let hitMarkerTimer = 0;
+let localFlapChangeAt = -1e9;
+let localGearChangeAt = -1e9;
+let sndGearPrev = null, sndFlapPrev = null, sndBrkPrev = null, localAbChangeAt = -1e9;
+const pressedCodes = new Set();
 let lastFireSfxAt = 0;
 let lastFrameMs = performance.now();
 const PRED_FIXED_DT = 1 / 120;
@@ -423,6 +434,9 @@ function getCurrentFlightInput() {
     aimY: aim.y,
     aimZ: aim.z,
     rollInput: (keys.d ? 1 : 0) - (keys.a ? 1 : 0),
+    rudder: (keys.q ? 1 : 0) - (keys.e ? 1 : 0),        // + = nose left
+    pitch: (keys.pu ? 1 : 0) - (keys.pd ? 1 : 0),         // keyboard elevator: + = nose up
+    brake: Boolean(keys.s),                                // throttle-down key held (air brakes / wheel brakes once the throttle is at idle)
     throttle: throttleCmd,
     firing: Boolean(firing || keys.space),
     bombing: Boolean(keys.x),
@@ -455,6 +469,13 @@ function createPredFromServer(p) {
     gearBroken: Boolean(p.gb),
     gearRetractable: Boolean(p.gr),
     gearDown: Boolean(p.gd),
+    flapStage: p.fs || 0,
+    flapL: p.fs === 1 ? 1 : p.fs === 2 ? 0.34 : 0,
+    flapR: p.fs === 1 ? 1 : p.fs === 2 ? 0.34 : 0,
+    flapBrokenL: Boolean(p.fbl),
+    flapBrokenR: Boolean(p.fbr),
+    abOn: Boolean(p.ao), brk: p.ba ? 1 : 0, wbk: 0, noseOver: p.no ? 1 : 0, noseOverT: 0, tipStress: 0, propBroken: Boolean(p.pb),
+    touchT: 5,
     stalling: p.stl || 0,
     stallDropSign: 1,
     manualRollBlend: p.mrb || 0,
@@ -529,7 +550,13 @@ function reconcileLocalPrediction(serverMe, ackSeq, ackElapsedMs = 0) {
   localPred.bombUnitDrag = serverMe.bdrag || 0;
   localPred.gearBroken = Boolean(serverMe.gb);
   localPred.gearRetractable = Boolean(serverMe.gr);
-  localPred.gearDown = Boolean(serverMe.gd);
+  if (performance.now() - localGearChangeAt > 700 + Math.max(0, pingAvg)) localPred.gearDown = Boolean(serverMe.gd);
+  localPred.flapBrokenL = Boolean(serverMe.fbl);
+  localPred.flapBrokenR = Boolean(serverMe.fbr);
+  if (performance.now() - localFlapChangeAt > 700 + Math.max(0, pingAvg)) localPred.flapStage = serverMe.fs || 0;   // keep our own press until the server has seen it
+  if (performance.now() - localAbChangeAt > 700 + Math.max(0, pingAvg)) localPred.abOn = Boolean(serverMe.ao);
+  localPred.propBroken = Boolean(serverMe.pb);
+  if (Boolean(serverMe.no) !== Boolean(localPred.noseOver)) { localPred.noseOver = serverMe.no ? 1 : 0; localPred.noseOverT = 0; }
   localPred.landStatus = serverMe.ls || "air";
   localPred.gBlack = serverMe.gbk || 0;
   localPred.gRed = serverMe.grd || 0;
@@ -718,6 +745,13 @@ function decodeCompactFrame(msg) {
       onG: (flags & 2) ? 1 : 0,
       gb: (flags & 4) ? 1 : 0,
       gd: (flags & 8) ? 1 : 0,
+      fs: (flags >> 12) & 3,
+      fbl: (flags & 16384) ? 1 : 0,
+      fbr: (flags & 32768) ? 1 : 0,
+      ba: (flags & 65536) ? 1 : 0,
+      pb: (flags & 131072) ? 1 : 0,
+      no: (flags & 262144) ? 1 : 0,
+      ao: (flags & 524288) ? 1 : 0,
       ls: (flags & 16) ? "forced" : ((flags & 2) ? "runway" : "air"),
       fm: (flags >> 5) & 15,
       gm: (flags & 512) ? 1 : 0,
@@ -1730,7 +1764,7 @@ function enterHangarView() {
   ejectSent = false;
   resetCorrectionState();
   resetGVisuals();
-  keys.w = keys.s = keys.a = keys.d = keys.c = keys.j = keys.x = keys.space = false;
+  keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
 
   if (document.pointerLockElement === canvas) {
     try { document.exitPointerLock(); } catch (e) {}
@@ -1957,12 +1991,12 @@ const net = createNetClient({
       const mapDef = getMapDef(currentMapId);
       const hasMissiles = (def.irMissileCount || 0) > 0 || (def.radarMissileCount || 0) > 0;
       const tip = hasMissiles
-        ? "Deployed! [Q] Switch IR/Radar • [F] Fire Locked Missile • [E] Flares • Click sky to lock mouse."
+        ? `Deployed! [${keyLabel("missileMode")}] Switch IR/Radar • [${keyLabel("missileFire")}] Fire Locked Missile • [${keyLabel("flares")}] Flares • Click sky to lock mouse.`
         : deployedBombs > 0
-          ? "Deployed with bombs! Hold [X] to drop bombs • [T] Manual Gunners • Click sky to lock mouse."
+          ? `Deployed with bombs! Hold [${keyLabel("bombs")}] to drop bombs • [${keyLabel("gunner")}] Manual Gunners • Click sky to lock mouse.`
           : isAirspawn
             ? "Interceptor Airspawn! Hunt enemy threats • Click sky to lock mouse."
-            : "Runway Takeoff (Protected by Airfield AAA)! Hold [W] for throttle, [G] to raise gear.";
+            : `Runway Takeoff (Protected by Airfield AAA)! Hold [${keyLabel("throttleUp")}] for throttle, [${keyLabel("flaps")}] flaps, [${keyLabel("gear")}] gear after liftoff. Controls: ⚙ top-right.`;
       addToast(`${mapDef.name} (${def.name}) — ${tip}`, "#4ade80");
     }
     else if (msg.type === "runway_reset") {
@@ -2340,8 +2374,8 @@ function updateMatchHud(frame) {
     const md = frame.nearestMissileDist || 0;
     const distTag = md >= 1000 ? `${(md / 1000).toFixed(1)} km` : md > 0 ? `${Math.round(md)} m` : "";
     rwrEl.textContent = distTag
-      ? `⚠ MISSILE INCOMING (${distTag}) — FLARES [E] / SHARP TURN / FLY LOW! ⚠`
-      : "⚠ MISSILE INCOMING — FLARES [E] / SHARP TURN / FLY LOW! ⚠";
+      ? `⚠ MISSILE INCOMING (${distTag}) — FLARES [${keyLabel("flares")}] / SHARP TURN / FLY LOW! ⚠`
+      : `⚠ MISSILE INCOMING — FLARES [${keyLabel("flares")}] / SHARP TURN / FLY LOW! ⚠`;
     rwrEl.classList.remove("hidden");
   } else {
     rwrEl.classList.add("hidden");
@@ -2357,7 +2391,7 @@ function updateMatchHud(frame) {
       if (fm & 1) zones.push("L-WING");
       if (fm & 2) zones.push("R-WING");
       if (fm & 4) zones.push("TAIL");
-      const actionTip = (fm & 8) ? "CUT THROTTLE (S) & DIVE" : "DIVE FAST OR EJECT [J]";
+      const actionTip = (fm & 8) ? `CUT THROTTLE (${keyLabel("throttleDown")}) & DIVE` : `DIVE FAST OR EJECT [${keyLabel("eject")}]`;
       fireEl.textContent = `🔥 FIRE: ${zones.join(" + ")} — ${actionTip} 🔥`;
       fireEl.classList.remove("hidden");
     } else {
@@ -2448,6 +2482,25 @@ function updateMatchHud(frame) {
     else if (!me.gr) { gearEl.textContent = "FIXED"; gearEl.style.color = "#94a3b8"; }
     else if (me.gd) { gearEl.textContent = "DOWN"; gearEl.style.color = "#4ade80"; }
     else { gearEl.textContent = "UP"; gearEl.style.color = "#38bdf8"; }
+    let fe = $("haFlapTxt");
+    if (!fe) { fe = document.createElement("span"); fe.id = "haFlapTxt"; fe.style.cssText = "margin-left:8px;font-weight:700;font-size:inherit"; gearEl.insertAdjacentElement("afterend", fe); }
+    const fdefH = AIRCRAFT[me.ac] || AIRCRAFT.sopwith_camel;
+    if (!hasFlaps(fdefH)) { fe.textContent = ""; }
+    else {
+      const stg = (localPred && localPred.alive) ? (localPred.flapStage || 0) : (me.fs || 0);
+      const bl = (localPred && localPred.alive) ? localPred.flapBrokenL : me.fbl, br = (localPred && localPred.alive) ? localPred.flapBrokenR : me.fbr;
+      const nm = stg === 1 ? "T/O-LDG" : stg === 2 ? "COMBAT" : "UP";
+      fe.textContent = `· FLAPS ${nm}${bl && br ? " ✖✖" : bl ? " ✖L" : br ? " ✖R" : ""}`;
+      fe.style.color = (bl || br) ? "#ef4444" : stg === 1 ? "#facc15" : stg === 2 ? "#4ade80" : "#94a3b8";
+    }
+    let be = $("haBrakeTxt");
+    if (!be) { be = document.createElement("span"); be.id = "haBrakeTxt"; be.style.cssText = "margin-left:8px;font-weight:700;font-size:inherit"; fe.insertAdjacentElement("afterend", be); }
+    const lpOk = localPred && localPred.alive;
+    const abOpen = lpOk ? (localPred.brk || 0) > 0.5 : Boolean(me.ba);
+    const whB = lpOk ? (localPred.wbk || 0) > 0.3 && localPred.onGround : false;
+    const pBroken = lpOk ? localPred.propBroken : Boolean(me.pb);
+    be.textContent = (pBroken ? "· PROP ✖ " : "") + (hasAirbrake(fdefH) ? (abOpen ? "· AIRBRAKE " : "") : "") + (whB ? "· BRAKES" : "");
+    be.style.color = pBroken ? "#ef4444" : "#facc15";
   }
 
   $("hudHpTxt").textContent = `${hpPct}%`;
@@ -2649,7 +2702,7 @@ function updateDualReticlesAndMarkers() {
       lockLblEl.style.color = lState === 3 ? "#ef4444" : (mMode === "radar" ? "#38bdf8" : "#facc15");
       const pct = Math.round((latestFrame?.lockProgress || 0) * 100);
       lockLblEl.textContent = lState === 3
-        ? `🔒 ${mMode.toUpperCase()} LOCKED — FIRE [F]`
+        ? `🔒 ${mMode.toUpperCase()} LOCKED — FIRE [${keyLabel("missileFire")}]`
         : `${mMode.toUpperCase()} LOCKING ${pct}%`;
     } else {
       lockBoxEl.classList.add("hidden");
@@ -3021,7 +3074,7 @@ let bombTapQueued = false;
 
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
-  keys.w = keys.s = keys.a = keys.d = keys.c = keys.j = keys.x = keys.space = false;
+  keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
   firing = false;
   isRightDragging = false;
   hangarDragging = false;
@@ -3108,6 +3161,33 @@ window.addEventListener("wheel", (e) => {
   throttleCmd = clamp(throttleCmd - Math.sign(e.deltaY) * 0.06, 0, 1);
 }, { passive: true });
 
+function applyHeldKeys() {
+  const held = (id) => { for (const cc of pressedCodes) if (actionForCode(cc) === id) return true; return false; };
+  keys.w = held("throttleUp"); keys.s = held("throttleDown");
+  keys.pu = held("pitchUp"); keys.pd = held("pitchDown");
+  keys.a = held("rollLeft"); keys.d = held("rollRight");
+  keys.q = held("rudderLeft"); keys.e = held("rudderRight");
+  keys.x = held("bombs"); keys.space = held("fireGuns");
+  const c0 = keys.c; keys.c = held("freeLook");
+  if (keys.c && !c0) { freeYaw = aimYaw; freePitch = aimPitch; }
+  const j0 = keys.j; keys.j = held("eject");
+  if (!keys.j && j0) { ejectHoldSec = 0; ejectSent = false; }
+}
+
+// Never let an accidental Ctrl+W / Shift trick close the page in the middle of a match (the browser asks first)
+window.addEventListener("beforeunload", (e) => { if (inMatch) { e.preventDefault(); e.returnValue = ""; return ""; } });
+try { installKeybindsUi(); } catch (err) { console.warn("keybinds UI failed", err); }
+window.addEventListener("ha-keys-modal", () => { pressedCodes.clear(); applyHeldKeys(); });
+
+function cycleFlapsLocal() {
+  const lp = localPred;
+  if (!lp || !lp.alive) return;
+  const fdef = AIRCRAFT[lp.aircraftId] || AIRCRAFT.sopwith_camel;
+  if (!hasFlaps(fdef) || currentGlocSec > 0 || (lp.flapBrokenL && lp.flapBrokenR)) { if (!hasFlaps(fdef)) addToast("This aircraft has no flaps.", "#94a3b8"); else if (lp.flapBrokenL && lp.flapBrokenR) addToast("Both flaps are gone!", "#f87171"); return; }
+  lp.flapStage = nextFlapStage(fdef, lp.flapStage || 0, Boolean(lp.gearDown));
+  localFlapChangeAt = performance.now();
+}
+
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (techTreeOpen) {
@@ -3126,61 +3206,49 @@ window.addEventListener("keydown", (e) => {
     }
   }
 
-  if (!inMatch || waitingDeploy) return;
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (!inMatch || waitingDeploy || isKeybindsOpen()) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
 
-  const k = e.key.toLowerCase();
-  if (k === "w" || k === "arrowup") keys.w = true;
-  else if (k === "s" || k === "arrowdown") keys.s = true;
-  else if (k === "a" || k === "arrowleft") keys.a = true;
-  else if (k === "d" || k === "arrowright") keys.d = true;
-  else if (k === "j") keys.j = true;
-  else if (k === "x") {
-    keys.x = true;
-    if (!e.repeat) bombTapQueued = true;
+  const code = codeOf(e);
+  const act = actionForCode(code);
+  if (!act) return;
+  if (code === "Space" || code.startsWith("Arrow")) e.preventDefault();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;       // browser shortcuts (Ctrl+W, Alt+F4 ...) are never treated as game input
+  pressedCodes.add(code);
+  applyHeldKeys();
+  if (e.repeat) return;
+
+  if (act === "bombs") bombTapQueued = true;
+  else if (act === "missileMode") net.send({ type: "toggle_missile_mode" });
+  else if (act === "missileFire") net.send({ type: "fire_missile" });
+  else if (act === "flares") net.send({ type: "deploy_flare" });
+  else if (act === "gunner") net.send({ type: "toggle_gunner" });
+  else if (act === "flaps") { cycleFlapsLocal(); net.send({ type: "cycle_flaps" }); }
+  else if (act === "airbrake") {
+    const lp = localPred;
+    if (lp && lp.alive && currentGlocSec <= 0) {
+      const adef = AIRCRAFT[lp.aircraftId] || AIRCRAFT.sopwith_camel;
+      if (!hasAirbrake(adef)) addToast("This aircraft has no air brakes.", "#94a3b8");
+      else { lp.abOn = !lp.abOn; localAbChangeAt = performance.now(); }
+    }
+    net.send({ type: "toggle_airbrake" });
   }
-  else if (k === "q" && !e.repeat) {
-    net.send({ type: "toggle_missile_mode" });
-  }
-  else if (k === "f" && !e.repeat) {
-    net.send({ type: "fire_missile" });
-  }
-  else if (k === "e" && !e.repeat) {
-    net.send({ type: "deploy_flare" });
-  }
-  else if (k === "t" && !e.repeat) {
-    net.send({ type: "toggle_gunner" });
-  }
-  else if (k === "g" && !e.repeat) {
+  else if (act === "gear") {
     if (localPred && localPred.alive && localPred.gearRetractable && !localPred.gearBroken && !localPred.onGround && currentGlocSec <= 0) {
       localPred.gearDown = !localPred.gearDown;
+      localGearChangeAt = performance.now();
     }
     net.send({ type: "toggle_gear" });
   }
-  else if (k === " ") { keys.space = true; e.preventDefault(); }
-  else if (k === "c") {
-    if (!keys.c) {
-      freeYaw = aimYaw;
-      freePitch = aimPitch;
-    }
-    keys.c = true;
-  }
-  else if (k === "v" && !e.repeat) {
+  else if (act === "cockpit") {
     cockpitView = !cockpitView;
     addToast(cockpitView ? "Cockpit View" : "3rd-Person Chase View", "#38bdf8");
   }
 });
 
 window.addEventListener("keyup", (e) => {
-  const k = e.key.toLowerCase();
-  if (k === "w" || k === "arrowup") keys.w = false;
-  else if (k === "s" || k === "arrowdown") keys.s = false;
-  else if (k === "a" || k === "arrowleft") keys.a = false;
-  else if (k === "d" || k === "arrowright") keys.d = false;
-  else if (k === "j") { keys.j = false; ejectHoldSec = 0; ejectSent = false; }
-  else if (k === "x") keys.x = false;
-  else if (k === "c") keys.c = false;
-  else if (k === " ") keys.space = false;
+  const code = codeOf(e);
+  if (pressedCodes.delete(code)) applyHeldKeys();
 });
 
 // ==================== LIVE NET / PERF READOUT (ping, server load, fps) ====================
@@ -3243,6 +3311,9 @@ setInterval(() => {
     ay: Math.round(inp.aimY * 1000) / 1000,
     az: Math.round(inp.aimZ * 1000) / 1000,
     r: inp.rollInput,
+    y: inp.rudder,
+    p: inp.pitch,
+    d: inp.brake ? 1 : 0,
     t: Math.round(inp.throttle * 100) / 100,
     f: inp.firing ? 1 : 0,
     b: wantsBomb ? 1 : 0,
@@ -3282,6 +3353,10 @@ function animate(nowMs) {
     return;
   }
 
+  if (currentGlocSec <= 0 && localPred && localPred.alive && !keys.c && (keys.pu || keys.pd)) {
+    const nb = getPlaneBasis(localPred.q);          // while the elevator key is held the aim pitch follows the nose (no snap-back on release)
+    aimPitch = clamp(Math.asin(clamp(nb.fwd.y, -1, 1)), -1.38, 1.38);
+  }
   if (currentGlocSec <= 0) {
     if (keys.w) throttleCmd = clamp(throttleCmd + 0.58 * dt, 0, 1);
     if (keys.s) throttleCmd = clamp(throttleCmd - 0.65 * dt, 0, 1);
@@ -3307,6 +3382,16 @@ function animate(nowMs) {
       updateLiveFlightInstruments(localPred, myDef);
     }
   }
+
+  // mechanical sounds follow the (predicted) state, so they play the moment the key is pressed
+  if (localPred && localPred.alive) {
+    if (sndGearPrev !== null && localPred.gearDown !== sndGearPrev) SFX.play(localPred.gearDown ? "gear_down" : "gear_up", 0.9);
+    if (sndFlapPrev !== null && (localPred.flapStage || 0) !== sndFlapPrev) SFX.play("flaps", 0.9);
+    const brkOpen = (localPred.brk || 0) > 0.5;
+    if (sndBrkPrev !== null && brkOpen !== sndBrkPrev) SFX.play("flaps", 0.7);
+    sndBrkPrev = brkOpen;
+    sndGearPrev = Boolean(localPred.gearDown); sndFlapPrev = localPred.flapStage || 0;
+  } else { sndGearPrev = null; sndFlapPrev = null; sndBrkPrev = null; }
 
   const aimVec = { x: curInp.aimX, y: curInp.aimY, z: curInp.aimZ };
   const freeVec = keys.c ? getVecFromAngles(freeYaw, freePitch) : null;
@@ -3355,7 +3440,7 @@ function animate(nowMs) {
       const rem = Math.max(0, HA_CONFIG.ejectHoldSec - ejectHoldSec);
       const pct = clamp((ejectHoldSec / HA_CONFIG.ejectHoldSec) * 100, 0, 100);
       ejectBox.classList.remove("hidden");
-      $("ejectSecTxt").textContent = `HOLD [J] TO EJECT: ${rem.toFixed(1)}s`;
+      $("ejectSecTxt").textContent = `HOLD [${keyLabel("eject")}] TO EJECT: ${rem.toFixed(1)}s`;
       $("ejectBarFill").style.width = `${Math.round(pct)}%`;
       if (ejectHoldSec >= HA_CONFIG.ejectHoldSec) {
         ejectSent = true;
