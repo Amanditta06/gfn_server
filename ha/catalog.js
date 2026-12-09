@@ -708,15 +708,79 @@ export function dot3(a, b) {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+// ==================== FLAPS / RUDDER / COBRA / GROUND CONTACT HELPERS ====================
+export const FLAP_UP = 0, FLAP_LAND = 1, FLAP_COMBAT = 2;
+const COMBAT_FLAP_SHAPES = new Set(["monoplane", "monoplane_angular", "heavy_monoplane", "twin_engine", "jet_supersonic", "jet_modern"]);
+/** biplanes / triplanes have no (trailing edge) flaps; every other airframe does */
+export function hasFlaps(def) { return Boolean(def) && def.shape !== "biplane" && def.shape !== "triplane"; }
+/** "combat" (manoeuvre) flaps: only on fighters / interceptors where a partial setting makes sense */
+export function hasCombatFlaps(def) {
+  return hasFlaps(def) && (def.roleClass === "fighter" || def.roleClass === "interceptor") && COMBAT_FLAP_SHAPES.has(def.shape);
+}
+/** how far (0..1) each stage lowers the flap */
+export function flapStageTarget(stage) { return stage === FLAP_LAND ? 1.0 : stage === FLAP_COMBAT ? 0.34 : 0; }
+/** Flap key: gear down -> UP <-> TAKEOFF/LANDING.  Gear up -> UP <-> COMBAT (airframes without a combat setting: UP <-> TAKEOFF/LANDING).
+ *  From any lowered setting the first press always retracts them. */
+export function nextFlapStage(def, stage, gearDown) {
+  if (stage !== FLAP_UP) return FLAP_UP;
+  if (gearDown) return FLAP_LAND;
+  return hasCombatFlaps(def) ? FLAP_COMBAT : FLAP_LAND;
+}
+/** speed (m/s) above which a lowered flap is torn off */
+export function flapSpeedLimit(def, stage) {
+  if (stage === FLAP_LAND) return def.takeoffSpeed * 1.85;
+  if (stage === FLAP_COMBAT) return Math.max(def.takeoffSpeed * 2.4, def.maxSpeed * 0.55);
+  return Infinity;
+}
+/** airframes that can do a (realistic) Pugachev cobra: strong post-stall pitch authority + stable nose-down recovery */
+const COBRA_CAPABLE = new Set(["ussr_su27sm", "ussr_su35s", "ussr_su57_felon", "ussr_prem_su30sm", "ussr_prem_su47", "ussr_mig29_913", "ger_mig29a_nva", "ger_mig29g", "usa_f22_raptor", "chn_j11a", "chn_j16_red_eagle", "chn_prem_j11b_ace"]);
+export function canCobra(acId) { return COBRA_CAPABLE.has(acId); }
+/** airframes with air / dive brakes: combat jets (not the heavy strategic ones), attack jets and the classic dive bombers */
+export function hasAirbrake(def) {
+  if (!def) return false;
+  const id = def.id || "", sh = String(def.shape || "");
+  if (/ju87|ju88|sbd|d3a|pe2|pe8|sb2c|he118|a24|il2_/.test(id)) return true;
+  if (!(def.isJet || sh.startsWith("jet_"))) return false;
+  if (/b1b|tu160|nimrod|il28|b52|vulcan|tu22|b58/.test(id)) return false;
+  return sh !== "jet_early";
+}
+/** how readily hard braking at speed tips the nose over (tail-wheel biplanes worst, nose-wheel jets / heavies almost never) */
+export function noseOverRisk(def) {
+  if (!def) return 0;
+  const sh = String(def.shape || "");
+  if (sh === "biplane" || sh === "triplane") return 1.1;
+  if (def.isJet || sh.startsWith("jet_")) return 0.025;
+  if (sh === "heavy_bomber") return 0.03;
+  if (sh === "twin_bomber" || sh === "twin_engine") return 0.07;
+  if (sh === "armored_monoplane") return 0.3;
+  if (sh === "heavy_monoplane") return 0.26;
+  return 0.40;   // light tail-wheel fighters
+}
+const RUNWAY_TOP = 0.26;   // the drawn runway slab is 0.36 m thick centred at rw.y + 0.08 -> its top is 0.26 m above the terrain grid
+
 // ==================== SHARED FLIGHT KINEMATICS (WITH LIVE BOMB WEIGHT & SAFE TAKEOFF) ====================
 export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict = false) {
   const basis = getPlaneBasis(plane.q);
   const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
 
   const engineRatio = clamp(parts.engine / 100, 0, 1);
-  const engineDead = parts.engine <= 0;
+  const engineDead = parts.engine <= 0 || Boolean(plane.propBroken);   // a prop that struck the ground is as good as a dead engine (no fire, no explosion)
   const isUnconscious = (plane.glocTimer || 0) > 0;
   const isJet = Boolean(def.isJet);
+
+  // Flaps: each side moves toward the selected setting at its own pace; a broken (torn off) flap stays up. Left wing = +x.
+  const flapTgt = hasFlaps(def) ? flapStageTarget(plane.flapStage || 0) : 0;
+  const flapStep = 0.42 * dt;
+  plane.flapL = plane.flapBrokenL ? 0 : (plane.flapL || 0) + clamp(flapTgt - (plane.flapL || 0), -flapStep, flapStep);
+  plane.flapR = plane.flapBrokenR ? 0 : (plane.flapR || 0) + clamp(flapTgt - (plane.flapR || 0), -flapStep, flapStep);
+  const flapAvg = (plane.flapL + plane.flapR) * 0.5;
+  const flapDiff = plane.flapL - plane.flapR;
+  const cobraK = COBRA_CAPABLE.has(def.id) ? 1 : 0;
+
+  // Air / dive brakes: toggled with their own key, or deployed automatically while the throttle sits at idle and the throttle-down key is held
+  const abOk = hasAirbrake(def);
+  const abWant = abOk && ((plane.glocTimer || 0) <= 0) && (Boolean(plane.abOn) || (Boolean(inp.brake) && !(inp.throttle > 0.02)));
+  plane.brk = (plane.brk || 0) + clamp((abWant ? 1 : 0) - (plane.brk || 0), -2.2 * dt, 2.2 * dt);
 
   // Live Bomb Weight & Drag Impact (heavier until dropped — lightens immediately on bomb release!)
   const remBombs = Math.max(0, plane.bombs || 0);
@@ -748,8 +812,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const engineMult = engineDead ? 0 : (0.28 + 0.72 * engineRatio);
 
   const wingIntegrity = clamp((parts.wingL + parts.wingR) / 200, 0.25, 1.0);
-  const effStallSpeed = (def.stallSpeed * loadStallMult) / Math.sqrt(Math.max(0.45, wingIntegrity));
-  const effTakeoffSpeed = def.takeoffSpeed * Math.min(1.07, loadStallMult);
+  const effStallSpeed = (def.stallSpeed * loadStallMult) / Math.sqrt(Math.max(0.45, wingIntegrity)) / Math.sqrt(1 + 0.55 * flapAvg);   // flaps lower the stall speed
+  const effTakeoffSpeed = def.takeoffSpeed * Math.min(1.07, loadStallMult) * (1 - 0.13 * flapAvg);
 
   // 1. G-FORCE PHYSIOLOGY (Gradual G-tolerance scaling across Tiers I–X within the nation)
   const rawG = plane.onGround
@@ -905,6 +969,25 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     }
   }
 
+  // Keyboard elevator (S = pitch up, W = pitch down by default): overrides the mouse pitch while held, so loops / pull-throughs and the rotation on take-off are possible
+  const pitchKey = (plane.glocTimer || 0) > 0 ? 0 : clamp(Number.isFinite(inp.pitch) ? inp.pitch : 0, -1, 1);
+  if (Math.abs(pitchKey) > 0.05) pitchCmd = pitchKey * 0.96;
+
+  // COBRA (Pugachev): cobra-capable airframes only. A hard, sustained pull at a moderate speed commits the pitch-up past the vertical (the mouse
+  // cursor cannot go "over the top"); once the nose is ~110 deg up, or after ~1.5 s, the stick is released and the airframe's own stability
+  // pitches it back down while the post-stall drag eats the speed - it is NOT free: energy is lost and the aircraft is vulnerable.
+  if (cobraK && !plane.onGround && (plane.glocTimer || 0) <= 0) {
+    const spdNow = Math.hypot(plane.vx, plane.vy, plane.vz);
+    const inWindow = spdNow < def.maxSpeed * 0.50 && spdNow > def.stallSpeed * 1.15;
+    if (!(plane.cobraT > 0) && pitchCmd > 0.82 && inWindow && !plane.cobraCool) { plane.cobraT = 1.9; plane.cobraCool = 4.5; }
+    if (plane.cobraCool > 0) plane.cobraCool = Math.max(0, plane.cobraCool - dt);
+    if (plane.cobraT > 0) {
+      plane.cobraT -= dt;
+      if (basis.up.y < -0.34 || pitchCmd < -0.3 || spdNow < def.stallSpeed * 0.55) plane.cobraT = 0;
+      else pitchCmd = Math.max(pitchCmd, 0.96);
+    }
+  } else if (plane.cobraT) { plane.cobraT = 0; }
+
   // 4. PART DAMAGE + BOMB WEIGHT CONTROL RESPONSE
   const tailRatio = clamp(parts.tail / 100, 0, 1);
   const yawPartMult   = parts.tail <= 0 ? 0.0 : (0.20 + 0.80 * tailRatio);
@@ -925,10 +1008,14 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     ? def.pitchRate
     : Math.max(0.46, (maxGCap * 9.81) / Math.max(24, fwdSpeed));
 
+  // elevator authority normally follows the speed ALONG the nose, which collapses at 80 deg AoA; a cobra-capable airframe keeps its (thrust / high-alpha) control power
+  const ctrlAuthP = plane.onGround ? ctrlAuth : Math.max(ctrlAuth, 0.8 * cobraK * smoothstep(0.15, 0.55, pitchCmd) * clamp(Math.pow(Math.max(0.18, speed / effStallSpeed), 1.1), 0.18, 1.08) * (1 - plane.stalling * 0.3));
+  // Cobra window: cobra-capable airframes, stick held back, at a moderate speed (not too slow to fly, not so fast that the airframe is g-limited)
+  const cobraGate = cobraK * smoothstep(0.15, 0.55, pitchCmd) * (1 - smoothstep(def.maxSpeed * 0.30, def.maxSpeed * 0.55, speed)) * smoothstep(def.stallSpeed * 0.9, def.stallSpeed * 1.5, speed) * (plane.onGround ? 0 : 1);
   let targetP = clamp(
-    pitchCmd * (def.pitchRate * 0.78) * ctrlAuth * highSpeedStiff * pitchPartMult * gCtrlMult * loadAgiMult,
+    pitchCmd * (def.pitchRate * 0.78) * (1 + 0.9 * cobraGate) * ctrlAuthP * highSpeedStiff * pitchPartMult * gCtrlMult * loadAgiMult,
     -maxAeroPitch * 0.65,
-    maxAeroPitch
+    maxAeroPitch * (1 + 1.3 * cobraGate)
   );
   let targetR = rollCmd * (def.rollRate * 1.08) * ctrlAuth * highSpeedStiff * rollPartMult * gCtrlMult * loadAgiMult;
   let targetY = yawCmd  * (def.yawRate  * 0.84) * ctrlAuth * yawPartMult * gCtrlMult * loadAgiMult;
@@ -942,6 +1029,20 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     }
   }
 
+  // Flap effects in the air: nose-down pitching moment, and a rolling / yawing moment when the two flaps differ (broken on one side)
+  const flowScaleF = clamp(fwdSpeed / def.stallSpeed, 0.35, 1.7);
+  const sideSlipV = plane.vx * basis.left.x + plane.vy * basis.left.y + plane.vz * basis.left.z;
+  const betaAir = clamp(Math.atan2(sideSlipV, Math.max(8, fwdSpeed)), -0.6, 0.6);   // + = air from the left
+  if (!plane.onGround) {
+    targetP -= flapAvg * 0.11 * Math.min(1.4, flowScaleF);
+    if (Math.abs(flapDiff) > 0.015) {
+      targetR += flapDiff * 1.35 * flowScaleF;      // the side with more flap lifts more: left flap lower -> left wing rises (+roll)
+      targetY -= flapDiff * 0.45 * flowScaleF;     // ...and drags more -> the nose swings toward that side
+    }
+    // dihedral effect: air from the left lifts the left wing (so rudder-induced slip rolls the aircraft the way the nose points)
+    targetR += betaAir * 1.1 * clamp(flowScaleF, 0.3, 1.4) * (0.4 + 0.6 * wingIntegrity);
+  }
+
   if (plane.onGround) {
     targetR = clamp(-basis.left.y * 3.5, -1, 1);
     if (fwdSpeed < effTakeoffSpeed * 0.72) targetP = Math.min(targetP, 0);
@@ -953,15 +1054,17 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     const beta = clamp(Math.atan2(slipVel, Math.max(8, fwdSpeed)), -0.6, 0.6); // sideslip, + = air from the left
 
     // (a) The elevator cannot raise AoA past critical: pulling deeper into the stall does nothing.
+    // Cobra-capable airframes keep their elevator authority past the critical AoA while the pilot holds the pull.
+    const cobraHold = Math.max(cobraGate, cobraK * smoothstep(0.15, 0.55, pitchCmd) * smoothstep(def.stallSpeed * 0.55, def.stallSpeed * 0.9, speed) * 0.85);
     if (aoaN * targetP > 0 && Math.abs(aoaN) > 0.8) {
-      targetP *= 1 - 0.80 * S * smoothstep(0.8, 1.15, Math.abs(aoaN));
+      targetP *= 1 - 0.80 * S * smoothstep(0.8, 1.15, Math.abs(aoaN)) * (1 - 0.92 * cobraHold);
     }
 
     // (b) Stall pitch break: the airframe's static stability swings the nose toward the relative wind, i.e. toward
     //     where the aircraft is actually going. Nose-high -> nose falls; inverted/negative-AoA stall -> the nose
     //     moves the other way in the body frame. Direction comes from the actual AoA, never a fixed "pitch down".
     const breakRate = def.pitchRate * 0.62;
-    targetP -= aoaN * (0.10 * S + 1.05 * S * S) * breakRate;
+    targetP -= aoaN * (0.10 * S + 1.05 * S * S) * breakRate * (1 - 0.90 * cobraHold);   // released stick -> full nose-down break: the cobra comes back by itself
 
     // (c) Weathervane: sideslip yaws the nose toward the relative wind.
     targetY -= beta * (0.9 * S + 1.7 * S * S);
@@ -978,6 +1081,13 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
       targetR += dir * gain * 1.30;
       targetY += dir * gain * (0.35 + 0.35 * Math.max(0, Math.abs(aoaN) - 0.9)); // yaw builds into a spin when AoA stays high
     }
+  }
+
+  // RUDDER (Q / E): independent yaw. +1 = nose left. Works on the ground as nose-wheel / tail-wheel steering.
+  const rudderIn = (plane.glocTimer || 0) > 0 ? 0 : clamp(Number.isFinite(inp.rudder) ? inp.rudder : 0, -1, 1);
+  if (Math.abs(rudderIn) > 0.01) {
+    const rudAuth = plane.onGround ? clamp(speed / 14, 0.15, 1.0) : ctrlAuth * (1 - plane.stalling * 0.45);
+    targetY -= rudderIn * def.yawRate * 0.95 * rudAuth * yawPartMult * gCtrlMult * loadAgiMult;
   }
 
   const gRespScale = (plane.glocTimer || 0) > 0 ? 0.32 : (0.45 + 0.55 * gCtrlMult);
@@ -1023,8 +1133,13 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const aoaCl = Math.abs(aoa) <= 0.48
     ? (aoa * 3.05)
     : Math.sign(aoa) * Math.max(0.24, 1.46 - (Math.abs(aoa) - 0.48) * 2.2);
-  const maneuverLift = 9.81 * dynQ * def.liftCoeff * wingIntegrity * airDensity * stallLiftMult * aoaCl * loadAgiMult;
-  const liftAcc = clamp(baseLift + maneuverLift, -28, isJet ? 60 : 42);
+  const flapManeuver = 0.20 * Math.min(1, flapAvg / 0.34) + 0.10 * Math.max(0, (flapAvg - 0.34) / 0.66);   // combat flaps: more lift for the turn; landing flaps: a bit more again
+  const maneuverLift = 9.81 * dynQ * def.liftCoeff * (1 + flapManeuver) * wingIntegrity * airDensity * stallLiftMult * aoaCl * loadAgiMult;
+  // on the ground the wing only carries the aircraft once it is really at rotation speed (otherwise a fast touchdown would float on its own lift)
+  const groundLiftK = plane.onGround
+    ? smoothstep(0.015, 0.07, Math.asin(clamp(nb.fwd.y, -0.95, 0.95)) - ((plane.gearDown && !plane.gearBroken) ? (def.groundPitch || 0) : 0)) * smoothstep(0.85, 1.0, fwdSpeed / Math.max(1, effTakeoffSpeed))
+    : 1;
+  const liftAcc = clamp((baseLift + maneuverLift) * groundLiftK, -28, isJet ? 60 : 42);
 
   if (!plane.onGround || fwdSpeed > effTakeoffSpeed * 0.85) {
     ax += nb.up.x * liftAcc;
@@ -1033,6 +1148,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   }
 
   const gearDrag = (!plane.onGround && plane.gearRetractable && plane.gearDown && !plane.gearBroken) ? 0.00028 : 0;
+  const flapDrag = def.dragCoeff * 0.95 * Math.pow(flapAvg, 1.7);
+  const brakeDrag = (plane.brk || 0) * (isJet ? 0.00027 : 0.00046);
   const damageDrag = 1 + (1 - wingIntegrity) * 0.45 + (1 - tailRatio) * 0.15;
   const turnLoad = Math.abs(plane.angVel.p) + Math.abs(plane.angVel.y) * 0.45;
   const mach = speed / HA_CONFIG.machSpeed;
@@ -1041,7 +1158,12 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     : 1.0;
 
   const runwayBombDrag = plane.onGround ? bombDrag * 0.25 : bombDrag;
-  const dragAcc = ((def.dragCoeff + gearDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag) + (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio);
+  // post-stall form drag (a wing at 40-90 deg AoA is a flat plate) and sideslip drag; this is what makes a cobra bleed its speed
+  const absAoaD = Math.abs(aoa);
+  const aoaPost = smoothstep(aCrit * 1.05, aCrit * 2.0, absAoaD);
+  const postStallDrag = Math.min(60, 0.0065 * Math.pow(Math.sin(Math.min(absAoaD, 1.5708)), 2) * aoaPost * speed * speed * airDensity);
+  const slipDrag = 1 + 2.2 * Math.pow(Math.sin(Math.min(Math.abs(betaAir), 0.6)), 2);
+  const dragAcc = ((def.dragCoeff + gearDrag + flapDrag + brakeDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag * slipDrag) + (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio) + postStallDrag;
   if (speed > 0.2) {
     ax -= (plane.vx / speed) * dragAcc;
     ay -= (plane.vy / speed) * dragAcc;
@@ -1054,7 +1176,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   if (!plane.onGround && speed > 4) {
     // In a stall the flight path no longer follows the nose: the aircraft is mostly ballistic (it mushes / falls).
-    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.88) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
+    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.88) * (1 - 0.8 * aoaPost) * (1 - 0.75 * cobraGate) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
     const alignBlend = clamp(alignRate * dt, 0, 0.44);
     const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
     plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
@@ -1080,7 +1202,9 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     if (plane.vy > 0) plane.vy *= 0.3;
   }
 
-  // 6. SURFACE / WATER / RUNWAY ROLL & LIFTOFF
+  // 6. SURFACE / WATER / RUNWAY CONTACT
+  // The gear is a spring + damper at the MEASURED wheel height of this airframe (not a fixed height): a touchdown compresses the struts
+  // and the aircraft settles by itself (weight), and attitude changes are rate limited - there is no snap to the runway any more.
   const surfaceY = sampleSurfaceHeight(plane.x, plane.z, mapId);
   const overWater = isWaterAt(plane.x, plane.z, mapId);
   if (overWater && plane.y <= surfaceY + 1.55) {
@@ -1089,88 +1213,140 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     return { hitWater: true, surfaceY };
   }
 
-  const groundY = sampleTerrainHeight(plane.x, plane.z, mapId);
-  const bellyY = groundY + 1.85;
   const rw = getRunwayAt(plane.x, plane.z, 8, 16);
+  const rwSlab = getRunwayAt(plane.x, plane.z, 0, 0);
+  const terrainY = sampleTerrainHeight(plane.x, plane.z, mapId);
+  const groundY = rwSlab ? Math.max(terrainY, rwSlab.y + RUNWAY_TOP) : terrainY;       // the wheels roll on the DRAWN slab
+  const wingGearLost = gearMountedOnWing(def.id) && ((parts.wingL ?? 100) <= 0 || (parts.wingR ?? 100) <= 0);
+  const gearOut = Boolean(plane.gearDown) && !plane.gearBroken && !wingGearLost;
+  const wheelH = gearWheelH(def.id);
+  const contactH = gearOut ? wheelH : Math.max(0.6, wheelH * 0.46);                     // gear up / torn off: the belly is what touches
+  const bellyY = groundY + contactH;
+  const hAbove = plane.y - groundY;
 
-  if (plane.y <= bellyY) {
-    const sinkRate = -plane.vy;
-    const upright = nb.up.y;
-    const nosePitch = nb.fwd.y;
-
-    if (!plane.onGround) {
-      if (clientPredict) {
-        plane.y = bellyY;
-        if (plane.vy < 0) plane.vy = 0;
+  if (!plane.onGround) {
+    plane.liftGrace = Math.max(0, (plane.liftGrace || 0) - dt);
+    if (hAbove <= contactH) {
+      const sinkRate = Math.max(0, -plane.vy);
+      const upright = nb.up.y;
+      const nosePitch = nb.fwd.y;
+      plane.onGround = true;                  // the vertical speed is KEPT: the struts absorb it below
+      plane.touchT = 0;
+      plane.hardNoted = false;
+      if (plane.liftGrace <= 0 || plane.vy < -1.2) {
+        return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd, wheelH, contactH };
       }
-      return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd };
+    } else {
+      return {};
     }
+  }
 
-    plane.y = bellyY;
-    if (plane.vy < 0) plane.vy = 0;
+  // ---- rolling on the ground / settling on the struts
+  plane.touchT = (plane.touchT || 0) + dt;
+  const stiff = gearOut ? 72 : 650, damp = gearOut ? 13.5 : 85;
+  const smax = gearOut ? Math.max(0.34, 0.26 * wheelH + 0.1) : 0.34;
+  let comp = contactH - hAbove;                // compression (m); > 0 = the wheels are loaded
+  let hardImpact = 0;
+  if (comp > 0) {
+    plane.vy += Math.max(0, stiff * comp - damp * plane.vy) * dt;
+    if (comp > smax) {                         // bottomed out
+      hardImpact = Math.max(0, -plane.vy);
+      plane.y = groundY + contactH - smax;
+      if (plane.vy < 0) plane.vy *= -0.12;
+      comp = smax;
+    }
+  }
+  const loaded = comp > -0.04;                 // wheels (still) touching: only then do friction / steering / attitude hold apply
 
-    const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
-    const restPitch = (plane.gearBroken || !plane.gearDown) ? 0.0 : (def.groundPitch || 0);
-    const tailLiftFrac = clamp((fwdSpeed - effTakeoffSpeed * 0.32) / Math.max(8, effTakeoffSpeed * 0.45), 0, 1);
-    const minGroundPitch = restPitch * (1 - tailLiftFrac);
-    const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
+  if (!loaded && hAbove > contactH + 0.35 && plane.vy > 0.1) {      // bounced / rotated clear of the surface
+    plane.onGround = false;
+    plane.landStatus = "air";
+    plane.liftGrace = 0.9;
+    return { liftedOff: true };
+  }
 
-    const curPitch = Math.asin(clamp(nosePitch, -0.95, 0.95));
-    const desiredGroundPitch = tailLiftFrac < 0.25
-      ? restPitch
-      : clamp(curPitch, minGroundPitch - 0.02, maxGroundPitch);
-    const smoothPitch = curPitch + (desiredGroundPitch - curPitch) * Math.min(1, 7.5 * dt);
+  const flatHeading = Math.atan2(nb.fwd.x, nb.fwd.z);
+  const restPitch = gearOut ? (def.groundPitch || 0) : 0.0;
+  const tailLiftFrac = clamp((fwdSpeed - effTakeoffSpeed * 0.32) / Math.max(8, effTakeoffSpeed * 0.45), 0, 1);
+  const minGroundPitch = restPitch * (1 - tailLiftFrac);
+  const maxGroundPitch = Math.max(restPitch + 0.06, 0.28);
 
-    plane.q = quatNormalize(
-      quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -smoothPitch))
-    );
+  let pitchNow = Math.asin(clamp(nb.fwd.y, -0.95, 0.95));
+  let rollNow = Math.atan2(-nb.left.y, nb.up.y);
+  const desiredGroundPitch = tailLiftFrac < 0.25
+    ? restPitch
+    : clamp(pitchNow, minGroundPitch - 0.02, maxGroundPitch);
+  // the nose settles at a gentle rate (heavier airframes slower), main wheels first - not instantly
+  let settleRate = clamp(0.62 - def.mass / 60000, 0.28, 0.6);
+  let groundPitchGoal = desiredGroundPitch;
+  if (plane.noseOver) {                        // tipped onto the nose: tail up, prop in the dirt, then it slowly drops back
+    plane.noseOverT = (plane.noseOverT || 0) + dt;
+    groundPitchGoal = -0.36;
+    settleRate = plane.noseOverT < 1.1 ? 1.1 : 0.55;
+    if (plane.noseOverT > 2.6 && Math.hypot(plane.vx, plane.vz) < 1.6) { plane.noseOver = 0; plane.noseOverT = 0; }
+  }
+  pitchNow += clamp(groundPitchGoal - pitchNow, -settleRate * dt, settleRate * dt);
+  // wings come level as the struts take the load, limited to a believable roll rate
+  rollNow *= Math.exp(-3.2 * dt);
+  plane.q = quatNormalize(quatMultiply(quatMultiply(quatFromHeading(flatHeading), quatFromAxisAngle(1, 0, 0, -pitchNow)), quatFromAxisAngle(0, 0, 1, -rollNow)));
 
-    const horizSpd = Math.hypot(plane.vx, plane.vz);
-    const braking = plane.throttle < 0.14;
-    const decel = (plane.gearBroken || !plane.gearDown)
+  const horizSpd = Math.hypot(plane.vx, plane.vz);
+  // wheel brakes: only while the throttle-down key is held with the throttle at idle (AI aircraft without that input keep the old idle braking)
+  const wantBrake = inp.brake === undefined ? plane.throttle < 0.14 : (Boolean(inp.brake) && !(inp.throttle > 0.03));
+  plane.wbk = clamp((plane.wbk || 0) + (wantBrake ? 2.6 : -4.0) * dt, 0, 1);
+  const braking = wantBrake;
+  let noseOverStart = false;
+  if (loaded) {
+    const rollRes = rw ? 0.45 : 1.8;
+    const brakeDec = isJet ? 8.5 : 6.5;
+    let decel = !gearOut
       ? 11.5
-      : rw
-        ? (braking ? (isJet ? 14.5 : 8.2) : 0.22)
-        : (braking ? 12.5 : 1.35);
-
+      : rollRes + plane.wbk * (brakeDec - rollRes) + (plane.brk || 0) * horizSpd * horizSpd * 0.00022;
+    if (plane.noseOver) decel = Math.max(decel, 9.5);
+    // hard braking at speed can tip a tail-wheel aircraft onto its nose (server decides; the client just follows the flag)
+    if (gearOut && !plane.noseOver && inp.brake !== undefined) {      // human pilots only (AI keeps its old idle braking and never tips)
+      if (plane.wbk > 0.3 && horizSpd > 9) {
+        plane.tipStress = (plane.tipStress || 0) + dt * noseOverRisk(def) * plane.wbk * (horizSpd / Math.max(20, def.takeoffSpeed));
+        if (!clientPredict && plane.tipStress > (plane.tipLuck || 1)) {
+          plane.noseOver = 1; plane.noseOverT = 0; plane.tipStress = 0;
+          if (!isJet) plane.propBroken = true;
+          noseOverStart = true;
+        }
+      } else plane.tipStress = Math.max(0, (plane.tipStress || 0) - 0.5 * dt);
+    }
     if (horizSpd > 0.05) {
       const newSpd = Math.max(0, horizSpd - decel * dt);
       const ratio = newSpd / horizSpd;
       plane.vx *= ratio;
       plane.vz *= ratio;
-    } else if (braking || engineDead) {
+    } else if (braking || engineDead || plane.throttle < 0.14) {
       plane.vx = 0;
       plane.vz = 0;
     }
-
-    const postHoriz = Math.hypot(plane.vx, plane.vz);
-    if (postHoriz > 0.5 && !plane.gearBroken && plane.gearDown) {
-      const hx = Math.sin(flatHeading);
-      const hz = Math.cos(flatHeading);
-      const steerBlend = Math.min(1, 5.5 * dt);
-      plane.vx += (hx * postHoriz - plane.vx) * steerBlend;
-      plane.vz += (hz * postHoriz - plane.vz) * steerBlend;
-    }
-
-    let liftedOff = false;
-    if (!plane.gearBroken && plane.gearDown && !engineDead && postHoriz >= effTakeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= effTakeoffSpeed * 1.10)) {
-      plane.onGround = false;
-      plane.landStatus = "air";
-      plane.vy = Math.max(plane.vy, isJet ? 6.2 : 4.4);
-      plane.y = bellyY + 0.65;
-      liftedOff = true;
-    }
-
-    return { onGroundRoll: true, rw, postHoriz, liftedOff, bellyY };
   }
 
-  if (plane.onGround && plane.y > bellyY + 1.2) {
-    plane.onGround = false;
+  const postHoriz = Math.hypot(plane.vx, plane.vz);
+  if (loaded && postHoriz > 0.5 && gearOut) {
+    // tyres pull the velocity into the rolling direction (cross-slip scrubs speed, so a crabbed touchdown is felt)
+    const hx = Math.sin(flatHeading);
+    const hz = Math.cos(flatHeading);
+    const steerBlend = Math.min(1, 3.2 * dt);
+    const cross = Math.abs(plane.vx * hz - plane.vz * hx) / postHoriz;
+    const scrub = 1 - Math.min(0.5, cross * 1.2) * dt;
+    plane.vx = (plane.vx + (hx * postHoriz - plane.vx) * steerBlend) * scrub;
+    plane.vz = (plane.vz + (hz * postHoriz - plane.vz) * steerBlend) * scrub;
+  }
+
+  let liftedOff = false;
+  if (gearOut && !engineDead && !plane.noseOver && plane.touchT > 1.2 && postHoriz >= effTakeoffSpeed * 0.96 && (pitchCmd > 0.06 || postHoriz >= effTakeoffSpeed * 1.10)) {
+    plane.onGround = false;                    // rotation: the wheels leave the runway under real lift - no teleport
     plane.landStatus = "air";
-    return { liftedOff: true };
+    plane.liftGrace = 0.9;
+    plane.vy = Math.max(plane.vy, isJet ? 2.0 : 1.5);
+    liftedOff = true;
   }
 
-  return {};
+  return { onGroundRoll: true, rw, postHoriz, liftedOff, bellyY, hardImpact, comp, noseOverStart };
 }
 // ==================== REAL-WORLD NATION-SPECIFIC MISSILES (STRENGTHS & WEAKNESSES) ====================
 Object.assign(MISSILE_TYPES, {
@@ -2491,3 +2667,21 @@ export function getSpotRangeForAircraft(acId) {
 // their main gear in the fuselage, so a broken wing does not take the gear with it. (generated: tools/gen_gear_table.mjs)
 const GEAR_IN_FUSELAGE = new Set(["usa_f4e_phantom","usa_fa18c_hornet","usa_f16c_viper","usa_f22_raptor","usa_f104a_star","usa_f14a_tomcat","usa_f15c_eagle","usa_yf23_widow","usa_f105d_thud","usa_f15e_strike","usa_prem_f5c","usa_prem_f14b_iran","usa_prem_f16xl","usa_prem_f35a","ger_he162_a2","ger_f4f_phantom","ger_mig29a_nva","ger_mig29g","ger_ef2000","ger_f4f_ice","ger_tornado_adv","ger_ef2000_tranche4","ger_alpha_jet","ger_tornado_ids","ger_tornado_ecr","ger_prem_tornado_mfg","ger_prem_f4f_kw","ger_prem_ef_tiger","ussr_mig29_913","ussr_su27sm","ussr_su57_felon","ussr_mig9","ussr_mig23mld","ussr_mig25pd","ussr_mig31bm","ussr_su35s","ussr_su24m","ussr_su34_fullback","ussr_prem_mig23ml","ussr_prem_su30sm","ussr_prem_su47","uk_phantom_fgr2","uk_sea_harrier_fa2","uk_gripen_c","uk_typhoon_fgr4","uk_tornado_f3","uk_tornado_f3_late","uk_f35b_raf","uk_buccaneer_s2","uk_jaguar_gr1","uk_harrier_gr7","uk_tornado_gr4","uk_prem_harrier_gr1","uk_prem_phantom_fg1","uk_prem_bison_cf188","uk_prem_gripen_uk","uk_prem_tempest_6","jpn_f4ej_kai","jpn_f4ej_super","jpn_f15j_eagle","jpn_f35a_jasdf","jpn_t2_early","jpn_f104j","jpn_f16aj","jpn_f15j_kai","jpn_x2_shinshin","jpn_f1_strike","jpn_f2b_kai","jpn_f2a_viperzero","jpn_gcap_tempest","jpn_prem_t2_early","jpn_prem_f4ej_adtw","jpn_prem_f2a_adtw","jpn_prem_f15j_aggr","jpn_prem_f35b_izumo","chn_mig9_plaaf","chn_j10a_dragon","chn_j10c","chn_j20_dragon","chn_j8b_finback","chn_j11a","chn_j16_red_eagle","chn_j35a_gyrfalcon","chn_jh7_early","chn_jh7a","chn_prem_jf17","chn_prem_j11b_ace","chn_prem_j20s_twin"]);
 export function gearMountedOnWing(acId) { return !GEAR_IN_FUSELAGE.has(acId); }
+
+// ==================== GROUND CONTACT: measured wheel height per airframe ====================
+// Distance (m) from the aircraft origin down to the lowest point of the extended landing gear at its resting pitch, measured on the real models
+// (tools: test/gearh.mjs). The old fixed 1.85 m sank the wheels of big bombers into the runway and left small jets floating.
+// GEAR_H = sculpted models (default), GEAR_HB = blocky models (Low quality): the client only shifts the blocky mesh by the difference.
+const GEAR_H = {"usa_p26_peashooter":1.61,"usa_f3f2":1.4,"p40e_warhawk":1.64,"usa_f4f_wildcat":1.74,"usa_f4u1d_corsair":1.87,"p51d_mustang":1.66,"usa_p80a_star":1.35,"usa_f86f_sabre":1.48,"usa_f4e_phantom":1.24,"usa_fa18c_hornet":1.18,"usa_f16c_viper":1.25,"usa_f22_raptor":1.68,"usa_p36a_hawk":1.59,"usa_f2a_buffalo":1.79,"usa_p39n_airacobra":1.81,"usa_p38g_lightning":1.94,"usa_p63a_kingcobra":1.81,"p47_thunderbolt":2.22,"usa_f84b_thunder":1.53,"usa_f9f8_cougar":1.46,"usa_f104a_star":1.07,"usa_f14a_tomcat":1.55,"usa_f15c_eagle":1.45,"usa_yf23_widow":1.46,"usa_sbd3_dauntless":1.74,"usa_tbd1_devastator":1.67,"usa_a20g_havoc":2.65,"usa_b25j_mitchell":2.65,"usa_b17e_fortress":3.13,"usa_b24d_liberator":3.11,"usa_b57a_canberra":1.67,"usa_a4b_skyhawk":1.16,"usa_a10a_warthog":1.23,"usa_f105d_thud":1.78,"usa_f15e_strike":1.45,"usa_b1b_lancer":2.33,"usa_prem_f3f_galer":1.4,"usa_prem_p40c_tiger":1.64,"xp50":1.94,"usa_prem_btd1":1.87,"usa_prem_f89b":1.21,"usa_prem_f86f35":1.48,"usa_prem_f5c":1.1,"usa_prem_f14b_iran":1.55,"usa_prem_f16xl":1.31,"usa_prem_f35a":1.6,"fokker_dr1":1.45,"ger_he51_b1":1.45,"bf109_e":1.59,"ger_bf109_f4":1.59,"fw190_a5":1.66,"bf109_g6":1.59,"ger_he162_a2":1.45,"ger_cl13a_sabre":1.48,"ger_f4f_phantom":1.24,"ger_mig29a_nva":1.36,"ger_mig29g":1.36,"ger_ef2000":1.59,"ger_he112_a0":1.64,"ger_bf109_b1":1.59,"ger_bf110_c7":1.97,"ger_me410_a1":1.95,"ger_do335_a0":1.87,"ger_ta152_h1":1.59,"ger_me262_a1a":1.65,"ger_mig15bis_gdr":1.4,"ger_mig21mf":1.17,"ger_f4f_ice":1.24,"ger_tornado_adv":1.51,"ger_ef2000_tranche4":1.59,"ger_hs123_a1":1.45,"ger_ju87_b2":1.96,"ger_ju87_d5":1.96,"ger_he111_h6":2.59,"ger_ju88_a4":2.59,"ger_he177_a5":3.23,"ger_ar234_b2":1.94,"ger_g91_r3":1.73,"ger_su22_um3k":1.32,"ger_alpha_jet":1.6,"ger_tornado_ids":1.51,"ger_tornado_ecr":1.51,"ger_prem_flegel_109":1.59,"ger_prem_bv238_mini":3.13,"ger_prem_ta154":1.95,"ger_prem_fw190_d13":1.66,"ger_prem_ho229":1.54,"ger_prem_seahawk":1.46,"ger_prem_mig21_lazur":1.17,"ger_prem_tornado_mfg":1.51,"ger_prem_f4f_kw":1.24,"ger_prem_ef_tiger":1.59,"ussr_i15_m22":1.45,"ussr_i16_type5":1.52,"yak1":1.59,"ussr_la5":1.64,"ussr_yak9t":1.59,"yak3":1.59,"ussr_yak15":1.65,"ussr_mig15bis":1.4,"ussr_mig21smt":1.17,"ussr_mig29_913":1.36,"ussr_su27sm":1.43,"ussr_su57_felon":1.35,"ussr_i153_chaika":1.4,"ussr_mig3_15":1.64,"ussr_lagg3_35":1.59,"ussr_pe3_bis":1.97,"ussr_la7":1.64,"ussr_i185_m71":1.64,"ussr_mig9":1.22,"ussr_mig17":1.45,"ussr_mig23mld":1.38,"ussr_mig25pd":1.59,"ussr_mig31bm":1.69,"ussr_su35s":1.43,"ussr_bb1":1.52,"ussr_sb2m_100":2.4,"ussr_pe2_1":2.44,"ussr_il4":2.59,"il2_sturmovik":1.67,"ussr_pe8":3.13,"ussr_il28":1.72,"ussr_su7b":1.33,"ussr_su25_frog":1.66,"ussr_su24m":1.28,"ussr_su34_fullback":1.39,"ussr_tu160_swan":2.33,"ussr_prem_zhukovsky":1.45,"ussr_prem_p39k":1.81,"ussr_prem_be6_b25":2.65,"ussr_prem_yak3_vk107":1.59,"ussr_prem_su11":1.65,"ussr_prem_mig17as":1.45,"ussr_prem_mig23ml":1.38,"ussr_prem_su39":1.66,"ussr_prem_su30sm":1.43,"ussr_prem_su47":1.39,"sopwith_camel":1.45,"uk_fury_mk1":1.44,"hurricane_mk2":1.59,"spitfire_mk1":1.59,"uk_spitfire_mk5c":1.59,"spitfire_mk9":1.59,"uk_meteor_f3":1.39,"uk_hunter_f6":1.34,"uk_phantom_fgr2":1.24,"uk_sea_harrier_fa2":1.4,"uk_gripen_c":1.26,"uk_typhoon_fgr4":1.59,"uk_gladiator_mk2":1.44,"uk_nimrod_mk2":1.4,"uk_beaufighter_6c":1.97,"uk_typhoon_mk1b":1.79,"uk_mosquito_fb6":1.97,"uk_tempest_mk5":1.79,"uk_vampire_fb5":1.65,"uk_swift_f7":1.54,"uk_lightning_f6":2.06,"uk_tornado_f3":1.51,"uk_tornado_f3_late":1.51,"uk_f35b_raf":1.57,"uk_swordfish_mk1":1.6,"uk_blenheim_mk4":2.48,"uk_beaufort_mk8":2.48,"uk_wellington_mk1":2.61,"uk_halifax_b3":3.13,"uk_lancaster_b1":3.13,"uk_canberra_b2":1.67,"uk_buccaneer_s2":1.61,"uk_jaguar_gr1":1.56,"uk_harrier_gr7":1.4,"uk_tornado_gr4":1.51,"uk_vulcan_b2":2.15,"uk_prem_tuck_glad":1.44,"uk_prem_boomerang":1.67,"uk_prem_wyvern_mb5":1.97,"uk_prem_spit_14c":1.59,"uk_prem_meteor_reap":1.39,"uk_prem_harrier_gr1":1.4,"uk_prem_phantom_fg1":1.24,"uk_prem_bison_cf188":1.18,"uk_prem_gripen_uk":1.26,"uk_prem_tempest_6":1.66,"jpn_ki10_ii":1.45,"jpn_a5m4":1.61,"a6m2_zero":1.69,"jpn_ki43_iii":1.69,"ki61_hien":1.69,"jpn_n1k2_shiden":2.13,"jpn_kikka":1.65,"jpn_f86f40":1.48,"jpn_f4ej_kai":1.24,"jpn_f4ej_super":1.24,"jpn_f15j_eagle":1.45,"jpn_f35a_jasdf":1.6,"jpn_ki27_otsu":1.61,"jpn_ki44_i":1.69,"jpn_ki45_tei":1.97,"jpn_j2m2_raiden":1.79,"jpn_ki84_ko":1.69,"jpn_j7w1_shinden":1.75,"jpn_ki200":1.65,"jpn_t2_early":1.41,"jpn_f104j":1.07,"jpn_f16aj":1.25,"jpn_f15j_kai":1.45,"jpn_x2_shinshin":1.44,"jpn_d3a1_val":1.66,"jpn_b5n2_kate":1.79,"jpn_b7a2_ryusei":1.79,"jpn_ki49_donryu":2.59,"jpn_g4m1_betty":2.58,"jpn_g8n1_renzan":3.13,"jpn_r2y2_v1":1.72,"jpn_r2y2_v3":1.72,"jpn_f1_strike":1.45,"jpn_f2b_kai":1.29,"jpn_f2a_viperzero":1.29,"jpn_gcap_tempest":1.65,"jpn_prem_hagiri_a5m":1.61,"jpn_prem_ki44_ii":1.69,"jpn_prem_a6m5_ko":1.69,"jpn_prem_ki87":1.79,"jpn_prem_f86f40_jas":1.48,"jpn_prem_t2_early":1.41,"jpn_prem_f4ej_adtw":1.24,"jpn_prem_f2a_adtw":1.29,"jpn_prem_f15j_aggr":1.45,"jpn_prem_f35b_izumo":1.57,"chn_hawk_iii":1.59,"chn_i15bis":1.45,"chn_i16_type10":1.52,"chn_p40e_roc":1.64,"chn_p47d_roc":2.22,"chn_p51k":1.66,"chn_mig9_plaaf":1.22,"chn_j5_shenyang":1.45,"chn_j7e":1.17,"chn_j10a_dragon":1.42,"chn_j10c":1.42,"chn_j20_dragon":1.51,"chn_gladiator_i":1.44,"chn_cw21":1.59,"chn_p43_lancer":1.59,"chn_ki61_captured":1.69,"chn_p38l_roc":1.94,"chn_la9_plaaf":1.64,"chn_f84g_roc":1.53,"chn_j6a":1.17,"chn_j8b_finback":1.79,"chn_j11a":1.43,"chn_j16_red_eagle":1.43,"chn_j35a_gyrfalcon":1.55,"chn_v11_vultee":2.48,"chn_martin_b10":2.48,"chn_sb2m_103":2.4,"chn_b25j_roc":2.65,"chn_mosquito_fb":1.77,"chn_tu2s_44":2.65,"chn_h5_harbin":1.72,"chn_q5_early":1.36,"chn_q5l":1.46,"chn_jh7_early":1.5,"chn_jh7a":1.5,"chn_h6k_badger":2.86,"chn_prem_h81a2":1.66,"chn_prem_ki45_hei":1.97,"chn_prem_a6m2_roc":1.69,"chn_prem_p51d20":1.66,"chn_prem_f84g_ace":1.53,"chn_prem_shenyang_f5":1.45,"chn_prem_j7d":1.17,"chn_prem_jf17":1.31,"chn_prem_j11b_ace":1.43,"chn_prem_j20s_twin":1.51};
+const GEAR_HB = {"usa_p26_peashooter":1.85,"usa_f3f2":1.63,"p40e_warhawk":1.95,"usa_f4f_wildcat":2.05,"usa_f4u1d_corsair":2.18,"p51d_mustang":1.97,"usa_p80a_star":1.74,"usa_f86f_sabre":1.74,"usa_f4e_phantom":1.95,"usa_fa18c_hornet":1.75,"usa_f16c_viper":1.75,"usa_f22_raptor":1.75,"usa_p36a_hawk":1.9,"usa_f2a_buffalo":2.05,"usa_p39n_airacobra":1.88,"usa_p38g_lightning":1.99,"usa_p63a_kingcobra":1.88,"p47_thunderbolt":2.44,"usa_f84b_thunder":1.74,"usa_f9f8_cougar":1.74,"usa_f104a_star":1.77,"usa_f14a_tomcat":1.76,"usa_f15c_eagle":1.77,"usa_yf23_widow":1.75,"usa_sbd3_dauntless":2.05,"usa_tbd1_devastator":1.9,"usa_a20g_havoc":2.67,"usa_b25j_mitchell":2.67,"usa_b17e_fortress":3.26,"usa_b24d_liberator":3.05,"usa_b57a_canberra":2.15,"usa_a4b_skyhawk":1.74,"usa_a10a_warthog":1.75,"usa_f105d_thud":1.75,"usa_f15e_strike":1.77,"usa_b1b_lancer":2.43,"usa_prem_f3f_galer":1.63,"usa_prem_p40c_tiger":1.95,"xp50":1.99,"usa_prem_btd1":2.18,"usa_prem_f89b":1.74,"usa_prem_f86f35":1.74,"usa_prem_f5c":1.75,"usa_prem_f14b_iran":1.76,"usa_prem_f16xl":1.72,"usa_prem_f35a":1.77,"fokker_dr1":1.68,"ger_he51_b1":1.68,"bf109_e":1.9,"ger_bf109_f4":1.9,"fw190_a5":1.97,"bf109_g6":1.9,"ger_he162_a2":1.59,"ger_cl13a_sabre":1.74,"ger_f4f_phantom":1.95,"ger_mig29a_nva":1.75,"ger_mig29g":1.75,"ger_ef2000":1.75,"ger_he112_a0":1.95,"ger_bf109_b1":1.9,"ger_bf110_c7":2.24,"ger_me410_a1":2.02,"ger_do335_a0":1.94,"ger_ta152_h1":1.9,"ger_me262_a1a":1.74,"ger_mig15bis_gdr":1.74,"ger_mig21mf":1.75,"ger_f4f_ice":1.95,"ger_tornado_adv":1.72,"ger_ef2000_tranche4":1.75,"ger_hs123_a1":1.68,"ger_ju87_b2":2.2,"ger_ju87_d5":2.2,"ger_he111_h6":2.81,"ger_ju88_a4":2.81,"ger_he177_a5":3.32,"ger_ar234_b2":1.74,"ger_g91_r3":1.74,"ger_su22_um3k":1.72,"ger_alpha_jet":1.74,"ger_tornado_ids":1.72,"ger_tornado_ecr":1.72,"ger_prem_flegel_109":1.9,"ger_prem_bv238_mini":3.26,"ger_prem_ta154":2.02,"ger_prem_fw190_d13":1.97,"ger_prem_ho229":1.63,"ger_prem_seahawk":1.74,"ger_prem_mig21_lazur":1.75,"ger_prem_tornado_mfg":1.72,"ger_prem_f4f_kw":1.95,"ger_prem_ef_tiger":1.75,"ussr_i15_m22":1.68,"ussr_i16_type5":1.75,"yak1":1.9,"ussr_la5":1.95,"ussr_yak9t":1.9,"yak3":1.9,"ussr_yak15":1.74,"ussr_mig15bis":1.74,"ussr_mig21smt":1.75,"ussr_mig29_913":1.75,"ussr_su27sm":1.76,"ussr_su57_felon":1.75,"ussr_i153_chaika":1.63,"ussr_mig3_15":1.95,"ussr_lagg3_35":1.9,"ussr_pe3_bis":2.24,"ussr_la7":1.95,"ussr_i185_m71":1.95,"ussr_mig9":1.74,"ussr_mig17":1.74,"ussr_mig23mld":1.72,"ussr_mig25pd":1.77,"ussr_mig31bm":1.78,"ussr_su35s":1.76,"ussr_bb1":1.75,"ussr_sb2m_100":2.56,"ussr_pe2_1":2.65,"ussr_il4":2.81,"il2_sturmovik":1.9,"ussr_pe8":3.26,"ussr_il28":2.15,"ussr_su7b":1.75,"ussr_su25_frog":1.75,"ussr_su24m":1.72,"ussr_su34_fullback":1.76,"ussr_tu160_swan":2.42,"ussr_prem_zhukovsky":1.68,"ussr_prem_p39k":1.88,"ussr_prem_be6_b25":2.67,"ussr_prem_yak3_vk107":1.9,"ussr_prem_su11":1.74,"ussr_prem_mig17as":1.74,"ussr_prem_mig23ml":1.72,"ussr_prem_su39":1.75,"ussr_prem_su30sm":1.76,"ussr_prem_su47":1.78,"sopwith_camel":1.68,"uk_fury_mk1":1.68,"hurricane_mk2":1.9,"spitfire_mk1":1.9,"uk_spitfire_mk5c":1.9,"spitfire_mk9":1.9,"uk_meteor_f3":1.74,"uk_hunter_f6":1.74,"uk_phantom_fgr2":1.95,"uk_sea_harrier_fa2":1.75,"uk_gripen_c":1.76,"uk_typhoon_fgr4":1.75,"uk_gladiator_mk2":1.68,"uk_nimrod_mk2":1.63,"uk_beaufighter_6c":2.24,"uk_typhoon_mk1b":2.1,"uk_mosquito_fb6":2.24,"uk_tempest_mk5":2.1,"uk_vampire_fb5":1.74,"uk_swift_f7":1.74,"uk_lightning_f6":1.76,"uk_tornado_f3":1.72,"uk_tornado_f3_late":1.72,"uk_f35b_raf":1.77,"uk_swordfish_mk1":1.83,"uk_blenheim_mk4":2.69,"uk_beaufort_mk8":2.69,"uk_wellington_mk1":2.83,"uk_halifax_b3":3.26,"uk_lancaster_b1":3.26,"uk_canberra_b2":2.15,"uk_buccaneer_s2":1.75,"uk_jaguar_gr1":1.75,"uk_harrier_gr7":1.74,"uk_tornado_gr4":1.72,"uk_vulcan_b2":2.61,"uk_prem_tuck_glad":1.68,"uk_prem_boomerang":1.98,"uk_prem_wyvern_mb5":2.24,"uk_prem_spit_14c":1.9,"uk_prem_meteor_reap":1.74,"uk_prem_harrier_gr1":1.74,"uk_prem_phantom_fg1":1.95,"uk_prem_bison_cf188":1.75,"uk_prem_gripen_uk":1.76,"uk_prem_tempest_6":1.77,"jpn_ki10_ii":1.68,"jpn_a5m4":1.85,"a6m2_zero":2,"jpn_ki43_iii":2,"ki61_hien":2,"jpn_n1k2_shiden":2.1,"jpn_kikka":1.74,"jpn_f86f40":1.74,"jpn_f4ej_kai":1.95,"jpn_f4ej_super":1.95,"jpn_f15j_eagle":1.77,"jpn_f35a_jasdf":1.77,"jpn_ki27_otsu":1.85,"jpn_ki44_i":2,"jpn_ki45_tei":2.24,"jpn_j2m2_raiden":2.1,"jpn_ki84_ko":2,"jpn_j7w1_shinden":1.82,"jpn_ki200":1.74,"jpn_t2_early":1.75,"jpn_f104j":1.77,"jpn_f16aj":1.75,"jpn_f15j_kai":1.77,"jpn_x2_shinshin":1.76,"jpn_d3a1_val":1.9,"jpn_b5n2_kate":1.95,"jpn_b7a2_ryusei":2.1,"jpn_ki49_donryu":2.81,"jpn_g4m1_betty":2.79,"jpn_g8n1_renzan":3.26,"jpn_r2y2_v1":2.15,"jpn_r2y2_v3":2.15,"jpn_f1_strike":1.75,"jpn_f2b_kai":1.75,"jpn_f2a_viperzero":1.75,"jpn_gcap_tempest":1.76,"jpn_prem_hagiri_a5m":1.85,"jpn_prem_ki44_ii":2,"jpn_prem_a6m5_ko":2,"jpn_prem_ki87":2.1,"jpn_prem_f86f40_jas":1.74,"jpn_prem_t2_early":1.75,"jpn_prem_f4ej_adtw":1.95,"jpn_prem_f2a_adtw":1.75,"jpn_prem_f15j_aggr":1.77,"jpn_prem_f35b_izumo":1.77,"chn_hawk_iii":1.9,"chn_i15bis":1.68,"chn_i16_type10":1.75,"chn_p40e_roc":1.95,"chn_p47d_roc":2.44,"chn_p51k":1.97,"chn_mig9_plaaf":1.74,"chn_j5_shenyang":1.74,"chn_j7e":1.75,"chn_j10a_dragon":1.77,"chn_j10c":1.77,"chn_j20_dragon":1.75,"chn_gladiator_i":1.68,"chn_cw21":1.9,"chn_p43_lancer":1.9,"chn_ki61_captured":2,"chn_p38l_roc":1.99,"chn_la9_plaaf":1.95,"chn_f84g_roc":1.74,"chn_j6a":1.74,"chn_j8b_finback":1.8,"chn_j11a":1.76,"chn_j16_red_eagle":1.76,"chn_j35a_gyrfalcon":1.76,"chn_v11_vultee":2.69,"chn_martin_b10":2.69,"chn_sb2m_103":2.56,"chn_b25j_roc":2.67,"chn_mosquito_fb":2.08,"chn_tu2s_44":2.67,"chn_h5_harbin":2.15,"chn_q5_early":1.75,"chn_q5l":1.75,"chn_jh7_early":1.75,"chn_jh7a":1.75,"chn_h6k_badger":2.44,"chn_prem_h81a2":1.97,"chn_prem_ki45_hei":2.24,"chn_prem_a6m2_roc":2,"chn_prem_p51d20":1.97,"chn_prem_f84g_ace":1.74,"chn_prem_shenyang_f5":1.74,"chn_prem_j7d":1.75,"chn_prem_jf17":1.76,"chn_prem_j11b_ace":1.76,"chn_prem_j20s_twin":1.75};
+export function gearWheelH(acId) { return GEAR_H[acId] || 1.7; }
+/** y of the aircraft origin when parked on a runway slab with the struts settled under the aircraft's weight */
+export function runwayRestY(acId, rwY) { return rwY + RUNWAY_TOP + gearWheelH(acId) - 0.14; }
+/** how far the struts are compressed (m) for a parked / rolling aircraft: the client shortens the visible legs by this much so the tyres stay on the surface */
+export function gearCompression(acId, y, groundSurfaceY, gearOut) {
+  const wheelH = gearWheelH(acId);
+  const contactH = gearOut ? wheelH : Math.max(0.6, wheelH * 0.46);
+  const smax = gearOut ? Math.max(0.34, 0.26 * wheelH + 0.1) : 0.34;
+  return Math.max(0, Math.min(smax, contactH - (y - groundSurfaceY)));
+}
+export function gearWheelHBlocky(acId) { return GEAR_HB[acId] || GEAR_H[acId] || 1.7; }
