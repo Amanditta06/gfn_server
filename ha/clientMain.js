@@ -258,7 +258,6 @@ let ejectSent = false;
 // External Sonic Boom Tracking (Mach cone shockwave crossing for OTHER jets only!)
 const sonicBoomState = new Map();
 
-let midLook = false;
 const keys = { pu: false, pd: false, w: false, s: false, a: false, d: false, q: false, e: false, c: false, j: false, x: false, space: false };
 
 let hitMarkerTimer = 0;
@@ -1749,7 +1748,6 @@ function enterHangarView() {
   ejectSent = false;
   resetCorrectionState();
   resetGVisuals();
-  midLook = false;
   keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
 
   if (document.pointerLockElement === canvas) {
@@ -3062,7 +3060,6 @@ let bombTapQueued = false;
 
 window.addEventListener("resize", () => world.resize());
 window.addEventListener("blur", () => {
-  midLook = false;
   keys.w = keys.s = keys.pu = keys.pd = keys.a = keys.d = keys.q = keys.e = keys.c = keys.j = keys.x = keys.space = false; pressedCodes.clear();
   firing = false;
   isRightDragging = false;
@@ -3085,10 +3082,12 @@ canvas.addEventListener("mousedown", (e) => {
 
   SFX.unlock();
 
-  if (e.button === 1) {                      // wheel click (hold) = free look
-    e.preventDefault();
-    if (!midLook) { midLook = true; keys.c = true; freeYaw = aimYaw; freePitch = aimPitch; }
-    return;
+  if (e.button !== 0) {                      // any other mouse button can be bound to an action (free look = right button by default)
+    const mcode = "Mouse" + e.button, mact = actionForCode(mcode);
+    if (mact && !isKeybindsOpen()) {
+      e.preventDefault();
+      if (!pressedCodes.has(mcode)) { pressedCodes.add(mcode); applyHeldKeys(); runAction(mact); }
+    }
   }
 
   if (e.button === 2) {
@@ -3107,7 +3106,7 @@ canvas.addEventListener("mousedown", (e) => {
 });
 
 window.addEventListener("mouseup", (e) => {
-  if (e.button === 1) { midLook = false; keys.c = false; }
+  if (e.button !== 0 && pressedCodes.delete("Mouse" + e.button)) applyHeldKeys();
   if (e.button === 0) {
     firing = false;
     hangarDragging = false;
@@ -3164,7 +3163,8 @@ function applyHeldKeys() {
   keys.a = held("rollLeft"); keys.d = held("rollRight");
   keys.q = held("rudderLeft"); keys.e = held("rudderRight");
   keys.x = held("bombs"); keys.space = held("fireGuns");
-  keys.c = midLook;                          // free look is the held wheel click (mouse controls are fixed)
+  const c0 = keys.c; keys.c = held("freeLook");
+  if (keys.c && !c0) { freeYaw = aimYaw; freePitch = aimPitch; }
   const j0 = keys.j; keys.j = held("eject");
   if (!keys.j && j0) { ejectHoldSec = 0; ejectSent = false; }
 }
@@ -3189,7 +3189,7 @@ function refreshControlsBar() {
     item("Mouse", "Aim"), item("LMB", "Guns"),
     item(`${k1("pitchUp")}/${k1("pitchDown")}`, "Pitch"), item(`${k1("throttleUp")}/${k1("throttleDown")}`, "Thr"),
     item(`${k1("rollLeft")}/${k1("rollRight")}`, "Roll"), item(`${k1("rudderLeft")}/${k1("rudderRight")}`, "Yaw"),
-    item(k1("missileFire"), "Missile"), item(k1("flaps"), "Flaps"), item(k1("gear"), "Gear"), item(k1("airbrake"), "Brake"),
+    item(k1("missileFire"), "Missile"), item(k1("flaps"), "Flaps"), item(k1("gear"), "Gear"), item(k1("airbrake"), "Brake"), item(k1("freeLook"), "Look"),
     item("⚙", "All keys")
   ].join(" · ");
 }
@@ -3243,6 +3243,11 @@ window.addEventListener("keydown", (e) => {
   applyHeldKeys();
   if (e.repeat) return;
 
+  runAction(act);
+});
+
+// an action fired by a key press OR a bound mouse button
+function runAction(act) {
   if (act === "bombs") bombTapQueued = true;
   else if (act === "missileMode") net.send({ type: "toggle_missile_mode" });
   else if (act === "missileFire") net.send({ type: "fire_missile" });
@@ -3269,7 +3274,7 @@ window.addEventListener("keydown", (e) => {
     cockpitView = !cockpitView;
     addToast(cockpitView ? "Cockpit View" : "3rd-Person Chase View", "#38bdf8");
   }
-});
+}
 
 window.addEventListener("keyup", (e) => {
   const code = codeOf(e);
