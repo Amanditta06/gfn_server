@@ -3462,7 +3462,16 @@ export function createHeavyAirWorld(canvas) {
     }
     shadowEntries.length = si;
     blobShadows.update(shadowEntries, (x, z) => sampleSurfaceHeight(x, z, mapId), true);
-    if (debugCam) { camera.position.set(debugCam.x, debugCam.y, debugCam.z); camera.up.set(0, 1, 0); camera.lookAt(debugCam.lx, debugCam.ly, debugCam.lz); camera.updateMatrixWorld(); skyDome.follow(camera.position); }
+    if (debugCam) {         // scripted camera (test hook / intro cinematic): an object, or a function evaluated AFTER this frame's aircraft poses are final
+      const dc = typeof debugCam === "function" ? debugCam() : debugCam;
+      if (dc) {
+        camera.position.set(dc.x, dc.y, dc.z); camera.up.set(0, 1, 0); camera.lookAt(dc.lx, dc.ly, dc.lz);
+        if (dc.roll) camera.rotateZ(dc.roll);
+        const wantFov = dc.fov || 68;
+        if (Math.abs(camera.fov - wantFov) > 0.01) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
+        camera.updateMatrixWorld(); skyDome.follow(camera.position);
+      }
+    }
     {   // depth precision: the near plane grows with altitude (0.5 m on the ground / in the cockpit -> 3 m high up). Far objects such as the
         // flat sea meeting the flat beach otherwise z-fight and flicker.
       const wantNear = camControl.cockpit ? 0.5 : Math.min(3.0, Math.max(0.5, 0.5 + (camera.position.y - 25) * 0.02));
@@ -3499,6 +3508,7 @@ export function createHeavyAirWorld(canvas) {
       fwdX: tmpFwd.x,
       fwdY: tmpFwd.y,
       fwdZ: tmpFwd.z,
+      qx: ent.curQuat.x, qy: ent.curQuat.y, qz: ent.curQuat.z, qw: ent.curQuat.w,
       data: ent.data
     };
   }
@@ -3525,7 +3535,7 @@ export function createHeavyAirWorld(canvas) {
   }
 
   let debugCam = null;   // test hook: fixed camera (window.__haWorld.setDebugCamera({x,y,z,lx,ly,lz}) / null)
-  function setDebugCamera(c) { debugCam = c || null; }
+  function setDebugCamera(c) { debugCam = c || null; if (!c && Math.abs(camera.fov - 68) > 0.01) { camera.fov = 68; camera.updateProjectionMatrix(); } }
 
   function resize() {
     const aspect = window.innerWidth / window.innerHeight;
