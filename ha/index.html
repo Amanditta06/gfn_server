@@ -561,16 +561,21 @@
       width: 280px; padding: 8px 12px; text-align: center; font-size: 0.76rem; font-weight: 800;
     }
 
+    /* notifications: a short, low strip at the bottom (above the key hints, between the instrument and radar panels), at most 2 lines - nothing stacks into the middle of the screen */
     #toastFeed {
-      position: fixed; bottom: 185px; left: 50%; transform: translateX(-50%);
-      display: flex; flex-direction: column; gap: 4px; align-items: center; z-index: 55;
+      position: fixed; bottom: 54px; left: 50%; transform: translateX(-50%);
+      width: max-content; max-width: max(280px, calc(100vw - 720px));
+      display: flex; flex-direction: column; gap: 3px; align-items: center; z-index: 55;
       pointer-events: none;
     }
     .toast-item {
-      background: rgba(11, 18, 30, 0.92); border-left: 3px solid #f59e0b;
-      padding: 6px 13px; border-radius: 5px; font-size: 0.76rem; font-weight: 800;
-      box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+      background: rgba(11, 18, 30, 0.88); border-left: 3px solid #f59e0b;
+      padding: 4px 11px; border-radius: 5px; font-size: 0.68rem; font-weight: 800; line-height: 1.25;
+      text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      animation: toastIn 0.18s ease-out;
     }
+    .toast-item.old { opacity: 0.55; }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
     /* Bottom Left Flight Instruments */
     .hud-bottom-left {
@@ -585,10 +590,12 @@
     /* Bottom Center Controls Bar */
     .hud-controls-bar {
       position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-      padding: 5px 12px; font-size: 0.65rem; color: #cbd5e1;
+      width: max-content; max-width: max(280px, calc(100vw - 720px));   /* stays between the instrument panel (left) and radar / damage panels (right) */
+      padding: 4px 12px; font-size: 0.62rem; line-height: 1.5; color: #cbd5e1; text-align: center;
       background: rgba(11, 18, 30, 0.74); border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 999px; white-space: nowrap; z-index: 12;
+      border-radius: 12px; white-space: normal; z-index: 12;
     }
+    @media (max-width: 860px) { .hud-controls-bar { display: none; } }
 
     /* Bottom Right Radar + Part Damage Schematic */
     .hud-bottom-right {
@@ -1142,9 +1149,7 @@
     </div>
 
     <!-- Bottom Center Controls Reminder -->
-    <div class="hud-controls-bar">
-      <b>Mouse</b> Aim • <b>W/S</b> Pitch • <b>R/C</b> Thr (wheel) • <b>A/D</b> Roll • <b>Q/E</b> Rudder • <b>LMB</b> Guns • <b>Space</b> Missile • <b>F</b> Flaps • <b>G</b> Gear • <b>X</b> Airbrake • <b>B</b> Bombs • <b>Z</b> Flares • <b>T</b> IR/Radar • <b>Y</b> Gunners • <b>L</b> Look • <b>V</b> View • <b>J</b> Eject • <b>⚙</b> Rebind
-    </div>
+    <div class="hud-controls-bar" id="hudControlsBar"></div>
 
     <!-- Bottom Right Radar + Part Damage Schematic -->
     <div class="hud-bottom-right">
