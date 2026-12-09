@@ -6,7 +6,7 @@
 // =========================================================================
 
 import { QUALITY_LIST, QUALITY_ID, setQualityAndReload } from "./quality.js";
-import { actionForCode, codeOf, keyLabel, installKeybindsUi, isKeybindsOpen, isForbiddenCode } from "./keybinds.js";
+import { actionForCode, codeOf, keyLabel, getBinding, codeLabel, onBindingsChange, installKeybindsUi, dockKeysButton, isKeybindsOpen, isForbiddenCode } from "./keybinds.js";
 import {
   WEATHER_LIST,
   WEATHER,
@@ -156,9 +156,10 @@ function addToast(text, color = "#f59e0b") {
   el.style.borderLeftColor = color;
   el.style.color = color;
   el.textContent = text;
+  for (const o of feed.children) o.classList.add("old");
   feed.appendChild(el);
-  while (feed.children.length > 4) feed.firstChild.remove();
-  setTimeout(() => el.remove(), 4600);
+  while (feed.children.length > 2) feed.firstChild.remove();      // two lines at most: the strip never grows into the screen
+  setTimeout(() => el.remove(), 3800);
 }
 
 function addKillFeed(text, borderColor = "#f59e0b") {
@@ -169,8 +170,8 @@ function addKillFeed(text, borderColor = "#f59e0b") {
   el.style.borderRightColor = borderColor;
   el.textContent = text;
   feed.appendChild(el);
-  while (feed.children.length > 5) feed.firstChild.remove();
-  setTimeout(() => el.remove(), 6500);
+  while (feed.children.length > 4) feed.firstChild.remove();
+  setTimeout(() => el.remove(), 5500);
 }
 
 // ==================== CLIENT STATE ====================
@@ -345,24 +346,6 @@ function initMapSelector() {
     selectedWeather = wsel.value || "random";
     try { localStorage.setItem("ha_weather", selectedWeather); } catch (e) {}
   };
-
-  // Graphics quality selector (applied by reloading the page: antialiasing / shader patches are fixed per WebGL context)
-  let qsel = $("qualitySelect");
-  if (!qsel) {
-    qsel = document.createElement("select");
-    qsel.id = "qualitySelect";
-    qsel.className = sel.className;
-    qsel.title = "Graphics quality (reloads the page)";
-    wsel.insertAdjacentElement("afterend", qsel);
-  }
-  qsel.innerHTML = "";
-  for (const q of QUALITY_LIST) {
-    const o = document.createElement("option");
-    o.value = q.id; o.textContent = `🖥️ Graphics: ${q.name}`;
-    qsel.appendChild(o);
-  }
-  qsel.value = QUALITY_ID;
-  qsel.onchange = () => { addToast("Applying graphics quality… the page will reload (sign in again).", "#93c5fd"); setTimeout(() => setQualityAndReload(qsel.value), 600); };
 }
 
 function updateMapDescText() {
@@ -1751,6 +1734,7 @@ function clearAllWorldMarkers() {
 
 function enterHangarView() {
   inMatch = false;
+  dockSettingsButton("hangar");
   waitingDeploy = false;
   latestFrame = null;
   localPred = null;
@@ -1837,7 +1821,7 @@ const net = createNetClient({
       myId = msg.id;
       myName = msg.name;
       hideEl("loginScreen");
-      if (!inMatch) showEl("hangarScreen");
+      if (!inMatch) { showEl("hangarScreen"); dockSettingsButton("hangar"); }
       SFX.unlock();
     }
     else if (msg.type === "squad_sync") {
@@ -1887,6 +1871,7 @@ const net = createNetClient({
     else if (msg.type === "match_start") {
       inQueue = false;
       inMatch = true;
+      dockSettingsButton("match");
       waitingDeploy = Boolean(msg.waitingDeploy);
       techTreeOpen = false;
       hideTreeHoverPreview();
@@ -2066,6 +2051,7 @@ const net = createNetClient({
       inMatch = false;
       inQueue = false;
       waitingDeploy = false;
+      dockSettingsButton(null);
       if (document.pointerLockElement === canvas) {
         try { document.exitPointerLock(); } catch (e) {}
       }
@@ -3176,7 +3162,37 @@ function applyHeldKeys() {
 
 // Never let an accidental Ctrl+W / Shift trick close the page in the middle of a match (the browser asks first)
 window.addEventListener("beforeunload", (e) => { if (inMatch) { e.preventDefault(); e.returnValue = ""; return ""; } });
-try { installKeybindsUi(); } catch (err) { console.warn("keybinds UI failed", err); }
+try {
+  installKeybindsUi({ graphics: {
+    options: QUALITY_LIST.map((q) => ({ id: q.id, name: q.name })),
+    current: QUALITY_ID,
+    canChange: () => !inMatch,
+    onChange: (id) => { addToast("Applying graphics quality… the page will reload (sign in again).", "#93c5fd"); setTimeout(() => setQualityAndReload(id), 600); }
+  } });
+} catch (err) { console.warn("keybinds UI failed", err); }
+// bottom key-hint strip, built from the CURRENT bindings (first key of each action)
+function refreshControlsBar() {
+  const el = $("hudControlsBar");
+  if (!el) return;
+  const k1 = (id) => { const b = getBinding(id).filter(Boolean); return b.length ? codeLabel(b[0]) : "–"; };
+  const item = (keys, what) => `<b>${keys}</b> ${what}`;
+  el.innerHTML = [
+    item("Mouse", "Aim"), item("LMB", "Guns"),
+    item(`${k1("pitchUp")}/${k1("pitchDown")}`, "Pitch"), item(`${k1("throttleUp")}/${k1("throttleDown")}`, "Thr"),
+    item(`${k1("rollLeft")}/${k1("rollRight")}`, "Roll"), item(`${k1("rudderLeft")}/${k1("rudderRight")}`, "Yaw"),
+    item(k1("missileFire"), "Missile"), item(k1("flaps"), "Flaps"), item(k1("gear"), "Gear"), item(k1("airbrake"), "Brake"),
+    item("⚙", "All keys")
+  ].join(" · ");
+}
+try { refreshControlsBar(); onBindingsChange(refreshControlsBar); } catch (err) {}
+// the ⚙ button lives in a toolbar of the current screen (hangar header / match HUD) so it never sits on top of other controls
+function dockSettingsButton(where) {
+  try {
+    if (where === "match") dockKeysButton(document.querySelector(".hud-top-right .interactive"), true);
+    else if (where === "hangar") dockKeysButton(document.querySelector("#hangarScreen .hangar-controls"));
+    else dockKeysButton(null);
+  } catch (err) {}
+}
 window.addEventListener("ha-keys-modal", () => { pressedCodes.clear(); applyHeldKeys(); });
 
 function cycleFlapsLocal() {
