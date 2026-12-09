@@ -181,7 +181,8 @@ function createRain() {
 
 // ---------------------------------------------------------------------------------------------------------------------------
 export function createWeatherFx(scene, hemi, sun, skyDome, opts = {}) {
-  const baseHemi = hemi.intensity, baseSun = sun.intensity;
+  const toneK = Q.tone ? 1 : 0.88;   // no tone mapping renders brighter; keep storms/overcast as dark as on the higher presets
+  const baseHemi = hemi.intensity * toneK, baseSun = sun.intensity * toneK;
   const rain = createRain();
   scene.add(rain.mesh);
   const boltGeo = new THREE.BufferGeometry();
@@ -325,9 +326,11 @@ export function createWeatherFx(scene, hemi, sun, skyDome, opts = {}) {
       const rx = fx - camVel.x, ry = fy - camVel.y, rz = fz - camVel.z;
       const rl = Math.hypot(rx, ry, rz) || 1;
       u.uDir.value.set(rx / rl, ry / rl, rz / rl);
-      u.uLen.value = Math.max(0.55, Math.min(9, rl * 0.034));
+      // fairness: with fewer drops (lower graphics) each streak is brighter/longer, so the rain veils the view about as much as on High
+      const frac = Math.max(0.15, Q.rain * (0.4 + 0.6 * quality)), boost = Math.min(2.2, 1 / Math.sqrt(frac));
+      u.uLen.value = Math.max(0.55, Math.min(9, rl * 0.034)) * (1 + 0.45 * (boost - 1));
       u.uBox.value = 110;
-      u.uAlpha.value = 0.20 + 0.28 * wd.rain;
+      u.uAlpha.value = Math.min(0.85, (0.20 + 0.28 * wd.rain) * boost);
       rain.mesh.visible = level > 0.02;
     }
     audAcc += dt;
