@@ -1083,12 +1083,13 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let az = nb.fwd.z * thrustAcc;
 
   const idleFactor = 1 - smoothstep(0.10, 0.78, plane.throttle);
-  const idleGlideDrag = 1 - smoothstep(0.02, 0.25, plane.throttle);
   const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
   const glideRefSpd = Math.max(effStallSpeed * 1.18, Math.min(def.maxSpeed * 0.96, effStallSpeed * 2.45));
   const levelRefSpd = effStallSpeed * 1.18 + (glideRefSpd - effStallSpeed * 1.18) * idleFactor;
   const maxSupport = 1.08 - 0.34 * idleFactor;
-  const speedSupport = clamp(Math.pow(fwdSpeed / Math.max(1, levelRefSpd), 2), 0, maxSupport);
+  const fullSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.18), 2), 0, 1.08);
+  const glideSupport = clamp(Math.pow(fwdSpeed / Math.max(1, levelRefSpd), 2), 0, maxSupport);
+  const speedSupport = glideSupport + Math.max(0, Math.min(1.0, fullSupport) - glideSupport) * 0.5;
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
   const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
