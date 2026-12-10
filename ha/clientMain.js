@@ -1101,6 +1101,14 @@ function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, 
     const burnTxt = (m.burnSec || 2.5).toFixed(1);
     const rngKm = (m.maxRange / 1000).toFixed(1);
     const spdKmh = Math.round(m.speed * 3.6);
+    // how the missile thinks (catalog MISSILE_BRAIN): navigation law, airframe g, special traits
+    const br = m.brain || {};
+    const brainTags = [br.guideTxt || ""];
+    if (br.gMax) brainTags.push(`${br.gMax} g`);
+    if ((br.sunDeg || 0) >= 6) brainTags.push("sun-sensitive");
+    if (br.reacq) brainTags.push("rejects flares");
+    if (br.loft) brainTags.push("lofts");
+    const brainTxt = brainTags.filter(Boolean).join(" • ");
 
     card.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
@@ -1110,6 +1118,7 @@ function renderMissileSlotList(containerEl, acDef, pool, equippedId, ownedList, 
       <div class="mono muted" style="font-size:0.61rem;">
         ${aspectTxt} • ${rngKm}km • ${spdKmh}km/h • Burn ${burnTxt}s • Turn ${m.turnRate.toFixed(2)}
       </div>
+      ${brainTxt ? `<div class="mono" style="font-size:0.6rem; color:#93c5fd;">${escapeHtml(brainTxt)}</div>` : ""}
       <div style="font-size:0.61rem; color:#86efac; line-height:1.25;">+ ${escapeHtml(m.pros || "")}</div>
       <div style="font-size:0.61rem; color:#fca5a5; line-height:1.25;">- ${escapeHtml(m.cons || "")}</div>
     `;
