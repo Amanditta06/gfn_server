@@ -1106,6 +1106,15 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   const rw = getRunwayAt(plane.x, plane.z, 8, 16);
   const rwSlab = getRunwayAt(plane.x, plane.z, 0, 0);
+  // closing speed on the terrain along its NORMAL (a mountain slope hit head-on has almost no vertical sink rate but a huge closing speed)
+  const terrNormalClosing = () => {
+    const e = 5;
+    const gx = (sampleTerrainHeight(plane.x + e, plane.z, mapId) - sampleTerrainHeight(plane.x - e, plane.z, mapId)) / (2 * e);
+    const gz = (sampleTerrainHeight(plane.x, plane.z + e, mapId) - sampleTerrainHeight(plane.x, plane.z - e, mapId)) / (2 * e);
+    const nl = Math.hypot(gx, 1, gz);
+    const nx = -gx / nl, ny = 1 / nl, nz = -gz / nl;
+    return { closing: Math.max(0, -(plane.vx * nx + plane.vy * ny + plane.vz * nz)), slope: Math.atan(Math.hypot(gx, gz)) };
+  };
   const terrainY = sampleTerrainHeight(plane.x, plane.z, mapId);
   const groundY = rwSlab ? Math.max(terrainY, rwSlab.y + RUNWAY_TOP) : terrainY;       // the wheels roll on the DRAWN slab
   const wingGearLost = gearMountedOnWing(def.id) && ((parts.wingL ?? 100) <= 0 || (parts.wingR ?? 100) <= 0);
@@ -1127,7 +1136,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
       plane.touchT = 0;
       plane.hardNoted = false;
       if (plane.liftGrace <= 0 || plane.vy < -1.2) {
-        return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd, wheelH, contactH };
+        const tn = rw ? { closing: sinkRate, slope: 0 } : terrNormalClosing();
+        return { touchedDown: true, bellyY, rw, sinkRate, upright, nosePitch, finalSpd, wheelH, contactH, closing: Math.max(sinkRate, tn.closing), slope: tn.slope };
       }
     } else {
       // just off the runway (or flaring to land): the tail scrapes the ground instead of sinking into it - no damage, the nose is held down
@@ -1268,7 +1278,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     liftedOff = true;
   }
 
-  return { onGroundRoll: true, rw, postHoriz, liftedOff, bellyY, hardImpact, comp, noseOverStart, tailScrape, tailHit };
+  const rollTn = (!rw && postHoriz > 25) ? terrNormalClosing() : null;      // rolling (belly or wheels) into a mountain side
+  return { onGroundRoll: true, rw, postHoriz, liftedOff, bellyY, hardImpact, comp, noseOverStart, tailScrape, tailHit, closing: rollTn ? rollTn.closing : 0, slope: rollTn ? rollTn.slope : 0 };
 }
 // ==================== REAL-WORLD NATION-SPECIFIC MISSILES (STRENGTHS & WEAKNESSES) ====================
 Object.assign(MISSILE_TYPES, {
