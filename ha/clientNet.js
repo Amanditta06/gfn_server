@@ -350,23 +350,33 @@ function renderEngineFamily(sr, rnd, F) {
   return dspLevel(dspNormalize(d, 0.8), 0.26);
 }
 
-// blade-pass loop: 'whop' of each blade (low thump of the pressure field) + a short bright rasp of the tips; blades * REF_PROP_RPM / 60 pulses per second
+// PROPELLER loop: the steady 'wuuuu' of the blades chopping the air (the drone you hear from a prop aircraft, separate from the engine).
+// Periodic at the blade-pass frequency (blades * REF_PROP_RPM / 60, so it stays seamless): a harmonic series whose energy sits around 150-350 Hz
+// (a bit lower than a thin buzz), a weak fundamental, plus air noise chopped at the blade rate.
 function renderBladeLoop(sr, rnd, blades) {
   const n = sr, d = new Float32Array(n);
-  const N = Math.max(4, Math.round(blades * REF_PROP_RPM / 60));
-  for (let k = 0; k < N; k++) {
-    const start = Math.floor((k / N + (rnd() - 0.5) * 0.004 / N) * sr);
-    const len = Math.floor(0.03 * sr);
-    const amp = 0.92 + rnd() * 0.16;
-    for (let j = 0; j < len; j++) {
-      const t = j / sr;
-      let v = Math.sin(2 * Math.PI * 85 * t) * Math.exp(-t / 0.009) * 1.0;
-      v += (rnd() * 2 - 1) * 0.55 * Math.exp(-t / 0.0035);
-      d[(start + j + n) % n] += v * amp;
-    }
+  const f0 = Math.max(10, Math.round(blades * REF_PROP_RPM / 60));
+  const harm = [];
+  for (let h = 1; h * f0 < 1400; h++) {
+    const f = h * f0;
+    const w = h === 1 ? 0.30 : Math.exp(-Math.pow((f - 230) / 120, 2)) + 0.10 * Math.exp(-Math.pow((f - 520) / 200, 2));
+    if (w > 0.02) harm.push({ h, w, ph: rnd() * 6.2832 });
   }
-  dspLowpass(d, 3500, sr);
-  return dspLevel(dspNormalize(d, 0.8), 0.22);
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    let v = 0;
+    for (const o of harm) v += o.w * Math.sin(2 * Math.PI * f0 * o.h * t + o.ph);
+    d[i] = v;
+  }
+  // the pressure pulse of every blade is not a pure sine: add a short thump per blade pass and chopped air noise
+  const noise = dspLowpass(dspHighpass(dspWhite(n, rnd), 500, sr), 2200, sr);
+  let rn = 0; for (let i = 0; i < n; i++) rn += d[i] * d[i]; rn = Math.sqrt(rn / n) || 1;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const chop = 0.5 + 0.5 * Math.cos(2 * Math.PI * f0 * t);
+    d[i] += noise[i] * (0.8 * rn) * (0.25 + 0.75 * chop * chop);
+  }
+  return dspLevel(dspNormalize(d, 0.8), 0.24);
 }
 
 // real engine / propeller of each aircraft: [id regex, family, { blades, rpm, gear, tip, whine, big, contra, pusher }]  (first match wins)
@@ -1047,7 +1057,7 @@ function createAudioEngine() {
     propSrc = propSrcs.v12_merlin;
 
     // propeller: the blades chopping the air (blade-pass frequency = blades x prop rpm / 60 of the aircraft), tip rasp opens the filter
-    propChopFilter = biquad("lowpass", 900, 0.7);
+    propChopFilter = biquad("lowpass", 1200, 0.7);
     propChopGain = gainNode(0);
     bladeSrcs = {}; bladeG = {};
     for (const b of BLADE_COUNTS) {
@@ -1463,8 +1473,8 @@ function createAudioEngine() {
       propGain.gain.setTargetAtTime((0.16 + thr * 0.17) * (prof && prof.twin ? 0.78 : 1) * ((prof && prof.gain) || 1), t, 0.07);
       const nb = (prof && prof.blades) || 3;
       for (const b of BLADE_COUNTS) { bladeSrcs[b].playbackRate.setTargetAtTime(bladeRate, t, 0.09); bladeG[b].gain.setTargetAtTime(b === nb ? 1 : 0, t, 0.12); }
-      propChopFilter.frequency.setTargetAtTime(260 + tip * 700 + thr * 300 + spd * 300, t, 0.08);
-      propChopGain.gain.setTargetAtTime((0.07 + thr * 0.17 + tip * (0.02 + 0.05 * Math.max(thr, spd))) * (prof && prof.quad ? 1.25 : 1), t, 0.08);
+      propChopFilter.frequency.setTargetAtTime(700 + tip * 900 + thr * 500 + spd * 400, t, 0.08);
+      propChopGain.gain.setTargetAtTime((0.10 + thr * 0.22 + tip * (0.03 + 0.07 * Math.max(thr, spd))) * (prof && prof.quad ? 1.2 : 1), t, 0.08);
       const wh = (prof && prof.whine) || 0;
       propWhineOsc.frequency.setTargetAtTime(((prof && prof.whineHz) || 1400) * rpmFrac, t, 0.1);
       propWhineGain.gain.setTargetAtTime(wh * (0.002 + thr * 0.006), t, 0.12);
@@ -1503,8 +1513,8 @@ function createAudioEngine() {
       nearBladeSrcs[b].playbackRate.setTargetAtTime(clamp(nBlade, 0.25, 2.8), t, 0.07);
       nearBladeG[b].gain.setTargetAtTime(b === (pp.blades || 3) ? 1 : 0, t, 0.15);
     }
-    nearBladeFilter.frequency.setTargetAtTime(clamp((320 + (pp.tip ?? 0.4) * 800) * propDoppler, 250, 1800), t, 0.07);
-    nearBladeGain.gain.setTargetAtTime(pLvl * 0.16 * (0.8 + 0.5 * (pp.tip ?? 0.4)), t, 0.08);
+    nearBladeFilter.frequency.setTargetAtTime(clamp((650 + (pp.tip ?? 0.4) * 800) * propDoppler, 350, 2400), t, 0.07);
+    nearBladeGain.gain.setTargetAtTime(pLvl * 0.22 * (0.8 + 0.5 * (pp.tip ?? 0.4)), t, 0.08);
     nearPropFilter.frequency.setTargetAtTime(clamp(620 * propDoppler * (0.85 + 0.15 * (pp.filt || 1)), 280, 1600), t, 0.07);
     nearPropGain.gain.setTargetAtTime(pLvl * 0.10 * (pp.twin ? 1.15 : 1), t, 0.08);
 
