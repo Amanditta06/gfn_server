@@ -247,13 +247,13 @@ export function listPayloadItems(def) {
     const m = MISSILE_TYPES[mid]; if (!m) return;
     const isDefault = idx === 0 || m.price === 0;
     out.push({ kind: "ir", id: mid, key: itemKey("ir", mid), name: m.name, isDefault, xpCost: isDefault ? 0 : missileXp(m, tier), price: isDefault ? 0 : m.price,
-      massKg: missileMassKg(mid), info: `${m.allAspect ? "All-aspect" : "Rear-aspect"} IR • ${(m.maxRange / 1000).toFixed(1)} km • ${Math.round(Math.acos(m.lockConeCos) * 180 / Math.PI)}° lock cone`, pros: m.pros, cons: m.cons });
+      massKg: missileMassKg(mid), info: `${m.allAspect ? "All-aspect" : "Rear-aspect"} IR • ${(m.maxRange / 1000).toFixed(1)} km • ${Math.round(Math.acos(m.lockConeCos) * 180 / Math.PI)}° lock cone${m.brain?.guideTxt ? ` • ${m.brain.guideTxt}` : ""}`, pros: m.pros, cons: m.cons });
   });
   radPool.forEach((mid, idx) => {
     const m = MISSILE_TYPES[mid]; if (!m) return;
     const isDefault = idx === 0 || m.price === 0;
     out.push({ kind: "radar", id: mid, key: itemKey("radar", mid), name: m.name, isDefault, xpCost: isDefault ? 0 : missileXp(m, tier), price: isDefault ? 0 : m.price,
-      massKg: missileMassKg(mid), info: `Radar • ${(m.maxRange / 1000).toFixed(1)} km • ${Math.round(Math.acos(m.lockConeCos) * 180 / Math.PI)}° lock cone`, pros: m.pros, cons: m.cons });
+      massKg: missileMassKg(mid), info: `Radar • ${(m.maxRange / 1000).toFixed(1)} km • ${Math.round(Math.acos(m.lockConeCos) * 180 / Math.PI)}° lock cone${m.brain?.guideTxt ? ` • ${m.brain.guideTxt}` : ""}`, pros: m.pros, cons: m.cons });
   });
   const stock = stockGun(def);
   if (def.hasFrontGuns && def.damage > 0) {
