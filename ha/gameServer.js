@@ -885,6 +885,7 @@ export function attachHeavyAir(app, server, db = null) {
     const wantsAirspawn = !forceRunwayStart && (def.roleClass === "bomber" || def.roleClass === "interceptor");
 
     plane.angVel = { p: 0, r: 0, y: 0 };
+    plane.engSide = 0;
     plane.hp = def.maxHp;
     plane.maxHp = def.maxHp;
     plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
@@ -1552,14 +1553,18 @@ export function attachHeavyAir(app, server, db = null) {
     let hitZone = "fuselage";
     let hitPartKey = null;
 
+    // engines out on the wings (twin / four-engine props, Me 262, Canberra...): a wing hit near the nacelle also hits that side's engine
+    const wingEngines = (def.engines || 1) > 1 && def.engLayout === "w";
     if (loc.x > 0.95) {
       plane.parts.wingL = Math.max(0, plane.parts.wingL - partDmg);
       hitZone = "Left Wing";
       hitPartKey = "wingL";
+      if (wingEngines && Math.abs(loc.x) < 6.5 && Math.random() < 0.45) { plane.parts.engine = Math.max(0, plane.parts.engine - Math.round(partDmg * 0.6)); plane.engSide = 1; }
     } else if (loc.x < -0.95) {
       plane.parts.wingR = Math.max(0, plane.parts.wingR - partDmg);
       hitZone = "Right Wing";
       hitPartKey = "wingR";
+      if (wingEngines && Math.abs(loc.x) < 6.5 && Math.random() < 0.45) { plane.parts.engine = Math.max(0, plane.parts.engine - Math.round(partDmg * 0.6)); plane.engSide = -1; }
     } else if (loc.z < -1.15) {
       plane.parts.tail = Math.max(0, plane.parts.tail - partDmg);
       hitZone = "Tail / Rudder";
@@ -1568,6 +1573,7 @@ export function attachHeavyAir(app, server, db = null) {
       plane.parts.engine = Math.max(0, plane.parts.engine - partDmg);
       hitZone = "Engine";
       hitPartKey = "engine";
+      if (!plane.engSide) plane.engSide = loc.x >= 0 ? 1 : -1;
     } else {
       const splash = Math.round(partDmg * 0.45);
       if (loc.z >= 0) {
@@ -1595,7 +1601,12 @@ export function attachHeavyAir(app, server, db = null) {
       if (prev.wingL > 0 && plane.parts.wingL <= 0) notifyPilot(plane, "CRITICAL: Left Wing BROKEN! Heavy roll pull left!", "#ef4444");
       else if (prev.wingR > 0 && plane.parts.wingR <= 0) notifyPilot(plane, "CRITICAL: Right Wing BROKEN! Heavy roll pull right!", "#ef4444");
       else if (prev.tail > 0 && plane.parts.tail <= 0) notifyPilot(plane, "CRITICAL: Tail Rudder DESTROYED! Yaw control lost!", "#ef4444");
-      else if (prev.engine > 0 && plane.parts.engine <= 0) notifyPilot(plane, "CRITICAL: Engine DEAD! Glide to runway or hold J to eject!", "#ef4444");
+      else if (prev.engine > 0 && plane.parts.engine <= 0) notifyPilot(plane, (def.engines || 1) > 1 ? "CRITICAL: ALL ENGINES DEAD! Glide to runway or hold J to eject!" : "CRITICAL: Engine DEAD! Glide to runway or hold J to eject!", "#ef4444");
+      else if ((def.engines || 1) > 1) {
+        const n = def.engines, lostOf = (h) => h <= 0 ? n : Math.min(n - 1, Math.floor((1 - h / 100) * n + 1e-6));
+        const was = lostOf(prev.engine), now = lostOf(plane.parts.engine);
+        if (now > was) notifyPilot(plane, `Engine out! ${n - now} of ${n} running${def.engLayout === "w" ? " — hold rudder against the yaw" : ""}`, "#f97316");
+      }
       else if (prev.engine > 45 && plane.parts.engine <= 45) notifyPilot(plane, "WARNING: Engine damaged — losing thrust!", "#f97316");
     }
 
@@ -1839,6 +1850,7 @@ export function attachHeavyAir(app, server, db = null) {
       quatMultiply(quatFromHeading(rw.heading), quatFromAxisAngle(1, 0, 0, -restPitch))
     );
     plane.angVel = { p: 0, r: 0, y: 0 };
+    plane.engSide = 0;
     plane.throttle = plane.isBot ? 1.0 : 0.25;
     plane.hp = plane.maxHp;
     plane.parts = { wingL: 100, wingR: 100, tail: 100, engine: 100 };
@@ -2481,7 +2493,7 @@ export function attachHeavyAir(app, server, db = null) {
     const baseDrag = isRadar ? MISSILE_DRAG_BASE_RADAR : MISSILE_DRAG_BASE_IR;
     const rho = clamp(Math.exp(-MISSILE_REF_ALT / 10500), 0.38, 1.0);
     const v0 = MISSILE_REF_LAUNCH_SPEED + railKick;
-    const vPeak = (mDef.brain?.mach || 2.2) * 340;
+    const vPeak = (mDef.brain?.mach || 2.2) * HA_CONFIG.machSpeed;   // same speed-compressed Mach as the aircraft (285 m/s)
     const share = clamp(0.62 - burnSec * 0.04, 0.33, 0.55);                  // long burners leave more to the sustainer
     const boostAccel = (vPeak - v0) * share / boostDur + baseDrag * rho * 0.6;
     const dt = 1 / 30;
@@ -2854,7 +2866,7 @@ export function attachHeavyAir(app, server, db = null) {
       const baseDrag = isRadar ? MISSILE_DRAG_BASE_RADAR : MISSILE_DRAG_BASE_IR;
       const paraDrag = baseDrag * airDensity * Math.pow(curSpd / MISSILE_DRAG_REF_SPEED, 2);
 
-      const topSpd = (mDef.brain?.mach || 2.2) * 340;
+      const topSpd = (mDef.brain?.mach || 2.2) * HA_CONFIG.machSpeed;
       const burnSec = mDef.burnSec || 2.8;
       const railClearSec = isRadar ? MISSILE_RAIL_CLEAR_RADAR : MISSILE_RAIL_CLEAR_IR;
       const turnRampSec = isRadar ? MISSILE_TURN_RAMP_RADAR : MISSILE_TURN_RAMP_IR;
@@ -3915,6 +3927,22 @@ export function attachHeavyAir(app, server, db = null) {
     return support;
   }
 
+  /** What a pilot knows about his own airframe (from the calibrated flight model), cached per type:
+   *  corner = speed of the best instantaneous turn (n = g-limit where the wing reaches it), glide = best-glide speed,
+   *  sust / inst / climb = real-world turn and climb figures used to judge "turner" vs "energy fighter" match-ups. */
+  function botAirframeKnowledge(def) {
+    if (def._botK) return def._botK;
+    const g = def.gLimit || 7;
+    const corner = clamp(def.stallSpeed * Math.sqrt(g / 1.12), def.stallSpeed * 1.35, def.maxSpeed * 0.85);
+    const rho = 0.9;
+    const glide = (def.glideCi && def.dragCoeff)
+      ? clamp(Math.pow((def.glideCi * 96.24) / def.dragCoeff, 0.25) / Math.sqrt(rho), def.stallSpeed * 1.3, def.maxSpeed * 0.7)
+      : def.stallSpeed * 1.7;
+    const r = def.real || {};
+    def._botK = { corner, glide, sust: r.turnSust || 14, inst: r.turnInst || 20, climb: r.climb || 15 };
+    return def._botK;
+  }
+
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot || !match.combatActive) return;
     const mapId = match.mapId || "kursk_fields";
@@ -4029,7 +4057,7 @@ export function attachHeavyAir(app, server, db = null) {
     const cruiseFloor = Math.max(surfaceNow, surfaceNear, surfaceMid, surfaceFar);
 
     if (plane.gearRetractable && !plane.gearBroken) {
-      if (!plane.onGround && agl > 45 && plane.gearDown) plane.gearDown = false;
+      if (!plane.onGround && plane.gearDown && (agl > 45 || (agl > 4 && plane.vy > 0.5))) plane.gearDown = false;   // positive rate: gear up
     }
 
     let desiredAim = { x: basis.fwd.x, y: basis.fwd.y, z: basis.fwd.z };
@@ -4062,8 +4090,12 @@ export function attachHeavyAir(app, server, db = null) {
       ai.phase = "takeoff";
       desiredThrottle = 1.0;
       const rwDirZ = plane.team === "blue" ? -1 : 1;
-      const readyToRotate = speed >= def.takeoffSpeed * 0.96;
-      const climbPitch = !readyToRotate ? 0.04 : speed < minSafeSpeed ? 0.14 : 0.26;
+      // rotate a bit above take-off speed, accelerate low in ground effect, only climb hard with a safe speed margin
+      // (underpowered types - Kikka, Me 262, loaded bombers - would otherwise hang on the edge of the stall right after lift-off)
+      const readyToRotate = speed >= def.takeoffSpeed * 1.04;
+      const climbPitch = !readyToRotate ? 0.04
+        : speed < minSafeSpeed * 1.02 ? (agl < 6 ? 0.07 : 0.02)
+        : speed < minSafeSpeed * 1.25 ? 0.12 : 0.24;
       desiredAim = normalize3(0, climbPitch, rwDirZ);
       if (!plane.onGround && agl >= safeAgl && speed >= minSafeSpeed * 0.95) ai.phase = "combat";
     }
@@ -4080,6 +4112,15 @@ export function attachHeavyAir(app, server, db = null) {
       desiredThrottle = 1.0;
       const safePull = speed < minSafeSpeed ? 0.26 : 0.46;
       desiredAim = normalize3(basis.fwd.x, safePull, basis.fwd.z);
+    }
+    else if (plane.parts && plane.parts.engine <= 0 && !plane.onGround) {
+      // dead engine: no more fighting - glide home at the best-glide speed (nose down to hold it, never stretch the glide)
+      const K = botAirframeKnowledge(def);
+      const home = HA_CONFIG.runways[plane.team];
+      const hx = home.x - plane.x, hz = home.z - plane.z, hl = Math.hypot(hx, hz) || 1;
+      const pitch = clamp(-0.06 + (speed - K.glide) * 0.006, -0.35, 0.08);
+      desiredAim = normalize3(hx / hl, pitch, hz / hl);
+      desiredThrottle = 0;
     }
     else if (defend) {
       const r = botDefenceSteer(plane, basis, defend, agl, safeAgl, speed, minSafeSpeed);
@@ -4196,6 +4237,39 @@ export function attachHeavyAir(app, server, db = null) {
 
         const leadDir = normalize3(leadX, leadY, leadZ);
         desiredAim = leadDir;
+
+        // ---- energy & match-up (average pilot: knows his airframe roughly, does not always get it right) ----
+        const K = botAirframeKnowledge(def);
+        const ask = ai.atkSkill ?? 0.45;
+        const tDef = AIRCRAFT[target.aircraftId];
+        if (ai.bnzTargetId !== target.id) {
+          // decide once per target: a much better turner gets boom-and-zoom (slash and extend) instead of a turning fight
+          ai.bnzTargetId = target.id;
+          const tK = tDef ? botAirframeKnowledge(tDef) : K;
+          const turnGap = tK.sust - K.sust;
+          const powerEdge = K.climb > tK.climb * 0.9 || def.maxSpeed > (tDef?.maxSpeed || 0) * 1.03;
+          ai.bnz = turnGap > 2.0 && powerEdge && Math.random() < 0.3 + 0.6 * ask;
+        }
+        const offNose = Math.acos(clamp(rawAlign, -1, 1));
+        if (ai.bnz && dist < 650 && offNose > 0.6 && now >= (ai.extendUntil || 0) && speed > minSafeSpeed * 1.2) {
+          ai.extendUntil = now + 2600 + Math.random() * 1600;          // missed the slash: extend, rebuild energy, come back
+        }
+        // don't hang on the edge of the stall: well below corner speed with the target off the nose -> ease the pull, nose a bit low
+        const lowE = K.corner * (0.62 + 0.14 * ask);
+        if (speed < lowE && offNose > 0.3 && dist > 200 && agl > safeAgl + 120) {
+          const k = clamp((lowE - speed) / (K.corner * 0.3), 0, 1) * (0.35 + 0.5 * ask);
+          desiredAim = normalize3(desiredAim.x * (1 - k) + basis.fwd.x * k, desiredAim.y * (1 - k) - 0.12 * k, desiredAim.z * (1 - k) + basis.fwd.z * k);
+        }
+        // a badly shot-up wing (or engines out on a multi-engine type): no more hard manoeuvring
+        const wingLeft = Math.min(plane.wingLiftL ?? 1, plane.wingLiftR ?? 1);
+        if (wingLeft < 0.6 || (plane.engOut || 0) > 0) {
+          const maxOff = wingLeft < 0.35 ? 0.25 : 0.45;
+          const c = dot3(basis.fwd, desiredAim);
+          if (c < Math.cos(maxOff)) {
+            const t = clamp((Math.cos(maxOff) - c) / (1 - c + 1e-6), 0, 1);
+            desiredAim = normalize3(desiredAim.x * (1 - t) + basis.fwd.x * t, desiredAim.y * (1 - t) + basis.fwd.y * t, desiredAim.z * (1 - t) + basis.fwd.z * t);
+          }
+        }
 
         const targetSpd = Math.hypot(target.vx, target.vy, target.vz);
         const targetHeadingAlign = targetSpd > 5
