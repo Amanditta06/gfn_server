@@ -1089,7 +1089,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const maxSupport = 1.08 - 0.34 * idleFactor;
   const fullSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.18), 2), 0, 1.08);
   const glideSupport = clamp(Math.pow(fwdSpeed / Math.max(1, levelRefSpd), 2), 0, maxSupport);
-  const speedSupport = glideSupport + Math.max(0, Math.min(1.0, fullSupport) - glideSupport) * 0.5;
+  const speedSupport = glideSupport + Math.max(0, Math.min(1.0, fullSupport) - glideSupport) * 2;
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
   const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
