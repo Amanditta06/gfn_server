@@ -1079,7 +1079,21 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let az = nb.fwd.z * thrustAcc;
 
   const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
-  const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
+    // Velocidade de aproximação RELATIVA a cada avião: depende do stall e da velocidade máxima dele.
+  // Avião com stall perto do Vmax (envelope curto) -> aproximação perto de 1.12 x stall.
+  // Avião com stall longe do Vmax (envelope largo) -> aproximação até ~1.42 x stall.
+  // Se quiser ajustar um avião específico: def.approachMult (ex.: 1.3) e def.sinkShare (0..1).
+  const vsFrac = clamp(effStallSpeed / Math.max(1, def.maxSpeed), 0, 1);
+  const approachK = def.approachMult || (1.12 + 0.30 * (1 - vsFrac));
+  const vApproach = effStallSpeed * approachK;
+  const rApp = fwdSpeed / Math.max(1, vApproach);
+  const sinkShare = def.sinkShare !== undefined ? def.sinkShare : 0.65;   // quanto de sustentação se perde ao chegar perto do stall
+  let speedSupport = rApp >= 1
+    ? 1.08
+    : 1.08 * (1 - sinkShare * (1 - rApp * rApp));
+  // logo após a decolagem (liftGrace) e no solo mantém a sustentação, para não afundar na rotação
+  if (plane.onGround || (plane.liftGrace || 0) > 0) speedSupport = Math.max(speedSupport, 1.0);
+  speedSupport = clamp(speedSupport, 0, 1.08);
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
   const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
