@@ -2376,13 +2376,26 @@ export function attachHeavyAir(app, server, db = null) {
     const basis = getPlaneBasis(plane.q);
     const stn = stnTake(plane, mDef.guidance === "ir" ? "i" : "r");
     const side = stn ? -stn.side * (0.9 + 3.0 * stn.lat) : ((plane.irCount + plane.radarCount) % 2 === 0 ? 1 : -1) * 2.2;
-    const sx = plane.x + basis.left.x * side - basis.up.x * 0.65 + basis.fwd.x * 1.4;
-    const sy = plane.y + basis.left.y * side - basis.up.y * 0.65 + basis.fwd.y * 1.4;
-    const sz = plane.z + basis.left.z * side - basis.up.z * 0.65 + basis.fwd.z * 1.4;
+    const sx = plane.x + basis.left.x * side - basis.up.x * 0.65 + basis.fwd.x * 2.2;
+    const sy = plane.y + basis.left.y * side - basis.up.y * 0.65 + basis.fwd.y * 2.2;
+    const sz = plane.z + basis.left.z * side - basis.up.z * 0.65 + basis.fwd.z * 2.2;
 
     const isRadar = mDef.guidance === "radar";
-    const railKick = isRadar ? 10 : 18;   // impulso inicial para sair do trilho
-    const dropSpd  = isRadar ? 3.5 : 1.5; // leve queda para limpar a fuselagem/asa
+    const burnSec = mDef.burnSec || 2.8;
+    const refTop = mDef.speed * MISSILE_SPEED_SCALE;
+    const baseDrag = isRadar ? MISSILE_DRAG_BASE_RADAR : MISSILE_DRAG_BASE_IR;
+
+    // Empuxo real calibrado pelo catálogo: lançado a ~220 m/s ao nível do mar atinge ~refTop no burnout
+    const vMid = (MISSILE_REF_LAUNCH_SPEED + refTop) * 0.5;
+    const avgDragMid = baseDrag * Math.pow(vMid / MISSILE_DRAG_REF_SPEED, 2);
+    const avgThrust = Math.max(
+      isRadar ? 135 : 155,
+      ((refTop - MISSILE_REF_LAUNCH_SPEED) / Math.max(0.8, burnSec)) + avgDragMid
+    );
+
+    const railSep = 8;                    // pequeno impulso mecânico de saída do trilho
+    const dropSpd = isRadar ? 1.6 : 0.4;  // leve afastamento para baixo da asa/fuselagem
+
     match.missiles.push({
       id: nextMissileId++,
       ownerId: plane.id,
@@ -2393,9 +2406,10 @@ export function attachHeavyAir(app, server, db = null) {
       guidance: mDef.guidance,
       mDef,
       x: sx, y: sy, z: sz,
-      vx: plane.vx + basis.fwd.x * railKick - basis.up.x * dropSpd,
-      vy: plane.vy + basis.fwd.y * railKick - basis.up.y * dropSpd,
-      vz: plane.vz + basis.fwd.z * railKick - basis.up.z * dropSpd,
+      vx: plane.vx + basis.fwd.x * railSep - basis.up.x * dropSpd,
+      vy: plane.vy + basis.fwd.y * railSep - basis.up.y * dropSpd,
+      vz: plane.vz + basis.fwd.z * railSep - basis.up.z * dropSpd,
+      avgThrust,
       curTurnRate: 0,
       bornAt: now,
       maxLifeMs: Math.round(mDef.lifeSec * 1000)
@@ -2410,25 +2424,29 @@ export function attachHeavyAir(app, server, db = null) {
 
   // ==================== MISSILE KINEMATICS & GUIDANCE TUNING ====================
   const MISSILE_SPEED_SCALE = 0.84;
+  const MISSILE_REF_LAUNCH_SPEED = 220;        // m/s: velocidade de referência do caça para calibrar o empuxo do catálogo
 
-  // Sequência de lançamento: separação -> ignição -> rampa progressiva de curva
-  const MISSILE_IGNITION_DELAY_IR = 0.08;      // s até o motor acender no trilho
-  const MISSILE_IGNITION_DELAY_RADAR = 0.18;   // s de queda do pilone antes da ignição
-  const MISSILE_RAIL_CLEAR_IR = 0.42;          // s voando reto à frente do avião antes de começar a virar
-  const MISSILE_RAIL_CLEAR_RADAR = 0.62;       // s (radar é mais pesado e demora mais para limpar a linha do avião)
-  const MISSILE_TURN_RAMP_IR = 1.05;           // s para a autoridade de curva subir suavemente de 0% -> 100%
-  const MISSILE_TURN_RAMP_RADAR = 1.50;        // s para mísseis radar atingirem curva máxima
-  const MISSILE_TURN_ACCEL = 3.8;              // rad/s²: inércia das aletas (evita virada brusca instantânea)
+  // Foguete sólido Boost-Sustain (acende em t = 0)
+  const MISSILE_BOOST_FRAC = 0.35;             // primeiros 35% da queima em estágio booster
+  const MISSILE_BOOST_MULT = 1.48;             // multiplicador de empuxo no booster (~20-30 G na saída)
+  const MISSILE_SUSTAIN_MULT = 0.74;           // multiplicador no estágio sustentador
+  const MISSILE_FUEL_MASS_FRAC = 0.22;         // 22% da massa do míssil é propelente (leve ganho de aceleração ao queimar)
 
-  // Perda de energia: arrasto aerodinâmico (v²), arrasto induzido de curva (G²/v) e gravidade
-  const MISSILE_DRAG_BASE_IR = 30;             // m/s² de arrasto ao nível do mar na velocidade de referência
-  const MISSILE_DRAG_BASE_RADAR = 24;          // m/s² (corpo mais pesado/esguio mantém mais embalo)
-  const MISSILE_DRAG_REF_SPEED = 450;          // m/s de referência para o arrasto quadrático
-  const MISSILE_TURN_DRAG_IR = 44;             // sangria de energia ao puxar G (IR)
-  const MISSILE_TURN_DRAG_RADAR = 72;          // sangria de energia ao puxar G (Radar)
-  const MISSILE_GRAVITY_K = 1.85;              // troca de energia subindo/descendo
-  const MISSILE_BURN_GRAVITY = 0.55;           // fração da gravidade sentida enquanto o motor queima
-  const MISSILE_STALL_SPEED = 135;             // m/s: abaixo disso após o burnout o míssil perde sustentação e cai
+  // Saída reta + rampa progressiva de curva
+  const MISSILE_RAIL_CLEAR_IR = 0.38;          // s voando reto à frente do avião antes de começar a virar
+  const MISSILE_RAIL_CLEAR_RADAR = 0.55;       // s (radar é maior e demora mais para abrir curva)
+  const MISSILE_TURN_RAMP_IR = 1.05;           // s para a curva subir suavemente de 0% -> 100%
+  const MISSILE_TURN_RAMP_RADAR = 1.50;
+  const MISSILE_TURN_ACCEL = 3.8;              // rad/s²: inércia das aletas
+
+  // Arrasto aerodinâmico (v²), arrasto induzido de curva (G² / (rho * v)) e gravidade
+  const MISSILE_DRAG_BASE_IR = 34;             // m/s² de arrasto ao nível do mar a 450 m/s
+  const MISSILE_DRAG_BASE_RADAR = 24;          // m/s² (corpo mais longo/pesado retém mais energia)
+  const MISSILE_DRAG_REF_SPEED = 450;          // m/s de referência do arrasto quadrático
+  const MISSILE_TURN_DRAG_IR = 38;             // perda de energia ao puxar G (IR)
+  const MISSILE_TURN_DRAG_RADAR = 60;          // perda de energia ao puxar G (Radar)
+  const MISSILE_GRAVITY_K = 1.25;              // troca de energia cinética <-> altitude
+  const MISSILE_STALL_SPEED = 135;             // m/s: abaixo disso após o burnout perde sustentação e cai
 
   // ---- countermeasure balance (tuning knobs) ----
   // Goal: a missile is deadly if you ignore it, but a *well-timed* defence (flare/chaff + a hard break, ideally beaming the missile)
@@ -2495,7 +2513,6 @@ export function attachHeavyAir(app, server, db = null) {
   // ==================== RADAR MISSILE TRACKING (NOTCH = main defence; chaff = bonus vs old seekers; JINK / LOS-RATE / ILLUMINATION) ====================
   const MISSILE_G_PER_TURNRATE = 30;   // airframe g limit = turnRate * 30 (early IR ~31 g ... modern IR ~65 g)
   const MISSILE_G_PER_TURNRATE_RADAR = 15; // radar missiles are bigger/heavier: ~20-35 g airframe limit (IR keeps 30/turnRate)
-  const MISSILE_GUIDANCE_DELAY = 0.20; // seconds of unguided flight right after launch
   const MISSILE_MIN_LOCK_RANGE = 280;  // seeker cannot be fired inside this range
   const RADAR_LOS_RATE_BASE = 0.16; // rad/s: seeker slew limit (+ECCM bonus); above it the track is lost
   const RADAR_NOTCH_SPEED = 85; // m/s of line-of-sight speed below which the target hides in the Doppler notch (~ +/-22 deg off the beam at 230 m/s)
@@ -2650,29 +2667,27 @@ export function attachHeavyAir(app, server, db = null) {
       let dirY = m.vy / curSpd;
       let dirZ = m.vz / curSpd;
 
-      // ---- 1) Propulsão, densidade do ar, arrasto de voo e gravidade ----
-      const airDensity = clamp(Math.exp(-Math.max(0, m.y) / 10500), 0.42, 1.0);
+      // ---- 1) Propulsão real de foguete (Boost-Sustain), densidade do ar, arrasto v² e gravidade ----
+      const airDensity = clamp(Math.exp(-Math.max(0, m.y) / 10500), 0.38, 1.0);
       const baseDrag = isRadar ? MISSILE_DRAG_BASE_RADAR : MISSILE_DRAG_BASE_IR;
       const paraDrag = baseDrag * airDensity * Math.pow(curSpd / MISSILE_DRAG_REF_SPEED, 2);
 
       const topSpd = mDef.speed * MISSILE_SPEED_SCALE;
-      const altSpeedCap = topSpd * (1 + (1 - airDensity) * 0.18);
       const burnSec = mDef.burnSec || 2.8;
-      const ignDelay = isRadar ? MISSILE_IGNITION_DELAY_RADAR : MISSILE_IGNITION_DELAY_IR;
       const railClearSec = isRadar ? MISSILE_RAIL_CLEAR_RADAR : MISSILE_RAIL_CLEAR_IR;
       const turnRampSec = isRadar ? MISSILE_TURN_RAMP_RADAR : MISSILE_TURN_RAMP_IR;
-      const motorBurning = ageSec >= ignDelay && ageSec <= (ignDelay + burnSec);
+      const motorBurning = ageSec <= burnSec;
 
+      let thrustAccel = 0;
       if (motorBurning) {
-        const boostNeed = Math.max(0, altSpeedCap - curSpd);
-        const boostAccel = Math.min(260, boostNeed * 2.1 + 18);
-        curSpd += (boostAccel - paraDrag * 0.35 - 9.81 * dirY * MISSILE_GRAVITY_K * MISSILE_BURN_GRAVITY) * dt;
-        curSpd = Math.min(altSpeedCap, curSpd);
-      } else if (ageSec < ignDelay) {
-        curSpd = Math.max(60, curSpd - (paraDrag * 0.5 + 9.81 * dirY) * dt);
-      } else {
-        curSpd = Math.max(60, curSpd - (paraDrag + 9.81 * dirY * MISSILE_GRAVITY_K) * dt);
+        const burnFrac = clamp(ageSec / Math.max(0.2, burnSec), 0, 1);
+        const stageMult = burnFrac < MISSILE_BOOST_FRAC ? MISSILE_BOOST_MULT : MISSILE_SUSTAIN_MULT;
+        // Conforme o propelente queima, o míssil fica mais leve e acelera um pouco mais
+        const massMult = (1 - MISSILE_FUEL_MASS_FRAC * 0.5) / (1 - MISSILE_FUEL_MASS_FRAC * burnFrac);
+        thrustAccel = (m.avgThrust || 160) * stageMult * massMult;
       }
+
+      curSpd = Math.max(40, curSpd + (thrustAccel - paraDrag - 9.81 * dirY * MISSILE_GRAVITY_K) * dt);
 
       // ---- 2) Alerta de aproximação (RWR / MAWS) ----
       for (const p of match.planes.values()) {
@@ -2761,8 +2776,11 @@ export function attachHeavyAir(app, server, db = null) {
         const leadVy = (isRadar && m.est) ? m.est.vy : target.vy;
         const leadVz = (isRadar && m.est) ? m.est.vz : target.vz;
 
-        // Durante a aceleração inicial estima a velocidade média do míssil para não exagerar no lead
-        const estSpd = motorBurning ? (curSpd * 0.45 + topSpd * 0.55) : curSpd;
+        // Estima velocidade média considerando o empuxo restante do foguete
+        const remBurn = Math.max(0, burnSec - ageSec);
+        const estSpd = motorBurning
+          ? curSpd + (m.avgThrust || 160) * Math.min(remBurn, 1.4) * 0.42
+          : curSpd;
         const remLifeSec = Math.max(0.2, (m.maxLifeMs - ageMs) * 0.001);
         const leadT = computeMissileInterceptTime(dx, dy, dz, leadVx, leadVy, leadVz, estSpd, Math.min(4.5, remLifeSec));
 
@@ -2782,23 +2800,20 @@ export function attachHeavyAir(app, server, db = null) {
         const gimbalDot = clamp(dirX * aimDir.x + dirY * aimDir.y + dirZ * aimDir.z, -1, 1);
         const minGimbal = mDef.gimbalCos || 0.54;
 
-        // Só checa perda de gimbal depois que o míssil limpou a linha do avião
         if (gimbalDot < minGimbal && ageSec > railClearSec + 0.35) {
           m.targetId = null;
           target = null;
-        } else if (!motorBurning && ageSec > ignDelay && curSpd < MISSILE_STALL_SPEED) {
-          // Sem energia aerodinâmica suficiente para continuar manobrando
+        } else if (!motorBurning && curSpd < MISSILE_STALL_SPEED) {
           m.targetId = null;
           target = null;
         } else if (ageSec >= railClearSec) {
-          // Rampa suave de 0% -> 100% após sair da linha do avião
           const rampRaw = clamp((ageSec - railClearSec) / turnRampSec, 0, 1);
           const launchRamp = rampRaw * rampRaw * (3 - 2 * rampRaw);
 
-          // Limite de G cai conforme velocidade² e densidade do ar caem
-          const refSpeed = topSpd * (isRadar ? 0.80 : 0.72);
-          const dynPress = clamp(airDensity * Math.pow(curSpd / Math.max(120, refSpeed), 2), isRadar ? 0.12 : IR_ENERGY_FLOOR, 1.0);
-          const motorTurnMult = motorBurning ? 1.0 : (isRadar ? 0.72 : 0.82);
+          // Autoridade aerodinâmica depende da pressão dinâmica real (rho * v²)
+          const refSpeed = topSpd * (isRadar ? 0.78 : 0.70);
+          const dynPress = clamp(airDensity * Math.pow(curSpd / Math.max(120, refSpeed), 2), 0.10, 1.0);
+          const motorTurnMult = motorBurning ? 1.0 : (isRadar ? 0.78 : 0.86);
           const gPer = isRadar ? MISSILE_G_PER_TURNRATE_RADAR : MISSILE_G_PER_TURNRATE;
           const maxG = (mDef.gLimit || mDef.turnRate * gPer) * dynPress * motorTurnMult;
           const wAero = Math.min(mDef.turnRate * motorTurnMult, (maxG * 9.81) / Math.max(120, curSpd));
@@ -2807,7 +2822,7 @@ export function attachHeavyAir(app, server, db = null) {
           const desiredRate = wAero * launchRamp;
           const neededRate = Math.min(desiredRate, angle / Math.max(1e-4, dt));
 
-          // Inércia angular das aletas: a taxa de giro cresce e decresce progressivamente
+          // Inércia das aletas
           const prevRate = m.curTurnRate || 0;
           if (neededRate > prevRate) {
             m.curTurnRate = Math.min(neededRate, prevRate + MISSILE_TURN_ACCEL * dt);
@@ -2829,19 +2844,19 @@ export function attachHeavyAir(app, server, db = null) {
               const nLen = Math.hypot(dirX, dirY, dirZ) || 1;
               dirX /= nLen; dirY /= nLen; dirZ /= nLen;
 
-              // Arrasto induzido proporcional a G² / velocidade
+              // Arrasto induzido real: cresce com G² e com o ar mais rarefeito
               const gPulled = (stepAngle / Math.max(1e-4, dt)) * curSpd / 9.81;
               const turnDragK = isRadar ? MISSILE_TURN_DRAG_RADAR : MISSILE_TURN_DRAG_IR;
-              const inducedLoss = turnDragK * (gPulled * gPulled) / Math.max(120, curSpd) * dt;
-              curSpd = Math.max(60, curSpd - inducedLoss);
+              const inducedLoss = (turnDragK * gPulled * gPulled) / (Math.max(120, curSpd) * Math.max(0.55, airDensity)) * dt;
+              curSpd = Math.max(40, curSpd - inducedLoss);
             }
           }
         }
       }
 
-      // Queda balística natural enquanto está saindo do trilho ou depois que perde trava
+      // Gravidade balística quando sem trava (ou leve estabilização na saída reta)
       if (!target || ageSec < railClearSec) {
-        const gravScale = ageSec < ignDelay ? 1.0 : ageSec < railClearSec ? 0.35 : 1.0;
+        const gravScale = !target ? 1.0 : 0.06;
         const vxg = dirX * curSpd;
         const vyg = dirY * curSpd - 9.81 * gravScale * dt;
         const vzg = dirZ * curSpd;
@@ -5786,4 +5801,4 @@ export function attachHeavyAir(app, server, db = null) {
     }
     if (saveDirty) await saveAllToDb();
   }, 15000);
-}
+}
