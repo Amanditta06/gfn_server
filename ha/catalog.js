@@ -640,6 +640,12 @@ export function noseOverRisk(def) {
 const RUNWAY_TOP = 0.26;   // the drawn runway slab is 0.36 m thick centred at rw.y + 0.08 -> its top is 0.26 m above the terrain grid
 
 // ==================== SHARED FLIGHT KINEMATICS (WITH LIVE BOMB WEIGHT & SAFE TAKEOFF) ====================
+// Approach sink tuning (see the "APPROACH SINK" block in stepFlightKinematics)
+const SINK_APPROACH_EXP = 0.27;      // approach speed = clean stall * (vMax / stall) ^ this      (~1.2x stall for a slow biplane ... ~1.65x for a Mach 1.4 fighter)
+const SINK_APPROACH_ANGLE = 0.05;    // flight path below the nose at the approach speed (rad, ~3 deg)
+const SINK_MAX_ANGLE = 0.14;         // ... and at the stall speed (rad, ~8 deg)
+const SINK_FADE_TOP = 1.30;          // above approach speed x this the sink is gone
+
 export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict = false) {
   const basis = getPlaneBasis(plane.q);
   const parts = plane.parts || { wingL: 100, wingR: 100, tail: 100, engine: 100 };
@@ -1079,21 +1085,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let az = nb.fwd.z * thrustAcc;
 
   const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
-    // Velocidade de aproximação RELATIVA a cada avião: depende do stall e da velocidade máxima dele.
-  // Avião com stall perto do Vmax (envelope curto) -> aproximação perto de 1.12 x stall.
-  // Avião com stall longe do Vmax (envelope largo) -> aproximação até ~1.42 x stall.
-  // Se quiser ajustar um avião específico: def.approachMult (ex.: 1.3) e def.sinkShare (0..1).
-  const vsFrac = clamp(effStallSpeed / Math.max(1, def.maxSpeed), 0, 1);
-  const approachK = def.approachMult || (1.12 + 0.30 * (1 - vsFrac));
-  const vApproach = effStallSpeed * approachK;
-  const rApp = fwdSpeed / Math.max(1, vApproach);
-  const sinkShare = def.sinkShare !== undefined ? def.sinkShare : 0.65;   // quanto de sustentação se perde ao chegar perto do stall
-  let speedSupport = rApp >= 1
-    ? 1.08
-    : 1.08 * (1 - sinkShare * (1 - rApp * rApp));
-  // logo após a decolagem (liftGrace) e no solo mantém a sustentação, para não afundar na rotação
-  if (plane.onGround || (plane.liftGrace || 0) > 0) speedSupport = Math.max(speedSupport, 1.0);
-  speedSupport = clamp(speedSupport, 0, 1.08);
+  const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
   const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
@@ -1167,9 +1159,39 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.88) * (1 - 0.8 * aoaPost) * (1 - 0.75 * cobraGate) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
     const alignBlend = clamp(alignRate * dt, 0, 0.44);
     const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
-    plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
-    plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
-    plane.vz += (nb.fwd.z * curSpd - plane.vz) * alignBlend;
+
+    // ---- APPROACH SINK (relative to THIS aircraft's stall speed and top speed) ----
+    // The velocity used to be pulled straight onto the nose, so the aircraft kept its altitude at ANY speed above the stall and only fell once
+    // `stalling` kicked in. Now the flight path sits below the nose when the aircraft is slow (the angle of attack grows as the speed drops):
+    //   fwdSpeed >= vApp * SINK_FADE_TOP : no sink (cruise, combat)
+    //   fwdSpeed == vApp                 : SINK_APPROACH_ANGLE below the nose (a normal ~3 deg approach glide with a level nose)
+    //   fwdSpeed == stall speed          : SINK_MAX_ANGLE below the nose, then the real stall takes over
+    // vApp = clean stall speed * (vMax / stall) ^ SINK_APPROACH_EXP, i.e. it follows each aircraft's own speed envelope (flaps do not move it;
+    // they lower the stall speed, so the sink is spread over a wider speed range = a gentler descent).
+    // Per aircraft overrides in the definition:  def.approachMult (vApp / stall)   def.sinkMax (rad)   def.sinkApproach (rad)
+    const stallClean = effStallSpeed * Math.sqrt(1 + 0.55 * flapAvg);
+    const envRatio = Math.max(1.15, def.maxSpeed / Math.max(1, stallClean));
+    const vApp = def.approachMult ? stallClean * def.approachMult : stallClean * Math.pow(envRatio, SINK_APPROACH_EXP);
+    const aApp = def.sinkApproach !== undefined ? def.sinkApproach : SINK_APPROACH_ANGLE;
+    const aMax = def.sinkMax !== undefined ? def.sinkMax : SINK_MAX_ANGLE;
+    let sagA = 0;
+    if (fwdSpeed < vApp * SINK_FADE_TOP) {
+      if (fwdSpeed >= vApp) sagA = aApp * smoothstep(vApp * SINK_FADE_TOP, vApp, fwdSpeed);
+      else sagA = aApp + (aMax - aApp) * clamp((vApp - fwdSpeed) / Math.max(1, vApp - effStallSpeed), 0, 1);
+      sagA *= 1 - 0.5 * plane.throttle;                        // engine thrust carries part of the weight
+      sagA *= 1 - cobraGate;                                   // the cobra has its own model
+      if ((plane.liftGrace || 0) > 0) sagA = 0;                // just lifted off: no sink while the wheels are still leaving the runway
+      if (sagA > 0 && plane.y < 400) {                         // ground effect: the cushion under the wing softens the sink in the flare
+        const aglS = plane.y - sampleSurfaceHeight(plane.x, plane.z, mapId);
+        sagA *= 0.55 + 0.45 * clamp(aglS / 25, 0, 1);
+      }
+    }
+    const cs = Math.cos(sagA), sn = Math.sin(sagA);            // target = the nose rotated by sagA towards the belly
+    const tdx = nb.fwd.x * cs - nb.up.x * sn, tdy = nb.fwd.y * cs - nb.up.y * sn, tdz = nb.fwd.z * cs - nb.up.z * sn;
+
+    plane.vx += (tdx * curSpd - plane.vx) * alignBlend;
+    plane.vy += (tdy * curSpd - plane.vy) * alignBlend;
+    plane.vz += (tdz * curSpd - plane.vz) * alignBlend;
   }
 
   const finalSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
