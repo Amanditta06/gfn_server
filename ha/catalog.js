@@ -643,6 +643,9 @@ const RUNWAY_TOP = 0.26;   // the drawn runway slab is 0.36 m thick centred at r
 // Approach sink tuning (see the "APPROACH SINK" block in stepFlightKinematics)
 const SINK_APPROACH_EXP = 0.27;      // approach speed = clean stall * (vMax / stall) ^ this      (~1.2x stall for a slow biplane ... ~1.65x for a Mach 1.4 fighter)
 const SINK_APPROACH_ANGLE = 0.05;    // flight path below the nose at the approach speed (rad, ~3 deg)
+const JET_IDLE_DRAG = 0.017, JET_IDLE_DRAG_VCAP = 150;   // jets at idle: extra decel (m/s2 per m/s of speed, speed capped) - raise to slow jets faster
+const FLAP_PITCH_GND_RELIEF = 0.6;   // fraction of the flap nose-down moment removed right at the ground (0 = off, 1 = none at all)
+const BELLY_MAX_REBOUND = 0.45;   // m/s: the most a belly-sliding aircraft can be pushed UP by the ground (0 = it can never hop)
 const SINK_MAX_ANGLE = 0.14;         // ... and at the stall speed (rad, ~8 deg)
 const SINK_FADE_TOP = 1.30;          // above approach speed x this the sink is gone
 
@@ -985,7 +988,9 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const sideSlipV = plane.vx * basis.left.x + plane.vy * basis.left.y + plane.vz * basis.left.z;
   const betaAir = clamp(Math.atan2(sideSlipV, Math.max(8, fwdSpeed)), -0.6, 0.6);   // + = air from the left
   if (!plane.onGround) {
-    targetP -= flapAvg * 0.11 * Math.min(1.4, flowScaleF) * (def.gLimit ? clamp(def.pitchRate * 0.78 / 1.1, 0.12, 1) : 1);
+    // take-off / landing flaps: the nose-down moment is mostly cancelled near the ground (the pilot is rotating or flaring and needs the elevator, not a fight)
+    const flapNearGnd = plane.y < 400 ? 1 - FLAP_PITCH_GND_RELIEF * (1 - smoothstep(6, 50, plane.y - sampleSurfaceHeight(plane.x, plane.z, mapId))) : 1;
+    targetP -= flapAvg * 0.11 * flapNearGnd * Math.min(1.4, flowScaleF) * (def.gLimit ? clamp(def.pitchRate * 0.78 / 1.1, 0.12, 1) : 1);
     if (Math.abs(flapDiff) > 0.015) {
       targetR += flapDiff * 1.35 * flowScaleF;      // the side with more flap lifts more: left flap lower -> left wing rises (+roll)
       targetY -= flapDiff * 0.45 * flowScaleF;     // ...and drags more -> the nose swings toward that side
@@ -1143,7 +1148,10 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   // a dead / idling propeller windmills (single-engine props cannot feather it; multi-engine aircraft feather the dead ones); a jet windmills a little
   const idleProp = engineDead || plane.throttle < 0.06;
   const windmill = !idleProp ? 1 : isJet ? 1.04 : nEng > 1 ? 1.10 : engineDead ? 1.30 : 1.12;
-  const dragAcc = inducedLevel + ((def.dragCoeff + gearDrag + flapDrag + brakeDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag * slipDrag * windmill) + (def.inducedK ? (def.inducedK * turnLoadI * turnLoadI * weightRatio / Math.max(0.5, airDensity)) : (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio)) + postStallDrag;   // induced drag of a turn: decel ~ k * omega^2 (independent of speed, grows with weight, thin air)
+  // jets at idle: the engine is a big windmilling air brake (ram drag + spooled-down compressor) and the airframe is clean: without this a modern jet
+  // glided for a minute+ before slowing to approach speed. Fades out as soon as the throttle is opened; capped so it never adds sink (no lift change).
+  const jetIdleDrag = (isJet && !plane.onGround && !plane.afterburner) ? JET_IDLE_DRAG * (1 - smoothstep(0.05, 0.4, plane.throttle)) * Math.min(speed, JET_IDLE_DRAG_VCAP) * weightRatio * airDensity : 0;
+  const dragAcc = jetIdleDrag + inducedLevel + ((def.dragCoeff + gearDrag + flapDrag + brakeDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag * slipDrag * windmill) + (def.inducedK ? (def.inducedK * turnLoadI * turnLoadI * weightRatio / Math.max(0.5, airDensity)) : (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio)) + postStallDrag;   // induced drag of a turn: decel ~ k * omega^2 (independent of speed, grows with weight, thin air)
   if (speed > 0.2) {
     ax -= (plane.vx / speed) * dragAcc;
     ay -= (plane.vy / speed) * dragAcc;
@@ -1183,7 +1191,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
       if ((plane.liftGrace || 0) > 0) sagA = 0;                // just lifted off: no sink while the wheels are still leaving the runway
       if (sagA > 0 && plane.y < 400) {                         // ground effect: the cushion under the wing softens the sink in the flare
         const aglS = plane.y - sampleSurfaceHeight(plane.x, plane.z, mapId);
-        sagA *= 0.55 + 0.45 * clamp(aglS / 25, 0, 1);
+        sagA *= 0.3 + 0.7 * clamp(aglS / 40, 0, 1);
       }
     }
     const cs = Math.cos(sagA), sn = Math.sin(sagA);            // target = the nose rotated by sagA towards the belly
@@ -1247,6 +1255,13 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
   if (!plane.onGround) {
     plane.liftGrace = Math.max(0, (plane.liftGrace || 0) - dt);
+    if (hAbove <= contactH && plane.liftGrace > 0 && plane.vy > 0.3 && plane.vy >= -0.2) {
+      // just rotated off the runway and still climbing: as the nose comes up the wheels' contact height grows (the airframe pivots about the main gear),
+      // which used to re-"touch" the runway every frame, reset the take-off timer and push the plane back down (the hop-and-fight at lift-off).
+      // While climbing right after lift-off the plane simply rides up along that pivot instead.
+      plane.y = groundY + contactH + 0.02;
+      return {};
+    }
     if (hAbove <= contactH) {
       const sinkRate = Math.max(0, -plane.vy);
       const upright = nb.up.y;
@@ -1285,13 +1300,16 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     if (comp > smax) {                         // bottomed out
       hardImpact = Math.max(0, -plane.vy);
       plane.y = groundY + contactH - smax;
-      if (plane.vy < 0) plane.vy *= -0.12;
+      if (plane.vy < 0) plane.vy *= gearOut ? -0.12 : 0;      // a belly / skid does not spring back
       comp = smax;
     }
+    // belly landing (gear up / broken): the fuselage skids and DISSIPATES the impact - it never throws the aircraft back into the air
+    // (the stiff belly spring + the lift-off rule below used to make it hop, each hop landing harder, until it blew up)
+    if (!gearOut && plane.vy > BELLY_MAX_REBOUND) plane.vy = BELLY_MAX_REBOUND;
   }
   const loaded = comp > -0.04;                 // wheels (still) touching: only then do friction / steering / attitude hold apply
 
-  if (!loaded && hAbove > contactH + 0.35 && plane.vy > 0.1) {      // bounced / rotated clear of the surface
+  if (!loaded && hAbove > contactH + 0.35 && plane.vy > (gearOut ? 0.1 : 0.9 * BELLY_MAX_REBOUND) && (gearOut || fwdSpeed > effTakeoffSpeed * 0.95)) {      // bounced / rotated clear of the surface
     plane.onGround = false;
     plane.landStatus = "air";
     plane.liftGrace = 0.9;
