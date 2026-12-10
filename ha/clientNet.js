@@ -230,8 +230,8 @@ function renderPropLoopKind(sr, rnd, kind) {
   const P = {
     inline: { pulses: 50, thump: 92, body: 0.95, noise: 0.18, len: 0.032, lp: 1500, accent: 3 },
     radial: { pulses: 36, thump: 64, body: 1.25, noise: 0.12, len: 0.046, lp: 1000, accent: 9 },     // big-bore radial: deep, uneven 'pom-pom-pom' (one cylinder in nine is weaker)
-    rotary: { pulses: 63, thump: 118, body: 0.8, noise: 0.42, len: 0.020, lp: 2300, accent: 7 },    // rotary: raspy, blipped 'brrap'
-    sabre:  { pulses: 96, thump: 140, body: 0.7, noise: 0.5, len: 0.016, lp: 2900, accent: 12 }     // sleeve-valve H-24: high, ripping tear
+    rotary: { bassMix: 0.8, un: 0.35, low: 52, lowAmp: 0.8, pulses: 63, thump: 118, body: 0.8, noise: 0.42, len: 0.020, lp: 2300, accent: 7 },    // rotary: raspy, blipped 'brrap'
+    sabre:  { bassMix: 1.0, un: 0.07, low: 50, lowAmp: 0.8, pulses: 96, thump: 140, body: 0.7, noise: 0.5, len: 0.016, lp: 2900, accent: 12 }     // sleeve-valve H-24: high, ripping tear
   }[kind];
   for (let k = 0; k < P.pulses; k++) {
     const jitter = (rnd() - 0.5) * (kind === "radial" ? 0.05 : 0.03) / P.pulses;
@@ -265,53 +265,88 @@ const ENGINE_FAMILIES = {
   // thump/body/noise/len/lp: exhaust pulse shape   weak/weakAmp: one cylinder in 'weak' fires softer   jitter: irregularity   crackle: popping stubs
   // tip: blade-tip rasp 0..1 (big / fast props)   whine: supercharger / gear whine 0..1 (+ whineHz base)   idle: idle rpm fraction   gain/filt: level / brightness
   rotary:     { cyl: 9,  rpm: 1200, gear: 1.0,   blades: 2, thump: 105, body: 0.8, noise: 0.45, len: 0.020, lp: 2300, weak: 2,  weakAmp: 0.55, jitter: 0.06, blip: 0.35, tip: 0.35, whine: 0,   idle: 0.5,  gain: 0.95, filt: 1.15 },   // Le Rhone / Clerget / Oberursel: raspy, ignition-blipped 'brrap'
-  rad9s:      { cyl: 9,  rpm: 2400, gear: 0.58,  blades: 2, thump: 78,  body: 1.0, noise: 0.20, len: 0.038, lp: 1250, weak: 9,  weakAmp: 0.62, jitter: 0.05, tip: 0.35, whine: 0,   idle: 0.40, gain: 1.0,  filt: 0.95 },   // Mercury / Pegasus / Jupiter / Kotobuki / M-25: light single-row nine, lumpy and quick
-  rad9b:      { cyl: 9,  rpm: 2300, gear: 0.55,  blades: 3, thump: 58,  body: 1.3, noise: 0.14, len: 0.050, lp: 950,  weak: 9,  weakAmp: 0.62, jitter: 0.05, tip: 0.45, whine: 0,   idle: 0.38, gain: 1.05, filt: 0.88 },   // Wasp / Cyclone: big-bore slow 'pom-pom-pom'
-  rad14:      { cyl: 14, rpm: 2650, gear: 0.5,   blades: 3, thump: 68,  body: 1.15,noise: 0.16, len: 0.040, lp: 1150, weak: 14, weakAmp: 0.75, jitter: 0.03, tip: 0.5,  whine: 0,   idle: 0.40, gain: 1.0,  filt: 0.95 },   // Twin Wasp / Twin Cyclone: deep, fuller twin-row
-  rad14j:     { cyl: 14, rpm: 2700, gear: 0.6875,blades: 3, thump: 78,  body: 1.0, noise: 0.28, len: 0.034, lp: 1600, weak: 14, weakAmp: 0.70, jitter: 0.035,tip: 0.5,  whine: 0,   idle: 0.42, gain: 0.97, filt: 1.08 },   // Sakae / Kasei / Kinsei / Ha-41: short stub stacks, rawer and higher revving
-  rad14r:     { cyl: 14, rpm: 2500, gear: 0.5,   blades: 3, thump: 62,  body: 1.2, noise: 0.18, len: 0.042, lp: 1100, weak: 14, weakAmp: 0.72, jitter: 0.03, tip: 0.5,  whine: 0,   idle: 0.40, gain: 1.05, filt: 0.92 },   // M-82 / ASh-82 / M-88: heavy, rich growl (direct-injection smooth)
-  rad14g:     { cyl: 14, rpm: 2700, gear: 0.54,  blades: 3, thump: 70,  body: 1.0, noise: 0.30, len: 0.036, lp: 1500, weak: 14, weakAmp: 0.65, jitter: 0.05, tip: 0.55, whine: 0.25,whineHz: 1700, idle: 0.42, gain: 1.0, filt: 1.05 }, // BMW 801: fan-cooled, rough burble with a cooling-fan whirr
-  rad18:      { cyl: 18, rpm: 2700, gear: 0.5,   blades: 4, thump: 55,  body: 1.3, noise: 0.12, len: 0.050, lp: 1000, weak: 18, weakAmp: 0.85, jitter: 0.02, tip: 0.7,  whine: 0.3, whineHz: 900,  idle: 0.38, gain: 1.1,  filt: 0.9 },   // R-2800 / M-71 / Ha-45: smooth thunder (turbo whine where fitted)
-  rad_sleeve: { cyl: 14, rpm: 2800, gear: 0.45,  blades: 3, thump: 60,  body: 1.0, noise: 0.07, len: 0.045, lp: 850,  weak: 14, weakAmp: 0.9,  jitter: 0.015,tip: 0.3,  whine: 0,   idle: 0.40, gain: 0.95, filt: 0.8 },    // Hercules / Taurus / Centaurus sleeve valves: very smooth, soft, whooshing
-  v12_kestrel:{ cyl: 12, rpm: 3000, gear: 0.5,   blades: 2, thump: 125, body: 0.8, noise: 0.30, len: 0.022, lp: 2100, jitter: 0.03, crackle: 0.2,  bank: 1.05, tip: 0.35, whine: 0, idle: 0.42, gain: 0.95, filt: 1.1 }, // Kestrel / BMW VI / Ha-9: thin early V12
-  v12_merlin: { cyl: 12, rpm: 3000, gear: 0.477, blades: 3, thump: 105, body: 0.8, noise: 0.34, len: 0.026, lp: 2000, jitter: 0.02, crackle: 0.45, bank: 1.07, tip: 0.4,  whine: 0.2, whineHz: 1300, idle: 0.42, gain: 1.0, filt: 1.12 }, // Rolls-Royce Merlin ejector stubs: crisp crackle, popping, a hard 'rasp'
-  v12_pm:     { cyl: 12, rpm: 3000, gear: 0.479, blades: 4, thump: 100, body: 0.9, noise: 0.24, len: 0.028, lp: 1850, jitter: 0.02, crackle: 0.22, bank: 1.05, tip: 0.45, whine: 0.2, whineHz: 1200, idle: 0.42, gain: 1.0, filt: 1.05 }, // Packard Merlin (P-51): smoother, deeper, less crackle
-  v12_griffon:{ cyl: 12, rpm: 2750, gear: 0.51,  blades: 5, thump: 80,  body: 1.0, noise: 0.30, len: 0.032, lp: 1700, jitter: 0.02, crackle: 0.3,  bank: 1.05, tip: 0.5,  whine: 0.2, whineHz: 1000, idle: 0.40, gain: 1.08,filt: 1.0 },  // Griffon: deeper, bigger, slower-turning than the Merlin
-  v12_allison:{ cyl: 12, rpm: 3000, gear: 0.5,   blades: 3, thump: 120, body: 0.75,noise: 0.20, len: 0.022, lp: 2200, jitter: 0.01, crackle: 0.08, bank: 1.03, tip: 0.35, whine: 0.5, whineHz: 1500, idle: 0.42, gain: 0.95, filt: 1.1 }, // Allison V-1710: smooth 'sewing machine', gear / extension-shaft whine
-  v12_db:     { cyl: 12, rpm: 2800, gear: 0.645, blades: 3, thump: 130, body: 0.7, noise: 0.16, len: 0.020, lp: 2600, jitter: 0.008,crackle: 0.0,  bank: 1.03, tip: 0.5,  whine: 0.8, whineHz: 1800, idle: 0.42, gain: 0.95, filt: 1.2 },  // DB 601/603/605: fuel-injected, smooth, high-pitched, supercharger / gear whine
-  v12_jumo:   { cyl: 12, rpm: 2500, gear: 0.6,   blades: 3, thump: 110, body: 0.9, noise: 0.22, len: 0.028, lp: 1800, jitter: 0.02, crackle: 0.05, bank: 1.04, tip: 0.45, whine: 0.4, whineHz: 1500, idle: 0.42, gain: 1.0, filt: 1.0 },   // Jumo 210/211/213: heavy drone, slightly gruff
-  v12_ru:     { cyl: 12, rpm: 2700, gear: 0.6,   blades: 3, thump: 115, body: 0.85,noise: 0.30, len: 0.024, lp: 1900, jitter: 0.035,crackle: 0.15, bank: 1.06, tip: 0.4,  whine: 0.2, whineHz: 1400, idle: 0.42, gain: 1.0, filt: 1.05 }, // Klimov M-105 / VK-107 / AM-35 / AM-38: coarse, hard-edged, tinny
+  rad9s:      { bassMix: 1.3, un: 0.26, low: 44, lowAmp: 1.0, cyl: 9,  rpm: 2400, gear: 0.58,  blades: 2, thump: 78,  body: 1.0, noise: 0.20, len: 0.038, lp: 1250, weak: 9,  weakAmp: 0.62, jitter: 0.05, tip: 0.35, whine: 0,   idle: 0.40, gain: 1.0,  filt: 0.95 },   // Mercury / Pegasus / Jupiter / Kotobuki / M-25: light single-row nine, lumpy and quick
+  rad9b:      { bassMix: 1.9, un: 0.28, low: 34, lowAmp: 1.3, cyl: 9,  rpm: 2300, gear: 0.55,  blades: 3, thump: 58,  body: 1.3, noise: 0.14, len: 0.050, lp: 950,  weak: 9,  weakAmp: 0.62, jitter: 0.05, tip: 0.45, whine: 0,   idle: 0.38, gain: 1.05, filt: 0.88 },   // Wasp / Cyclone: big-bore slow 'pom-pom-pom'
+  rad14:      { bassMix: 1.7, un: 0.22, low: 36, lowAmp: 1.2, cyl: 14, rpm: 2650, gear: 0.5,   blades: 3, thump: 68,  body: 1.15,noise: 0.16, len: 0.040, lp: 1150, weak: 14, weakAmp: 0.75, jitter: 0.03, tip: 0.5,  whine: 0,   idle: 0.40, gain: 1.0,  filt: 0.95 },   // Twin Wasp / Twin Cyclone: deep, fuller twin-row
+  rad14j:     { bassMix: 1.4, un: 0.22, low: 40, lowAmp: 1.0, cyl: 14, rpm: 2700, gear: 0.6875,blades: 3, thump: 78,  body: 1.0, noise: 0.28, len: 0.034, lp: 1600, weak: 14, weakAmp: 0.70, jitter: 0.035,tip: 0.5,  whine: 0,   idle: 0.42, gain: 0.97, filt: 1.08 },   // Sakae / Kasei / Kinsei / Ha-41: short stub stacks, rawer and higher revving
+  rad14r:     { bassMix: 1.9, un: 0.22, low: 34, lowAmp: 1.3, cyl: 14, rpm: 2500, gear: 0.5,   blades: 3, thump: 62,  body: 1.2, noise: 0.18, len: 0.042, lp: 1100, weak: 14, weakAmp: 0.72, jitter: 0.03, tip: 0.5,  whine: 0,   idle: 0.40, gain: 1.05, filt: 0.92 },   // M-82 / ASh-82 / M-88: heavy, rich growl (direct-injection smooth)
+  rad14g:     { bassMix: 1.5, un: 0.26, low: 38, lowAmp: 1.1, cyl: 14, rpm: 2700, gear: 0.54,  blades: 3, thump: 70,  body: 1.0, noise: 0.30, len: 0.036, lp: 1500, weak: 14, weakAmp: 0.65, jitter: 0.05, tip: 0.55, whine: 0.25,whineHz: 1700, idle: 0.42, gain: 1.0, filt: 1.05 }, // BMW 801: fan-cooled, rough burble with a cooling-fan whirr
+  rad18:      { bassMix: 2.1, un: 0.18, low: 32, lowAmp: 1.4, cyl: 18, rpm: 2700, gear: 0.5,   blades: 4, thump: 55,  body: 1.3, noise: 0.12, len: 0.050, lp: 1000, weak: 18, weakAmp: 0.85, jitter: 0.02, tip: 0.7,  whine: 0.3, whineHz: 900,  idle: 0.38, gain: 1.1,  filt: 0.9 },   // R-2800 / M-71 / Ha-45: smooth thunder (turbo whine where fitted)
+  rad_sleeve: { bassMix: 1.6, un: 0.10, low: 34, lowAmp: 1.1, cyl: 14, rpm: 2800, gear: 0.45,  blades: 3, thump: 60,  body: 1.0, noise: 0.07, len: 0.045, lp: 850,  weak: 14, weakAmp: 0.9,  jitter: 0.015,tip: 0.3,  whine: 0,   idle: 0.40, gain: 0.95, filt: 0.8 },    // Hercules / Taurus / Centaurus sleeve valves: very smooth, soft, whooshing
+  v12_kestrel:{ bassMix: 1.0, un: 0.14, low: 55, lowAmp: 0.8, cyl: 12, rpm: 3000, gear: 0.5,   blades: 2, thump: 125, body: 0.8, noise: 0.30, len: 0.022, lp: 2100, jitter: 0.03, crackle: 0.2,  bank: 1.05, tip: 0.35, whine: 0, idle: 0.42, gain: 0.95, filt: 1.1 }, // Kestrel / BMW VI / Ha-9: thin early V12
+  v12_merlin: { bassMix: 1.3, un: 0.16, low: 48, lowAmp: 1.0, cyl: 12, rpm: 3000, gear: 0.477, blades: 3, thump: 105, body: 0.8, noise: 0.34, len: 0.026, lp: 2000, jitter: 0.02, crackle: 0.45, bank: 1.07, tip: 0.4,  whine: 0.2, whineHz: 1300, idle: 0.42, gain: 1.0, filt: 1.12 }, // Rolls-Royce Merlin ejector stubs: crisp crackle, popping, a hard 'rasp'
+  v12_pm:     { bassMix: 1.5, un: 0.14, low: 44, lowAmp: 1.1, cyl: 12, rpm: 3000, gear: 0.479, blades: 4, thump: 100, body: 0.9, noise: 0.24, len: 0.028, lp: 1850, jitter: 0.02, crackle: 0.22, bank: 1.05, tip: 0.45, whine: 0.2, whineHz: 1200, idle: 0.42, gain: 1.0, filt: 1.05 }, // Packard Merlin (P-51): smoother, deeper, less crackle
+  v12_griffon:{ bassMix: 1.7, un: 0.14, low: 40, lowAmp: 1.2, cyl: 12, rpm: 2750, gear: 0.51,  blades: 5, thump: 80,  body: 1.0, noise: 0.30, len: 0.032, lp: 1700, jitter: 0.02, crackle: 0.3,  bank: 1.05, tip: 0.5,  whine: 0.2, whineHz: 1000, idle: 0.40, gain: 1.08,filt: 1.0 },  // Griffon: deeper, bigger, slower-turning than the Merlin
+  v12_allison:{ bassMix: 1.2, un: 0.10, low: 50, lowAmp: 0.9, cyl: 12, rpm: 3000, gear: 0.5,   blades: 3, thump: 120, body: 0.75,noise: 0.20, len: 0.022, lp: 2200, jitter: 0.01, crackle: 0.08, bank: 1.03, tip: 0.35, whine: 0.5, whineHz: 1500, idle: 0.42, gain: 0.95, filt: 1.1 }, // Allison V-1710: smooth 'sewing machine', gear / extension-shaft whine
+  v12_db:     { bassMix: 1.0, un: 0.08, low: 52, lowAmp: 0.8, cyl: 12, rpm: 2800, gear: 0.645, blades: 3, thump: 130, body: 0.7, noise: 0.16, len: 0.020, lp: 2600, jitter: 0.008,crackle: 0.0,  bank: 1.03, tip: 0.5,  whine: 0.8, whineHz: 1800, idle: 0.42, gain: 0.95, filt: 1.2 },  // DB 601/603/605: fuel-injected, smooth, high-pitched, supercharger / gear whine
+  v12_jumo:   { bassMix: 1.5, un: 0.12, low: 44, lowAmp: 1.1, cyl: 12, rpm: 2500, gear: 0.6,   blades: 3, thump: 110, body: 0.9, noise: 0.22, len: 0.028, lp: 1800, jitter: 0.02, crackle: 0.05, bank: 1.04, tip: 0.45, whine: 0.4, whineHz: 1500, idle: 0.42, gain: 1.0, filt: 1.0 },   // Jumo 210/211/213: heavy drone, slightly gruff
+  v12_ru:     { bassMix: 1.3, un: 0.16, low: 46, lowAmp: 1.0, cyl: 12, rpm: 2700, gear: 0.6,   blades: 3, thump: 115, body: 0.85,noise: 0.30, len: 0.024, lp: 1900, jitter: 0.035,crackle: 0.15, bank: 1.06, tip: 0.4,  whine: 0.2, whineHz: 1400, idle: 0.42, gain: 1.0, filt: 1.05 }, // Klimov M-105 / VK-107 / AM-35 / AM-38: coarse, hard-edged, tinny
   sabre:      { cyl: 24, rpm: 3700, gear: 0.274, blades: 4, thump: 140, body: 0.7, noise: 0.50, len: 0.016, lp: 2900, jitter: 0.02, crackle: 0.1,  bank: 1.04, tip: 0.8,  whine: 0.2, whineHz: 2200, idle: 0.38, gain: 1.05, filt: 1.25 }  // Napier Sabre: the ripping H-24 tear, huge slow propeller
 };
 const ENGINE_FAMILY_KEYS = Object.keys(ENGINE_FAMILIES);
 const BLADE_COUNTS = [2, 3, 4, 5, 6];
 
 function renderEngineFamily(sr, rnd, F) {
+  // The loop holds whole firing CYCLES (2 crank revolutions, 'cyl' pulses each). Every cylinder keeps its own strength / pitch from cycle to cycle,
+  // so the sound has real low-frequency content at the cycle rate and its harmonics (the burble / thump of a radial, the body of a V12)
+  // instead of just a high buzz at the firing rate.
   const n = sr, d = new Float32Array(n);
-  const N = Math.max(8, Math.round(F.cyl * REF_RPM / 120));
-  for (let k = 0; k < N; k++) {
-    const jitter = (rnd() - 0.5) * F.jitter / N;
-    let amp = (0.92 + rnd() * 0.16) * (k % 3 === 0 ? 1.05 : 0.98);
-    if (F.weak && k % F.weak === 0) amp *= F.weakAmp;
-    if (F.blip) {                                   // rotary: the pilot blips the ignition - alternate pulses and the odd dropout
-      amp *= (k % 2 === 0 ? 1.0 : 0.55) * (0.7 + 0.5 * Math.abs(Math.sin(k * 0.9)));
-      if (rnd() < F.blip * 0.12) amp *= 0.15;
-    }
-    const f0 = F.thump * (F.bank && k % 2 ? F.bank : 1);   // V engines: the two banks sound a touch different
-    const start = Math.floor((k / N + jitter) * sr);
-    const len = Math.floor(F.len * sr);
-    const pop = F.crackle && rnd() < F.crackle * 0.35;
-    for (let j = 0; j < len; j++) {
-      const t = j / sr;
-      let v = (rnd() * 2 - 1) * F.noise * Math.exp(-t / 0.0045);
-      v += Math.sin(2 * Math.PI * f0 * t) * Math.exp(-t / 0.011) * F.body;
-      v += Math.sin(2 * Math.PI * f0 * 2.04 * t + 0.6) * Math.exp(-t / 0.007) * 0.5;
-      v += Math.sin(2 * Math.PI * f0 * 3.3 * t + 1.1) * Math.exp(-t / 0.005) * 0.32;
-      if (pop) v += (rnd() * 2 - 1) * 0.9 * Math.exp(-t / 0.0012);
-      d[(start + j + n) % n] += v * amp;
+  const cycles = Math.round(REF_RPM / 120);               // 17 cycles per second at the reference rpm
+  const cyl = Math.max(4, F.cyl);
+  const un = F.un !== undefined ? F.un : 0.15;
+  const cAmp = [], cF = [], cT = [];
+  for (let c = 0; c < cyl; c++) {
+    cAmp.push(1 + un * (rnd() * 2 - 1));
+    cF.push(1 + 0.12 * (rnd() * 2 - 1));
+    cT.push((rnd() * 2 - 1) * 0.0006);
+  }
+  if (F.weak) cAmp[0] *= F.weakAmp;
+  const low = F.low || 42, lowAmp = F.lowAmp !== undefined ? F.lowAmp : 0.9;
+  for (let cy = 0; cy < cycles; cy++) {
+    for (let c = 0; c < cyl; c++) {
+      const k = cy * cyl + c;
+      const N = cycles * cyl;
+      const jitter = (rnd() - 0.5) * F.jitter / N + cT[c];
+      let amp = cAmp[c] * (0.96 + rnd() * 0.08);
+      if (F.blip) {                                   // rotary: the pilot blips the ignition - alternate pulses and the odd dropout
+        amp *= (k % 2 === 0 ? 1.0 : 0.55) * (0.7 + 0.5 * Math.abs(Math.sin(k * 0.9)));
+        if (rnd() < F.blip * 0.12) amp *= 0.15;
+      }
+      const f0 = F.thump * cF[c] * (F.bank && c % 2 ? F.bank : 1);   // V engines: the two banks sound a touch different
+      const start = Math.floor((k / N + jitter) * sr);
+      const len = Math.floor(Math.max(F.len, 0.045) * sr);
+      const pop = F.crackle && rnd() < F.crackle * 0.35;
+      for (let j = 0; j < len; j++) {
+        const t = j / sr;
+        let v = (rnd() * 2 - 1) * F.noise * Math.exp(-t / 0.0045);
+        v += Math.sin(2 * Math.PI * f0 * t) * Math.exp(-t / 0.011) * F.body;
+        v += Math.sin(2 * Math.PI * f0 * 2.04 * t + 0.6) * Math.exp(-t / 0.007) * 0.5;
+        v += Math.sin(2 * Math.PI * f0 * 3.3 * t + 1.1) * Math.exp(-t / 0.005) * 0.32 * Math.exp(-t / 0.02);
+        v += Math.sin(2 * Math.PI * low * cF[c] * t) * Math.exp(-t / 0.016) * lowAmp;      // exhaust-column boom: the deep part of every firing
+        if (pop) v += (rnd() * 2 - 1) * 0.9 * Math.exp(-t / 0.0012);
+        d[(start + j + n) % n] += v * amp;
+      }
     }
   }
   dspLowpass(d, F.lp, sr);
+  // sustained engine BODY: the low harmonics of the firing cycle (17 Hz x k at the reference rpm), phase-locked to the loop so it never clicks.
+  // Pulses alone only carry energy at the (high) firing rate - that is what made the engines sound like thin drones.
+  // body level is set against the energy the pulses carry ABOVE 130 Hz: bassMix 1.25 = about half the sound below 130 Hz, more = deeper
+  const hiPart = dspHighpass(Float32Array.from(d), 130, sr);
+  let e = 0; for (let i = 0; i < n; i++) e += hiPart[i] * hiPart[i];
+  const ratio = (F.bassMix !== undefined ? F.bassMix : 1.2) * 0.8;          // wanted low : rest energy ratio
+  const pr = Math.sqrt(e / n);
+  const mix = Math.sqrt(ratio) * pr * 1.4142 / 1.45;
+  const W = [0.55, 1.0, 0.9, 0.7, 0.5, 0.35];
+  const ph = W.map(() => rnd() * 6.2832);
+  const modPh = rnd() * 6.2832;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    let b = 0;
+    for (let k = 0; k < W.length; k++) b += W[k] * Math.sin(2 * Math.PI * cycles * (k + 1) * t + ph[k]);
+    b *= 0.62 + 0.38 * Math.sin(2 * Math.PI * cycles * t * (F.cyl >= 14 ? 2 : 1) + modPh);   // the cylinders' unevenness pumps the body
+    d[i] += b * mix * 0.45;
+  }
   return dspLevel(dspNormalize(d, 0.8), 0.26);
 }
 
@@ -425,6 +460,7 @@ function propSpecFor(id) {
 //   spool              : how slowly the engine winds up / down (1 = default; Jumo 004 and Nene lag, modern turbofans answer fast)
 //   ab / abLo          : afterburner level (0 = none) and how deep its roar sits
 // ---------------------------------------------------------------------------
+const JET_WHINE_PITCH = 0.78;     // scales every jet whine frequency (lower = less shrill)
 const JET_FAMILIES = {
   nene:     { gain: 1.10, filt: 0.80, hiss: 0.60, w0: 520,  w1: 900,  r: [1, 2.0, 3.0],  wg: [1, 0.50, 0.20], wl: 1.6, throb: [5, 0.03],   spool: 1.6, ab: 1.0, abLo: 300 },   // centrifugal (Nene / Derwent / Goblin / VK-1 / J33): rolling 'whoosh' and a strong low howl
   jumo004:  { gain: 1.15, filt: 0.72, hiss: 0.55, w0: 430,  w1: 700,  r: [1, 1.5, 2.5],  wg: [1, 0.70, 0.40], wl: 1.1, throb: [7, 0.05],   spool: 2.0, ab: 0,   abLo: 300 },   // Jumo 004 / BMW 003 / RD-10: wheezing, raspy, flutters, spools very slowly
@@ -529,6 +565,7 @@ export function engineProfile(def) {
     prof.gain = F.gain;
     prof.filt = F.filt;
     prof.rate = 1; prof.chop = 1;
+    prof.bass = F.bassK !== undefined ? F.bassK : (/^rad9b|^rad14|^rad18|^rad_sleeve|^v12_griffon|^sabre/.test(famKey) ? 0.75 : famKey === 'rotary' ? 0.35 : 0.5);
     prof.pusher = o.pusher ? 1 : 0; prof.contra = o.contra ? 1 : 0;
     if (o.single) { prof.twin = 0; prof.quad = 0; }
   } else {
@@ -820,6 +857,7 @@ function createAudioEngine() {
   // Continuous local engine nodes (Prop + Jet + wind + Stall Buffet)
   let engInit = false;
   let propSrc = null, propFilter = null, propGain = null, propChopFilter = null, propChopGain = null;
+  let propBass = null;
   let bladeBufs = null, bladeSrcs = null, bladeG = null, propWhineOsc = null, propWhineGain = null;
   let nearBladeSrcs = null, nearBladeG = null, nearBladeFilter = null, nearBladeGain = null;
   let jetSrc = null, jetFilter = null, jetGain = null, jetHissFilter = null, jetHissGain = null;
@@ -985,8 +1023,11 @@ function createAudioEngine() {
 
     // 1. Local piston engine: exhaust-pulse loop (pitch = RPM) + prop wash + RPM hunting
     propFilter = biquad("lowpass", 900, 0.8);
+    propBass = biquad("lowshelf", 220, 0.7);      // body of the engine: boosted for big radials / heavy bombers
+    propBass.gain.value = 4;
     propGain = gainNode(0);
-    propFilter.connect(propGain);
+    propFilter.connect(propBass);
+    propBass.connect(propGain);
     propGain.connect(engBus);
     propSrcs = {}; propKindG = {}; propSrcsB = {}; propKindGB = {};
     propTwinGain = gainNode(0);          // second engine of twins / quads, slightly detuned -> beating between the engines
@@ -1348,9 +1389,9 @@ function createAudioEngine() {
       jetHissGain.gain.setTargetAtTime((0.002 + thr * thr * 0.025) * J.hiss, t, tau);
 
       const hasW = J.w0 !== undefined;
-      const whine = hasW ? (J.w0 + thr * J.w1 + spd * 160) : (760 + thr * 1750 + spd * 160) * J.whine;
+      const whine = (hasW ? (J.w0 + thr * J.w1 + spd * 160) : (760 + thr * 1750 + spd * 160) * J.whine) * JET_WHINE_PITCH;
       const rr = J.r || [1, 1.986, 3.02], wgs = J.wg || [1, 0.55, 0.3];
-      jetWhineOscs.forEach((o, i) => { o.frequency.setTargetAtTime(whine * rr[i], t, 0.14 * (J.spool || 1)); jetWhinePg[i].gain.setTargetAtTime(wgs[i], t, 0.2); });
+      jetWhineOscs.forEach((o, i) => { o.frequency.setTargetAtTime(whine * rr[i], t, 0.14 * (J.spool || 1)); jetWhinePg[i].gain.setTargetAtTime(wgs[i] * (i === 2 ? 0.55 : 1), t, 0.2); });
       const wLvl = hasW ? (0.003 + thr * 0.009) * (0.6 + 0.4 * J.wl) * (0.7 + 0.3 * J.wl) : (0.003 + thr * 0.009) * (0.6 + 0.4 * J.whine);
       jetWhineGain.gain.setTargetAtTime(wLvl, t, 0.12 * (J.spool || 1));
       // roughness / flutter (strongest around idle and part power, smoothed out at full thrust)
@@ -1378,8 +1419,9 @@ function createAudioEngine() {
       const idleF = (prof && prof.idle) || 0.4;
       const rpmFrac = clamp(idleF + (1 - idleF) * Math.pow(thr, 0.75) + spd * 0.06, 0.2, 1.12);
       const heavyK = isHeavy && !(prof && prof.engRpm) ? 0.8 : 1;
-      const engRate = rpmFrac * ((prof && prof.rpmK) || 1.3) * heavyK;
-      const bladeRate = rpmFrac * ((prof && prof.bladeK) || 1.0) * heavyK;
+      const bigK = prof && prof.quad ? 0.86 : prof && prof.twin ? 0.93 : 1;          // big multi-engine bombers turn slow and low
+      const engRate = rpmFrac * ((prof && prof.rpmK) || 1.3) * heavyK * bigK;
+      const bladeRate = rpmFrac * ((prof && prof.bladeK) || 1.0) * heavyK * bigK;
       for (const k of ENGINE_FAMILY_KEYS) {
         propSrcs[k].playbackRate.setTargetAtTime(engRate, t, 0.09);
         propSrcsB[k].playbackRate.setTargetAtTime(engRate * (prof && prof.quad ? 1.045 : 1.032), t, 0.09);
@@ -1388,12 +1430,13 @@ function createAudioEngine() {
       }
       propTwinGain.gain.setTargetAtTime(prof && prof.twin ? (prof.quad ? 0.85 : 0.7) : 0, t, 0.15);
       const tip = prof && prof.tip !== undefined ? prof.tip : 0.4;
-      propFilter.frequency.setTargetAtTime((520 + thr * 1500 + spd * 300) * ((prof && prof.filt) || 1), t, 0.08);
+      propFilter.frequency.setTargetAtTime((380 + thr * 900 + spd * 200) * (0.85 + 0.15 * ((prof && prof.filt) || 1)), t, 0.08);
+      propBass.gain.setTargetAtTime(2 + 7 * clamp(((prof && prof.bass) || 0.4) * (prof && prof.quad ? 1.6 : prof && prof.twin ? 1.25 : 1), 0, 1.3), t, 0.2);
       propGain.gain.setTargetAtTime((0.16 + thr * 0.17) * (prof && prof.twin ? 0.78 : 1) * ((prof && prof.gain) || 1), t, 0.07);
       const nb = (prof && prof.blades) || 3;
       for (const b of BLADE_COUNTS) { bladeSrcs[b].playbackRate.setTargetAtTime(bladeRate, t, 0.09); bladeG[b].gain.setTargetAtTime(b === nb ? 1 : 0, t, 0.12); }
-      propChopFilter.frequency.setTargetAtTime(500 + tip * 1500 + thr * 600 + spd * 500, t, 0.08);
-      propChopGain.gain.setTargetAtTime((0.025 + thr * 0.075 + tip * (0.01 + 0.03 * Math.max(thr, spd))) * (prof && prof.twin ? 0.85 : 1), t, 0.08);
+      propChopFilter.frequency.setTargetAtTime(260 + tip * 700 + thr * 300 + spd * 300, t, 0.08);
+      propChopGain.gain.setTargetAtTime((0.07 + thr * 0.17 + tip * (0.02 + 0.05 * Math.max(thr, spd))) * (prof && prof.quad ? 1.25 : 1), t, 0.08);
       const wh = (prof && prof.whine) || 0;
       propWhineOsc.frequency.setTargetAtTime(((prof && prof.whineHz) || 1400) * rpmFrac, t, 0.1);
       propWhineGain.gain.setTargetAtTime(wh * (0.002 + thr * 0.006), t, 0.12);
@@ -1432,9 +1475,9 @@ function createAudioEngine() {
       nearBladeSrcs[b].playbackRate.setTargetAtTime(clamp(nBlade, 0.25, 2.8), t, 0.07);
       nearBladeG[b].gain.setTargetAtTime(b === (pp.blades || 3) ? 1 : 0, t, 0.15);
     }
-    nearBladeFilter.frequency.setTargetAtTime(clamp((700 + (pp.tip ?? 0.4) * 1800) * propDoppler, 400, 3200), t, 0.07);
-    nearBladeGain.gain.setTargetAtTime(pLvl * 0.07 * (0.7 + 0.6 * (pp.tip ?? 0.4)), t, 0.08);
-    nearPropFilter.frequency.setTargetAtTime(clamp(900 * propDoppler * (pp.filt || 1), 350, 2200), t, 0.07);
+    nearBladeFilter.frequency.setTargetAtTime(clamp((320 + (pp.tip ?? 0.4) * 800) * propDoppler, 250, 1800), t, 0.07);
+    nearBladeGain.gain.setTargetAtTime(pLvl * 0.16 * (0.8 + 0.5 * (pp.tip ?? 0.4)), t, 0.08);
+    nearPropFilter.frequency.setTargetAtTime(clamp(620 * propDoppler * (0.85 + 0.15 * (pp.filt || 1)), 280, 1600), t, 0.07);
     nearPropGain.gain.setTargetAtTime(pLvl * 0.10 * (pp.twin ? 1.15 : 1), t, 0.08);
 
     nearJetSrc.playbackRate.setTargetAtTime(clamp(0.85 + 0.15 * jetDoppler, 0.7, 1.3), t, 0.08);
@@ -1444,7 +1487,7 @@ function createAudioEngine() {
     nearJetHissGain.gain.setTargetAtTime(jLvl * br * 0.02 * jj.hiss, t, 0.08);
 
     const nW = jj.w0 !== undefined ? (jj.w0 + 0.6 * jj.w1) : 1300 * jj.whine;       // heard at ~60% power
-    const whine = clamp(nW * jetDoppler, 560, 3600);
+    const whine = clamp(nW * jetDoppler * JET_WHINE_PITCH, 440, 2800);
     nearWhineOscs.forEach((o, i) => o.frequency.setTargetAtTime(whine * (i === 0 ? 1 : (jj.r ? jj.r[1] : 2.01)), t, 0.06));
     nearJetWhineGain.gain.setTargetAtTime(jLvl * 0.008 * (0.6 + 0.4 * jj.whine), t, 0.08);
 
