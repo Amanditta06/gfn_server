@@ -4,6 +4,7 @@
 // =========================================================================
 
 import { REALPERF } from "./realperf.js";
+import { REAL_PAYLOAD } from "./payloadReal.js";
 import { buildTerrainGrid, TERRAIN_SEGS, TERRAIN_HALF } from "./mapterrain.js";
 
 export const HA_CONFIG = {
@@ -1481,6 +1482,72 @@ Object.assign(MISSILE_TYPES, {
     damage: 395, blastRadius: 19, chaffResist: 0.47, multipathSens: 0.85, cloudSens: 0.67,
     pros: "Dual-pulse 5.5s rocket motor maintains lethal speed at long range",
     cons: "Wide high-speed turn arc — hard low-altitude turns can dodge it"
+  },
+
+  // --- missiles of the real payload table (payloadReal.js) ---
+  redtop: {
+    id: "redtop", name: "Red Top / Firestreak", nation: "britain", guidance: "ir", allAspect: false,
+    price: 0, maxRange: 1900, lockConeCos: 0.955, lockTimeSec: 1.5,
+    burnSec: 2.0, speed: 470, turnRate: 1.0, gimbalCos: 0.62, lifeSec: 8.0,
+    damage: 290, blastRadius: 15, flareResist: 0.10, heatSensitivity: 1.0,
+    pros: "Big warhead • Lightning's only missile, fired from the fuselage pylons",
+    cons: "Heavy 1960s seeker • Mostly rear-aspect, easy to flare"
+  },
+  fireflash: {
+    id: "fireflash", name: "Fireflash (beam rider)", nation: "britain", guidance: "radar", illum: "semi", allAspect: true,
+    price: 0, maxRange: 2300, lockConeCos: 0.95, lockTimeSec: 1.8,
+    burnSec: 2.0, speed: 520, turnRate: 0.9, gimbalCos: 0.62, lifeSec: 8.5,
+    damage: 300, blastRadius: 15, chaffResist: 0.2, multipathSens: 1.3, cloudSens: 1.0,
+    pros: "Britain's first air-to-air missile • Guided by the launcher's radar beam",
+    cons: "The launcher must keep its nose on the target • Sluggish, short range"
+  },
+  r40rd: {
+    id: "r40rd", name: "R-40RD Acrid", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
+    price: 0, maxRange: 4300, lockConeCos: 0.95, lockTimeSec: 1.8,
+    burnSec: 4.2, speed: 650, turnRate: 0.95, gimbalCos: 0.6, lifeSec: 15.0,
+    damage: 450, blastRadius: 21, chaffResist: 0.26, multipathSens: 1.25, cloudSens: 0.95,
+    pros: "Huge 475 kg bomber-killer • Long reach for the MiG-25",
+    cons: "Barely turns • Fighters can out-turn it easily"
+  },
+  r33: {
+    id: "r33", name: "R-33 Amos", nation: "ussr", guidance: "radar", illum: "term", allAspect: true,
+    price: 7200, maxRange: 4900, lockConeCos: 0.95, lockTimeSec: 1.6,
+    burnSec: 5.8, speed: 770, turnRate: 1.15, gimbalCos: 0.58, lifeSec: 16.5,
+    damage: 430, blastRadius: 20, chaffResist: 0.34, multipathSens: 1.05, cloudSens: 0.84,
+    pros: "MiG-31's long-range interceptor missile • Goes active near the target",
+    cons: "Heavy • Weak against hard-turning fighters"
+  },
+  pl8: {
+    id: "pl8", name: "PL-8 (Python 3)", nation: "china", guidance: "ir", allAspect: true,
+    price: 4600, maxRange: 2500, lockConeCos: 0.92, lockTimeSec: 1.0,
+    burnSec: 2.8, speed: 570, turnRate: 1.9, gimbalCos: 0.5, lifeSec: 9.5,
+    damage: 320, blastRadius: 16, flareResist: 0.30, heatSensitivity: 0.76,
+    pros: "All-aspect lock • China's standard dogfight missile of the 1990s-2000s",
+    cons: "Can be pre-flared in head-on merges"
+  },
+  pl11: {
+    id: "pl11", name: "PL-11 (Aspide)", nation: "china", guidance: "radar", illum: "semi", allAspect: true,
+    price: 4000, maxRange: 3500, lockConeCos: 0.95, lockTimeSec: 1.4,
+    burnSec: 3.2, speed: 640, turnRate: 1.5, gimbalCos: 0.55, lifeSec: 12.5,
+    damage: 360, blastRadius: 18, chaffResist: 0.3, multipathSens: 1.0, cloudSens: 0.9,
+    pros: "Semi-active medium range for the J-8B",
+    cons: "The launcher must keep illuminating the target"
+  },
+  pl12: {
+    id: "pl12", name: "PL-12 (SD-10)", nation: "china", guidance: "radar", illum: "active", allAspect: true,
+    price: 8600, maxRange: 4000, lockConeCos: 0.875, lockTimeSec: 1.0,
+    burnSec: 3.8, speed: 700, turnRate: 1.95, gimbalCos: 0.5, lifeSec: 13.5,
+    damage: 380, blastRadius: 18, chaffResist: 0.42, multipathSens: 0.95, cloudSens: 0.75,
+    pros: "China's first active radar missile • Fire and forget",
+    cons: "Shorter range than PL-15"
+  },
+  aam5: {
+    id: "aam5", name: "Type 04 AAM-5", nation: "japan", guidance: "ir", allAspect: true,
+    price: 8600, maxRange: 2900, lockConeCos: 0.89, lockTimeSec: 0.72,
+    burnSec: 3.3, speed: 630, turnRate: 2.4, gimbalCos: 0.38, lifeSec: 10.5,
+    damage: 345, blastRadius: 16, flareResist: 0.46, heatSensitivity: 0.62,
+    pros: "Thrust-vectoring, very high off-boresight • Strong flare rejection",
+    cons: "Short burn • Best inside 2.4 km"
   }
 });
 
@@ -1949,6 +2016,44 @@ function buildGunnersForBomber(tier, heavyBomber, isJet) {
   return turrets;
 }
 
+// ---------- real payloads (payloadReal.js): explicit stations, weapon pools, missile counts and bomb weight ----------
+function resolveRealMissiles(rp, legacy) {
+  const irPool = (rp.ir || []).filter((id) => Boolean(MISSILE_TYPES[id]));
+  const radPool = (rp.rd || []).filter((id) => Boolean(MISSILE_TYPES[id]));
+  const ir = irPool[0] || null, rad = radPool[0] || null;
+  return {
+    irPool, radPool,
+    irMissileType: ir, irMissileCount: ir ? (rp.ni || 0) : 0,
+    radarMissileType: rad, radarMissileCount: rad ? (rp.nr || 0) : 0,
+    // flares / chaff stay as before (an aircraft that now has missiles but had none gets the era's standard dispenser)
+    flares: legacy.flares || ((ir || rad) ? 12 : 0)
+  };
+}
+function resolveRealBombs(rp, roleClass) {
+  const st = rp.st || [];
+  const pool = (rp.b || []).filter((id) => Boolean(BOMB_TYPES[id]));
+  let bombStations = 0, bayStations = 0;
+  for (const g of st) {
+    if (!g.a || !g.a.includes("b")) continue;
+    const n = g.g === "w" ? 2 : g.g === "bay" ? (g.n || 1) : 1;
+    bombStations += n; if (g.g === "bay") bayStations += n;
+  }
+  if (pool.length === 0 || bombStations === 0 || !(rp.kg > 0)) {
+    return { bombPool: [], allowCleanBombs: true, defaultBombType: "none", bombCapacityKg: 0, maxBombHardpoints: 0, bombBayFrac: 0,
+      bombCount: 0, bombDamage: 0, bombRadius: 0, defaultBombMass: 0, defaultBombDrag: 0 };
+  }
+  const maxHp = Math.min(bombStations, rp.nb || bombStations);
+  const allowCleanBombs = roleClass !== "bomber";
+  const defaultBombType = allowCleanBombs ? "none" : pool[0];
+  const spec = resolveBombLoadoutSpec({ bombPool: pool, allowCleanBombs, defaultBombType, bombCapacityKg: rp.kg, maxBombHardpoints: maxHp }, defaultBombType);
+  return {
+    bombPool: pool, allowCleanBombs, defaultBombType,
+    bombCapacityKg: rp.kg, maxBombHardpoints: maxHp,
+    bombBayFrac: maxHp > 0 ? Math.min(1, bayStations / maxHp) : 0,
+    bombCount: spec.count, bombDamage: spec.damage, bombRadius: spec.radius, defaultBombMass: spec.unitMass, defaultBombDrag: spec.unitDrag
+  };
+}
+
 function resolveNationMissileDefaults(nation, roleClass, tier, cfg) {
   let irPool = Array.isArray(cfg.irPool) ? cfg.irPool.slice() : null;
   let radPool = Array.isArray(cfg.radPool) ? cfg.radPool.slice() : null;
@@ -2099,8 +2204,9 @@ function makeAircraft(cfg) {
     ? buildGunnersForBomber(tier, isHeavyBomber, isJet)
     : (cfg.gunners || []);
 
-  const msl = resolveNationMissileDefaults(cfg.nation, roleClass, tier, cfg);
-  const bombInfo = resolveNationBombDefaults(cfg.nation, roleClass, tier, shape, cfg);
+  const realPl = REAL_PAYLOAD[cfg.id] || null;
+  const msl = realPl ? resolveRealMissiles(realPl, resolveNationMissileDefaults(cfg.nation, roleClass, tier, cfg)) : resolveNationMissileDefaults(cfg.nation, roleClass, tier, cfg);
+  const bombInfo = realPl ? resolveRealBombs(realPl, roleClass) : resolveNationBombDefaults(cfg.nation, roleClass, tier, shape, cfg);
 
   const stepIdx = cfg.stepIdx || 0;
   const xpCost = isPremium ? 0 : (cfg.xpCost !== undefined ? cfg.xpCost : (TREE_XP_COST[stepIdx] || 175000));
@@ -2181,6 +2287,7 @@ function makeAircraft(cfg) {
     gunners,
     ...bombInfo,
     ...msl,
+    stationLayout: realPl ? realPl.st : null,
     pros: cfg.pros || (isJet ? "Jet speed & climb • Custom missile/bomb payloads" : isBomber ? "High-altitude airspawn • Custom bomb loadouts" : "Responsive prop agility"),
     cons: cfg.cons || (isJet && tier === 5 ? "Sluggish early turbine spool-up • High stall speed" : isJet ? "High stall speed • Higher repair cost" : "Slower than jet aircraft")
   };
@@ -2773,7 +2880,8 @@ export const LOCK_CONE_DEG = {
   aim9b: 14, r3s: 14, ir_early: 16, aim9j: 18, pl5b: 18, ir_mid: 19, r60: 20, r60m: 23, aim9l: 24, ir_modern: 25, sraam: 32, aam3: 30,
   aim9x: 38, pl10: 38, r73: 40, irist: 40,
   aim7e: 22, radar_sarh: 23, r24r: 24, radar_phoenix: 24, aim54a: 24, skyflash: 25, aim7m: 26, r27er: 28,
-  radar_modern: 30, aim120c: 32, r77: 32, aam4: 32, meteor: 34, pl15: 34
+  radar_modern: 30, aim120c: 32, r77: 32, aam4: 32, meteor: 34, pl15: 34,
+  redtop: 16, pl8: 25, aam5: 40, fireflash: 18, r40rd: 22, r33: 24, pl11: 24, pl12: 31
 };
 for (const [mid, deg] of Object.entries(LOCK_CONE_DEG)) {
   if (MISSILE_TYPES[mid]) MISSILE_TYPES[mid].lockConeCos = Math.cos((deg * LOCK_CONE_SCALE * Math.PI) / 180);
