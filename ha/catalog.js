@@ -787,18 +787,14 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
 
     // Smooth, continuous ramps (buffet starts early and builds) instead of a single threshold line.
     const aoaStallTarget = smoothstep(aCrit * 0.80, aCrit * 1.32, absAoa);
-    const speedStallRaw = 1 - smoothstep(0.78, 1.15, speedRatioN);
-    // Unloaded dive stays attached; level or nose-up flight at/below stall speed stalls reliably instead of floating.
-    const noseUpLoad = smoothstep(-0.08, 0.18, basis.fwd.y);
-    const speedWeight = Math.max(
-      0.28 + 0.72 * smoothstep(aCrit * 0.25, aCrit * 0.70, absAoa),
-      0.35 + 0.65 * noseUpLoad
-    );
+    const speedStallRaw = 1 - smoothstep(0.80, 1.22, speedRatioN);
+    // At low AoA a slow aircraft is only "mushy" (low control, weak lift); real stall needs the AoA to follow.
+    const speedWeight = 0.28 + 0.72 * smoothstep(aCrit * 0.35, aCrit * 0.85, absAoa);
     const targetStall = Math.max(aoaStallTarget, speedStallRaw * speedWeight);
 
     if (targetStall > plane.stalling) {
       // Flow separation spreads over the wing: quick when deep in the stall, gentle at the buffet onset.
-      const onsetRate = (0.75 + 1.45 * targetStall) * dt;
+      const onsetRate = (0.45 + 1.05 * targetStall) * dt;
       plane.stalling = clamp(plane.stalling + Math.min(targetStall - plane.stalling, onsetRate), 0, 1);
     } else {
       // Recovery needs the AoA to come back below critical (unload the wing) AND airspeed to rebuild.
@@ -1082,8 +1078,8 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let ay = nb.fwd.y * thrustAcc - 9.81;
   let az = nb.fwd.z * thrustAcc;
 
-  const stallLiftMult = 1 - Math.pow(plane.stalling, 1.15) * 0.78;
-  const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.34), 2), 0, 1.08);
+  const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
+  const speedSupport = clamp(Math.pow(fwdSpeed / (effStallSpeed * 1.02), 2), 0, 1.08);
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
   const dynQ = Math.pow(fwdSpeed / (effStallSpeed * 1.15), 2);
@@ -1096,9 +1092,10 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   const groundLiftK = plane.onGround
     ? smoothstep(0.015, 0.07, Math.asin(clamp(nb.fwd.y, -0.95, 0.95)) - ((plane.gearDown && !plane.gearBroken) ? (def.groundPitch || 0) : 0)) * smoothstep(0.85, 1.0, fwdSpeed / Math.max(1, effTakeoffSpeed))
     : 1;
-  // Physical wing-lift cap: a wing near or below stall speed cannot generate excess G to climb when flaring.
-  const maxWingLift = 9.81 * Math.pow(fwdSpeed / Math.max(1, effStallSpeed), 2) * wingIntegrity * airDensity * stallLiftMult;
-  const liftAcc = clamp((baseLift + maneuverLift) * groundLiftK, -Math.min(28, maxWingLift), Math.min(isJet ? 60 : 42, maxWingLift));
+  // CL-MAX LIMIT: a wing at its stall speed makes exactly 1 g, at 1.2 x Vs 1.44 g, at 2 x Vs 4 g (n = (V / Vs)^2).
+  // Before, base lift (1 g) + manoeuvre lift stacked to ~2 g even AT the stall speed: pulling the nose up at landing speed still climbed.
+  const liftCapAcc = 9.81 * Math.pow(fwdSpeed / Math.max(1, effStallSpeed), 2) * airDensity * stallLiftMult;
+  const liftAcc = clamp((baseLift + maneuverLift) * groundLiftK, Math.max(-28, -liftCapAcc * 0.7), Math.min(isJet ? 60 : 42, liftCapAcc));
 
   if (!plane.onGround || fwdSpeed > effTakeoffSpeed * 0.85) {
     ax += nb.up.x * liftAcc;
@@ -1143,8 +1140,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   // a dead / idling propeller windmills (single-engine props cannot feather it; multi-engine aircraft feather the dead ones); a jet windmills a little
   const idleProp = engineDead || plane.throttle < 0.06;
   const windmill = !idleProp ? 1 : isJet ? 1.04 : nEng > 1 ? 1.10 : engineDead ? 1.30 : 1.12;
-  const stallDrag = plane.stalling > 0.02 ? (plane.stalling * plane.stalling * 3.2 * airDensity) : 0;
-  const dragAcc = inducedLevel + ((def.dragCoeff + gearDrag + flapDrag + brakeDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag * slipDrag * windmill) + (def.inducedK ? (def.inducedK * turnLoadI * turnLoadI * weightRatio / Math.max(0.5, airDensity)) : (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio)) + postStallDrag + stallDrag;   // induced drag of a turn: decel ~ k * omega^2 (independent of speed, grows with weight, thin air)
+  const dragAcc = inducedLevel + ((def.dragCoeff + gearDrag + flapDrag + brakeDrag + runwayBombDrag) * speed * speed * airDensity * damageDrag * waveDrag * slipDrag * windmill) + (def.inducedK ? (def.inducedK * turnLoadI * turnLoadI * weightRatio / Math.max(0.5, airDensity)) : (turnLoad * speed * (def.turnBleed || 0.082) * weightRatio)) + postStallDrag;   // induced drag of a turn: decel ~ k * omega^2 (independent of speed, grows with weight, thin air)
   if (speed > 0.2) {
     ax -= (plane.vx / speed) * dragAcc;
     ay -= (plane.vy / speed) * dragAcc;
@@ -1156,19 +1152,27 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   plane.vz += az * dt;
 
   if (!plane.onGround && speed > 4) {
-    // In a stall or at low speed the flight path no longer snaps to the nose: the aircraft mushes / falls under gravity and real wing lift.
-    const spdNorm = fwdSpeed / Math.max(1, effStallSpeed);
-    const lowSpdAlign = smoothstep(0.85, 1.48, spdNorm);
-    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.92) * (1 - 0.8 * aoaPost) * (1 - 0.75 * cobraGate) * clamp(spdNorm, 0.10, 1.25) * (0.12 + 0.88 * lowSpdAlign) * loadAgiMult;
-    const alignBlend = clamp(alignRate * dt, 0, 0.44);
+    // In a stall the flight path no longer follows the nose: the aircraft is mostly ballistic (it mushes / falls).
+    const alignRate = (def.inertiaLerp * 0.96) * airDensity * (1 - plane.stalling * 0.88) * (1 - 0.8 * aoaPost) * (1 - 0.75 * cobraGate) * clamp(fwdSpeed / effStallSpeed, 0.35, 1.25) * loadAgiMult;
+    let alignBlend = clamp(alignRate * dt, 0, 0.44);
     const curSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
-    const dvx = (nb.fwd.x * curSpd - plane.vx) * alignBlend;
-    let   dvy = (nb.fwd.y * curSpd - plane.vy) * alignBlend;
-    const dvz = (nb.fwd.z * curSpd - plane.vz) * alignBlend;
-    if (dvy > 0) dvy *= smoothstep(1.18, 1.58, spdNorm);
-    plane.vx += dvx;
-    plane.vy += dvy;
-    plane.vz += dvz;
+    // The "path follows the nose" blend is really lift: bending the flight path needs a normal acceleration of V * omega.
+    // It may only use the lift the wing has LEFT after the lift force above (CL-max budget). Before it was free, so at landing
+    // speed a nose-up input rotated the whole velocity upward without the wing being able to carry it -> the aircraft climbed,
+    // AoA never built up and the stall never came. Now, near Vs the budget is ~0: the nose comes up, the path does not follow,
+    // AoA rises, the aircraft mushes / sinks and stalls like a real one. At combat speed the budget is large (unchanged feel).
+    if (curSpd > 1) {
+      const cosA = clamp((plane.vx * nb.fwd.x + plane.vy * nb.fwd.y + plane.vz * nb.fwd.z) / curSpd, -1, 1);
+      const pathErr = Math.acos(cosA);
+      if (pathErr > 1e-4) {
+        const budget = Math.max(0, liftCapAcc - Math.max(0, liftAcc));          // m/s^2 of normal acceleration still available
+        const maxTurn = (budget * dt) / Math.max(8, curSpd);                    // rad the path may bend this step
+        alignBlend = Math.min(alignBlend, maxTurn / pathErr);
+      }
+    }
+    plane.vx += (nb.fwd.x * curSpd - plane.vx) * alignBlend;
+    plane.vy += (nb.fwd.y * curSpd - plane.vy) * alignBlend;
+    plane.vz += (nb.fwd.z * curSpd - plane.vz) * alignBlend;
   }
 
   const finalSpd = Math.hypot(plane.vx, plane.vy, plane.vz);
