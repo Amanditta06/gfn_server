@@ -1368,8 +1368,10 @@ function renderPayloadWindow() {
       el.className = "pm-cell" + (ch !== "." ? " " + ch : "");
       el.textContent = ch === "b" ? "💣" : ch === "i" ? "🔥" : ch === "r" ? "📡" : "＋";
       const kinds = s.accepts.map((k) => (k === "bomb" ? "bomb" : k === "ir" ? "IR" : "radar")).join(" / ");
-      el.title = `${s.zone === "wing" ? (s.side < 0 ? "Left" : "Right") + " wing " + (s.pair + 1) : s.zone === "belly" ? "Fuselage station " + (s.pair + 1) : "Bay slot " + (s.pair + 1)} — up to ${s.maxKg} kg (${kinds})`;
-      const small = document.createElement("small"); small.textContent = s.maxKg; el.appendChild(small);
+      const wingWhere = { glove: "wing glove (fixed)", tip: "wing-tip rail", over: "over-wing rail", swivel: "swivelling wing pylon" }[s.kind] || ("wing " + (s.pair + 1));
+      const kgTxt = s.maxKg >= 99999 ? "any weight" : `up to ${s.maxKg} kg`;
+      el.title = `${s.zone === "wing" ? (s.side < 0 ? "Left " : "Right ") + wingWhere : s.zone === "belly" ? "Fuselage station " + (s.pair + 1) : "Internal bay " + (s.pair + 1)} — ${kgTxt} (${kinds})`;
+      const small = document.createElement("small"); small.textContent = s.maxKg >= 99999 ? "" : s.maxKg; el.appendChild(small);
       const need = payloadBrush === "b" ? "bomb" : payloadBrush === "i" ? "ir" : payloadBrush === "r" ? "radar" : null;
       const brushKg = payloadBrush === "b" ? (BOMB_TYPES[dd.bomb]?.massKg || 0) : payloadBrush === "i" ? (dd.ir ? missileMassKg(dd.ir) : 0) : payloadBrush === "r" ? (dd.radar ? missileMassKg(dd.radar) : 0) : 0;
       if (need && (!s.accepts.includes(need) || brushKg > s.maxKg)) el.classList.add("off");
@@ -4309,4 +4311,4 @@ $("admCreateCodeBtn").onclick = () => {
   $("admCodeSkin").value = "";
 };
 
-requestAnimationFrame(animate);
+requestAnimationFrame(animate);
