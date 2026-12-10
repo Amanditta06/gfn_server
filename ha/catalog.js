@@ -1082,11 +1082,12 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let ay = nb.fwd.y * thrustAcc - 9.81;
   let az = nb.fwd.z * thrustAcc;
 
-  const idleFactor = 1 - smoothstep(0.05, 0.70, plane.throttle);
-  const idleGlideDrag = 1 - smoothstep(0.02, 0.22, plane.throttle);
+  const idleFactor = 1 - smoothstep(0.10, 0.78, plane.throttle);
+  const idleGlideDrag = 1 - smoothstep(0.02, 0.25, plane.throttle);
   const stallLiftMult = 1 - Math.pow(plane.stalling, 1.35) * 0.64;
-  const levelRefSpd = effStallSpeed * 1.22 + (Math.min(def.maxSpeed * 0.80, effStallSpeed * 1.75) - effStallSpeed * 1.22) * idleFactor;
-  const maxSupport = 1.08 - 0.14 * idleFactor;
+  const glideRefSpd = Math.max(effStallSpeed * 1.18, Math.min(def.maxSpeed * 0.96, effStallSpeed * 2.45));
+  const levelRefSpd = effStallSpeed * 1.18 + (glideRefSpd - effStallSpeed * 1.18) * idleFactor;
+  const maxSupport = 1.08 - 0.34 * idleFactor;
   const speedSupport = clamp(Math.pow(fwdSpeed / Math.max(1, levelRefSpd), 2), 0, maxSupport);
   const baseLift = 9.81 * speedSupport * wingIntegrity * airDensity * stallLiftMult;
 
@@ -1170,7 +1171,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     let   dvy = (nb.fwd.y * curSpd - plane.vy) * alignBlend;
     const dvz = (nb.fwd.z * curSpd - plane.vz) * alignBlend;
     // Never let velocity-alignment cancel gravity during an idle glide or low-speed flare.
-    if (dvy > 0) dvy *= smoothstep(1.25, 1.85, spdNorm) * smoothstep(0.08, 0.55, plane.throttle);
+    if (dvy > 0) dvy *= smoothstep(1.45, 2.20, spdNorm) * smoothstep(0.25, 0.72, plane.throttle);
     plane.vx += dvx;
     plane.vy += dvy;
     plane.vz += dvz;
