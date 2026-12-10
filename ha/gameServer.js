@@ -3939,7 +3939,10 @@ export function attachHeavyAir(app, server, db = null) {
       ? clamp(Math.pow((def.glideCi * 96.24) / def.dragCoeff, 0.25) / Math.sqrt(rho), def.stallSpeed * 1.3, def.maxSpeed * 0.7)
       : def.stallSpeed * 1.7;
     const r = def.real || {};
-    def._botK = { corner, glide, sust: r.turnSust || 14, inst: r.turnInst || 20, climb: r.climb || 15 };
+    // approach speed: below it the flight model now lets the nose-low sink grow (see catalog.js APPROACH SINK) - same formula the physics uses (clean config)
+    const envRatio = Math.max(1.15, def.maxSpeed / Math.max(1, def.stallSpeed));
+    const vApp = def.approachMult ? def.stallSpeed * def.approachMult : def.stallSpeed * Math.pow(envRatio, 0.27);
+    def._botK = { vApp, corner, glide, sust: r.turnSust || 14, inst: r.turnInst || 20, climb: r.climb || 15 };
     return def._botK;
   }
 
@@ -4093,9 +4096,11 @@ export function attachHeavyAir(app, server, db = null) {
       // rotate a bit above take-off speed, accelerate low in ground effect, only climb hard with a safe speed margin
       // (underpowered types - Kikka, Me 262, loaded bombers - would otherwise hang on the edge of the stall right after lift-off)
       const readyToRotate = speed >= def.takeoffSpeed * 1.04;
+      // below the approach speed the airframe sinks (flight model), so the climb is only started once the speed is there: first accelerate in ground effect
+      const vAppTo = botAirframeKnowledge(def).vApp * (0.96 + 0.08 * (ai.slowBias || 0) * 5);
       const climbPitch = !readyToRotate ? 0.04
         : speed < minSafeSpeed * 1.02 ? (agl < 6 ? 0.07 : 0.02)
-        : speed < minSafeSpeed * 1.25 ? 0.12 : 0.24;
+        : speed < Math.max(minSafeSpeed * 1.25, vAppTo) ? (agl < 6 ? 0.07 : 0.05) : 0.24;
       desiredAim = normalize3(0, climbPitch, rwDirZ);
       if (!plane.onGround && agl >= safeAgl && speed >= minSafeSpeed * 0.95) ai.phase = "combat";
     }
@@ -4339,6 +4344,25 @@ export function attachHeavyAir(app, server, db = null) {
 
     if (plane.fires?.engine > 0 && !plane.onGround && agl > 220 && speed > minSafeSpeed * 1.12) {
       desiredThrottle = 0.08;
+    }
+
+    // ---- slow-flight awareness (intermediate pilot) ----
+    // Below the approach speed the airframe now sinks (and keeps bleeding energy in turns). A bot notices that LATE and not always: each one has its own
+    // reaction time and habit. It then adds power and sometimes also eases the nose down to trade altitude for speed; the lazy ones just keep pulling and sink.
+    if (!plane.onGround && ai.phase !== "takeoff" && !(plane.parts && plane.parts.engine <= 0) && agl > 25) {
+      const KS = botAirframeKnowledge(def);
+      if (ai.slowLazy === undefined) { ai.slowLazy = Math.random() * 1.6; ai.slowBias = (Math.random() - 0.5) * 0.18; }
+      const slowNow = speed < KS.vApp * (1.02 + ai.slowBias);
+      ai.slowT = slowNow ? (ai.slowT || 0) + dt : Math.max(0, (ai.slowT || 0) - dt * 2);
+      const noticeAfter = 0.5 + (1 - sk) * 2.4 + ai.slowLazy;
+      if (ai.slowT > noticeAfter) {
+        if (ai.slowEpisode !== true) { ai.slowEpisode = true; ai.slowLowers = Math.random() < 0.3 + 0.55 * sk; }
+        desiredThrottle = Math.max(desiredThrottle, 0.92);
+        if (ai.slowLowers && agl > safeAgl + 120) {
+          const ease = clamp((KS.vApp * 1.1 - speed) / Math.max(8, KS.vApp * 0.25), 0, 1) * 0.10;
+          desiredAim = normalize3(desiredAim.x, Math.min(desiredAim.y, 0.02) - ease, desiredAim.z);
+        }
+      } else if (!slowNow && ai.slowT < 0.05) ai.slowEpisode = false;
     }
 
     plane.input = {
