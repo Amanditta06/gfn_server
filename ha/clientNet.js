@@ -858,6 +858,7 @@ function createAudioEngine() {
   let engInit = false;
   let propSrc = null, propFilter = null, propGain = null, propChopFilter = null, propChopGain = null;
   let propBass = null;
+  let jetRipFilter = null, jetRipGain = null, nearRipFilter = null, nearRipGain = null;
   let bladeBufs = null, bladeSrcs = null, bladeG = null, propWhineOsc = null, propWhineGain = null;
   let nearBladeSrcs = null, nearBladeG = null, nearBladeFilter = null, nearBladeGain = null;
   let jetSrc = null, jetFilter = null, jetGain = null, jetHissFilter = null, jetHissGain = null;
@@ -1093,6 +1094,17 @@ function createAudioEngine() {
       return o;
     });
 
+    // torn air: the shredding, ripping rush of the exhaust that builds towards full military power and explodes in afterburner
+    const ripSrc = loopSrc(pink, 1.31);
+    jetRipFilter = biquad("bandpass", 1600, 0.55);
+    const ripMod = gainNode(0.75);
+    jetRipGain = gainNode(0);
+    ripSrc.connect(jetRipFilter); jetRipFilter.connect(ripMod); ripMod.connect(jetRipGain); jetRipGain.connect(engBus);
+    const ripFlut = loopSrc(crackleBuf, 2.6), ripFlutDepth = gainNode(0.45);        // fast flutter: it tears, it does not just hiss
+    ripFlut.connect(ripFlutDepth); ripFlutDepth.connect(ripMod.gain);
+    const ripLow = loopSrc(pink, 0.9), ripLowF = biquad("bandpass", 650, 0.7), ripLowG = gainNode(0.6);   // the lower, ragged body of the tear
+    ripLow.connect(ripLowF); ripLowF.connect(ripLowG); ripLowG.connect(ripMod);
+
     // throb: roughness of the roar / flutter of the whine (early engines, afterburning turbojets); rate and depth follow the aircraft's engine
     jetThrobOsc = ctx.createOscillator(); jetThrobOsc.type = "sine"; jetThrobOsc.frequency.value = 7;
     jetThrobGainDepth = gainNode(0); jetThrobWhineDepth = gainNode(0);
@@ -1180,6 +1192,14 @@ function createAudioEngine() {
     const nearHiss = loopSrc(pink, 1.11);
     nearJetHissFilter = biquad("highpass", 2600, 0.6);
     nearJetHissGain = gainNode(0);
+    // torn-air rush of passing jets (afterburning engines tear the most)
+    const nearRip = loopSrc(pink, 1.27);
+    nearRipFilter = biquad("bandpass", 1700, 0.55);
+    nearRipGain = gainNode(0);
+    const nearRipMod = gainNode(0.75);
+    nearRip.connect(nearRipFilter); nearRipFilter.connect(nearRipMod); nearRipMod.connect(nearRipGain); nearRipGain.connect(bus.engines);
+    const nearRipFl = loopSrc(crackleBuf, 2.4), nearRipFd = gainNode(0.45);
+    nearRipFl.connect(nearRipFd); nearRipFd.connect(nearRipMod.gain);
     nearHiss.connect(nearJetHissFilter);
     nearJetHissFilter.connect(nearJetHissGain);
     nearJetHissGain.connect(bus.engines);
@@ -1345,10 +1365,10 @@ function createAudioEngine() {
     if (!ctx || !engInit) return;
     const t = ctx.currentTime;
     if (rainGain) { rainGain.gain.setTargetAtTime(0, t, 0.08); rainHissGain.gain.setTargetAtTime(0, t, 0.08); }
-    for (const g of [propGain, propChopGain, propWhineGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
+    for (const g of [propGain, propChopGain, propWhineGain, jetRipGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain]) {
       g.gain.setTargetAtTime(0, t, 0.04);
     }
-    for (const g of [nearPropGain, nearBladeGain, nearJetGain, nearJetHissGain, nearJetWhineGain, whistleGain, whistleNoiseGain, whistleRushGain, sirenGain, sirenNoiseGain]) {
+    for (const g of [nearPropGain, nearBladeGain, nearRipGain, nearJetGain, nearJetHissGain, nearJetWhineGain, whistleGain, whistleNoiseGain, whistleRushGain, sirenGain, sirenNoiseGain]) {
       g.gain.setTargetAtTime(0, t, 0.05);
     }
     for (const v of missileVoices) v.g.gain.setTargetAtTime(0, t, 0.05);
@@ -1364,7 +1384,7 @@ function createAudioEngine() {
     if (!active) {
       if (ownSuper) setOwnMach(0, false);
       if (jetThrobGainDepth) { jetThrobGainDepth.gain.setTargetAtTime(0, t, 0.06); jetThrobWhineDepth.gain.setTargetAtTime(0, t, 0.06); }
-      for (const g of [propGain, propChopGain, propWhineGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain, propTwinGain]) {
+      for (const g of [propGain, propChopGain, propWhineGain, jetRipGain, jetGain, jetHissGain, jetWhineGain, abGain, windGain, stallGain, propTwinGain]) {
         g.gain.setTargetAtTime(0, t, 0.06);
       }
       return;
@@ -1400,6 +1420,13 @@ function createAudioEngine() {
       jetThrobGainDepth.gain.setTargetAtTime(roar * th[1] * 2.2 * (1.15 - 0.6 * thr), t, 0.2);
       jetThrobWhineDepth.gain.setTargetAtTime(wLvl * th[1] * 3.5, t, 0.2);
 
+      // torn air: grows from ~55% power, strong near military power, tearing hard in afterburner
+      const ripP = clamp((thr - 0.55) / 0.45, 0, 1);
+      const ripAb = hasAfterburner && thr > 0.88 ? clamp((thr - 0.88) / 0.12, 0, 1) : 0;
+      const ripK = 0.45 + 0.55 * Math.min(1.4, (J.ab || 0.5)) / 1.2;               // afterburning engines tear hardest
+      jetRipFilter.frequency.setTargetAtTime(1300 + ripP * 1300 + ripAb * 700 + spd * 300, t, 0.1);
+      jetRipGain.gain.setTargetAtTime((0.004 + 0.045 * ripP * ripP * ripP + 0.075 * ripAb) * ripK, t, 0.12 * (J.spool || 1));
+
       // Afterburner: deep crackling roar when throttle > 88% (families without one stay silent)
       const abFrac = hasAfterburner && thr > 0.88 ? clamp((thr - 0.88) / 0.12, 0, 1) : 0;
       const abLo = J.abLo || 260;
@@ -1412,6 +1439,7 @@ function createAudioEngine() {
       jetWhineGain.gain.setTargetAtTime(0, t, 0.05);
       jetThrobGainDepth.gain.setTargetAtTime(0, t, 0.05);
       jetThrobWhineDepth.gain.setTargetAtTime(0, t, 0.05);
+      jetRipGain.gain.setTargetAtTime(0, t, 0.05);
       abGain.gain.setTargetAtTime(0, t, 0.05);
 
       const pk = (prof && prof.prop) || "v12_merlin";
@@ -1485,6 +1513,8 @@ function createAudioEngine() {
     nearJetGain.gain.setTargetAtTime(jLvl * 0.15 * jj.gain, t, 0.08);
     nearJetHissFilter.frequency.setTargetAtTime(clamp(2600 * jetDoppler, 1500, 4600), t, 0.07);
     nearJetHissGain.gain.setTargetAtTime(jLvl * br * 0.02 * jj.hiss, t, 0.08);
+    nearRipFilter.frequency.setTargetAtTime(clamp((1300 + 900 * br) * jetDoppler, 700, 3200), t, 0.07);
+    nearRipGain.gain.setTargetAtTime(jLvl * (0.25 + 0.75 * br) * 0.035 * (0.5 + 0.5 * Math.min(1.4, jj.ab || 0.5)), t, 0.1);
 
     const nW = jj.w0 !== undefined ? (jj.w0 + 0.6 * jj.w1) : 1300 * jj.whine;       // heard at ~60% power
     const whine = clamp(nW * jetDoppler * JET_WHINE_PITCH, 440, 2800);
