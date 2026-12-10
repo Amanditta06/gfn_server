@@ -325,13 +325,10 @@ function buildExtras(ctx, S, geo) {
       case "cannon_wing": {
         for (const sg of sgnList) for (const fx of [0.24, 0.4]) bx(ctx, ctx.root, M.MAT_GUN_BARREL, 0.13, 0.13, 0.95, sg * xAt(fx), wyAt(fx) - 0.04, wzAt(fx) + (wi.segs[0].cm * 0.5) + 0.2);
         break; }
-      case "drop_tank": {
-        const f = at(0.5);
-        bx(ctx, ctx.root, ctx.accent, 0.46, 0.46, 1.5, 0, f.y - f.h * 0.5 - 0.4, zTail + L * 0.5);
-        break; }
-      case "wing_tanks": {
-        for (const sg of sgnList) bx(ctx, ctx.root, ctx.accent, 0.4, 0.4, 1.4, sg * xAt(0.38), wyAt(0.38) - 0.38, wzAt(0.38) + 0.1);
-        break; }
+      // no decorative tanks: the model only shows the selected payload (ordnanceVis.js)
+      case "drop_tank":
+      case "wing_tanks":
+        break;
       case "bomb_rack": {
         break; }                    // (stores are drawn from the pilot's payload now - no fixed decorative bombs / rockets)
       case "rockets": {
@@ -740,19 +737,11 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
       case "tip_rails": {          // Sidewinder wing-tip rails (F-16, F-18, F-5)
         for (const sg of sgnList) bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.1, 0.1, 0.9, sg * (half + 0.1), W.y, W.z - 0.1);       // empty launch rail (the missile itself comes from the payload)
         break; }
-      case "pylons": {             // under-wing stores
-        const n = arg || 2;
-        for (const sg of sgnList) for (let i = 0; i < n; i++) {
-          const fx = 0.28 + i * 0.2;
-          bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.14, 0.4, 0.9, sg * half * fx, W.y - 0.28, W.z - fx * 0.8);
-          if (i % 2 === 0) bx(ctx, ctx.root, ctx.accent, 0.24, 0.24, 1.6, sg * half * fx, W.y - 0.58, W.z - fx * 0.8);      // fuel tanks only: missiles / bombs come from the payload
-        }
-        break; }
-      case "bombs": {
-        break; }
-      case "belly_tank": {
-        bx(ctx, ctx.root, ctx.accent, 0.5, 0.5, 2.2, 0, at(0.5).y - at(0.5).h * 0.5 - 0.35, zTail + L * 0.45);
-        break; }
+      // no decorative pylons / tanks / bombs: every store comes from the selected payload (ordnanceVis.js draws it with its own pylon)
+      case "pylons":
+      case "bombs":
+      case "belly_tank":
+        break;
       case "probe": {              // refuelling probe
         const f = at(0.82);
         bx(ctx, ctx.root, M.MAT_DARK_STEEL, 0.07, 0.07, 1.1, f.w * 0.34, f.y + f.h * 0.5 + 0.05, zTail + L * 0.86);
