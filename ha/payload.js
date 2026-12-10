@@ -87,7 +87,12 @@ for (const r of GUN_ROWS) {
 export function missileMassKg(id) {
   const m = MISSILE_TYPES[id];
   if (!m) return 0;
-  const special = { aim54a: 460, r27er: 350, meteor: 190, aim120c: 152, r77: 175, pl15: 210, aam4: 220, aim7e: 230, aim7m: 230, r24r: 245, skyflash: 193 };
+  // real launch weights (kg)
+  const special = {
+    aim9b: 70, aim9j: 78, aim9l: 86, aim9x: 85, r3s: 75, r60: 44, r60m: 45, r73: 105, sraam: 70, irist: 87, aam3: 91, aam5: 95, pl5b: 83, pl8: 115, pl10: 89, redtop: 154,
+    aim7e: 197, aim7m: 231, aim54a: 453, aim120c: 152, r24r: 243, r27er: 350, r77: 175, r40rd: 475, r33: 490, skyflash: 193, meteor: 190, aam4: 222,
+    pl11: 220, pl12: 199, pl15: 210, fireflash: 150
+  };
   if (special[id]) return special[id];
   return m.guidance === "radar" ? 220 : 90;
 }
@@ -148,7 +153,7 @@ export function getPayloadSpec(def) {
   // the factory loadout is always legal: it can never exceed the payload limit
   {
     const bs = resolveBombLoadoutSpec(def, def.defaultBombType || (def.allowCleanBombs ? "none" : (def.bombPool || [])[0] || "none"));
-    const sh = bomber ? 0 : Math.max(bombHp, irSlots + radSlots);
+    const sh = (bomber || Array.isArray(def.stationLayout)) ? 0 : Math.max(bombHp, irSlots + radSlots);
     const c = legacyDefaultCounts(bs.count, def.irPool?.length ? irSlots : 0, def.radPool?.length ? radSlots : 0, sh);
     const kg = c.b * (bs.unitMass || 0) + c.i * (def.irPool?.length ? missileMassKg(def.irPool[0]) : 0) + c.r * (def.radPool?.length ? missileMassKg(def.radPool[0]) : 0);
     totalKg = Math.max(totalKg, Math.round(kg));
@@ -159,7 +164,7 @@ export function getPayloadSpec(def) {
     bombStations: bombHp,
     bayBombs,                                   // bombs carried inside the fuselage (low drag)
     irSlots, radSlots,
-    sharedPylons: bomber ? 0 : Math.max(bombHp, irSlots + radSlots),   // fighters: bombs and missiles share the same pylons
+    sharedPylons: (bomber || Array.isArray(def.stationLayout)) ? 0 : Math.max(bombHp, irSlots + radSlots),   // fighters: bombs and missiles share the same pylons (real layouts: every station is its own)
     hasBombs, hasMissiles,
     heaviestBomb, heaviestMsl: Math.max(heaviestIr, heaviestRad),
     bombCapKg, mslAllowKg, totalKg,
@@ -171,9 +176,28 @@ export function getPayloadSpec(def) {
 // Every aircraft has a fixed, ordered list of stations: wing pairs (mirrored left/right, inner -> outer), belly / centreline
 // stations and internal bay slots. A loadout is a string with one char per station: 'b' bomb, 'i' IR missile, 'r' radar missile, '.' empty.
 const stationCache = new Map();
+const KIND_LETTER = { b: "bomb", i: "ir", r: "radar" };
+const WING_KIND = { g: "glove", t: "tip", s: "swivel", o: "over" };
+/** Real station layout from payloadReal.js (see that file for the notation). */
+function explicitStations(def) {
+  const out = [];
+  const acc = (a) => { const k = [...String(a || "")].map((ch) => KIND_LETTER[ch]).filter(Boolean); return k.length ? k : ["bomb", "ir", "radar"]; };
+  const mk = (o) => out.push({ i: out.length, ...o });
+  const L = def.stationLayout;
+  const wings = L.filter((g) => g.g === "w").sort((a, b) => a.lat - b.lat);
+  wings.forEach((g, p) => {
+    for (const side of [-1, 1]) mk({ zone: "wing", side, pair: p, lat: g.lat, maxKg: g.kg || 99999, accepts: acc(g.a), kind: WING_KIND[g.f] || "pylon", fixed: g.f === "g" });
+  });
+  let k = 0;
+  for (const g of L) if (g.g === "c") mk({ zone: "belly", side: 0, pair: k++, lat: 0, zOff: g.z || 0, bx: g.x || 0, maxKg: g.kg || 99999, accepts: acc(g.a) });
+  k = 0;
+  for (const g of L) if (g.g === "bay") for (let n = 0; n < (g.n || 1); n++) mk({ zone: "bay", side: 0, pair: k++, lat: 0, zOff: 0, maxKg: g.kg || 99999, accepts: acc(g.a) });
+  return out;
+}
 export function getStations(def) {
   if (!def) return [];
   if (stationCache.has(def.id)) return stationCache.get(def.id);
+  if (Array.isArray(def.stationLayout)) { const ex = explicitStations(def); stationCache.set(def.id, ex); return ex; }
   const spec = getPayloadSpec(def);
   const out = [];
   const stealth = INTERNAL_BAY_IDS.has(def.id);
@@ -275,7 +299,7 @@ const unitMass = (def, ch, lo) => (ch === "b" ? (BOMB_TYPES[lo.bomb]?.massKg || 
 const KIND_OF = { b: "bomb", i: "ir", r: "radar" };
 
 /** Lay out counts of bombs / IR / radar missiles on the stations (mirrored, bombs inside / inner, missiles outer). */
-export function autoStations(def, nB, nI, nR) {
+export function autoStations(def, nB, nI, nR, kg = null) {
   const stns = getStations(def);
   const st = new Array(stns.length).fill(".");
   // units = a mirrored wing pair or a single centre-line station
@@ -285,16 +309,17 @@ export function autoStations(def, nB, nI, nR) {
     else units.push({ ids: [s.i], zone: s.zone, pair: s.pair });
   }
   const free = (u) => u.ids.every((i) => st[i] === ".");
+  // kg = optional unit masses { b, i, r }: a station only takes a store it can lift
+  const fits = (u, ch) => u.ids.every((i) => stns[i].accepts.includes(KIND_OF[ch]) && stns[i].maxKg >= ((kg && kg[ch]) || 0));
   const place = (order, ch, want, roundUp) => {
     let rem = want;
     for (const u of order) {
       if (rem <= 0) break;
-      if (!free(u) || u.ids.length > rem) continue;
-      if (!u.ids.every((i) => getStations(def)[i].accepts.includes(KIND_OF[ch]))) continue;
+      if (!free(u) || u.ids.length > rem || !fits(u, ch)) continue;
       u.ids.forEach((i) => { st[i] = ch; }); rem -= u.ids.length;
     }
     if (rem > 0 && roundUp) {                       // an odd count with only pairs left: take one more pair
-      for (const u of order) { if (free(u) && u.ids.length > 1) { u.ids.forEach((i) => { st[i] = ch; }); rem -= u.ids.length; break; } }
+      for (const u of order) { if (free(u) && u.ids.length > 1 && fits(u, ch)) { u.ids.forEach((i) => { st[i] = ch; }); rem -= u.ids.length; break; } }
     }
     return rem;
   };
@@ -302,21 +327,25 @@ export function autoStations(def, nB, nI, nR) {
   const wingOut = [...wingIn].reverse();
   const belly = units.filter((u) => u.zone === "belly");
   const bay = units.filter((u) => u.zone === "bay");
-  {
-    // parity: an odd bomb count needs an odd number of centre-line / bay stations (wings stay mirrored)
-    const want = Math.max(0, nB | 0), singles = bay.length + belly.length;
-    let k = Math.min(singles, want); if ((k % 2) !== (want % 2)) k -= 1;
-    if (k < 0) k = 0;
-    const centre = [...bay, ...belly];
-    let placed = 0;
-    for (const u of centre) { if (placed >= k) break; st[u.ids[0]] = "b"; placed++; }
-    place(wingIn, "b", want - placed, true);
-    // wings full: put what is left on remaining centre stations
-    const left = want - st.filter((c) => c === "b").length;
-    if (left > 0) place(centre, "b", left, false);
-  }
-  place([...bay.filter((u) => getStations(def)[u.ids[0]].accepts.includes("ir")), ...wingOut, ...belly], "i", Math.max(0, nI | 0), false);
-  place([...bay.filter((u) => getStations(def)[u.ids[0]].accepts.includes("radar")), ...wingOut, ...belly], "r", Math.max(0, nR | 0), false);
+  const placeBombs = () => {
+    const want = Math.max(0, nB | 0);
+    if (!want) return;
+    const centre = [...bay, ...belly].filter((u) => free(u) && fits(u, "b"));
+    const wingCap = wingIn.filter((u) => free(u) && fits(u, "b")).length * 2;
+    // centre-line / bay stations take the odd one (wings stay mirrored); pick the split that fits best
+    let k = -1;
+    for (let c = Math.min(centre.length, want); c >= 0; c--) if ((want - c) % 2 === 0 && want - c <= wingCap) { k = c; break; }
+    if (k < 0) k = Math.min(centre.length, want);
+    for (let n = 0; n < k; n++) st[centre[n].ids[0]] = "b";
+    place(wingIn, "b", Math.min(wingCap, (want - k) - ((want - k) % 2)), false);
+  };
+  const placeMissiles = () => {
+    place([...bay.filter((u) => getStations(def)[u.ids[0]].accepts.includes("ir")), ...wingOut, ...belly], "i", Math.max(0, nI | 0), false);
+    place([...bay.filter((u) => getStations(def)[u.ids[0]].accepts.includes("radar")), ...wingOut, ...belly], "r", Math.max(0, nR | 0), false);
+  };
+  // real layouts: the self-defence / air-to-air missiles keep their rails (outer pylons, tips) and the bombs take the rest
+  if (Array.isArray(def.stationLayout)) { placeMissiles(); placeBombs(); }
+  else { placeBombs(); placeMissiles(); }
   return st.join("");
 }
 
@@ -366,10 +395,12 @@ export function normalizeLoadout(def, req) {
   if (typeof r.st === "string" && r.st.length === stns.length) st = r.st.split("");
   else {
     const full = lo.bomb !== "none" ? resolveBombLoadoutSpec(def, lo.bomb).count : 0;
+    const bMax = lo.bomb !== "none" ? resolveBombLoadoutSpec(def, lo.bomb).maxCount : 0;
     st = autoStations(def,
-      lo.bomb === "none" ? 0 : (Number.isFinite(r.bombN) ? Math.floor(r.bombN) : full),
+      lo.bomb === "none" ? 0 : Math.min(bMax, Number.isFinite(r.bombN) ? Math.floor(r.bombN) : full),
       lo.ir ? (Number.isFinite(r.irN) ? Math.floor(r.irN) : spec.irSlots) : 0,
-      lo.radar ? (Number.isFinite(r.radN) ? Math.floor(r.radN) : spec.radSlots) : 0).split("");
+      lo.radar ? (Number.isFinite(r.radN) ? Math.floor(r.radN) : spec.radSlots) : 0,
+      { b: unitMass(def, "b", lo), i: unitMass(def, "i", lo), r: unitMass(def, "r", lo) }).split("");
   }
   // 1. each station only takes what fits it
   for (let i = 0; i < st.length; i++) {
