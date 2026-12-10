@@ -653,6 +653,8 @@ const BELLY_SLIDE_DECEL = 6.5;   // m/s2 belly / skid friction (was 11.5)
 const BRAKE_TIP_SCALE = 0.42;
 const SINK_MAX_ANGLE = 0.14;         // ... and at the stall speed (rad, ~8 deg)
 const SINK_FADE_TOP = 1.30;          // above approach speed x this the sink is gone
+const SINK_THROTTLE_RELIEF_JET = 0.5;   // sink reduced by this x throttle (jets)
+const SINK_THROTTLE_RELIEF_PROP = 0.85;  // ... (propellers: the slipstream keeps the wing flying at full power, e.g. a climb-out)
 
 export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict = false) {
   const basis = getPlaneBasis(plane.q);
@@ -1191,7 +1193,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
     if (fwdSpeed < vApp * SINK_FADE_TOP) {
       if (fwdSpeed >= vApp) sagA = aApp * smoothstep(vApp * SINK_FADE_TOP, vApp, fwdSpeed);
       else sagA = aApp + (aMax - aApp) * clamp((vApp - fwdSpeed) / Math.max(1, vApp - effStallSpeed), 0, 1);
-      sagA *= 1 - 0.5 * plane.throttle;                        // engine thrust carries part of the weight
+      sagA *= 1 - (isJet ? SINK_THROTTLE_RELIEF_JET : SINK_THROTTLE_RELIEF_PROP) * plane.throttle;   // engine thrust carries part of the weight (a propeller also blows the wing: power-on stall is lower)
       sagA *= 1 - cobraGate;                                   // the cobra has its own model
       if ((plane.liftGrace || 0) > 0) sagA = 0;                // just lifted off: no sink while the wheels are still leaving the runway
       if (sagA > 0 && plane.y < 400) {                         // ground effect: the cushion under the wing softens the sink in the flare
