@@ -2729,7 +2729,10 @@ export function attachHeavyAir(app, server, db = null) {
           p.incomingMissile = true;
           if (p.nearestMissileDist === 0 || pdist < p.nearestMissileDist) {
             p.nearestMissileDist = pdist;
-            p.threatMissile = { x: m.x, y: m.y, z: m.z, dist: pdist, radar: isRadar };
+            // closing speed / time-to-go are what a (bot) pilot reads off the missile warner to time flares and the break
+            const closing = ((m.vx - p.vx) * pdx + (m.vy - p.vy) * pdy + (m.vz - p.vz) * pdz) / pdist;
+            p.threatMissile = { id: m.id, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, dist: pdist, radar: isRadar,
+              closing, ttg: pdist / Math.max(60, closing) };
           }
         }
       }
@@ -3313,6 +3316,194 @@ export function attachHeavyAir(app, server, db = null) {
   }
 
   // ==================== SMARTER BOT AI (AVOIDS ENEMY AIRFIELD AAA ZONE!) ====================
+  // ==================== BOT MISSILE BRAIN (intermediate pilots: they know the theory, but they make mistakes) ====================
+  // Defence plan, rolled once per incoming missile. sk 0.2 (sloppy) .. 0.75 (good). Every choice has a "right" answer that a
+  // good pilot picks more often, and typical human mistakes that a sloppy pilot picks more often.
+  function planMissileDefence(sk, radar) {
+    const R = Math.random;
+    const P = {};
+    if (radar) {
+      P.beam = R() < 0.4 + 0.55 * sk;                 // right: beam (Doppler notch). Wrong: run tail-on (the missile just flies you down)
+      P.goLow = R() < 0.3 + 0.6 * sk;                 // right: go down into ground clutter while beaming
+      P.coldFar = false;
+    } else {
+      P.beam = R() < 0.55 + 0.4 * sk;                 // IR: beaming gives the highest line-of-sight rate
+      P.coldFar = R() < 0.25 + 0.6 * sk;              // right: while it is still far, turn cold and make it chase you until it burns out
+      P.goLow = false;
+    }
+    P.beamErr = (R() - 0.5) * 2 * (1 - sk) * 0.6;     // up to ~+/-27 deg of beam error for a sloppy pilot
+    P.wrongSide = R() < (1 - sk) * 0.18;              // turns the long way round / into the missile
+    // last-ditch break: right = ~1-1.7 s before impact. Too early bleeds the energy, too late is useless, some never break
+    if (R() < (1 - sk) * 0.2) P.breakTtg = 0;
+    else if (R() < 0.35 + 0.6 * sk) P.breakTtg = 0.9 + R() * 0.8;
+    else P.breakTtg = R() < 0.5 ? 2.2 + R() * 1.6 : 0.25 + R() * 0.35;
+    // countermeasures
+    if (radar) {
+      // chaff while beaming is a big help (notch bonus): good pilots start a few seconds out and keep it coming,
+      // sloppy ones forget it or start far too late
+      if (R() < (1 - sk) * 0.35) { P.cmN = 0; P.cmStartTtg = 0; }
+      else if (R() < (1 - sk) * 0.35) { P.cmN = 1 + (R() < 0.5 ? 1 : 0); P.cmStartTtg = 1.0 + R() * 0.8; }
+      else { P.cmN = 2 + (R() < sk ? 1 : 0); P.cmStartTtg = 3.5 + R() * 2.5; }
+      P.cmGapMs = 900 + R() * 400;
+      P.cmBreakFlare = false;
+      P.irThrottleCut = false;
+    } else {
+      const r = R();
+      if (r < (1 - sk) * 0.22) { P.cmN = 0; P.cmStartTtg = 0; P.cmGapMs = 1000; }                                   // forgets the flares
+      else if (r < (1 - sk) * 0.45) { P.cmN = 5 + ((R() * 3) | 0); P.cmStartTtg = 4 + R() * 3; P.cmGapMs = 760; }  // panic: dumps them far too early
+      else if (r < (1 - sk) * 0.6) { P.cmN = 1; P.cmStartTtg = 0.5 + R() * 0.4; P.cmGapMs = 900; }                 // too late
+      else { P.cmN = 3 + (R() < sk ? 1 : 0); P.cmStartTtg = 3.0 + R() * 1.8; P.cmGapMs = 850 + R() * 450; }
+      P.cmBreakFlare = R() < 0.3 + 0.6 * sk;          // one more flare right at the break
+      P.irThrottleCut = R() < 0.15 + 0.7 * sk;        // right: come out of afterburner so the engine is a smaller heat source
+    }
+    return P;
+  }
+
+  /** Evasive steering against one threat. Returns { aim, throttle }. */
+  function botDefenceSteer(plane, basis, d, agl, safeAgl, speed, minSafeSpeed) {
+    const P = d.plan || {};
+    const dx = d.x - plane.x, dz = d.z - plane.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const lx = dx / l, lz = dz / l;                   // horizontal unit vector towards the missile
+    const fwdH = Math.hypot(basis.fwd.x, basis.fwd.z) || 1;
+    const sA = (-lz * basis.fwd.x + lx * basis.fwd.z) / fwdH;
+    const side = (sA >= 0 ? 1 : -1) * (P.wrongSide ? -1 : 1);
+    let px = -lz * side, pz = lx * side, pitch;
+    let throttle = 1.0;
+    const ttg = d.ttg ?? 99;
+    const lowEnough = agl < safeAgl + 220;
+
+    if (!d.lockOnly && P.breakTtg > 0 && ttg <= P.breakTtg) {
+      // last-ditch break: hard pull across the missile's flight path, out of its plane of approach
+      const mvl = Math.hypot(d.vx, d.vz);
+      if (mvl > 1) {
+        const mx = d.vx / mvl, mz = d.vz / mvl;
+        const rx = plane.x - d.x, rz = plane.z - d.z;
+        const along = rx * mx + rz * mz;
+        let nx = rx - mx * along, nz = rz - mz * along;   // from the missile's track towards us
+        const nl = Math.hypot(nx, nz);
+        if (nl > 1) { nx /= nl; nz /= nl; px = nx * 0.75 + (-mz * side) * 0.25; pz = nz * 0.75 + (mx * side) * 0.25; }
+      }
+      pitch = agl > 900 ? -0.35 : agl < safeAgl + 150 ? 0.38 : (plane.vy > 0 ? 0.4 : -0.3);
+      if (!d.radar && P.irThrottleCut) throttle = 0.6;
+    } else if (!P.beam) {
+      px = -lx; pz = -lz;                             // runs tail-on (wrong vs radar, so-so vs IR)
+      pitch = d.radar ? -0.1 : 0.05;
+    } else if (!d.radar && P.coldFar && ttg > 5) {
+      px = -lx; pz = -lz; pitch = 0.02;               // drags the IR missile while it is still far
+    } else {
+      const be = P.beamErr || 0;
+      if (be) { const c = Math.cos(be), sn = Math.sin(be); const rx = px * c - pz * sn, rz = px * sn + pz * c; px = rx; pz = rz; }
+      pitch = d.radar ? (P.goLow && !lowEnough ? -0.28 : 0.0) : 0.06;
+    }
+    if (!d.radar && P.irThrottleCut && ttg < 5 && throttle > 0.84) throttle = 0.84;   // just below the afterburner detent
+    if (speed < minSafeSpeed * 1.1) { throttle = 1.0; pitch = Math.min(pitch, 0.05); }
+    return { aim: normalize3(px, pitch, pz), throttle };
+  }
+
+  /** Missile offence: picks IR / radar for the situation, decides when to shoot, and keeps a semi-active missile illuminated.
+   *  Returns an aim vector while it is supporting a semi-active missile (null otherwise). */
+  function botMissileOffence(match, plane, ai, def, now) {
+    if (plane.onGround || ai.phase === "takeoff") return null;
+    const ask = ai.atkSkill ?? 0.45;
+    const hasIr = plane.irCount > 0 && !!plane.irType && !!MISSILE_TYPES[plane.irType];
+    const hasRad = plane.radarCount > 0 && !!plane.radarType && !!MISSILE_TYPES[plane.radarType];
+    if (!hasIr && !hasRad) return null;
+    plane.seekerActive = true;
+    const mapId = match.mapId || "kursk_fields";
+
+    // 1) seeker choice: radar for long range / head-on (rear-aspect IR cannot see a nose), IR close and against low targets
+    if (now >= (ai.nextModeAt || 0)) {
+      ai.nextModeAt = now + 1200 + Math.random() * 900;
+      if (hasIr && hasRad) {
+        const T = ai.targetId ? match.planes.get(ai.targetId) : null;
+        if (T && T.alive) {
+          const irDef = MISSILE_TYPES[plane.irType];
+          const dx = T.x - plane.x, dy = T.y - plane.y, dz = T.z - plane.z;
+          const dist = Math.hypot(dx, dy, dz) || 1;
+          const tb = getPlaneBasis(T.q);
+          const tail = (tb.fwd.x * dx + tb.fwd.y * dy + tb.fwd.z * dz) / dist;   // > 0: we are looking at its tail
+          const tAgl = T.y - sampleSurfaceHeight(T.x, T.z, mapId);
+          let want = "ir";
+          if (dist > irDef.maxRange * 0.85) want = "radar";
+          if (!irDef.allAspect && tail < 0.2 && dist > 600) want = "radar";
+          if (tAgl < 150 && dist < irDef.maxRange) want = "ir";
+          if (Math.random() > 0.55 + 0.4 * ask && plane.missileMode) want = plane.missileMode;   // lazy: does not switch
+          plane.missileMode = want;
+        }
+      } else plane.missileMode = hasIr ? "ir" : "radar";
+    }
+
+    // 2) a semi-active missile of ours in the air needs the launcher's radar on the target
+    let support = null;
+    let sm = null;
+    for (const m of match.missiles) {
+      if (m.ownerId !== plane.id || m.guidance !== "radar" || !m.targetId) continue;
+      const illum = m.mDef?.illum || "semi";
+      if (illum === "active") continue;
+      const T = match.planes.get(m.targetId);
+      if (!T || !T.alive) continue;
+      if (illum === "term" && Math.hypot(T.x - m.x, T.y - m.y, T.z - m.z) <= 1600) continue;   // gone active: on its own now
+      sm = m; break;
+    }
+    if (sm) {
+      if (ai.supportMissileId !== sm.id) {
+        ai.supportMissileId = sm.id;
+        ai.supportForget = Math.random() < (1 - ask) * 0.35;                 // forgets the missile needs guiding
+        ai.crank = 0.12 + Math.random() * 0.3 + (Math.random() < (1 - ask) * 0.4 ? 0.4 : 0);   // too much crank drops the target out of the cone
+      }
+      if (!ai.supportForget) {
+        const T = match.planes.get(sm.targetId);
+        const dx = T.x - plane.x, dy = T.y - plane.y, dz = T.z - plane.z;
+        const c = Math.cos(ai.crank * ai.evadeSign), s = Math.sin(ai.crank * ai.evadeSign);
+        support = normalize3(dx * c - dz * s, dy, dx * s + dz * c);
+      }
+    } else ai.supportMissileId = null;
+
+    // 3) the shot
+    const mDef = getActiveMissileDef(plane);
+    if (!mDef || plane.lockState !== 3 || !plane.lockTargetId) { ai.lockedSince = 0; return support; }
+    if (now < (ai.nextBotMissileAt || 0)) return support;
+    const T = match.planes.get(plane.lockTargetId);
+    if (!T || !T.alive) return support;
+    if (ai.lockedTargetId !== T.id || !ai.lockedSince) {
+      ai.lockedTargetId = T.id;
+      ai.lockedSince = now;
+      ai.trigDelay = 250 + (1 - ask) * 900 + Math.random() * 450;
+      const r = Math.random();
+      ai.shotStyle = r < (1 - ask) * 0.45 ? "eager" : r < (1 - ask) * 0.7 ? "hesitant" : "normal";
+      if (ai.shotStyle === "hesitant") ai.trigDelay += 1500 + Math.random() * 1800;   // may lose the window
+      ai.disciplined = Math.random() < 0.35 + 0.6 * ask;
+    }
+    if (now - ai.lockedSince < ai.trigDelay) return support;
+
+    const dx = T.x - plane.x, dy = T.y - plane.y, dz = T.z - plane.z;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+    const closing = (plane.vx - T.vx) * ux + (plane.vy - T.vy) * uy + (plane.vz - T.vz) * uz;
+    // effective range: a head-on target runs into the missile, a fleeing one makes it chase (sloppy "eager" pilots fire at max range)
+    let frac = (mDef.guidance === "ir" ? 0.5 : 0.55) + clamp(closing / 700, -0.15, 0.4);
+    frac = ai.shotStyle === "eager" ? 1.0 : clamp(frac, 0.35, 0.9);
+    if (dist > mDef.maxRange * frac) return support;
+
+    if (ai.shotStyle !== "eager" && ai.disciplined) {
+      if (match.missiles.some((m) => m.ownerId === plane.id && m.targetId === T.id)) return support;    // one is already on its way
+      if (mDef.guidance === "ir" && now < (T.flareActiveUntil || 0)) return support;                    // wait for the flares to burn out
+      if (mDef.guidance === "radar") {
+        const radial = Math.abs(T.vx * ux + T.vy * uy + T.vz * uz);
+        if (radial < RADAR_NOTCH_SPEED * 1.15 && dist > 900) return support;                             // target is beaming: wait
+        const tAgl = T.y - sampleSurfaceHeight(T.x, T.z, mapId);
+        if (tAgl < 120 && dist > 1500) return support;                                                   // clutter would eat the shot
+      }
+    }
+    if (launchMissile(match, plane, now)) {
+      ai.nextBotMissileAt = now + 3000 + (1 - ask) * 3000 + Math.random() * 3000;
+      if (ai.shotStyle === "eager" && Math.random() < 0.35) ai.nextBotMissileAt = now + 1200;           // wasteful ripple
+      ai.lockedSince = 0;
+    }
+    return support;
+  }
+
   function stepBotAI(match, plane, dt, now) {
     if (!plane.alive || !plane.isBot || !match.combatActive) return;
     const mapId = match.mapId || "kursk_fields";
@@ -3333,23 +3524,29 @@ export function attachHeavyAir(app, server, db = null) {
     // Each bot has its own defensive skill: nobody is a pro. Skill sets the reaction delay, the chance to notice at all, how
     // accurately the beam is flown, whether it picks the right manoeuvre and how sensibly it spends flares / chaff.
     if (ai.defSkill === undefined) ai.defSkill = 0.2 + Math.random() * 0.55;      // 0.2 (sloppy) .. 0.75 (good, never perfect)
+    if (ai.atkSkill === undefined) ai.atkSkill = clamp(ai.defSkill + (Math.random() - 0.5) * 0.3, 0.15, 0.8);
     const sk = ai.defSkill;
     let defend = null;
     const tm = plane.threatMissile;
     if (tm) {
-      if (!ai.warnSince) {
+      // a NEW missile (or the first one) re-rolls the whole defensive plan: every threat is a fresh chance to get it right or wrong
+      if (!ai.warnSince || ai.warnMissileId !== tm.id) {
+        const first = !ai.warnSince;
         ai.warnSince = now;
-        ai.warnReacts = Math.random() < 0.55 + 0.35 * sk;
-        ai.warnDelay = 450 + (1 - sk) * 900 + Math.random() * 500;
-        ai.defBeam = Math.random() < 0.35 + 0.6 * sk;                              // else: just turns tail-on and runs
-        ai.beamErr = (Math.random() - 0.5) * 2 * (1 - sk) * 0.6;                   // rad of beam error, up to ~+/-27 deg for a sloppy pilot
+        ai.warnMissileId = tm.id;
+        if (first || !ai.warnReacts) {
+          ai.warnReacts = Math.random() < 0.6 + 0.35 * sk;                         // sloppy pilots sometimes never notice the warner
+          ai.warnDelay = 350 + (1 - sk) * 1000 + Math.random() * 500;
+        } else ai.warnDelay = 150 + Math.random() * 300;                          // already defending: the next missile is noticed fast
+        ai.defPlan = planMissileDefence(sk, tm.radar);
         ai.cmUsed = 0; ai.nextCmAt = 0;
       }
       if (ai.warnReacts && now - ai.warnSince >= ai.warnDelay) {
-        defend = { x: tm.x, z: tm.z, radar: tm.radar, dist: tm.dist, beam: ai.defBeam, err: ai.beamErr };
+        defend = { x: tm.x, y: tm.y, z: tm.z, vx: tm.vx, vy: tm.vy, vz: tm.vz, radar: tm.radar, dist: tm.dist, ttg: tm.ttg, plan: ai.defPlan };
       }
     } else {
       ai.warnSince = 0;
+      ai.warnMissileId = null;
       if (now >= (ai.nextRwrCheckAt || 0)) {
         ai.nextRwrCheckAt = now + 200;
         const lk = computeRwrLocks(match, plane);
@@ -3359,34 +3556,42 @@ export function attachHeavyAir(app, server, db = null) {
       if (ai.lockBrg !== null && ai.lockBrg !== undefined) {
         if (!ai.lockSince) {
           ai.lockSince = now;
-          ai.lockReacts = Math.random() < 0.6;
-          ai.lockDelay = 700 + Math.random() * 900;
+          ai.lockReacts = Math.random() < 0.3 + 0.5 * sk;                          // a lock is only a warning: many bots ignore it
+          ai.lockDelay = 600 + (1 - sk) * 900 + Math.random() * 600;
+          ai.lockPlan = planMissileDefence(sk, true);
+          ai.lockPlan.cmN = 0;                                                     // no missile yet: nothing to spend chaff on
         }
         const sinceReact = now - ai.lockSince - ai.lockDelay;
         if (ai.lockReacts && sinceReact >= 0 && sinceReact < 3500) {
           const r = (ai.lockBrg * Math.PI) / 180;
-          defend = { x: plane.x + Math.sin(r) * 3000, z: plane.z + Math.cos(r) * 3000, radar: true, dist: 3000, beam: true, err: (Math.random() - 0.5) * (1 - sk) * 0.5 };
+          defend = { x: plane.x + Math.sin(r) * 3000, y: plane.y, z: plane.z + Math.cos(r) * 3000, vx: 0, vy: 0, vz: 0, radar: true, dist: 3000, ttg: 99, plan: ai.lockPlan, lockOnly: true };
         }
       } else {
         ai.lockSince = 0;
       }
     }
 
-    // Countermeasures: flares vs IR; chaff vs radar (only worth it while beaming / against older seekers, so bots use it as a
-    // bonus and not as a magic button). A burst or two per threat, spaced out; sloppy pilots waste or forget them.
-    if (tm && defend && plane.flares > 0 && now >= (ai.nextCmAt || 0)) {
-      const maxCm = sk > 0.55 ? 3 : 2;
-      const inWindow = tm.radar ? (tm.dist < 3200 && tm.dist > 450) : (tm.dist < 2600 && tm.dist > 250);
-      if (inWindow && (ai.cmUsed || 0) < maxCm && Math.random() < (0.5 + 1.1 * sk) * dt) {
-        if (deployCountermeasures(match, plane, now)) { ai.cmUsed = (ai.cmUsed || 0) + 1; ai.nextCmAt = now + 1300 + Math.random() * 900; }
+    // Countermeasures, timed off the missile warner's time-to-go. The plan (rolled per missile) decides when the first one goes,
+    // how many and how far apart: good pilots release just before the missile arrives and add one at the break; sloppy ones dump
+    // them far too early, too late, all at once, or forget them. Flares only fool IR; chaff only helps against radar (mostly when beaming).
+    if (tm && defend && !defend.lockOnly && plane.flares > 0 && now >= (ai.nextCmAt || 0)) {
+      const P = defend.plan;
+      const used = ai.cmUsed || 0;
+      const inRange = tm.radar ? (tm.dist < 3400 && tm.dist > 300) : tm.dist > 120;
+      const startNow = tm.ttg <= P.cmStartTtg;
+      const breakFlare = !tm.radar && P.cmBreakFlare && tm.ttg <= P.breakTtg + 0.25 && !ai.cmBreakDone;
+      if (inRange && ((startNow && used < P.cmN) || breakFlare)) {
+        if (deployCountermeasures(match, plane, now)) {
+          ai.cmUsed = used + 1;
+          if (breakFlare) ai.cmBreakDone = true;
+          ai.nextCmAt = now + P.cmGapMs * (0.8 + Math.random() * 0.4);
+        }
       }
     }
+    if (!tm) ai.cmBreakDone = false;
 
-    if (plane.lockState === 3 && now >= (ai.nextBotMissileAt || 0)) {
-      if (launchMissile(match, plane, now)) {
-        ai.nextBotMissileAt = now + 7500 + Math.random() * 4500;
-      }
-    }
+    // ---- Offence: missile mode, firing solution, shot discipline (intermediate pilot: sometimes impatient, sometimes slow) ----
+    const missileSupport = botMissileOffence(match, plane, ai, def, now);
 
     // terrain look-ahead scales with speed (the 24 km real-world maps have ridges of up to ~1000 m)
     const lookAheadA = clamp(speed * 1.6, def.isJet ? 280 : 150, 900);
@@ -3454,21 +3659,9 @@ export function attachHeavyAir(app, server, db = null) {
       desiredAim = normalize3(basis.fwd.x, safePull, basis.fwd.z);
     }
     else if (defend) {
-      // Break perpendicular to the threat (beam it): this is what defeats radar seekers (notch) and gives
-      // IR missiles the highest line-of-sight rate. Radar threats: also trade altitude for low-level clutter.
-      const dx = defend.x - plane.x, dz = defend.z - plane.z;
-      const l = Math.hypot(dx, dz) || 1;
-      const lx = dx / l, lz = dz / l;
-      const fwdH = Math.hypot(basis.fwd.x, basis.fwd.z) || 1;
-      const sA = (-lz * basis.fwd.x + lx * basis.fwd.z) / fwdH;
-      const sideSign = sA >= 0 ? 1 : -1;
-      let px = -lz * sideSign, pz = lx * sideSign;
-      if (defend.beam === false) { px = -lx; pz = -lz; }                            // wrong call: runs tail-on instead of beaming
-      const be = defend.err || 0; if (be) { const c = Math.cos(be), sn = Math.sin(be); const rx = px * c - pz * sn, rz = px * sn + pz * c; px = rx; pz = rz; }
-      const lowEnough = agl < safeAgl + 220;
-      const pitch = defend.radar ? (lowEnough ? 0.0 : -0.28) : 0.08;
-      desiredThrottle = 1.0;
-      desiredAim = normalize3(px, pitch, pz);
+      const r = botDefenceSteer(plane, basis, defend, agl, safeAgl, speed, minSafeSpeed);
+      desiredAim = r.aim;
+      desiredThrottle = r.throttle;
     }
     else if (distEnemyRw < aaAvoidRadius) {
       desiredThrottle = 1.0;
@@ -3480,6 +3673,11 @@ export function attachHeavyAir(app, server, db = null) {
     else if (Math.abs(plane.x) > HA_CONFIG.mapHalfSize - (def.isJet ? 1050 : 680) || Math.abs(plane.z) > HA_CONFIG.mapHalfSize - (def.isJet ? 1050 : 680)) {
       desiredThrottle = 0.96;
       desiredAim = normalize3(-plane.x, clamp(((def.isJet ? 720 : 440) - plane.y) * 0.35, -0.25, 0.24), -plane.z);
+    }
+    else if (missileSupport) {
+      // semi-active radar missile in the air: keep the target inside our radar cone (cranked off the nose to slow the closure)
+      desiredAim = missileSupport;
+      desiredThrottle = speed < minSafeSpeed * 1.1 ? 1.0 : 0.9;
     }
     else if (def.roleClass === "bomber" && plane.bombs > 0) {
       let targetBase = match.bases.find((b) => b.id === ai.targetBaseId && b.alive && b.team !== plane.team);
