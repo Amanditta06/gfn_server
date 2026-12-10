@@ -7,6 +7,8 @@ import { REALPERF } from "./realperf.js";
 import { REAL_PAYLOAD } from "./payloadReal.js";
 import { buildTerrainGrid, TERRAIN_SEGS, TERRAIN_HALF } from "./mapterrain.js";
 
+const RUNWAY_LENGTH = 2000;   // m (was 560): a believable airfield - landing rolls are now long enough to need it
+const TAKEOFF_REF_RUNWAY = 560;   // the take-off acceleration guarantee below keeps using the OLD length, so take-offs feel exactly as before
 export const HA_CONFIG = {
   mapHalfSize: 12288,        // 24.6 km x 24.6 km real-world map windows (1:1), 24 m height grid
   maxCeiling: 3800,          // High-altitude ceiling for Tier IX–X modern jets (m)
@@ -33,8 +35,8 @@ export const HA_CONFIG = {
   bombDrag: 0.00018,
   aaBaseRange: 1080,         // Base airfield AAA protection radius (scales up in Jet Tiers)
   runways: {
-    blue: { team: "blue", x: 0, z:  6528, heading: Math.PI, length: 560, width: 68, y: 14 }, // Faces North (-Z)
-    red:  { team: "red",  x: 0, z: -6528, heading: 0,       length: 560, width: 68, y: 14 }  // Faces South (+Z)
+    blue: { team: "blue", x: 0, z:  6528, heading: Math.PI, length: RUNWAY_LENGTH, width: 68, y: 14 }, // Faces North (-Z)
+    red:  { team: "red",  x: 0, z: -6528, heading: 0,       length: RUNWAY_LENGTH, width: 68, y: 14 }  // Faces South (+Z)
   },
   aaBatteries: {
     blue: [
@@ -646,6 +648,9 @@ const SINK_APPROACH_ANGLE = 0.05;    // flight path below the nose at the approa
 const JET_IDLE_DRAG = 0.017, JET_IDLE_DRAG_VCAP = 150;   // jets at idle: extra decel (m/s2 per m/s of speed, speed capped) - raise to slow jets faster
 const FLAP_PITCH_GND_RELIEF = 0.6;   // fraction of the flap nose-down moment removed right at the ground (0 = off, 1 = none at all)
 const BELLY_MAX_REBOUND = 0.45;   // m/s: the most a belly-sliding aircraft can be pushed UP by the ground (0 = it can never hop)
+const GROUND_BRAKE_JET = 3.4, GROUND_BRAKE_PROP = 2.8;   // m/s2 at full wheel brakes (was 8.5 / 6.5)
+const BELLY_SLIDE_DECEL = 6.5;   // m/s2 belly / skid friction (was 11.5)
+const BRAKE_TIP_SCALE = 0.42;
 const SINK_MAX_ANGLE = 0.14;         // ... and at the stall speed (rad, ~8 deg)
 const SINK_FADE_TOP = 1.30;          // above approach speed x this the sink is gone
 
@@ -1082,7 +1087,7 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let thrustAcc = (def.maxThrust / effMass) * plane.throttle * engineMult * staticBoost * afterburnerBoost * (isJet ? (0.62 + 0.38 * airDensity) : (0.45 + 0.55 * airDensity));
   if (plane.onGround && def.gLimit && fwdSpeed < def.takeoffSpeed * 1.05) {
     // the runways are short (airspace is compressed): guarantee a take-off roll of ~40% of the runway whatever the real-world field length of the type
-    const aTo = (def.takeoffSpeed * def.takeoffSpeed) / (2 * HA_CONFIG.runways.blue.length * 0.40);
+    const aTo = (def.takeoffSpeed * def.takeoffSpeed) / (2 * TAKEOFF_REF_RUNWAY * 0.40);
     thrustAcc = Math.max(thrustAcc, aTo * plane.throttle * engineMult);
   }
   let ax = nb.fwd.x * thrustAcc;
@@ -1367,15 +1372,19 @@ export function stepFlightKinematics(plane, def, inp, dt, mapId, clientPredict =
   let noseOverStart = false;
   if (loaded) {
     const rollRes = rw ? 0.45 : 1.8;
-    const brakeDec = isJet ? 8.5 : 6.5;
+    // wheel brakes: a realistic ~0.35-0.4 g at best (was 0.65-0.87 g = the plane stopped almost on the spot). They bite less at high speed (the wing still
+    // carries part of the weight) and big, heavy airframes have less brake energy. The rest of the stop comes from drag, rolling resistance and time.
+    const brakeSpdFade = 1 - 0.35 * smoothstep(0.6, 1.6, horizSpd / Math.max(20, effTakeoffSpeed));
+    const brakeMassK = clamp(1.12 - def.mass / 90000, 0.72, 1.0);
+    const brakeDec = (isJet ? GROUND_BRAKE_JET : GROUND_BRAKE_PROP) * brakeSpdFade * brakeMassK;
     let decel = !gearOut
-      ? 11.5
+      ? BELLY_SLIDE_DECEL
       : rollRes + plane.wbk * (brakeDec - rollRes) + (plane.brk || 0) * horizSpd * horizSpd * 0.00022;
     if (plane.noseOver) decel = Math.max(decel, 9.5);
     // hard braking at speed can tip a tail-wheel aircraft onto its nose (server decides; the client just follows the flag)
     if (gearOut && !plane.noseOver && inp.brake !== undefined) {      // human pilots only (AI keeps its old idle braking and never tips)
       if (plane.wbk > 0.3 && horizSpd > 9) {
-        plane.tipStress = (plane.tipStress || 0) + dt * noseOverRisk(def) * plane.wbk * (horizSpd / Math.max(20, def.takeoffSpeed));
+        plane.tipStress = (plane.tipStress || 0) + dt * noseOverRisk(def) * plane.wbk * (horizSpd / Math.max(20, def.takeoffSpeed)) * BRAKE_TIP_SCALE;   // weaker brakes take longer: scaled so the nose-over chance per stop stays what players know
         if (!clientPredict && plane.tipStress > (plane.tipLuck || 1)) {
           plane.noseOver = 1; plane.noseOverT = 0; plane.tipStress = 0;
           if (!isJet) plane.propBroken = true;
