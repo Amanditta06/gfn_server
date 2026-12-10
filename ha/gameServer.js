@@ -878,6 +878,44 @@ export function attachHeavyAir(app, server, db = null) {
     return MAP_LIST[Math.floor(Math.random() * MAP_LIST.length)].id;
   }
 
+  // ---- air-spawn timeline: bombers reach the middle of the map while the fighters / interceptors are still around the quarter point ----
+  // Interceptors (air spawn) start a modest distance ahead of their runway; bombers start further forward the SLOWER and lower-tier they are:
+  // the head start is solved so that, flying at their own cruise speed, a bomber reaches the map centre just when the interceptors of its tier
+  // have covered half of the way to it (fighters take off from the runway, so they are even further back by then).
+  const BOMBER_HEAD_START_MAX = 0.66;     // fraction of the runway->centre distance a bomber may start ahead (cap for the slowest / lowest tier)
+  const BOMBER_FIGHTER_PROGRESS = 0.5;    // fighters / interceptors have flown this fraction of the way to the centre when the bomber gets there
+  function cruiseSpeedOf(def) { return Math.max(def.stallSpeed * 1.48, def.maxSpeed * 0.72); }
+  function interceptorSpawnOffset(def) {
+    if (def.isJet && def.tier >= 7) return 150 + clamp((def.maxSpeed - 220) / 210, 0, 1) * 450;
+    if (def.isJet && def.tier === 6) return 180 + clamp((def.maxSpeed - 190) / 80, 0, 1) * 260;
+    return -220;
+  }
+  const _bomberRefByTier = new Map();
+  function interceptorRefForTier(tier) {
+    let ref = _bomberRefByTier.get(tier);
+    if (ref) return ref;
+    let n = 0, sv = 0, so = 0;
+    for (const d of Object.values(AIRCRAFT)) {
+      if (d.tier !== tier || d.roleClass !== "interceptor" || !d.stallSpeed) continue;
+      n++; sv += cruiseSpeedOf(d); so += interceptorSpawnOffset(d);
+    }
+    if (!n) for (const d of Object.values(AIRCRAFT)) {
+      if (d.tier !== tier || d.roleClass !== "fighter" || !d.stallSpeed) continue;
+      n++; sv += cruiseSpeedOf(d); so += interceptorSpawnOffset(d);
+    }
+    ref = n ? { v: sv / n, o: so / n } : { v: 120, o: -220 };
+    _bomberRefByTier.set(tier, ref);
+    return ref;
+  }
+  // metres ahead of the own runway (negative = behind it) where an air-spawned aircraft starts
+  function airspawnForwardOffset(def, runwayToCentre) {
+    if (def.roleClass !== "bomber") return interceptorSpawnOffset(def);
+    const ref = interceptorRefForTier(def.tier);
+    const tCentre = Math.max(8, (runwayToCentre * BOMBER_FIGHTER_PROGRESS - ref.o) / Math.max(30, ref.v));
+    const off = runwayToCentre - cruiseSpeedOf(def) * tCentre;
+    return clamp(off, -220, runwayToCentre * BOMBER_HEAD_START_MAX);
+  }
+
   function initPlaneSpawnState(plane, slotIdx, mapId = "kursk_fields", forceRunwayStart = false, holdInBriefing = false) {
     const rw = HA_CONFIG.runways[plane.team];
     const def = AIRCRAFT[plane.aircraftId] || AIRCRAFT.sopwith_camel;
@@ -987,21 +1025,7 @@ export function attachHeavyAir(app, server, db = null) {
       const latOffset = ((slotIdx % 2 === 0 ? -1 : 1) * (72 + slotIdx * 48));
       const x = rw.x + latOffset;
 
-      let zOffsetFromRunway = -220;
-      if (def.isJet && def.tier >= 7) {
-        const speedNorm = clamp((def.maxSpeed - 220) / 210, 0, 1);
-        if (def.roleClass === "bomber") {
-          zOffsetFromRunway = (480 + speedNorm * 720) * 1.5;
-        } else if (def.roleClass === "interceptor") {
-          zOffsetFromRunway = (1220 + speedNorm * 820) * 1.5;
-        }
-      } else if (def.isJet && def.tier === 6) {
-        const speedNorm = clamp((def.maxSpeed - 190) / 80, 0, 1);
-        zOffsetFromRunway = def.roleClass === "interceptor"
-          ? (180 + speedNorm * 260)
-          : (-80 + speedNorm * 180);
-      }
-
+      let zOffsetFromRunway = airspawnForwardOffset(def, Math.abs(rw.z));
       const maxZ = HA_CONFIG.mapHalfSize - 190;
       const rawZ = isBlue ? (rw.z + zOffsetFromRunway) : (rw.z - zOffsetFromRunway);
       const z = clamp(rawZ, -maxZ, maxZ);
