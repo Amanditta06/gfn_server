@@ -1133,16 +1133,11 @@ function buildExtras(ctx, S, geo) {
           cylBetween(ctx, ctx.root, M.MAT_GUN_BARREL, [sg * wp.x, yb, zl + 0.6], [sg * wp.x, yb, zl + 1.15], 0.04, 6);
         }
         break; }
-      case "drop_tank": {
-        const f = at(0.5), z = zTail + L * 0.5, y = f.y - f.h * 0.5 - 0.34;
-        sculptBody(ctx, ctx.root, ctx.accent, [{ z: z - 0.85, w: 0.1, h: 0.1, y }, { z: z - 0.5, w: 0.44, h: 0.44, y }, { z: z + 0.45, w: 0.48, h: 0.48, y }, { z: z + 0.85, w: 0.14, h: 0.14, y }], { exp: 2.0, K: 12, N: 10 });
-        bx(ctx, ctx.root, dark, 0.06, 0.36, 0.6, 0, y + 0.3, z);
-        break; }
-      case "wing_tanks": {
-        const wp = wingPt(ctx, halfW * 0.38, 0.45);
-        if (!wp) break;
-        for (const sg of sgnList) hangStore(ctx, "tank", sg * wp.x, wp.z, { col: ctx.accent, R: 0.21, len: 1.5 });
-        break; }
+      // decorative stores (drop tanks, fixed bombs, torpedoes) are NOT built: the model only shows what the pilot's payload carries
+      // (ordnanceVis.js hangs those on the real stations). The cases stay so that old specs still parse.
+      case "drop_tank":
+      case "wing_tanks":
+        break;
       case "bomb_rack": {         // wing bomb racks with real bombs
         const wp = wingPt(ctx, halfW * 0.3, 0.45);
         if (!wp) break;
@@ -1190,22 +1185,9 @@ function buildExtras(ctx, S, geo) {
           cylBetween(ctx, ctx.root, dark, [sg * hwF * 0.8, belly(t) + 0.12, z], [sg * wp.x, wp.bot + 0.01, wp.z], 0.011, 4);
         }
         break; }
-      case "dive_cradle": {      // swing-arm bomb cradle under the fuselage (SBD / Ju 87 / D3A)
-        const a = (arg && typeof arg === "object") ? arg : {};
-        const t = a.t ?? 0.5, z = zTail + L * t, by = belly(t), r = a.r ?? 0.27, ln = a.len ?? 1.5, yb = by - 0.78;
-        // swing arms run from the belly down to the bomb's shoulders (they end ON the bomb, not beside it)
-        for (const sg of sgnList) cylBetween(ctx, ctx.root, dark, [sg * 0.1, by + 0.04, z - 0.1], [sg * r * 0.8, yb + r * 0.55, z + 0.12], 0.032, 5);
-        sculptBody(ctx, ctx.root, FLAT(ctx, "#4b5563"), [{ z: z - ln * 0.5, w: r * 0.5, h: r * 0.5, y: yb }, { z: z - ln * 0.28, w: r * 1.7, h: r * 1.7, y: yb }, { z: z + ln * 0.2, w: r * 2, h: r * 2, y: yb }, { z: z + ln * 0.5, w: r * 0.6, h: r * 0.6, y: yb }], { exp: 2.0, K: 12, N: 10 });
-        cylBetween(ctx, ctx.root, dark, [0, by + 0.04, z - ln * 0.36], [0, yb + r * 0.7, z - ln * 0.36], 0.03, 5);     // sway brace in front of the arms
-        break; }
-      case "torpedo": {          // aerial torpedo slung under the fuselage
-        const a = (arg && typeof arg === "object") ? arg : {};
-        const t = a.t ?? 0.5, z = zTail + L * t, by = belly(t), ln = a.len ?? 3.3, r = a.r ?? 0.24, yb = by - 0.32;
-        sculptBody(ctx, ctx.root, FLAT(ctx, "#59636e"), [{ z: z - ln * 0.5, w: r * 0.6, h: r * 0.6, y: yb }, { z: z - ln * 0.4, w: r * 1.8, h: r * 1.8, y: yb }, { z: z + ln * 0.32, w: r * 2, h: r * 2, y: yb }, { z: z + ln * 0.5, w: r * 0.7, h: r * 0.7, y: yb }], { exp: 2.0, K: 12, N: 10 });
-        for (const sg of sgnList) bx(ctx, ctx.root, dark, 0.03, 0.5, 0.3, sg * 0.0, yb + 0.28, z, 0, 0, 0);
-        bx(ctx, ctx.root, dark, 0.5, 0.03, 0.3, 0, yb, z - ln * 0.46);
-        bx(ctx, ctx.root, dark, 0.03, 0.5, 0.3, 0, yb, z - ln * 0.46);
-        break; }
+      case "dive_cradle":         // fixed swing-arm bomb (SBD / Ju 87 / D3A): the bomb comes from the payload now
+      case "torpedo":             // fixed torpedo (B5N / TBD): same
+        break;
       case "stab_struts": {       // braced tailplane (Bf 109 E)
         const T = S.tail || {}, hs = T.hs ?? 3.2, hy = T.hy ?? 0.3, hz = zTail + (T.hz ?? 0.8);
         for (const sg of sgnList) cylBetween(ctx, ctx.root, dark, [sg * 0.12, hy - 0.5, hz + 0.05], [sg * hs * 0.34, hy - 0.04, hz + 0.1], 0.02, 5);
@@ -1744,19 +1726,11 @@ function buildJetExtras(ctx, S, at, zTail, zNose, L, W) {
           bx(ctx, ctx.root, dark, 0.07, 0.07, 0.5, x, y, zc);
         }
         break; }
-      case "pylons": {             // under-wing stores on pylons rooted in the real lower skin
-        const n = arg || 2;
-        for (const sg of sgnList) for (let i = 0; i < n; i++) {
-          const wp = wingPt(ctx, half * (0.28 + i * 0.2), 0.45); if (!wp) continue;
-          if (i % 2 === 0) hangStore(ctx, "tank", sg * wp.x, wp.z);      // tanks only: missiles / bombs come from the payload
-        }
-        break; }
-      case "bombs": {
-        const n = arg || 3, ref = Math.min(1, half * 0.3);
-        break; }
-      case "belly_tank": {
-        hangStoreAt(ctx, "tank", 0, zTail + L * 0.45);
-        break; }
+      // no decorative tanks / bombs: every store on the model comes from the selected payload (ordnanceVis.js draws it with its pylon)
+      case "pylons":
+      case "bombs":
+      case "belly_tank":
+        break;
       case "probe": {              // refuelling probe: boom with a bend
         const f = at(0.82), x = f.w * 0.34, z0 = zTail + L * 0.82;
         const ys = fuseTopAt(ctx, x, z0 - 0.4) ?? (f.y + f.h * 0.5 - 0.06), y0 = ys + 0.02;
