@@ -16,7 +16,7 @@ export const HA_CONFIG = {
   machSpeed: 285,            // Gameplay Mach 1.0 (~1026 km/h at altitude)
   vaporMinMach: 0.95,        // Prandtl-Glauert condensation cone entry
   vaporMaxMach: 1.07,        // Prandtl-Glauert condensation cone exit
-  rwrAlertRange: 5800,       // Early missile warning range (m)
+  rwrAlertRange: 9500,       // Early missile warning range (m) - covers the longest radar missile shots
   teamSize: 5,               // 5 vs 5
   queueDurationSec: 120,     // 2 minutes PvP queue before bot backfill
   matchDurationSec: 600,     // 10-minute air battle
@@ -97,53 +97,55 @@ export function getAirfieldAaRange(tier = 1) {
 // ==================== DODGEABLE MISSILE DEFINITIONS (REALISTIC IR & RADAR) ====================
 // Radar missile illumination classes (see gameServer stepMissiles and MISSILE_BRAIN below):
 //  semi   = SARH: launcher must keep the target in its radar cone for the whole flight (beam riders: on the nose)
-//  term   = long-range SARH mid-course, goes active (pitbull) ~1.5-1.6 km from the predicted target position
-//  active = datalink from the launcher (silent on the RWR), then its own radar goes active (pitbull) ~1.8-2.3 km out
+//  term   = long-range SARH mid-course, goes active (pitbull) ~2.0-2.2 km from the predicted target position
+//  active = datalink from the launcher (silent on the RWR), then its own radar goes active (pitbull) ~2.4-3.1 km out
+// speed = peak speed in m/s (= MISSILE_BRAIN mach x 340). lifeSec is legacy: the server now derives the flight time from the
+// propulsion (booster + sustainer sized to the peak speed) and the kinematic range.
 export const MISSILE_TYPES = {
   ir_early: {
     id: "ir_early", name: "Early IR (AIM-9B / R-3S)", guidance: "ir", allAspect: false,
-    maxRange: 1650, lockConeCos: 0.955, lockTimeSec: 1.65,
-    burnSec: 1.8, speed: 440, turnRate: 1.05, gimbalCos: 0.62, lifeSec: 8.0,
+    maxRange: 2200, lockConeCos: 0.955, lockTimeSec: 1.65,
+    burnSec: 1.8, speed: 680, turnRate: 1.05, gimbalCos: 0.62, lifeSec: 8.0,
     damage: 255, blastRadius: 14, flareResist: 0.08, heatSensitivity: 1.0,
     pros: "Simple and light • Deadly against a target that flies straight ahead",
     cons: "Rear-aspect only • Low-gain guidance lags crossing targets • Slow seeker: break hard at ~1 s, turn into the sun, or flare"
   },
   ir_mid: {
     id: "ir_mid", name: "Mid-Gen IR (AIM-9J / R-60)", guidance: "ir", allAspect: false,
-    maxRange: 2150, lockConeCos: 0.940, lockTimeSec: 1.25,
-    burnSec: 2.3, speed: 525, turnRate: 1.55, gimbalCos: 0.56, lifeSec: 9.0,
+    maxRange: 2800, lockConeCos: 0.940, lockTimeSec: 1.25,
+    burnSec: 2.3, speed: 782, turnRate: 1.55, gimbalCos: 0.56, lifeSec: 9.0,
     damage: 295, blastRadius: 15, flareResist: 0.20, heatSensitivity: 0.85,
     pros: "Proportional navigation leads the target • Cooled seeker sees hot tailpipes further",
     cons: "Rear-aspect only • A well-timed break or a few flares still beat it • Can be pulled off by the sun"
   },
   ir_modern: {
     id: "ir_modern", name: "All-Aspect IR (AIM-9X / R-73)", guidance: "ir", allAspect: true,
-    maxRange: 2700, lockConeCos: 0.915, lockTimeSec: 0.90,
-    burnSec: 3.1, speed: 605, turnRate: 2.15, gimbalCos: 0.46, lifeSec: 10.0,
+    maxRange: 3600, lockConeCos: 0.915, lockTimeSec: 0.90,
+    burnSec: 3.1, speed: 850, turnRate: 2.15, gimbalCos: 0.46, lifeSec: 10.0,
     damage: 340, blastRadius: 16, flareResist: 0.36, heatSensitivity: 0.68,
     pros: "All-aspect • Augmented PN keeps leading a hard-turning target • Fast seeker, almost sun-proof",
     cons: "Flares + throttle cut + break together can still spoof it • Bleeds energy fast on long shots"
   },
   radar_sarh: {
     id: "radar_sarh", name: "Radar SARH (AIM-7 / R-24R)", guidance: "radar", illum: "semi", allAspect: true,
-    maxRange: 3400, lockConeCos: 0.900, lockTimeSec: 1.45,
-    burnSec: 3.0, speed: 625, turnRate: 1.45, gimbalCos: 0.55, lifeSec: 12.5,
+    maxRange: 4800, lockConeCos: 0.900, lockTimeSec: 1.45,
+    burnSec: 3.0, speed: 952, turnRate: 1.45, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 350, blastRadius: 17, chaffResist: 0.28, multipathSens: 1.05, cloudSens: 0.95,
     pros: "All-weather medium range • Head-on capable",
     cons: "You must keep the target in your radar cone the whole flight • Laggy seeker: notch, chaff and ground clutter break it"
   },
   radar_phoenix: {
     id: "radar_phoenix", name: "Long-Range Radar (AIM-54 / R-33)", guidance: "radar", illum: "term", allAspect: true,
-    maxRange: 4600, lockConeCos: 0.885, lockTimeSec: 1.65,
-    burnSec: 5.5, speed: 735, turnRate: 1.25, gimbalCos: 0.58, lifeSec: 15.5,
+    maxRange: 8000, lockConeCos: 0.885, lockTimeSec: 1.65,
+    burnSec: 5.5, speed: 1190, turnRate: 1.25, gimbalCos: 0.58, lifeSec: 15.5,
     damage: 410, blastRadius: 19, chaffResist: 0.34, multipathSens: 1.15, cloudSens: 0.85,
     pros: "Longest reach • Lofts high and dives • Goes active near the target, launcher can turn away late",
     cons: "Heavy, ~17 g airframe: a hard turn close in beats it • Mid-course needs your radar on the target"
   },
   radar_modern: {
     id: "radar_modern", name: "Active Radar Fox-3 (AMRAAM / R-77)", guidance: "radar", illum: "active", allAspect: true,
-    maxRange: 4200, lockConeCos: 0.870, lockTimeSec: 0.98,
-    burnSec: 4.0, speed: 710, turnRate: 2.05, gimbalCos: 0.48, lifeSec: 14.0,
+    maxRange: 6800, lockConeCos: 0.870, lockTimeSec: 0.98,
+    burnSec: 4.0, speed: 1088, turnRate: 2.05, gimbalCos: 0.48, lifeSec: 14.0,
     damage: 385, blastRadius: 18, chaffResist: 0.44, multipathSens: 0.90, cloudSens: 0.72,
     pros: "Fire-and-forget after pitbull • Silent on the enemy RWR while on datalink • Strong vs notch & chaff",
     cons: "Keep the target within ~60° until pitbull or it flies blind • A beaming target at pitbull may never be found"
@@ -1299,124 +1301,124 @@ Object.assign(MISSILE_TYPES, {
   // --- USA / NATO IR MISSILES ---
   aim9b: {
     id: "aim9b", name: "AIM-9B Sidewinder", nation: "usa", guidance: "ir", allAspect: false,
-    price: 0, maxRange: 1650, lockConeCos: 0.962, lockTimeSec: 1.75,
-    burnSec: 1.8, speed: 430, turnRate: 0.95, gimbalCos: 0.65, lifeSec: 7.5,
+    price: 0, maxRange: 2200, lockConeCos: 0.962, lockTimeSec: 1.75,
+    burnSec: 1.8, speed: 680, turnRate: 0.95, gimbalCos: 0.65, lifeSec: 7.5,
     damage: 245, blastRadius: 14, flareResist: 0.06, heatSensitivity: 1.15,
     pros: "Light, cheap • Kills a target that flies straight ahead from behind",
     cons: "Rear-aspect only • ~18 g & lazy low-gain guidance: a hard break ~1-2 s out defeats it • Seeker loves the sun and any flare"
   },
   aim9j: {
     id: "aim9j", name: "AIM-9J Sidewinder", nation: "usa", guidance: "ir", allAspect: false,
-    price: 2400, maxRange: 2150, lockConeCos: 0.942, lockTimeSec: 1.25,
-    burnSec: 2.3, speed: 520, turnRate: 1.48, gimbalCos: 0.56, lifeSec: 8.5,
+    price: 2400, maxRange: 2800, lockConeCos: 0.942, lockTimeSec: 1.25,
+    burnSec: 2.3, speed: 782, turnRate: 1.48, gimbalCos: 0.56, lifeSec: 8.5,
     damage: 285, blastRadius: 15, flareResist: 0.18, heatSensitivity: 0.95,
     pros: "Proportional nav: leads crossing targets • Faster motor than the 9B • Better seeker tracking",
     cons: "Still rear-aspect • Break at the right moment or flare + throttle cut • Sun can still steal it"
   },
   aim9l: {
     id: "aim9l", name: "AIM-9L All-Aspect", nation: "usa", guidance: "ir", allAspect: true,
-    price: 4800, maxRange: 2550, lockConeCos: 0.922, lockTimeSec: 1.00,
-    burnSec: 2.8, speed: 575, turnRate: 1.82, gimbalCos: 0.50, lifeSec: 9.5,
+    price: 4800, maxRange: 3400, lockConeCos: 0.922, lockTimeSec: 1.00,
+    burnSec: 2.8, speed: 850, turnRate: 1.82, gimbalCos: 0.50, lifeSec: 9.5,
     damage: 320, blastRadius: 16, flareResist: 0.28, heatSensitivity: 0.78,
     pros: "All-aspect (head-on lock) • Snappy PN guidance & 32 g airframe • Seeker barely cares about the sun",
     cons: "Pre-flaring before the merge spoofs it • Short-ish motor: long shots lose their bite"
   },
   aim9x: {
     id: "aim9x", name: "AIM-9X Block II", nation: "usa", guidance: "ir", allAspect: true,
-    price: 8500, maxRange: 2850, lockConeCos: 0.895, lockTimeSec: 0.75,
-    burnSec: 3.2, speed: 625, turnRate: 2.35, gimbalCos: 0.40, lifeSec: 10.5,
+    price: 8500, maxRange: 3800, lockConeCos: 0.895, lockTimeSec: 0.75,
+    burnSec: 3.2, speed: 884, turnRate: 2.35, gimbalCos: 0.40, lifeSec: 10.5,
     damage: 345, blastRadius: 16, flareResist: 0.44, heatSensitivity: 0.65,
     pros: "Imaging seeker: ignores the sun & often rejects flares • Augmented PN, 50 g, huge off-boresight",
-    cons: "Short motor — fire inside ~2.3 km • Flares + throttle cut + a last-second break together still work"
+    cons: "Short motor — best inside ~3 km • Flares + throttle cut + a last-second break together still work"
   },
 
   // --- USA / NATO RADAR MISSILES ---
   aim7e: {
     id: "aim7e", name: "AIM-7E-2 Sparrow", nation: "usa", guidance: "radar", illum: "semi", allAspect: true,
-    price: 0, maxRange: 3300, lockConeCos: 0.905, lockTimeSec: 1.50,
-    burnSec: 2.8, speed: 615, turnRate: 1.32, gimbalCos: 0.58, lifeSec: 12.0,
+    price: 0, maxRange: 4800, lockConeCos: 0.905, lockTimeSec: 1.50,
+    burnSec: 2.8, speed: 952, turnRate: 1.32, gimbalCos: 0.58, lifeSec: 12.0,
     damage: 345, blastRadius: 17, chaffResist: 0.24, multipathSens: 1.15, cloudSens: 1.0,
     pros: "All-weather medium range • Head-on capable",
     cons: "Semi-active: keep your nose on the target until impact • Laggy 1960s seeker: chaff, notch & low targets defeat it"
   },
   aim7m: {
     id: "aim7m", name: "AIM-7M Monopulse", nation: "usa", guidance: "radar", illum: "semi", allAspect: true,
-    price: 4200, maxRange: 3750, lockConeCos: 0.890, lockTimeSec: 1.25,
-    burnSec: 3.4, speed: 655, turnRate: 1.62, gimbalCos: 0.52, lifeSec: 13.0,
+    price: 4200, maxRange: 5600, lockConeCos: 0.890, lockTimeSec: 1.25,
+    burnSec: 3.4, speed: 1020, turnRate: 1.62, gimbalCos: 0.52, lifeSec: 13.0,
     damage: 365, blastRadius: 18, chaffResist: 0.36, multipathSens: 0.92, cloudSens: 0.82,
     pros: "Monopulse seeker: better look-down & chaff rejection • Short loft for range • Re-acquires after brief losses",
     cons: "Still semi-active: your radar must stay on the target • Beaming + chaff, or hugging the deck, beats it"
   },
   aim54a: {
     id: "aim54a", name: "AIM-54A Phoenix", nation: "usa", guidance: "radar", illum: "term", allAspect: true,
-    price: 6800, maxRange: 5200, lockConeCos: 0.885, lockTimeSec: 1.75,
-    burnSec: 5.8, speed: 785, turnRate: 1.15, gimbalCos: 0.60, lifeSec: 17.5,
+    price: 6800, maxRange: 8800, lockConeCos: 0.885, lockTimeSec: 1.75,
+    burnSec: 5.8, speed: 1190, turnRate: 1.15, gimbalCos: 0.60, lifeSec: 17.5,
     damage: 430, blastRadius: 21, chaffResist: 0.32, multipathSens: 1.20, cloudSens: 0.85,
-    pros: "Huge 5.2 km reach & warhead • Lofts high, goes active at ~1.6 km: you can turn away late",
+    pros: "Huge 8.8 km reach & warhead, Mach 3.5 • Lofts high, goes active at ~2.2 km: you can turn away late",
     cons: "Mid-course needs your radar on the target • Heavy 17 g airframe — a close-range break out-turns it"
   },
   aim120c: {
     id: "aim120c", name: "AIM-120C AMRAAM", nation: "usa", guidance: "radar", illum: "active", allAspect: true,
-    price: 9200, maxRange: 4400, lockConeCos: 0.865, lockTimeSec: 0.92,
-    burnSec: 4.1, speed: 730, turnRate: 2.02, gimbalCos: 0.46, lifeSec: 14.5,
+    price: 9200, maxRange: 7000, lockConeCos: 0.865, lockTimeSec: 0.92,
+    burnSec: 4.1, speed: 1088, turnRate: 2.02, gimbalCos: 0.46, lifeSec: 14.5,
     damage: 385, blastRadius: 18, chaffResist: 0.46, multipathSens: 0.85, cloudSens: 0.68,
-    pros: "Fire-and-forget after pitbull (~2 km) • Silent on datalink • Strong ECCM, re-acquires after notches",
+    pros: "Fire-and-forget after pitbull (~2.7 km) • Silent on datalink • Strong ECCM, re-acquires after notches",
     cons: "Keep the target within ~60° until pitbull or it flies blind • Notch it at pitbull, or beam low with chaff"
   },
 
   // --- USSR / RUSSIA MISSILES ---
   r3s: {
     id: "r3s", name: "R-3S Atoll", nation: "ussr", guidance: "ir", allAspect: false,
-    price: 0, maxRange: 1600, lockConeCos: 0.962, lockTimeSec: 1.75,
-    burnSec: 1.8, speed: 430, turnRate: 0.95, gimbalCos: 0.65, lifeSec: 7.5,
+    price: 0, maxRange: 2100, lockConeCos: 0.962, lockTimeSec: 1.75,
+    burnSec: 1.8, speed: 680, turnRate: 0.95, gimbalCos: 0.65, lifeSec: 7.5,
     damage: 245, blastRadius: 14, flareResist: 0.06, heatSensitivity: 1.15,
     pros: "Standard early Soviet heat-seeker • Kills a target that flies straight ahead",
     cons: "Rear-aspect only • ~18 g & lazy guidance: break hard ~1-2 s out • Seeker easily pulled by the sun or one flare"
   },
   r60: {
     id: "r60", name: "R-60 Aphid", nation: "ussr", guidance: "ir", allAspect: false,
-    price: 2200, maxRange: 1850, lockConeCos: 0.935, lockTimeSec: 1.10,
-    burnSec: 1.6, speed: 515, turnRate: 1.85, gimbalCos: 0.50, lifeSec: 7.5,
+    price: 2200, maxRange: 2400, lockConeCos: 0.935, lockTimeSec: 1.10,
+    burnSec: 1.6, speed: 782, turnRate: 1.85, gimbalCos: 0.50, lifeSec: 7.5,
     damage: 260, blastRadius: 13, flareResist: 0.12, heatSensitivity: 1.05,
     pros: "Tiny & very agile (28 g) • Fast lock • Proportional nav",
     cons: "Very short 1.6 s burn & small warhead • Rear-aspect • Sensitive to flares and the sun"
   },
   r60m: {
     id: "r60m", name: "R-60M All-Aspect", nation: "ussr", guidance: "ir", allAspect: true,
-    price: 4400, maxRange: 2050, lockConeCos: 0.920, lockTimeSec: 0.95,
-    burnSec: 1.8, speed: 535, turnRate: 1.95, gimbalCos: 0.48, lifeSec: 8.0,
+    price: 4400, maxRange: 2700, lockConeCos: 0.920, lockTimeSec: 0.95,
+    burnSec: 1.8, speed: 782, turnRate: 1.95, gimbalCos: 0.48, lifeSec: 8.0,
     damage: 270, blastRadius: 14, flareResist: 0.16, heatSensitivity: 0.95,
     pros: "All-aspect head-on lock • Agile 28 g dogfighter",
     cons: "Short range & short burn • Falls for flares easily • Can still be pulled by the sun"
   },
   r73: {
     id: "r73", name: "R-73 Archer", nation: "ussr", guidance: "ir", allAspect: true,
-    price: 8200, maxRange: 2650, lockConeCos: 0.890, lockTimeSec: 0.75,
-    burnSec: 2.9, speed: 610, turnRate: 2.45, gimbalCos: 0.38, lifeSec: 9.8,
+    price: 8200, maxRange: 3500, lockConeCos: 0.890, lockTimeSec: 0.75,
+    burnSec: 2.9, speed: 850, turnRate: 2.45, gimbalCos: 0.38, lifeSec: 9.8,
     damage: 340, blastRadius: 16, flareResist: 0.38, heatSensitivity: 0.70,
     pros: "Thrust-vector agility (40 g) & wide helmet gimbal • Augmented PN leads hard turns • All-aspect",
-    cons: "Burns out fast: weak past ~2.2 km • A stream of flares + break can still spoof it"
+    cons: "Burns out fast: weak past ~2.8 km • A stream of flares + break can still spoof it"
   },
   r24r: {
     id: "r24r", name: "R-24R Apex SARH", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
-    price: 3800, maxRange: 3500, lockConeCos: 0.898, lockTimeSec: 1.40,
-    burnSec: 3.2, speed: 640, turnRate: 1.48, gimbalCos: 0.55, lifeSec: 12.5,
+    price: 3800, maxRange: 5000, lockConeCos: 0.898, lockTimeSec: 1.40,
+    burnSec: 3.2, speed: 952, turnRate: 1.48, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 365, blastRadius: 18, chaffResist: 0.28, multipathSens: 1.05, cloudSens: 0.95,
     pros: "High top speed & heavy warhead • Head-on capable",
     cons: "Semi-active: you must illuminate the target all the way • Laggy seeker: notch, chaff, clouds & clutter"
   },
   r27er: {
     id: "r27er", name: "R-27ER Alamo-C", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
-    price: 6600, maxRange: 4500, lockConeCos: 0.885, lockTimeSec: 1.25,
-    burnSec: 4.8, speed: 765, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 15.0,
+    price: 6600, maxRange: 7000, lockConeCos: 0.885, lockTimeSec: 1.25,
+    burnSec: 4.8, speed: 1122, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 15.0,
     damage: 405, blastRadius: 19, chaffResist: 0.36, multipathSens: 0.98, cloudSens: 0.85,
-    pros: "Blistering speed & long 4.8 s burn • Lofts on long shots • Monopulse-class seeker",
+    pros: "Blistering Mach 3.3 & long 4.8 s burn • Lofts on long shots • Monopulse-class seeker",
     cons: "Semi-active: radar must stay on the target • Big 24 g airframe struggles vs a last-second break"
   },
   r77: {
     id: "r77", name: "R-77-1 Adder", nation: "ussr", guidance: "radar", illum: "active", allAspect: true,
-    price: 9000, maxRange: 4250, lockConeCos: 0.865, lockTimeSec: 0.92,
-    burnSec: 3.9, speed: 725, turnRate: 2.12, gimbalCos: 0.45, lifeSec: 14.0,
+    price: 9000, maxRange: 6800, lockConeCos: 0.865, lockTimeSec: 0.92,
+    burnSec: 3.9, speed: 1088, turnRate: 2.12, gimbalCos: 0.45, lifeSec: 14.0,
     damage: 385, blastRadius: 18, chaffResist: 0.44, multipathSens: 0.86, cloudSens: 0.70,
     pros: "Fire-and-forget after pitbull • Grid fins: agile at high angle of attack • Silent on datalink",
     cons: "Grid-fin drag bleeds speed after burnout • Needs datalink until pitbull • Beaming at pitbull hides you"
@@ -1425,141 +1427,141 @@ Object.assign(MISSILE_TYPES, {
   // --- BRITAIN / EUROPE / JAPAN / CHINA SPECIALIZED MISSILES ---
   sraam: {
     id: "sraam", name: "SRAAM Thrust-Vector", nation: "britain", guidance: "ir", allAspect: false,
-    price: 3400, maxRange: 1550, lockConeCos: 0.925, lockTimeSec: 0.95,
-    burnSec: 1.5, speed: 510, turnRate: 2.30, gimbalCos: 0.45, lifeSec: 6.5,
+    price: 3400, maxRange: 2000, lockConeCos: 0.925, lockTimeSec: 0.95,
+    burnSec: 1.5, speed: 748, turnRate: 2.30, gimbalCos: 0.45, lifeSec: 6.5,
     damage: 290, blastRadius: 15, flareResist: 0.16, heatSensitivity: 0.95,
-    pros: "Thrust vectoring: unmatched turn inside 1.5 km • Quick-reacting seeker",
+    pros: "Thrust vectoring: unmatched turn inside ~1.8 km • Quick-reacting seeker",
     cons: "Very short range & 1.5 s burn • Rear-aspect • Flares and the sun still fool it"
   },
   skyflash: {
     id: "skyflash", name: "Skyflash Dogfight", nation: "britain", guidance: "radar", illum: "semi", allAspect: true,
-    price: 4200, maxRange: 3650, lockConeCos: 0.892, lockTimeSec: 1.25,
-    burnSec: 3.3, speed: 650, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 12.8,
+    price: 4200, maxRange: 5500, lockConeCos: 0.892, lockTimeSec: 1.25,
+    burnSec: 3.3, speed: 1020, turnRate: 1.65, gimbalCos: 0.52, lifeSec: 12.8,
     damage: 365, blastRadius: 18, chaffResist: 0.36, multipathSens: 0.88, cloudSens: 0.80,
     pros: "Inverse-monopulse seeker: much better look-down than AIM-7E • Re-acquires after brief losses",
     cons: "Semi-active: keep the target in your radar cone • Beam + chaff still defeats it"
   },
   irist: {
     id: "irist", name: "IRIS-T / ASRAAM", nation: "germany", guidance: "ir", allAspect: true,
-    price: 8600, maxRange: 2800, lockConeCos: 0.890, lockTimeSec: 0.74,
-    burnSec: 3.1, speed: 630, turnRate: 2.42, gimbalCos: 0.39, lifeSec: 10.2,
+    price: 8600, maxRange: 3800, lockConeCos: 0.890, lockTimeSec: 0.74,
+    burnSec: 3.1, speed: 884, turnRate: 2.42, gimbalCos: 0.39, lifeSec: 10.2,
     damage: 345, blastRadius: 16, flareResist: 0.45, heatSensitivity: 0.64,
     pros: "Imaging IR: sun-proof, rejects most flares • Thrust-vector 50 g dogfighter • Augmented PN",
     cons: "Short-to-medium range • Must close in vs BVR jets • Flares + throttle cut + break still a chance"
   },
   meteor: {
     id: "meteor", name: "MBDA Meteor Ramjet", nation: "britain", guidance: "radar", illum: "active", allAspect: true,
-    price: 9800, maxRange: 4900, lockConeCos: 0.865, lockTimeSec: 0.95,
-    burnSec: 7.2, speed: 755, turnRate: 2.00, gimbalCos: 0.46, lifeSec: 16.5,
+    price: 9800, maxRange: 9000, lockConeCos: 0.865, lockTimeSec: 0.95,
+    burnSec: 7.2, speed: 1122, turnRate: 2.00, gimbalCos: 0.46, lifeSec: 16.5,
     damage: 400, blastRadius: 19, chaffResist: 0.48, multipathSens: 0.84, cloudSens: 0.66,
-    pros: "Ramjet thrust for 7.2 s — keeps its speed to the end • Fire-and-forget, best ECCM • Silent on datalink",
+    pros: "Ramjet thrust for 7.2 s — still fast at the end of a 9 km shot • Fire-and-forget, best ECCM • Silent on datalink",
     cons: "Expensive • Still needs datalink until pitbull • Terrain masking & notch-at-pitbull break it"
   },
   aam3: {
     id: "aam3", name: "Type 90 AAM-3", nation: "japan", guidance: "ir", allAspect: true,
-    price: 6200, maxRange: 2650, lockConeCos: 0.905, lockTimeSec: 0.85,
-    burnSec: 2.9, speed: 605, turnRate: 2.18, gimbalCos: 0.44, lifeSec: 9.8,
+    price: 6200, maxRange: 3500, lockConeCos: 0.905, lockTimeSec: 0.85,
+    burnSec: 2.9, speed: 850, turnRate: 2.18, gimbalCos: 0.44, lifeSec: 9.8,
     damage: 335, blastRadius: 16, flareResist: 0.38, heatSensitivity: 0.70,
     pros: "Canard-agile all-aspect IR (38 g) • Strong flare rejection • Augmented PN",
     cons: "Medium range • Outranged by active radar missiles • Flare stream + break can still work"
   },
   aam4: {
     id: "aam4", name: "Type 99 AAM-4B", nation: "japan", guidance: "radar", illum: "active", allAspect: true,
-    price: 9200, maxRange: 4450, lockConeCos: 0.865, lockTimeSec: 0.92,
-    burnSec: 4.2, speed: 735, turnRate: 2.04, gimbalCos: 0.46, lifeSec: 14.5,
+    price: 9200, maxRange: 7200, lockConeCos: 0.865, lockTimeSec: 0.92,
+    burnSec: 4.2, speed: 1088, turnRate: 2.04, gimbalCos: 0.46, lifeSec: 14.5,
     damage: 390, blastRadius: 18, chaffResist: 0.46, multipathSens: 0.84, cloudSens: 0.66,
-    pros: "AESA seeker: early pitbull (~2.2 km), hard to notch or chaff • Fire-and-forget",
+    pros: "AESA seeker: early pitbull (~3 km), hard to notch or chaff • Fire-and-forget",
     cons: "Needs datalink until pitbull • A sharp break inside ~900 m can still beat it"
   },
   pl5b: {
     id: "pl5b", name: "PL-5B Sidewinder", nation: "china", guidance: "ir", allAspect: false,
-    price: 2300, maxRange: 2100, lockConeCos: 0.942, lockTimeSec: 1.25,
-    burnSec: 2.2, speed: 525, turnRate: 1.52, gimbalCos: 0.56, lifeSec: 8.5,
+    price: 2300, maxRange: 2700, lockConeCos: 0.942, lockTimeSec: 1.25,
+    burnSec: 2.2, speed: 782, turnRate: 1.52, gimbalCos: 0.56, lifeSec: 8.5,
     damage: 285, blastRadius: 15, flareResist: 0.18, heatSensitivity: 0.95,
     pros: "Proportional nav, quick lock • Solid Tier VII–VIII dogfight missile",
     cons: "Rear-aspect heat seeker • Flares or a well-timed break beat it • Sun-sensitive"
   },
   pl10: {
     id: "pl10", name: "PL-10 High-AoA IR", nation: "china", guidance: "ir", allAspect: true,
-    price: 8500, maxRange: 2800, lockConeCos: 0.892, lockTimeSec: 0.75,
-    burnSec: 3.1, speed: 620, turnRate: 2.40, gimbalCos: 0.39, lifeSec: 10.2,
+    price: 8500, maxRange: 3800, lockConeCos: 0.892, lockTimeSec: 0.75,
+    burnSec: 3.1, speed: 884, turnRate: 2.40, gimbalCos: 0.39, lifeSec: 10.2,
     damage: 345, blastRadius: 16, flareResist: 0.44, heatSensitivity: 0.65,
     pros: "Imaging IR: sun-proof, rejects flares • Thrust-vector 48 g & wide helmet cone",
-    cons: "Short burn window — best inside ~2.3 km • Flares + throttle cut + break still a chance"
+    cons: "Short burn window — best inside ~3 km • Flares + throttle cut + break still a chance"
   },
   pl15: {
     id: "pl15", name: "PL-15 Dual-Pulse BVR", nation: "china", guidance: "radar", illum: "active", allAspect: true,
-    price: 9600, maxRange: 4850, lockConeCos: 0.865, lockTimeSec: 0.94,
-    burnSec: 5.5, speed: 765, turnRate: 1.98, gimbalCos: 0.46, lifeSec: 16.0,
+    price: 9600, maxRange: 8500, lockConeCos: 0.865, lockTimeSec: 0.94,
+    burnSec: 5.5, speed: 1190, turnRate: 1.98, gimbalCos: 0.46, lifeSec: 16.0,
     damage: 395, blastRadius: 19, chaffResist: 0.47, multipathSens: 0.85, cloudSens: 0.67,
-    pros: "Dual-pulse motor + high loft: longest-reaching Fox-3 • AESA seeker pitbulls at ~2.3 km",
+    pros: "Dual-pulse motor + high loft: longest-reaching Fox-3 • AESA seeker pitbulls at ~3.1 km",
     cons: "Big airframe turns wide at high speed • Datalink needed until pitbull • Low + beaming still beats it"
   },
 
   // --- missiles of the real payload table (payloadReal.js) ---
   redtop: {
     id: "redtop", name: "Red Top / Firestreak", nation: "britain", guidance: "ir", allAspect: false,
-    price: 0, maxRange: 1900, lockConeCos: 0.955, lockTimeSec: 1.5,
-    burnSec: 2.0, speed: 470, turnRate: 1.0, gimbalCos: 0.62, lifeSec: 8.0,
+    price: 0, maxRange: 2500, lockConeCos: 0.955, lockTimeSec: 1.5,
+    burnSec: 2.0, speed: 714, turnRate: 1.0, gimbalCos: 0.62, lifeSec: 8.0,
     damage: 290, blastRadius: 15, flareResist: 0.10, heatSensitivity: 1.0,
     pros: "Big warhead • Better seeker than Firestreak • Lightning's fuselage-pylon missile",
     cons: "Mostly rear-aspect • Slow, laggy guidance: break hard or flare • Sun can steal the seeker"
   },
   fireflash: {
     id: "fireflash", name: "Fireflash (beam rider)", nation: "britain", guidance: "radar", illum: "semi", allAspect: true,
-    price: 0, maxRange: 2300, lockConeCos: 0.95, lockTimeSec: 1.8,
-    burnSec: 2.0, speed: 520, turnRate: 0.9, gimbalCos: 0.62, lifeSec: 8.5,
+    price: 0, maxRange: 2800, lockConeCos: 0.95, lockTimeSec: 1.8,
+    burnSec: 2.0, speed: 646, turnRate: 0.9, gimbalCos: 0.62, lifeSec: 8.5,
     damage: 300, blastRadius: 15, chaffResist: 0.2, multipathSens: 1.3, cloudSens: 1.0,
     pros: "Britain's first air-to-air missile • Can't be decoyed by flares or chaff",
     cons: "Beam rider: keep your nose exactly on the target • Hopeless vs crossing or turning targets • Short range"
   },
   r40rd: {
     id: "r40rd", name: "R-40RD Acrid", nation: "ussr", guidance: "radar", illum: "semi", allAspect: true,
-    price: 0, maxRange: 4300, lockConeCos: 0.95, lockTimeSec: 1.8,
-    burnSec: 4.2, speed: 650, turnRate: 0.95, gimbalCos: 0.6, lifeSec: 15.0,
+    price: 0, maxRange: 6000, lockConeCos: 0.95, lockTimeSec: 1.8,
+    burnSec: 4.2, speed: 1020, turnRate: 0.95, gimbalCos: 0.6, lifeSec: 15.0,
     damage: 450, blastRadius: 21, chaffResist: 0.26, multipathSens: 1.25, cloudSens: 0.95,
     pros: "Huge 450-dmg bomber-killer • Long reach for the MiG-25",
     cons: "Barely turns (10 g) — any fighter out-turns it • Semi-active, laggy seeker hates low targets"
   },
   r33: {
     id: "r33", name: "R-33 Amos", nation: "ussr", guidance: "radar", illum: "term", allAspect: true,
-    price: 7200, maxRange: 4900, lockConeCos: 0.95, lockTimeSec: 1.6,
-    burnSec: 5.8, speed: 770, turnRate: 1.15, gimbalCos: 0.58, lifeSec: 16.5,
+    price: 7200, maxRange: 8500, lockConeCos: 0.95, lockTimeSec: 1.6,
+    burnSec: 5.8, speed: 1190, turnRate: 1.15, gimbalCos: 0.58, lifeSec: 16.5,
     damage: 430, blastRadius: 20, chaffResist: 0.34, multipathSens: 1.05, cloudSens: 0.84,
-    pros: "MiG-31's long-range missile • Lofts and goes active at ~1.5 km",
+    pros: "MiG-31's long-range missile • Lofts and goes active at ~2 km",
     cons: "Very heavy 15 g airframe: weak vs hard-turning fighters • Mid-course needs the launcher's radar"
   },
   pl8: {
     id: "pl8", name: "PL-8 (Python 3)", nation: "china", guidance: "ir", allAspect: true,
-    price: 4600, maxRange: 2500, lockConeCos: 0.92, lockTimeSec: 1.0,
-    burnSec: 2.8, speed: 570, turnRate: 1.9, gimbalCos: 0.5, lifeSec: 9.5,
+    price: 4600, maxRange: 3300, lockConeCos: 0.92, lockTimeSec: 1.0,
+    burnSec: 2.8, speed: 850, turnRate: 1.9, gimbalCos: 0.5, lifeSec: 9.5,
     damage: 320, blastRadius: 16, flareResist: 0.30, heatSensitivity: 0.76,
     pros: "All-aspect lock • Snappy PN & 32 g • China's 1990s dogfight standard (Python 3)",
     cons: "Pre-flaring in head-on merges spoofs it • Loses bite on long shots"
   },
   pl11: {
     id: "pl11", name: "PL-11 (Aspide)", nation: "china", guidance: "radar", illum: "semi", allAspect: true,
-    price: 4000, maxRange: 3500, lockConeCos: 0.95, lockTimeSec: 1.4,
-    burnSec: 3.2, speed: 640, turnRate: 1.5, gimbalCos: 0.55, lifeSec: 12.5,
+    price: 4000, maxRange: 5000, lockConeCos: 0.95, lockTimeSec: 1.4,
+    burnSec: 3.2, speed: 952, turnRate: 1.5, gimbalCos: 0.55, lifeSec: 12.5,
     damage: 360, blastRadius: 18, chaffResist: 0.3, multipathSens: 1.0, cloudSens: 0.9,
     pros: "Semi-active medium range (Aspide) for the J-8B • Head-on capable",
     cons: "Your radar must stay on the target • Notch, chaff and low flying defeat it"
   },
   pl12: {
     id: "pl12", name: "PL-12 (SD-10)", nation: "china", guidance: "radar", illum: "active", allAspect: true,
-    price: 8600, maxRange: 4000, lockConeCos: 0.875, lockTimeSec: 1.0,
-    burnSec: 3.8, speed: 700, turnRate: 1.95, gimbalCos: 0.5, lifeSec: 13.5,
+    price: 8600, maxRange: 6400, lockConeCos: 0.875, lockTimeSec: 1.0,
+    burnSec: 3.8, speed: 1054, turnRate: 1.95, gimbalCos: 0.5, lifeSec: 13.5,
     damage: 380, blastRadius: 18, chaffResist: 0.42, multipathSens: 0.95, cloudSens: 0.75,
     pros: "China's first fire-and-forget active missile • Silent on datalink until pitbull",
     cons: "Shorter reach & earlier-gen seeker than PL-15 • Notch at pitbull or beam low with chaff"
   },
   aam5: {
     id: "aam5", name: "Type 04 AAM-5", nation: "japan", guidance: "ir", allAspect: true,
-    price: 8600, maxRange: 2900, lockConeCos: 0.89, lockTimeSec: 0.72,
-    burnSec: 3.3, speed: 630, turnRate: 2.4, gimbalCos: 0.38, lifeSec: 10.5,
+    price: 8600, maxRange: 3900, lockConeCos: 0.89, lockTimeSec: 0.72,
+    burnSec: 3.3, speed: 884, turnRate: 2.4, gimbalCos: 0.38, lifeSec: 10.5,
     damage: 345, blastRadius: 16, flareResist: 0.46, heatSensitivity: 0.62,
     pros: "Imaging IR: sun-proof, rejects most flares • Thrust vector 50 g, very high off-boresight",
-    cons: "Short burn — best inside ~2.4 km • Flares + throttle cut + last-second break still a chance"
+    cons: "Short burn — best inside ~3 km • Flares + throttle cut + last-second break still a chance"
   }
 });
 
@@ -1578,56 +1580,57 @@ Object.assign(MISSILE_TYPES, {
 //           on datalink updates from the launcher (or blind on inertial if the launcher stops tracking) and is SILENT on the RWR
 // memSec    radar: after losing the echo (notch / clutter) it keeps flying to the predicted point for this long and may re-acquire
 // dlCone    cos of the launcher radar cone that still feeds datalink / illumination
+// mach      peak speed (absolute, launched from a ~230 m/s fighter at low altitude): the server sizes booster + sustainer to it
 // gMax      structural / fin g limit (old missiles ~12-20 g, modern ~30-50 g): out-turn it at the end and it overshoots
 const MB = (nav, navN, seekLag, extra) => Object.assign({ nav, navN, seekLag }, extra);
 export const MISSILE_BRAIN = {
   // ---- 1st gen IR: pure-ish pursuit, slow seekers, see the sun ----
-  ir_early: MB("pn", 2.3, 0.32, { gMax: 20, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
-  aim9b:    MB("pn", 2.2, 0.34, { gMax: 18, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
-  r3s:      MB("pn", 2.2, 0.34, { gMax: 18, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
-  redtop:   MB("pn", 2.4, 0.32, { gMax: 20, trackRate: 0.5, sunDeg: 10, guideTxt: "Low-gain PN • slow seeker" }),
+  ir_early: MB("pn", 2.3, 0.32, { mach: 2.0, gMax: 20, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
+  aim9b:    MB("pn", 2.2, 0.34, { mach: 2.0, gMax: 18, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
+  r3s:      MB("pn", 2.2, 0.34, { mach: 2.0, gMax: 18, trackRate: 0.46, sunDeg: 12, guideTxt: "Low-gain PN • slow seeker" }),
+  redtop:   MB("pn", 2.4, 0.32, { mach: 2.1, gMax: 25, trackRate: 0.5, sunDeg: 10, guideTxt: "Low-gain PN • slow seeker" }),
   // ---- 2nd gen IR: proportional navigation, cooled seeker, still sun-sensitive ----
-  ir_mid:   MB("pn", 3.0, 0.30, { gMax: 22, trackRate: 0.52, sunDeg: 7, guideTxt: "Proportional nav" }),
-  aim9j:    MB("pn", 3.0, 0.30, { gMax: 22, trackRate: 0.50, sunDeg: 7, guideTxt: "Proportional nav" }),
-  pl5b:     MB("pn", 3.0, 0.30, { gMax: 22, trackRate: 0.52, sunDeg: 7, guideTxt: "Proportional nav" }),
-  r60:      MB("pn", 3.2, 0.28, { gMax: 28, trackRate: 0.62, sunDeg: 7, guideTxt: "Proportional nav • agile" }),
-  r60m:     MB("pn", 3.2, 0.27, { gMax: 28, trackRate: 0.66, sunDeg: 6, guideTxt: "Proportional nav • agile" }),
-  sraam:    MB("pn", 3.6, 0.26, { gMax: 32, trackRate: 0.80, sunDeg: 7, guideTxt: "Proportional nav • thrust vector" }),
+  ir_mid:   MB("pn", 3.0, 0.30, { mach: 2.3, gMax: 24, trackRate: 0.52, sunDeg: 7, guideTxt: "Proportional nav" }),
+  aim9j:    MB("pn", 3.0, 0.30, { mach: 2.3, gMax: 24, trackRate: 0.50, sunDeg: 7, guideTxt: "Proportional nav" }),
+  pl5b:     MB("pn", 3.0, 0.30, { mach: 2.3, gMax: 24, trackRate: 0.52, sunDeg: 7, guideTxt: "Proportional nav" }),
+  r60:      MB("pn", 3.2, 0.28, { mach: 2.3, gMax: 28, trackRate: 0.62, sunDeg: 7, guideTxt: "Proportional nav • agile" }),
+  r60m:     MB("pn", 3.2, 0.27, { mach: 2.3, gMax: 28, trackRate: 0.66, sunDeg: 6, guideTxt: "Proportional nav • agile" }),
+  sraam:    MB("pn", 3.6, 0.26, { mach: 2.2, gMax: 32, trackRate: 0.80, sunDeg: 7, guideTxt: "Proportional nav • thrust vector" }),
   // ---- 3rd gen all-aspect IR ----
-  aim9l:    MB("pn", 3.5, 0.22, { gMax: 32, trackRate: 1.0, sunDeg: 4, guideTxt: "Proportional nav • all-aspect" }),
-  pl8:      MB("pn", 3.5, 0.22, { gMax: 32, trackRate: 1.0, sunDeg: 4, guideTxt: "Proportional nav • all-aspect" }),
-  ir_modern:MB("apn", 3.8, 0.2, { gMax: 36, trackRate: 0.95, sunDeg: 3, guideTxt: "Augmented PN" }),
-  r73:      MB("apn", 4.0, 0.19, { gMax: 40, trackRate: 1.05, sunDeg: 3, guideTxt: "Augmented PN • thrust vector" }),
-  aam3:     MB("apn", 4.0, 0.2, { gMax: 38, trackRate: 0.98, sunDeg: 3, guideTxt: "Augmented PN" }),
+  aim9l:    MB("pn", 3.5, 0.22, { mach: 2.5, gMax: 32, trackRate: 1.0, sunDeg: 4, guideTxt: "Proportional nav • all-aspect" }),
+  pl8:      MB("pn", 3.5, 0.22, { mach: 2.5, gMax: 32, trackRate: 1.0, sunDeg: 4, guideTxt: "Proportional nav • all-aspect" }),
+  ir_modern:MB("apn", 3.8, 0.2, { mach: 2.5, gMax: 36, trackRate: 0.95, sunDeg: 3, guideTxt: "Augmented PN" }),
+  r73:      MB("apn", 4.0, 0.19, { mach: 2.5, gMax: 40, trackRate: 1.05, sunDeg: 3, guideTxt: "Augmented PN • thrust vector" }),
+  aam3:     MB("apn", 4.0, 0.2, { mach: 2.5, gMax: 38, trackRate: 0.98, sunDeg: 3, guideTxt: "Augmented PN" }),
   // ---- 4th gen imaging IR: sun-proof, re-acquires after flares ----
-  aim9x:    MB("apn", 4.2, 0.14, { gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
-  irist:    MB("apn", 4.2, 0.14, { gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
-  aam5:     MB("apn", 4.2, 0.14, { gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
-  pl10:     MB("apn", 4.2, 0.15, { gMax: 48, trackRate: 1.35, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
+  aim9x:    MB("apn", 4.2, 0.14, { mach: 2.6, gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
+  irist:    MB("apn", 4.2, 0.14, { mach: 2.6, gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
+  aam5:     MB("apn", 4.2, 0.14, { mach: 2.6, gMax: 50, trackRate: 1.40, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
+  pl10:     MB("apn", 4.2, 0.15, { mach: 2.6, gMax: 48, trackRate: 1.35, sunDeg: 0, reacq: true, guideTxt: "Augmented PN • imaging IR" }),
   // ---- radar: beam rider ----
-  fireflash:MB("beam", 0, 0.5, { gMax: 18, dlCone: 0.966, guideTxt: "Beam rider" }),
+  fireflash:MB("beam", 0, 0.5, { mach: 1.9, gMax: 18, dlCone: 0.966, guideTxt: "Beam rider" }),
   // ---- radar: early SARH (lagging conical-scan seekers, no memory) ----
-  radar_sarh: MB("pn", 3.0, 0.42, { gMax: 18, memSec: 0.5, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
-  aim7e:    MB("pn", 3.0, 0.46, { gMax: 16, memSec: 0.4, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
-  r24r:     MB("pn", 3.0, 0.42, { gMax: 18, memSec: 0.5, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
-  r40rd:    MB("pn", 2.6, 0.5, { gMax: 10, memSec: 0.4, dlCone: 0.78, loft: 0.25, guideTxt: "SARH • proportional nav" }),
-  pl11:     MB("pn", 3.2, 0.36, { gMax: 20, memSec: 0.7, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
+  radar_sarh: MB("pn", 3.0, 0.42, { mach: 2.8, gMax: 18, memSec: 0.5, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
+  aim7e:    MB("pn", 3.0, 0.46, { mach: 2.8, gMax: 16, memSec: 0.4, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
+  r24r:     MB("pn", 3.0, 0.42, { mach: 2.8, gMax: 18, memSec: 0.5, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
+  r40rd:    MB("pn", 2.6, 0.5, { mach: 3.0, gMax: 10, memSec: 0.4, dlCone: 0.78, loft: 0.25, guideTxt: "SARH • proportional nav" }),
+  pl11:     MB("pn", 3.2, 0.36, { mach: 2.8, gMax: 20, memSec: 0.7, dlCone: 0.78, guideTxt: "SARH • proportional nav" }),
   // ---- radar: monopulse SARH ----
-  aim7m:    MB("pn", 3.5, 0.32, { gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.2, guideTxt: "Monopulse SARH • PN" }),
-  skyflash: MB("pn", 3.5, 0.32, { gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.15, guideTxt: "Monopulse SARH • PN" }),
-  r27er:    MB("pn", 3.5, 0.33, { gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.35, guideTxt: "SARH + inertial • PN" }),
+  aim7m:    MB("pn", 3.5, 0.32, { mach: 3.0, gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.2, guideTxt: "Monopulse SARH • PN" }),
+  skyflash: MB("pn", 3.5, 0.32, { mach: 3.0, gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.15, guideTxt: "Monopulse SARH • PN" }),
+  r27er:    MB("pn", 3.5, 0.33, { mach: 3.3, gMax: 24, memSec: 0.9, dlCone: 0.78, loft: 0.35, guideTxt: "SARH + inertial • PN" }),
   // ---- radar: long-range, SARH mid-course then active ----
-  radar_phoenix: MB("apn", 3.0, 0.34, { gMax: 17, memSec: 1.0, dlCone: 0.78, loft: 1.0, pitbull: 1600, guideTxt: "SARH mid-course • active terminal" }),
-  aim54a:   MB("apn", 3.0, 0.34, { gMax: 17, memSec: 1.0, dlCone: 0.78, loft: 1.0, pitbull: 1600, guideTxt: "SARH mid-course • active terminal" }),
-  r33:      MB("apn", 3.0, 0.36, { gMax: 15, memSec: 0.9, dlCone: 0.78, loft: 0.9, pitbull: 1500, guideTxt: "SARH mid-course • active terminal" }),
+  radar_phoenix: MB("apn", 3.0, 0.34, { mach: 3.5, gMax: 20, memSec: 1.0, dlCone: 0.78, loft: 1.0, pitbull: 2200, guideTxt: "SARH mid-course • active terminal" }),
+  aim54a:   MB("apn", 3.0, 0.34, { mach: 3.5, gMax: 20, memSec: 1.0, dlCone: 0.78, loft: 1.0, pitbull: 2200, guideTxt: "SARH mid-course • active terminal" }),
+  r33:      MB("apn", 3.0, 0.36, { mach: 3.5, gMax: 18, memSec: 0.9, dlCone: 0.78, loft: 0.9, pitbull: 2000, guideTxt: "SARH mid-course • active terminal" }),
   // ---- radar: fire-and-forget active (datalink until pitbull) ----
-  radar_modern: MB("apn", 4.0, 0.22, { gMax: 30, memSec: 1.4, dlCone: 0.5, loft: 0.6, pitbull: 2000, guideTxt: "Datalink • active (pitbull)" }),
-  aim120c:  MB("apn", 4.0, 0.21, { gMax: 30, memSec: 1.5, dlCone: 0.5, loft: 0.6, pitbull: 2000, guideTxt: "Datalink • active (pitbull)" }),
-  r77:      MB("apn", 4.0, 0.22, { gMax: 30, memSec: 1.3, dlCone: 0.5, loft: 0.5, pitbull: 1900, guideTxt: "Datalink • active (pitbull)" }),
-  pl12:     MB("apn", 3.8, 0.24, { gMax: 28, memSec: 1.1, dlCone: 0.5, loft: 0.5, pitbull: 1800, guideTxt: "Datalink • active (pitbull)" }),
-  aam4:     MB("apn", 4.0, 0.21, { gMax: 30, memSec: 1.6, dlCone: 0.5, loft: 0.6, pitbull: 2200, guideTxt: "Datalink • AESA active (pitbull)" }),
-  pl15:     MB("apn", 4.0, 0.21, { gMax: 30, memSec: 1.5, dlCone: 0.5, loft: 0.8, pitbull: 2300, guideTxt: "Datalink • AESA active (pitbull)" }),
-  meteor:   MB("apn", 4.0, 0.2, { gMax: 30, memSec: 1.6, dlCone: 0.5, loft: 0.4, pitbull: 2200, guideTxt: "Datalink • ramjet • active (pitbull)" })
+  radar_modern: MB("apn", 4.0, 0.22, { mach: 3.2, gMax: 30, memSec: 1.4, dlCone: 0.5, loft: 0.6, pitbull: 2700, guideTxt: "Datalink • active (pitbull)" }),
+  aim120c:  MB("apn", 4.0, 0.21, { mach: 3.2, gMax: 30, memSec: 1.5, dlCone: 0.5, loft: 0.6, pitbull: 2700, guideTxt: "Datalink • active (pitbull)" }),
+  r77:      MB("apn", 4.0, 0.22, { mach: 3.2, gMax: 30, memSec: 1.3, dlCone: 0.5, loft: 0.5, pitbull: 2600, guideTxt: "Datalink • active (pitbull)" }),
+  pl12:     MB("apn", 3.8, 0.24, { mach: 3.1, gMax: 28, memSec: 1.1, dlCone: 0.5, loft: 0.5, pitbull: 2400, guideTxt: "Datalink • active (pitbull)" }),
+  aam4:     MB("apn", 4.0, 0.21, { mach: 3.2, gMax: 30, memSec: 1.6, dlCone: 0.5, loft: 0.6, pitbull: 3000, guideTxt: "Datalink • AESA active (pitbull)" }),
+  pl15:     MB("apn", 4.0, 0.21, { mach: 3.5, gMax: 30, memSec: 1.5, dlCone: 0.5, loft: 0.8, pitbull: 3100, guideTxt: "Datalink • AESA active (pitbull)" }),
+  meteor:   MB("apn", 4.0, 0.2, { mach: 3.3, gMax: 30, memSec: 1.6, dlCone: 0.5, loft: 0.4, pitbull: 3000, guideTxt: "Datalink • ramjet • active (pitbull)" })
 };
 for (const [mid, b] of Object.entries(MISSILE_BRAIN)) if (MISSILE_TYPES[mid]) MISSILE_TYPES[mid].brain = b;
 for (const m of Object.values(MISSILE_TYPES)) {
