@@ -1268,6 +1268,7 @@ export function attachHeavyAir(app, server, db = null) {
       bullets: [],
       bombs: [],
       missiles: [],
+      decoys: [],
       events: [],
       colCooldowns: new Map()
     };
@@ -2308,6 +2309,8 @@ export function attachHeavyAir(app, server, db = null) {
 
       if (mDef.guidance === "ir") {
         if (now < (other.flareActiveUntil || 0) && Math.random() > mDef.flareResist) continue;
+        // old IR heads staring into the sun see nothing but the sun
+        if (sunGlare(match, toDir.x, toDir.y, toDir.z, (mDef.brain?.sunDeg || 0) * 1.2) > 0.35) continue;
 
         const heatFactor = computeTargetHeatFactor(other, oDef);
         const effectiveIrRange = mDef.maxRange * clamp(0.46 + heatFactor * 0.56, 0.42, 1.15);
@@ -2411,6 +2414,13 @@ export function attachHeavyAir(app, server, db = null) {
 
     const dropSpd = isRadar ? 1.0 : 0.2;
 
+    // where the missile starts: its own seeker, the launcher's beam, or datalink (active missiles fired from beyond pitbull range)
+    const brain = mDef.brain || {};
+    const tDist = Math.hypot(target.x - plane.x, target.y - plane.y, target.z - plane.z);
+    let phase = "seeker";
+    if (isRadar && brain.nav === "beam") phase = "beam";
+    else if (isRadar && brain.pitbull && tDist > brain.pitbull) phase = "datalink";
+
     match.missiles.push({
       id: nextMissileId++,
       ownerId: plane.id,
@@ -2429,7 +2439,9 @@ export function attachHeavyAir(app, server, db = null) {
       sustainAccel,
       curTurnRate: 0,
       bornAt: now,
-      maxLifeMs: Math.round(mDef.lifeSec * 1000)
+      maxLifeMs: Math.round(mDef.lifeSec * 1100),     // +10%: real navigation laws fly a slightly longer path than a perfect lead
+      phase,
+      trk: { x: target.x, y: target.y, z: target.z, vx: target.vx, vy: target.vy, vz: target.vz }
     });
 
     if (!plane.isBot) {
@@ -2511,6 +2523,7 @@ export function attachHeavyAir(app, server, db = null) {
     const sx = plane.x - basis.fwd.x * 2.4 - basis.up.x * 0.7;
     const sy = plane.y - basis.fwd.y * 2.4 - basis.up.y * 0.7;
     const sz = plane.z - basis.fwd.z * 2.4 - basis.up.z * 0.7;
+    spawnDecoys(match, plane, now, sx, sy, sz, basis);
 
     match.events.push([
       5,
@@ -2537,7 +2550,114 @@ export function attachHeavyAir(app, server, db = null) {
   const RADAR_LOS_RATE_BASE = 0.16; // rad/s: seeker slew limit (+ECCM bonus); above it the track is lost
   const RADAR_NOTCH_SPEED = 85; // m/s of line-of-sight speed below which the target hides in the Doppler notch (~ +/-22 deg off the beam at 230 m/s)
 
-  function radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId) {
+  // ==================== SIMCADE MISSILE BRAINS: SEEKERS, NAVIGATION LAWS, DECOYS, DATALINK, SUN ====================
+  // Every missile type has a "brain" (catalog.js MISSILE_BRAIN): how it navigates (pursuit / PN / augmented PN / beam rider), how
+  // late its seeker reacts, how fast its seeker head can slew, whether the sun can steal it, whether it lofts, and for active
+  // missiles when it goes "pitbull". The missile runs a small state machine:
+  //   seeker   - its own seeker (IR, SARH echo or active radar after pitbull) tracks a real aircraft
+  //   datalink - active / term missile before pitbull: flies to the target position fed by the launcher's radar (inertial when the
+  //              launcher stops tracking). Silent on the target's RWR / missile warner (unless the launcher keeps illuminating)
+  //   search   - pitbull: the missile radar looks around the predicted point and grabs whatever enemy is there (may be another one!)
+  //   memory   - radar echo lost (notch / clutter / jink / clouds): keeps flying to the predicted point, may re-acquire
+  //   decoy    - chasing a flare, a chaff cloud or the sun
+  //   beam     - beam rider riding the launcher's radar beam
+  //   null     - unguided, ballistic
+  const SUN_DIR = (() => { const l = Math.hypot(800, 1400, 600); return { x: 800 / l, y: 1400 / l, z: 600 / l }; })();   // = client sun
+  const IR_DECOY_FOV_COS = Math.cos((13 * Math.PI) / 180);    // a flare competes only while it is inside this cone around the target
+  const RADAR_DECOY_FOV_COS = Math.cos((10 * Math.PI) / 180);
+  const FLARE_LIFE_MS = 2600;
+  const CHAFF_LIFE_MS = 3400;
+  const IR_SUN_SPOOF = 3.2;     // per second at full glare x (1 - flareResist)
+  const IR_SLEW_LOSS = 2.6;
+  const IR_FLARE_SPOOF_PER_FLARE = 1.25;   // per second per (fresh) flare in the seeker's view, x (1 - flareResist)^2     // per second per unit of line-of-sight over-speed vs the seeker head (break turns vs old seekers)
+
+  function sunGlare(match, lx, ly, lz, deg) {
+    if (!deg) return 0;
+    const w = WEATHER[match.weather]?.sun ?? 1;
+    if (w < 0.25) return 0;                                   // overcast / rain: no sun to steal the seeker
+    const c = lx * SUN_DIR.x + ly * SUN_DIR.y + lz * SUN_DIR.z;
+    const lim = Math.cos((deg * Math.PI) / 180);
+    if (c <= lim) return 0;
+    return w * clamp(0.45 + ((c - lim) / (1 - lim)) * 1.2, 0, 1);
+  }
+
+  function spawnDecoys(match, plane, now, sx, sy, sz, basis) {
+    const D = match.decoys || (match.decoys = []);
+    // same kinematics as the client's flare burst
+    D.push({ kind: "flare", owner: plane.id, x: sx, y: sy, z: sz,
+      vx: plane.vx * 0.45 - basis.up.x * 16, vy: plane.vy * 0.45 - basis.up.y * 16 - 10, vz: plane.vz * 0.45 - basis.up.z * 16,
+      born: now, life: FLARE_LIFE_MS });
+    D.push({ kind: "chaff", owner: plane.id, x: sx, y: sy, z: sz,
+      vx: plane.vx * 0.3, vy: plane.vy * 0.3, vz: plane.vz * 0.3, born: now, life: CHAFF_LIFE_MS });
+    if (D.length > 160) D.splice(0, D.length - 160);
+  }
+
+  function stepDecoys(match, dt, now) {
+    const D = match.decoys;
+    if (!D || !D.length) return;
+    const kF = Math.exp(-1.5 * dt), kC = Math.exp(-3.2 * dt);
+    for (let i = D.length - 1; i >= 0; i--) {
+      const d = D[i];
+      if (now - d.born >= d.life) { d.dead = true; D.splice(i, 1); continue; }
+      if (d.kind === "flare") { d.vx *= kF; d.vy = d.vy * kF - 9.81 * 0.7 * dt; d.vz *= kF; }
+      else { d.vx *= kC; d.vz *= kC; d.vy = d.vy * kC + (-3.5 - d.vy) * (1 - kC); }
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    }
+  }
+
+  function decoyStrength(d, now) {
+    if (d.dead) return 0;
+    const a = (now - d.born) / d.life;
+    if (a >= 1) return 0;
+    if (d.kind === "flare") return a < 0.1 ? 0.55 + a * 4.5 : Math.pow(1 - (a - 0.1) / 0.9, 0.8);   // ignites, burns out
+    return a < 0.2 ? a * 5 : 1 - ((a - 0.2) / 0.8) * 0.65;                                          // chaff blooms, disperses
+  }
+
+  /** Is the launcher's radar still tracking the target (datalink / mid-course illumination)? */
+  function launcherTracks(match, m, target, coneCos, mapId) {
+    const L = match.planes.get(m.ownerId);
+    if (!L || !L.alive || L.waitingDeploy || L.onGround) return false;
+    const dx = target.x - L.x, dy = target.y - L.y, dz = target.z - L.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const lb = getPlaneBasis(L.q);
+    if ((lb.fwd.x * dx + lb.fwd.y * dy + lb.fwd.z * dz) / d < coneCos) return false;
+    if (d > m.mDef.maxRange * 1.45) return false;
+    if (d > 900) {
+      const radial = Math.abs((target.vx * dx + target.vy * dy + target.vz * dz) / d);     // the launcher's pulse-Doppler radar has a notch too
+      if (radial < RADAR_NOTCH_SPEED * 0.6) return false;
+    }
+    return hasTerrainLineOfSight(L.x, L.y, L.z, target.x, target.y, target.z, mapId);
+  }
+
+  /** Pitbull: the active seeker searches a basket around the predicted point. Returns the plane it grabs (maybe not the intended one). */
+  function activeSeekerAcquire(match, m, mDef, dirX, dirY, dirZ, mapId) {
+    const B = mDef.brain || {};
+    const pb = B.pitbull || 2000;
+    const range = pb * 1.4, tol = 650 + pb * 0.3;
+    const gimbal = mDef.gimbalCos || 0.5;
+    let best = null, bestS = Infinity;
+    for (const p of match.planes.values()) {
+      if (!p.alive || p.waitingDeploy || p.team === m.team || isTargetGroundedOrLanded(p, mapId)) continue;
+      const dx = p.x - m.x, dy = p.y - m.y, dz = p.z - m.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      if (d > range) continue;
+      if ((dirX * dx + dirY * dy + dirZ * dz) / d < gimbal) continue;
+      const off = Math.hypot(p.x - m.trk.x, p.y - m.trk.y, p.z - m.trk.z);
+      if (off > tol) continue;
+      if (d > 600) {
+        const radial = Math.abs((p.vx * dx + p.vy * dy + p.vz * dz) / d);
+        if (radial < RADAR_NOTCH_SPEED * 0.55) continue;                                     // beaming at pitbull = invisible
+        if (lowAltFrac(p, mapId) > 0.75 && Math.random() < 0.5) continue;                    // lost in ground clutter
+        if (isSegmentInCloud(m.x, m.y, m.z, p.x, p.y, p.z, mapId, match.weather) && Math.random() < (mDef.cloudSens || 0.8) * 0.5) continue;
+      }
+      if (!hasTerrainLineOfSight(m.x, m.y, m.z, p.x, p.y, p.z, mapId)) continue;
+      if (off < bestS) { bestS = off; best = p; }
+    }
+    return best;
+  }
+
+  /** Radar seeker track checks. Returns null (still tracking) or the reason it lost the echo. */
+  function radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId, selfGuided) {
     const dx = target.x - m.x, dy = target.y - m.y, dz = target.z - m.z;
     const dist = Math.hypot(dx, dy, dz) || 1;
     const lx = dx / dist, ly = dy / dist, lz = dz / dist;
@@ -2551,11 +2671,7 @@ export function attachHeavyAir(app, server, db = null) {
     m.est.vy += (target.vy - m.est.vy) * k;
     m.est.vz += (target.vz - m.est.vz) * k;
     const errV = Math.hypot(target.vx - m.est.vx, target.vy - m.est.vy, target.vz - m.est.vz);
-
     const illum = mDef.illum || "semi";
-    const selfGuided =
-      illum === "active" ? (ageSec >= 1.1 || dist <= 2200) :
-      illum === "term" ? dist <= 1600 : false;
 
     // Semi-active: the launcher must keep the target inside its radar cone with a clear line of sight.
     if (!selfGuided) {
@@ -2566,29 +2682,24 @@ export function attachHeavyAir(app, server, db = null) {
         const ld = Math.hypot(ldx, ldy, ldz) || 1;
         const lb = getPlaneBasis(L.q);
         const cone = (lb.fwd.x * ldx + lb.fwd.y * ldy + lb.fwd.z * ldz) / ld;
-        lit = cone >= 0.78 && ld <= mDef.maxRange * 1.3 &&
+        lit = cone >= (mDef.brain?.dlCone || 0.78) && ld <= mDef.maxRange * 1.3 &&
           hasTerrainLineOfSight(L.x, L.y, L.z, target.x, target.y, target.z, mapId);
       }
       if (lit) {
         m.illumLostAt = 0;
       } else {
         if (!m.illumLostAt) m.illumLostAt = now;
-        if (now - m.illumLostAt > 1300) {
-          const L2 = match.planes.get(m.ownerId);
-          if (L2) notifyPilot(L2, "Radar illumination lost — missile unguided!", "#facc15");
-          return true;
-        }
+        if (now - m.illumLostAt > 1300) return "illum";
       }
     }
 
-    // Chaff: how well it works depends on the seeker generation (chaffResist 0.24 = 1960s SARH ... 0.48 = modern active) and it fades
-    // as the cloud disperses. Alone it only really pulls off OLD seekers; modern ones barely care.
+    // Chaff: how well it works depends on the seeker generation and it fades as the cloud disperses.
     const chaffLeft = clamp(((target.chaffActiveUntil || 0) - now) / FLARE_ACTIVE_MS, 0, 1);
     const chaffOn = chaffLeft > 0 && dist > CHAFF_MIN_RANGE;
     const chaffEff = chaffOn ? clamp(1 - (eccm - 0.2) / 0.3, 0.12, 1) * (0.45 + 0.55 * chaffLeft) : 0;
     if (chaffOn) {
       const loss = CHAFF_ALONE_LOSS * chaffEff * (selfGuided ? 0.7 : 1.0);
-      if (Math.random() < loss * dt) return true;
+      if (Math.random() < loss * dt) return "chaff";
     }
 
     // Ground clutter (gradual with the target's height above the ground). Gone inside ~250 m, where the echo dominates.
@@ -2597,7 +2708,7 @@ export function attachHeavyAir(app, server, db = null) {
       const lookDown = 0.45 + 0.55 * clamp(((m.y - target.y) / Math.max(300, dist)) * 5, 0, 1);
       const rangeK = clamp((dist - 250) / 600, 0, 1) * (0.8 + 0.4 * clamp(dist / 3500, 0, 1));
       const sens = (mDef.multipathSens || 1.0) * (selfGuided ? 0.9 : 1.0);
-      if (Math.random() < CLUTTER_RADAR_LOSS * Math.pow(lowFrac, 1.3) * lookDown * rangeK * sens * dt) return true;
+      if (Math.random() < CLUTTER_RADAR_LOSS * Math.pow(lowFrac, 1.3) * lookDown * rangeK * sens * dt) return "clutter";
     }
 
     // Doppler notch: target beaming the missile's line of sight (not applicable inside terminal range).
@@ -2607,8 +2718,11 @@ export function attachHeavyAir(app, server, db = null) {
       if (notch > 0) {
         let notchSens = clamp(1.2 - eccm * 0.7, 0.7, 1.1);
         if (selfGuided) notchSens *= 0.9;
-        // beaming close to the ground is the classic way to vanish: the notch and the clutter then overlap
-        if (Math.random() < notch * notchSens * RADAR_NOTCH_RATE * (1 + CHAFF_NOTCH_BONUS * chaffEff) * (1 + 0.8 * lowFrac) * dt) return true;
+        // beaming close to the ground is the classic way to vanish: the notch and the clutter then overlap. Chaff dropped while
+        // sitting in the notch is what the seeker then locks on to.
+        if (Math.random() < notch * notchSens * RADAR_NOTCH_RATE * (1 + CHAFF_NOTCH_BONUS * chaffEff) * (1 + 0.8 * lowFrac) * dt) {
+          return chaffEff > 0.2 && Math.random() < 0.6 ? "chaff" : "notch";
+        }
       }
     }
 
@@ -2617,11 +2731,10 @@ export function attachHeavyAir(app, server, db = null) {
     if (errV > errThresh) {
       const jinkSens = clamp(1.25 - eccm * 1.2, 0.55, 1.1) * (illum === "term" ? 1.2 : 1.0);
       const p = clamp((errV - errThresh) / 130, 0, 1.2) * jinkSens * 1.1;
-      if (Math.random() < p * dt) return true;
+      if (Math.random() < p * dt) return "jink";
     }
 
-    // Seeker track-rate limit: the antenna/seeker can only slew so fast. When the target maneuvers harder than the
-    // missile can follow (high line-of-sight rate), the radar loses the track. Matters most at close range.
+    // Seeker track-rate limit: the antenna can only slew so fast. Matters most at close range.
     if (ageSec > 0.5 && dist > 140) {
       const rvx = target.vx - m.vx, rvy = target.vy - m.vy, rvz = target.vz - m.vz;
       const cx = dy * rvz - dz * rvy, cy = dz * rvx - dx * rvz, cz = dx * rvy - dy * rvx;
@@ -2629,10 +2742,10 @@ export function attachHeavyAir(app, server, db = null) {
       const losLimit = RADAR_LOS_RATE_BASE + eccm * 0.75;
       if (losRate > losLimit) {
         const p = clamp((losRate - losLimit) / 0.35, 0, 1.6) * 2.2;
-        if (Math.random() < p * dt) return true;
+        if (Math.random() < p * dt) return "rate";
       }
     }
-    return false;
+    return null;
   }
 
   function computeMissileInterceptTime(dx, dy, dz, tvx, tvy, tvz, missileSpd, maxLeadSec) {
@@ -2661,13 +2774,33 @@ export function attachHeavyAir(app, server, db = null) {
     return clamp(t, 0, maxLeadSec);
   }
 
+  /** Drops the seeker track. Radar (and imaging IR) keep flying to the predicted point for a moment and may get it back. */
+  function missileLoseTrack(m, B, isRadar, reason, target, now) {
+    let mem = isRadar ? (B.memSec || 0) : (B.reacq ? 0.8 : 0);
+    if (reason === "illum" || reason === "gimbal" || reason === "stall" || reason === "dead" || reason === "slew" && !isRadar) mem = 0;
+    if (reason === "clutter") mem *= 1.8;   // the echo flickers in and out of the clutter: the seeker keeps hunting longer
+    if (mem > 0 && target) {
+      const v = (isRadar && m.est) ? m.est : target;
+      m.phase = "memory";
+      m.mem = { x: target.x, y: target.y, z: target.z, vx: v.vx, vy: v.vy, vz: v.vz, until: now + mem * 1000 };
+    } else {
+      m.phase = null;
+      m.targetId = null;
+    }
+    m.lostReason = reason;
+  }
+
+  const MISSILE_TRACKING_PHASES = { seeker: 1, memory: 1, datalink: 1, search: 1, beam: 1 };
+
   function stepMissiles(match, dt, now) {
     const mapId = match.mapId || "kursk_fields";
+    stepDecoys(match, dt, now);
 
     for (const p of match.planes.values()) {
       p.incomingMissile = false;
       p.nearestMissileDist = 0;
       p.threatMissile = null;
+      p.silentThreat = null;
     }
 
     for (let i = match.missiles.length - 1; i >= 0; i--) {
@@ -2680,6 +2813,7 @@ export function attachHeavyAir(app, server, db = null) {
       }
 
       const mDef = m.mDef;
+      const B = mDef.brain || {};
       const isRadar = m.guidance === "radar";
       const ox = m.x, oy = m.y, oz = m.z;
       let curSpd = Math.hypot(m.vx, m.vy, m.vz) || 1;
@@ -2708,14 +2842,192 @@ export function attachHeavyAir(app, server, db = null) {
 
       curSpd = Math.max(40, curSpd + (thrustAccel - paraDrag - 9.81 * dirY * MISSILE_GRAVITY_K) * dt);
 
-      // ---- 2) Alerta de aproximação (RWR / MAWS) ----
+      // ---- 2) Seeker / datalink state machine ----
+      let target = m.targetId ? match.planes.get(m.targetId) : null;
+      if (target && (!target.alive || target.waitingDeploy || isTargetGroundedOrLanded(target, mapId))) {
+        target = null;
+        if (m.phase === "seeker" || m.phase === "memory" || m.phase === "beam") { m.phase = null; m.targetId = null; }
+      }
+      if (m.phase === "seeker" && !target) m.phase = null;
+
+      if (m.phase === "seeker") {
+        const dx0 = target.x - m.x, dy0 = target.y - m.y, dz0 = target.z - m.z;
+        const dist0 = Math.hypot(dx0, dy0, dz0) || 1;
+        const lx0 = dx0 / dist0, ly0 = dy0 / dist0, lz0 = dz0 / dist0;
+        if (!hasTerrainLineOfSight(m.x, m.y, m.z, target.x, target.y, target.z, mapId)) {
+          missileLoseTrack(m, B, isRadar, "terrain", target, now);
+        } else if (!isRadar) {
+          const oDef = AIRCRAFT[target.aircraftId];
+          const heatFactor = computeTargetHeatFactor(target, oDef);
+          const lowHeatBreak = heatFactor < 0.46 ? (0.46 - heatFactor) * (mDef.heatSensitivity || 0.9) * 1.1 : 0;
+          // line-of-sight rate seen by the seeker head (a break turn close in spins the LOS faster than an old head can follow)
+          const rvx = target.vx - m.vx, rvy = target.vy - m.vy, rvz = target.vz - m.vz;
+          const losRate = Math.hypot(dy0 * rvz - dz0 * rvy, dz0 * rvx - dx0 * rvz, dx0 * rvy - dy0 * rvx) / (dist0 * dist0);
+          const glare = sunGlare(match, lx0, ly0, lz0, B.sunDeg || 0);
+          let decoyHit = null;
+          if (lowHeatBreak > 0 && Math.random() < lowHeatBreak * dt) {
+            missileLoseTrack(m, B, false, "heat", target, now);
+          } else if (dist0 > 250 && (m.y - target.y) > -30 && Math.random() < CLUTTER_IR_LOSS * Math.pow(lowAltFrac(target, mapId), 1.5) * (mDef.heatSensitivity ? 1.2 - mDef.heatSensitivity * 0.6 : 1) * (1.15 - heatFactor * 0.5) * dt) {
+            missileLoseTrack(m, B, false, "clutter", target, now);
+          } else if (glare > 0 && Math.random() < glare * (1 - (mDef.flareResist || 0.15)) * IR_SUN_SPOOF * dt) {
+            m.phase = "decoy"; m.decoy = { sun: true }; m.lostReason = "sun";
+          } else if (B.trackRate && ageSec > 0.6 && dist0 > 150 && losRate > B.trackRate &&
+                     Math.random() < clamp(losRate / B.trackRate - 1, 0, 2) * IR_SLEW_LOSS * dt) {
+            missileLoseTrack(m, B, false, "slew", target, now);
+          } else if (match.decoys && match.decoys.length) {
+            // flares: each live flare of the target that is still inside the seeker's view competes with the engine
+            const heatPenalty = clamp(1.30 - heatFactor * 0.55, 0.65, 1.35);
+            const res = 1 - (mDef.flareResist || 0.15);
+            const base = res * res * IR_FLARE_SPOOF_PER_FLARE * heatPenalty;   // old heads fall for almost any flare, new ones for few
+            let best = null, bestS = 0, pSum = 0;
+            for (const d of match.decoys) {
+              if (d.kind !== "flare" || d.owner !== target.id) continue;
+              const fx = d.x - m.x, fy = d.y - m.y, fz = d.z - m.z;
+              const fd = Math.hypot(fx, fy, fz) || 1;
+              if ((fx * lx0 + fy * ly0 + fz * lz0) / fd < IR_DECOY_FOV_COS) continue;
+              const s = decoyStrength(d, now);
+              pSum += s;
+              if (s > bestS) { bestS = s; best = d; }
+            }
+            if (best && Math.random() < Math.min(1.6, pSum) * base * dt) decoyHit = best;
+          }
+          if (decoyHit) { m.phase = "decoy"; m.decoy = decoyHit; m.lostReason = "flare"; }
+        } else {
+          let reason = null;
+          if (isSegmentInCloud(m.x, m.y, m.z, target.x, target.y, target.z, mapId, match.weather)) {
+            if (Math.random() < (mDef.cloudSens || 0.85) * 0.95 * dt) reason = "cloud";
+          }
+          const selfGuided = mDef.illum === "active" || mDef.illum === "term";
+          if (!reason) reason = radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId, selfGuided);
+          if (reason === "chaff") {
+            let best = null, bestS = 0;
+            for (const d of (match.decoys || [])) {
+              if (d.kind !== "chaff" || d.owner !== target.id) continue;
+              const fx = d.x - m.x, fy = d.y - m.y, fz = d.z - m.z;
+              const fd = Math.hypot(fx, fy, fz) || 1;
+              if ((fx * lx0 + fy * ly0 + fz * lz0) / fd < RADAR_DECOY_FOV_COS) continue;
+              const s = decoyStrength(d, now);
+              if (s > bestS) { bestS = s; best = d; }
+            }
+            if (best) { m.phase = "decoy"; m.decoy = best; m.lostReason = "chaff"; }
+            else missileLoseTrack(m, B, true, "chaff", target, now);
+          } else if (reason === "illum") {
+            const L2 = match.planes.get(m.ownerId);
+            if (L2) notifyPilot(L2, "Radar illumination lost — missile unguided!", "#facc15");
+            missileLoseTrack(m, B, true, "illum", target, now);
+          } else if (reason) {
+            missileLoseTrack(m, B, true, reason, target, now);
+          }
+        }
+      } else if (m.phase === "datalink" || m.phase === "search") {
+        const trk = m.trk;
+        const fed = target && m.phase === "datalink" && launcherTracks(match, m, target, B.dlCone || 0.5, mapId);
+        m.dlLink = !!fed;
+        if (fed) {
+          trk.x = target.x; trk.y = target.y; trk.z = target.z;
+          trk.vx = target.vx; trk.vy = target.vy; trk.vz = target.vz;
+        } else {
+          trk.x += trk.vx * dt; trk.y += trk.vy * dt; trk.z += trk.vz * dt;   // inertial: last known course
+        }
+        if (m.phase === "datalink" && Math.hypot(trk.x - m.x, trk.y - m.y, trk.z - m.z) <= (B.pitbull || 2000)) {
+          m.phase = "search";
+          m.searchUntil = now + 2200;
+          const L = match.planes.get(m.ownerId);
+          if (L && !L.isBot) notifyPilot(L, `${mDef.name}: PITBULL — missile radar active`, "#38bdf8");
+        }
+        if (m.phase === "search") {
+          const got = activeSeekerAcquire(match, m, mDef, dirX, dirY, dirZ, mapId);
+          if (got) {
+            m.phase = "seeker"; m.targetId = got.id; target = got; m.est = null; m.illumLostAt = 0;
+          } else if (now > m.searchUntil) {
+            m.phase = null; m.targetId = null;
+          }
+        }
+      } else if (m.phase === "memory") {
+        const M = m.mem;
+        M.x += M.vx * dt; M.y += M.vy * dt; M.z += M.vz * dt;
+        if ((B.memSec || 0) >= 1.3) {
+          // modern seekers: the predicted point never goes underground (old ones happily extrapolate a dive into the dirt)
+          const floorY = sampleSurfaceHeight(M.x, M.z, mapId) + 40;
+          if (M.y < floorY) { M.y = floorY; if (M.vy < 0) M.vy = 0; }
+        }
+        if (now > M.until) { m.phase = null; m.targetId = null; }
+        else if (target) {
+          const dx = target.x - m.x, dy = target.y - m.y, dz = target.z - m.z;
+          const d = Math.hypot(dx, dy, dz) || 1;
+          let ok = (dirX * dx + dirY * dy + dirZ * dz) / d >= (mDef.gimbalCos || 0.5) &&
+            hasTerrainLineOfSight(m.x, m.y, m.z, target.x, target.y, target.z, mapId);
+          if (ok && isRadar) {
+            const radial = Math.abs((target.vx * dx + target.vy * dy + target.vz * dz) / d);
+            // pulse-Doppler (modern) seekers see a low target again once close, unless it is ALSO beaming (notch + clutter)
+            const lookDownOk = (B.memSec || 0) >= 1.3 ? 1000 : 600;
+            ok = (radial > RADAR_NOTCH_SPEED * 1.15 || d < 450) && (lowAltFrac(target, mapId) < 0.6 || d < lookDownOk);
+            if (ok && (mDef.illum || "semi") === "semi") ok = launcherTracks(match, m, target, B.dlCone || 0.78, mapId);
+          } else if (ok) {
+            ok = computeTargetHeatFactor(target, AIRCRAFT[target.aircraftId]) > 0.5;
+          }
+          const rate = (B.memSec || 0.8) >= 1.3 ? 2.2 : (B.memSec || 0.8) >= 0.8 ? 1.4 : 0.8;
+          if (ok && Math.random() < rate * dt) { m.phase = "seeker"; m.illumLostAt = 0; }
+        }
+      } else if (m.phase === "decoy") {
+        const d = m.decoy;
+        if (!d.sun && (d.dead || decoyStrength(d, now) <= 0.05)) {
+          // the decoy burnt out / dispersed: only a modern seeker that still sees the real target picks it up again
+          let back = false;
+          if (target) {
+            const dx = target.x - m.x, dy = target.y - m.y, dz = target.z - m.z;
+            const dd = Math.hypot(dx, dy, dz) || 1;
+            const inView = (dirX * dx + dirY * dy + dirZ * dz) / dd >= (mDef.gimbalCos || 0.5);
+            const smart = isRadar ? (B.memSec || 0) >= 1.3 : !!B.reacq;
+            back = inView && smart && Math.random() < 0.55 && hasTerrainLineOfSight(m.x, m.y, m.z, target.x, target.y, target.z, mapId);
+          }
+          if (back) m.phase = "seeker";
+          else { m.phase = null; m.targetId = null; }
+        } else if (!d.sun && target) {
+          // imaging IR / modern radar compare the decoy with the target and may reject it while both are in view
+          const smart = isRadar ? (B.memSec || 0) >= 1.3 : !!B.reacq;
+          if (smart) {
+            const tx = target.x - m.x, ty = target.y - m.y, tz = target.z - m.z;
+            const td = Math.hypot(tx, ty, tz) || 1;
+            const fx = d.x - m.x, fy = d.y - m.y, fz = d.z - m.z;
+            const fd = Math.hypot(fx, fy, fz) || 1;
+            const sep = (tx * fx + ty * fy + tz * fz) / (td * fd);
+            const inView = (dirX * tx + dirY * ty + dirZ * tz) / td >= Math.cos(0.35);
+            let rej = isRadar ? 1.0 : 0.8;
+            if (isRadar) {
+              const radial = Math.abs((target.vx * tx + target.vy * ty + target.vz * tz) / td);
+              rej *= radial > RADAR_NOTCH_SPEED * 1.2 ? 1.0 : 0.15;    // the chaff only "wins" while the target sits in the notch
+            }
+            if (inView && sep < 0.9985 && Math.random() < rej * dt) m.phase = "seeker";
+          }
+        }
+      } else if (m.phase === "beam") {
+        const ok = target && launcherTracks(match, m, target, B.dlCone || 0.966, mapId);
+        if (ok) m.beamLostAt = 0;
+        else {
+          if (!m.beamLostAt) m.beamLostAt = now;
+          if (now - m.beamLostAt > 700) {
+            const L2 = match.planes.get(m.ownerId);
+            if (L2 && !L2.isBot) notifyPilot(L2, "Target left the beam — missile unguided!", "#facc15");
+            m.phase = null; m.targetId = null;
+          }
+        }
+      }
+      if (!motorBurning && curSpd < MISSILE_STALL_SPEED && m.phase) { m.phase = null; m.targetId = null; m.lostReason = "stall"; }
+
+      // ---- 3) Alerta de aproximação (RWR / MAWS) ----
+      // IR missiles are passive: only a short-range plume warner sees them (much shorter once the motor burnt out).
+      // Active missiles flying on datalink are silent until pitbull. SARH / beam riders are announced by the illumination.
+      const tracking = !!MISSILE_TRACKING_PHASES[m.phase];
+      const silent = m.phase === "datalink" && mDef.illum === "active";
+      const warnRange = !isRadar ? (motorBurning ? 3200 : 1700) : HA_CONFIG.rwrAlertRange;
       for (const p of match.planes.values()) {
         if (!p.alive || p.waitingDeploy || p.team === m.team) continue;
         const pdx = p.x - m.x, pdy = p.y - m.y, pdz = p.z - m.z;
         const pdist = Math.hypot(pdx, pdy, pdz) || 1;
         if (pdist > HA_CONFIG.rwrAlertRange) continue;
-        let threat = m.targetId === p.id;
-        if (!threat && !m.targetId) {
+        let threat = tracking && m.targetId === p.id;
+        if (!threat && !tracking) {
           const rvx = p.vx - m.vx, rvy = p.vy - m.vy, rvz = p.vz - m.vz;
           const vv = rvx * rvx + rvy * rvy + rvz * rvz;
           if (vv > 1) {
@@ -2726,166 +3038,199 @@ export function attachHeavyAir(app, server, db = null) {
             }
           }
         }
-        if (threat) {
-          p.incomingMissile = true;
-          if (p.nearestMissileDist === 0 || pdist < p.nearestMissileDist) {
-            p.nearestMissileDist = pdist;
-            // closing speed / time-to-go are what a (bot) pilot reads off the missile warner to time flares and the break
-            const closing = ((m.vx - p.vx) * pdx + (m.vy - p.vy) * pdy + (m.vz - p.vz) * pdz) / pdist;
-            p.threatMissile = { id: m.id, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, dist: pdist, radar: isRadar,
-              closing, ttg: pdist / Math.max(60, closing) };
-          }
+        if (!threat) continue;
+        const closing = ((m.vx - p.vx) * pdx + (m.vy - p.vy) * pdy + (m.vz - p.vz) * pdz) / pdist;
+        const info = { id: m.id, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, dist: pdist, radar: isRadar,
+          closing, ttg: pdist / Math.max(60, closing), nav: B.nav, illum: mDef.illum || null, phase: m.phase,
+          sunDeg: B.sunDeg || 0, motor: motorBurning, ownerId: m.ownerId };
+        if (silent) {
+          if (!p.silentThreat || pdist < p.silentThreat.dist) p.silentThreat = info;
+          continue;
+        }
+        if (pdist > warnRange) continue;
+        p.incomingMissile = true;
+        if (p.nearestMissileDist === 0 || pdist < p.nearestMissileDist) {
+          p.nearestMissileDist = pdist;
+          p.threatMissile = info;     // closing speed / time-to-go are what a (bot) pilot reads off the warner
         }
       }
 
-      // ---- 3) Validação da trava (terreno, contramedidas, nuvens, notch) ----
-      let target = m.targetId ? match.planes.get(m.targetId) : null;
-      if (target && (!target.alive || isTargetGroundedOrLanded(target, mapId))) {
-        m.targetId = null;
-        target = null;
-      }
-
-      if (target) {
-        if (!hasTerrainLineOfSight(m.x, m.y, m.z, target.x, target.y, target.z, mapId)) {
-          m.targetId = null;
-          target = null;
+      // ---- 4) Guidance: where is it flying to, and with which navigation law ----
+      let gx = 0, gy = 0, gz = 0, gvx = 0, gvy = 0, gvz = 0, gax = 0, gay = 0, gaz = 0, guide = false, beamAim = false;
+      if (m.phase === "seeker" && target) {
+        gx = target.x; gy = target.y; gz = target.z; gvx = target.vx; gvy = target.vy; gvz = target.vz; guide = true;
+        // target acceleration as the seeker sees it (only the augmented-PN brains use it)
+        if (m.tpv) {
+          const ka = 1 - Math.exp(-dt / 0.25);
+          const ax = (target.vx - m.tpv.x) / dt, ay = (target.vy - m.tpv.y) / dt, az = (target.vz - m.tpv.z) / dt;
+          m.tacc = m.tacc || { x: 0, y: 0, z: 0 };
+          m.tacc.x += (clamp(ax, -120, 120) - m.tacc.x) * ka;
+          m.tacc.y += (clamp(ay, -120, 120) - m.tacc.y) * ka;
+          m.tacc.z += (clamp(az, -120, 120) - m.tacc.z) * ka;
+        }
+        m.tpv = { x: target.vx, y: target.vy, z: target.vz };
+        if (m.tacc) { gax = m.tacc.x; gay = m.tacc.y; gaz = m.tacc.z; }
+      } else if ((m.phase === "datalink" || m.phase === "search") && m.trk) {
+        gx = m.trk.x; gy = m.trk.y; gz = m.trk.z; gvx = m.trk.vx; gvy = m.trk.vy; gvz = m.trk.vz; guide = true; m.tpv = null;
+      } else if (m.phase === "memory" && m.mem) {
+        gx = m.mem.x; gy = m.mem.y; gz = m.mem.z; gvx = m.mem.vx; gvy = m.mem.vy; gvz = m.mem.vz; guide = true; m.tpv = null;
+      } else if (m.phase === "decoy" && m.decoy) {
+        if (m.decoy.sun) { gx = m.x + SUN_DIR.x * 4000; gy = m.y + SUN_DIR.y * 4000; gz = m.z + SUN_DIR.z * 4000; }
+        else { gx = m.decoy.x; gy = m.decoy.y; gz = m.decoy.z; gvx = m.decoy.vx; gvy = m.decoy.vy; gvz = m.decoy.vz; }
+        guide = true; m.tpv = null;
+      } else if (m.phase === "beam" && target) {
+        const L = match.planes.get(m.ownerId);
+        if (L) {
+          // beam rider: steer onto the launcher -> target line (PD on the lateral error); aim point = the target for the gimbal test
+          const bx = target.x - L.x, by = target.y - L.y, bz = target.z - L.z;
+          const bl = Math.hypot(bx, by, bz) || 1;
+          const ux = bx / bl, uy = by / bl, uz = bz / bl;
+          const along = (m.x - L.x) * ux + (m.y - L.y) * uy + (m.z - L.z) * uz;
+          const wob = Math.sin(ageSec * 2.3 + m.id) * Math.max(0, along) * 0.004;   // beam riders get sloppier further out
+          const ex = L.x + ux * along - m.x + wob, ey = L.y + uy * along - m.y + wob * 0.5, ez = L.z + uz * along - m.z - wob;
+          const pe = m.beamErr || { x: ex, y: ey, z: ez };
+          m.beamErr = { x: ex, y: ey, z: ez };
+          m.beamCmd = {
+            x: ex * 3.2 + ((ex - pe.x) / dt) * 2.6 + ux * 40,
+            y: ey * 3.2 + ((ey - pe.y) / dt) * 2.6 + uy * 40,
+            z: ez * 3.2 + ((ez - pe.z) / dt) * 2.6 + uz * 40
+          };
+          gx = target.x; gy = target.y; gz = target.z; gvx = target.vx; gvy = target.vy; gvz = target.vz;
+          guide = true; beamAim = true;
         }
       }
 
-      if (target) {
-        const oDef = AIRCRAFT[target.aircraftId];
-        if (!isRadar) {
-          const dist0 = Math.hypot(target.x - m.x, target.y - m.y, target.z - m.z);
-          const heatFactor = computeTargetHeatFactor(target, oDef);
-          const lowHeatBreak = heatFactor < 0.46 ? (0.46 - heatFactor) * (mDef.heatSensitivity || 0.9) * 1.1 : 0;
-          if (lowHeatBreak > 0 && Math.random() < lowHeatBreak * dt) {
-            m.targetId = null;
-            target = null;
-          } else if (dist0 > 250 && (m.y - target.y) > -30 && Math.random() < CLUTTER_IR_LOSS * Math.pow(lowAltFrac(target, mapId), 1.5) * (mDef.heatSensitivity ? 1.2 - mDef.heatSensitivity * 0.6 : 1) * (1.15 - heatFactor * 0.5) * dt) {
-            m.targetId = null;
-            target = null;
-          } else if (now < (target.flareActiveUntil || 0)) {
-            const heatPenalty = clamp(1.30 - heatFactor * 0.55, 0.65, 1.35);
-            const spoofProb = (1 - (mDef.flareResist || 0.15)) * IR_FLARE_SPOOF * heatPenalty;
-            if (Math.random() < spoofProb * dt) {
-              m.targetId = null;
-              target = null;
-            }
-          }
-        } else {
-          if (isSegmentInCloud(m.x, m.y, m.z, target.x, target.y, target.z, mapId, match.weather)) {
-            const cloudDrop = (mDef.cloudSens || 0.85) * 0.95;
-            if (Math.random() < cloudDrop * dt) {
-              m.targetId = null;
-              target = null;
-            }
-          }
-          if (target && radarTrackLost(match, m, mDef, target, ageSec, dt, now, mapId)) {
-            m.targetId = null;
-            target = null;
-          }
-        }
-      }
-
-      // ---- 4) Guidance: interceptação à frente + curva progressiva + perda de energia ----
-      if (target) {
-        const dx = target.x - m.x;
-        const dy = target.y - m.y;
-        const dz = target.z - m.z;
+      if (guide) {
+        let dx = gx - m.x, dy = gy - m.y, dz = gz - m.z;
         const dist = Math.hypot(dx, dy, dz) || 1;
+        const mvx = dirX * curSpd, mvy = dirY * curSpd, mvz = dirZ * curSpd;
+        const rvx = gvx - mvx, rvy = gvy - mvy, rvz = gvz - mvz;
+        const Vc = -(rvx * dx + rvy * dy + rvz * dz) / dist;
+        const trueLosDot = (dirX * dx + dirY * dy + dirZ * dz) / dist;   // the seeker gimbal looks at the real thing, not the loft point
 
-        const leadVx = (isRadar && m.est) ? m.est.vx : target.vx;
-        const leadVy = (isRadar && m.est) ? m.est.vy : target.vy;
-        const leadVz = (isRadar && m.est) ? m.est.vz : target.vz;
-
-        // Estima velocidade média considerando o boost e o sustain restantes
-        const remBoost = Math.max(0, (m.boostDur || 0.7) - ageSec);
-        const remSustain = Math.max(0, burnSec - Math.max(ageSec, m.boostDur || 0.7));
-        const estSpd = motorBurning
-          ? curSpd + (m.boostAccel || 360) * Math.min(remBoost, 0.7) * 0.55 + (m.sustainAccel || 75) * Math.min(remSustain, 1.2) * 0.35
-          : curSpd;
-        const remLifeSec = Math.max(0.2, (m.maxLifeMs - ageMs) * 0.001);
-        const leadT = computeMissileInterceptTime(dx, dy, dz, leadVx, leadVy, leadVz, estSpd, Math.min(4.5, remLifeSec));
-
-        let predY = dy + leadVy * leadT;
-        if (isRadar) {
-          const targetSurfY = sampleSurfaceHeight(target.x, target.z, mapId);
-          const targetAgl = Math.max(0, target.y - targetSurfY);
+        // radar multipath: a low target's mirror image in the ground drags old seekers down (hug the deck -> it hits the ground)
+        if (isRadar && (m.phase === "seeker" || m.phase === "memory") && target) {
+          const targetAgl = Math.max(0, target.y - sampleSurfaceHeight(target.x, target.z, mapId));
           if (targetAgl < 260) {
             const lowFrac = clamp(1 - targetAgl / 260, 0, 1);
             const topDownBias = clamp((m.y - target.y) / Math.max(80, dist) + (dirY < -0.05 ? 0.35 : 0), 0, 1.4);
-            const multipathPull = lowFrac * lowFrac * (mDef.multipathSens || 1.0) * (9 + topDownBias * 40);
-            predY -= multipathPull;
+            dy -= lowFrac * lowFrac * (mDef.multipathSens || 1.0) * (9 + topDownBias * 40);
           }
         }
+        // loft: long shots climb into thin air first and come down on the target
+        if (B.loft && (m.phase === "datalink" || (m.phase === "seeker" && (mDef.illum || "semi") === "semi")) && dist > 1800) {
+          const ttgL = dist / Math.max(250, Vc);
+          dy += B.loft * 0.22 * dist * clamp((ttgL - 2.5) / 4, 0, 1);
+        }
 
-        const aimDir = normalize3(dx + leadVx * leadT, predY, dz + leadVz * leadT);
-        const gimbalDot = clamp(dirX * aimDir.x + dirY * aimDir.y + dirZ * aimDir.z, -1, 1);
-        const minGimbal = mDef.gimbalCos || 0.54;
+        const dl = Math.hypot(dx, dy, dz) || 1;
+        const ux = dx / dl, uy = dy / dl, uz = dz / dl;
+        const losDot = dirX * ux + dirY * uy + dirZ * uz;
 
-        if (gimbalDot < minGimbal && ageSec > railClearSec + 0.35) {
-          m.targetId = null;
-          target = null;
-        } else if (!motorBurning && curSpd < MISSILE_STALL_SPEED) {
-          m.targetId = null;
-          target = null;
-        } else if (ageSec >= railClearSec) {
+        // seeker gimbal: the head can only look so far off the missile's nose
+        if ((m.phase === "seeker" || (m.phase === "decoy" && !m.decoy.sun)) && trueLosDot < (mDef.gimbalCos || 0.54) && ageSec > railClearSec + 0.35) {
+          if (m.phase === "seeker") missileLoseTrack(m, B, isRadar, "gimbal", target, now);
+          else { m.phase = null; m.targetId = null; }
+          guide = false;
+        }
+
+        if (guide && ageSec >= railClearSec) {
+          let ax = 0, ay = 0, az = 0;
+          const nav = beamAim ? "beam" : (m.phase === "decoy" && m.decoy.sun ? "pursuit" : B.nav || "pn");
+          const lagK = 1 - Math.exp(-dt / Math.max(0.05, B.seekLag || 0.2));
+          if (nav === "beam") {
+            ax = m.beamCmd.x; ay = m.beamCmd.y; az = m.beamCmd.z;
+          } else if (nav === "pursuit") {
+            // points at the (lagged) target with a small fixed lead: no real prediction
+            let tx = dx, ty = dy, tz = dz;
+            if (B.leadFrac) {
+              const lt = computeMissileInterceptTime(dx, dy, dz, gvx, gvy, gvz, curSpd, 3) * B.leadFrac;
+              tx += gvx * lt; ty += gvy * lt; tz += gvz * lt;
+            }
+            const tl = Math.hypot(tx, ty, tz) || 1;
+            if (!m.losF) m.losF = { x: tx / tl, y: ty / tl, z: tz / tl };
+            m.losF.x += (tx / tl - m.losF.x) * lagK; m.losF.y += (ty / tl - m.losF.y) * lagK; m.losF.z += (tz / tl - m.losF.z) * lagK;
+            const fl = Math.hypot(m.losF.x, m.losF.y, m.losF.z) || 1;
+            const fx = m.losF.x / fl, fy = m.losF.y / fl, fz = m.losF.z / fl;
+            const c = clamp(dirX * fx + dirY * fy + dirZ * fz, -1, 1);
+            const ang = Math.acos(c);
+            const px = fx - dirX * c, py = fy - dirY * c, pz = fz - dirZ * c;
+            const pl = Math.hypot(px, py, pz);
+            if (pl > 1e-6) {
+              const rate = ang / 0.16;
+              ax = (px / pl) * rate * curSpd; ay = (py / pl) * rate * curSpd; az = (pz / pl) * rate * curSpd;
+            }
+          } else {
+            // proportional navigation: turn rate proportional to the (lagged) rotation of the line of sight
+            const d2 = dist * dist;
+            const omx = (dy * rvz - dz * rvy) / d2, omy = (dz * rvx - dx * rvz) / d2, omz = (dx * rvy - dy * rvx) / d2;
+            if (!m.om) m.om = { x: omx, y: omy, z: omz };
+            m.om.x += (omx - m.om.x) * lagK; m.om.y += (omy - m.om.y) * lagK; m.om.z += (omz - m.om.z) * lagK;
+            const N = B.navN || 3;
+            const VcE = Math.max(Vc, curSpd * 0.9, 150);   // "pure PN" reference speed: keeps the effective gain ~N in a chase
+            ax = N * VcE * (m.om.y * uz - m.om.z * uy);
+            ay = N * VcE * (m.om.z * ux - m.om.x * uz);
+            az = N * VcE * (m.om.x * uy - m.om.y * ux);
+            if (nav === "apn" && (gax || gay || gaz)) {
+              const aL = gax * ux + gay * uy + gaz * uz;
+              ax += 0.5 * N * (gax - ux * aL); ay += 0.5 * N * (gay - uy * aL); az += 0.5 * N * (gaz - uz * aL);
+            }
+            // launch transient / not closing yet: also swing the nose towards the line of sight
+            const assist = Vc < 100 ? 0.8 : (losDot < 0.6 ? (0.6 - losDot) * 2 : 0);
+            if (assist > 0) {
+              const px = ux - dirX * losDot, py = uy - dirY * losDot, pz = uz - dirZ * losDot;
+              ax += px * curSpd * assist * 2.2; ay += py * curSpd * assist * 2.2; az += pz * curSpd * assist * 2.2;
+            }
+          }
+
+          const aDot = ax * dirX + ay * dirY + az * dirZ;
+          const apx = ax - dirX * aDot, apy = ay - dirY * aDot, apz = az - dirZ * aDot;
+          const apl = Math.hypot(apx, apy, apz);
+
           const rampRaw = clamp((ageSec - railClearSec) / turnRampSec, 0, 1);
           const launchRamp = rampRaw * rampRaw * (3 - 2 * rampRaw);
-
           // Autoridade aerodinâmica depende da pressão dinâmica real (rho * v²)
           const refSpeed = topSpd * (isRadar ? 0.78 : 0.70);
           const dynPress = clamp(airDensity * Math.pow(curSpd / Math.max(120, refSpeed), 2), 0.10, 1.0);
           const motorTurnMult = motorBurning ? 1.0 : (isRadar ? 0.78 : 0.86);
           const gPer = isRadar ? MISSILE_G_PER_TURNRATE_RADAR : MISSILE_G_PER_TURNRATE;
-          const maxG = (mDef.gLimit || mDef.turnRate * gPer) * dynPress * motorTurnMult;
+          const maxG = Math.min(mDef.gLimit || mDef.turnRate * gPer, B.gMax || 99) * dynPress * motorTurnMult;
           const wAero = Math.min(mDef.turnRate * motorTurnMult, (maxG * 9.81) / Math.max(120, curSpd));
-
-          const angle = Math.acos(gimbalDot);
-          const desiredRate = wAero * launchRamp;
-          const neededRate = Math.min(desiredRate, angle / Math.max(1e-4, dt));
+          const neededRate = Math.min(wAero * launchRamp, apl / Math.max(80, curSpd));
 
           // Inércia das aletas
           const prevRate = m.curTurnRate || 0;
-          if (neededRate > prevRate) {
-            m.curTurnRate = Math.min(neededRate, prevRate + MISSILE_TURN_ACCEL * dt);
-          } else {
-            m.curTurnRate = Math.max(neededRate, prevRate - MISSILE_TURN_ACCEL * 2.2 * dt);
-          }
+          if (neededRate > prevRate) m.curTurnRate = Math.min(neededRate, prevRate + MISSILE_TURN_ACCEL * dt);
+          else m.curTurnRate = Math.max(neededRate, prevRate - MISSILE_TURN_ACCEL * 2.2 * dt);
 
-          const stepAngle = Math.min(angle, m.curTurnRate * dt);
-          if (stepAngle > 1e-5 && angle > 1e-4) {
-            const perpX = aimDir.x - dirX * gimbalDot;
-            const perpY = aimDir.y - dirY * gimbalDot;
-            const perpZ = aimDir.z - dirZ * gimbalDot;
-            const perpLen = Math.hypot(perpX, perpY, perpZ);
-            if (perpLen > 1e-5) {
-              const cs = Math.cos(stepAngle), sn = Math.sin(stepAngle);
-              dirX = dirX * cs + (perpX / perpLen) * sn;
-              dirY = dirY * cs + (perpY / perpLen) * sn;
-              dirZ = dirZ * cs + (perpZ / perpLen) * sn;
-              const nLen = Math.hypot(dirX, dirY, dirZ) || 1;
-              dirX /= nLen; dirY /= nLen; dirZ /= nLen;
+          const stepAngle = Math.min(0.5, m.curTurnRate * dt);
+          if (stepAngle > 1e-5 && apl > 1e-4) {
+            const nx = apx / apl, ny = apy / apl, nz = apz / apl;
+            const cs = Math.cos(stepAngle), sn = Math.sin(stepAngle);
+            dirX = dirX * cs + nx * sn;
+            dirY = dirY * cs + ny * sn;
+            dirZ = dirZ * cs + nz * sn;
+            const nLen = Math.hypot(dirX, dirY, dirZ) || 1;
+            dirX /= nLen; dirY /= nLen; dirZ /= nLen;
 
-              // Arrasto induzido real: cresce com G² e com o ar mais rarefeito
-              const gPulled = (stepAngle / Math.max(1e-4, dt)) * curSpd / 9.81;
-              const turnDragK = isRadar ? MISSILE_TURN_DRAG_RADAR : MISSILE_TURN_DRAG_IR;
-              const inducedLoss = (turnDragK * gPulled * gPulled) / (Math.max(120, curSpd) * Math.max(0.55, airDensity)) * dt;
-              curSpd = Math.max(40, curSpd - inducedLoss);
-            }
+            // Arrasto induzido real: cresce com G² e com o ar mais rarefeito
+            const gPulled = (stepAngle / Math.max(1e-4, dt)) * curSpd / 9.81;
+            const turnDragK = isRadar ? MISSILE_TURN_DRAG_RADAR : MISSILE_TURN_DRAG_IR;
+            const inducedLoss = (turnDragK * gPulled * gPulled) / (Math.max(120, curSpd) * Math.max(0.55, airDensity)) * dt;
+            curSpd = Math.max(40, curSpd - inducedLoss);
           }
         }
       }
 
-      // Gravidade balística quando sem trava (ou leve estabilização na saída reta)
-      if (!target || ageSec < railClearSec) {
-        const gravScale = !target ? 1.0 : 0.06;
+      // Gravidade balística quando sem guiagem (ou leve estabilização na saída reta)
+      if (!guide || ageSec < railClearSec) {
+        const gravScale = !guide ? 1.0 : 0.06;
         const vxg = dirX * curSpd;
         const vyg = dirY * curSpd - 9.81 * gravScale * dt;
         const vzg = dirZ * curSpd;
         curSpd = Math.hypot(vxg, vyg, vzg) || 1;
         dirX = vxg / curSpd; dirY = vyg / curSpd; dirZ = vzg / curSpd;
-        if (!target) m.curTurnRate = Math.max(0, (m.curTurnRate || 0) - MISSILE_TURN_ACCEL * 2 * dt);
+        if (!guide) m.curTurnRate = Math.max(0, (m.curTurnRate || 0) - MISSILE_TURN_ACCEL * 2 * dt);
       }
 
       m.vx = dirX * curSpd;
@@ -3320,40 +3665,50 @@ export function attachHeavyAir(app, server, db = null) {
   // ==================== BOT MISSILE BRAIN (intermediate pilots: they know the theory, but they make mistakes) ====================
   // Defence plan, rolled once per incoming missile. sk 0.2 (sloppy) .. 0.75 (good). Every choice has a "right" answer that a
   // good pilot picks more often, and typical human mistakes that a sloppy pilot picks more often.
-  function planMissileDefence(sk, radar) {
+  /** Rolls how this (average) pilot will try to defeat ONE threat. tm = warner info (radar, nav, illum, sunDeg...). */
+  function planMissileDefence(sk, tm) {
     const R = Math.random;
     const P = {};
+    const radar = !!tm.radar;
+    const oldIr = !radar && (tm.nav === "pursuit" || (tm.sunDeg || 0) >= 6);
+    const active = radar && tm.illum === "active";
+    P.kind = radar ? (tm.nav === "beam" ? "beam" : active ? "active" : "sarh") : (oldIr ? "irOld" : "irNew");
     if (radar) {
-      P.beam = R() < 0.4 + 0.55 * sk;                 // right: beam (Doppler notch). Wrong: run tail-on (the missile just flies you down)
-      P.goLow = R() < 0.3 + 0.6 * sk;                 // right: go down into ground clutter while beaming
-      P.coldFar = false;
+      // right: beam (Doppler notch, and it breaks the launcher's track too). Wrong: run tail-on (the missile just runs you down)
+      P.mode = R() < 0.4 + 0.55 * sk ? "beam" : "tail";
+      if (P.kind === "beam") P.mode = R() < 0.45 + 0.45 * sk ? "turn" : "beam";   // beam rider: just get out of the launcher's beam
+      P.goLow = R() < 0.25 + 0.6 * sk;                                             // right: down into the ground clutter while beaming
+      P.dragFirst = active && R() < 0.2 + 0.6 * sk;                                // Fox-3 still far: turn cold first, beam once it goes active
     } else {
-      P.beam = R() < 0.55 + 0.4 * sk;                 // IR: beaming gives the highest line-of-sight rate
-      P.coldFar = R() < 0.25 + 0.6 * sk;              // right: while it is still far, turn cold and make it chase you until it burns out
-      P.goLow = false;
+      P.mode = R() < 0.55 + 0.4 * sk ? "beam" : "tail";                            // IR: beaming gives the highest line-of-sight rate
+      P.coldFar = R() < 0.25 + 0.6 * sk;                                           // turn cold while it is far and make it chase until burnout
+      P.sunTurn = oldIr && R() < 0.06 + 0.3 * sk;                                  // old seeker: turn into the sun (pro move, rarely done)
+      P.groundBait = R() < (oldIr ? 0.1 + 0.35 * sk : 0.04 + 0.15 * sk);           // dive at the ground, pull out late: it can't follow
     }
     P.beamErr = (R() - 0.5) * 2 * (1 - sk) * 0.6;     // up to ~+/-27 deg of beam error for a sloppy pilot
     P.wrongSide = R() < (1 - sk) * 0.18;              // turns the long way round / into the missile
-    // last-ditch break: right = ~1-1.7 s before impact. Too early bleeds the energy, too late is useless, some never break
+    // last-ditch break. Right window depends on the missile: old IR heads lose a hard break ~1-2 s out (slow seeker), modern ones
+    // must be out-turned right at the end. Too early bleeds the energy, too late is useless, some never break.
+    const win = oldIr ? [0.9, 1.0] : radar ? [0.9, 0.8] : [0.7, 0.7];
     if (R() < (1 - sk) * 0.2) P.breakTtg = 0;
-    else if (R() < 0.35 + 0.6 * sk) P.breakTtg = 0.9 + R() * 0.8;
-    else P.breakTtg = R() < 0.5 ? 2.2 + R() * 1.6 : 0.25 + R() * 0.35;
+    else if (R() < 0.35 + 0.6 * sk) P.breakTtg = win[0] + R() * win[1];
+    else P.breakTtg = R() < 0.5 ? 2.4 + R() * 1.6 : 0.25 + R() * 0.3;
     // countermeasures
     if (radar) {
-      // chaff while beaming is a big help (notch bonus): good pilots start a few seconds out and keep it coming,
-      // sloppy ones forget it or start far too late
+      // chaff while beaming is a big help (the seeker locks the chaff in the notch); sloppy pilots forget it or start too late
       if (R() < (1 - sk) * 0.35) { P.cmN = 0; P.cmStartTtg = 0; }
       else if (R() < (1 - sk) * 0.35) { P.cmN = 1 + (R() < 0.5 ? 1 : 0); P.cmStartTtg = 1.0 + R() * 0.8; }
-      else { P.cmN = 2 + (R() < sk ? 1 : 0); P.cmStartTtg = 3.5 + R() * 2.5; }
+      else { P.cmN = 2 + (R() < sk ? 1 : 0); P.cmStartTtg = 3.0 + R() * 2.5; }
       P.cmGapMs = 900 + R() * 400;
       P.cmBreakFlare = false;
       P.irThrottleCut = false;
     } else {
       const r = R();
       if (r < (1 - sk) * 0.22) { P.cmN = 0; P.cmStartTtg = 0; P.cmGapMs = 1000; }                                   // forgets the flares
-      else if (r < (1 - sk) * 0.45) { P.cmN = 5 + ((R() * 3) | 0); P.cmStartTtg = 4 + R() * 3; P.cmGapMs = 760; }  // panic: dumps them far too early
+      else if (r < (1 - sk) * 0.45) { P.cmN = 5 + ((R() * 3) | 0); P.cmStartTtg = 4 + R() * 3; P.cmGapMs = 700; }  // panic: dumps them far too early
       else if (r < (1 - sk) * 0.6) { P.cmN = 1; P.cmStartTtg = 0.5 + R() * 0.4; P.cmGapMs = 900; }                 // too late
-      else { P.cmN = 3 + (R() < sk ? 1 : 0); P.cmStartTtg = 3.0 + R() * 1.8; P.cmGapMs = 850 + R() * 450; }
+      else if (oldIr) { P.cmN = 2 + (R() < sk ? 1 : 0); P.cmStartTtg = 2.2 + R() * 1.4; P.cmGapMs = 700 + R() * 400; }
+      else { P.cmN = 3 + (R() < sk ? 2 : 1); P.cmStartTtg = 3.2 + R() * 1.6; P.cmGapMs = 550 + R() * 350; }         // modern IR: a stream of flares
       P.cmBreakFlare = R() < 0.3 + 0.6 * sk;          // one more flare right at the break
       P.irThrottleCut = R() < 0.15 + 0.7 * sk;        // right: come out of afterburner so the engine is a smaller heat source
     }
@@ -3373,6 +3728,7 @@ export function attachHeavyAir(app, server, db = null) {
     let throttle = 1.0;
     const ttg = d.ttg ?? 99;
     const lowEnough = agl < safeAgl + 220;
+    const fast = speed > minSafeSpeed * 1.5;
 
     if (!d.lockOnly && P.breakTtg > 0 && ttg <= P.breakTtg) {
       // last-ditch break: hard pull across the missile's flight path, out of its plane of approach
@@ -3385,9 +3741,19 @@ export function attachHeavyAir(app, server, db = null) {
         const nl = Math.hypot(nx, nz);
         if (nl > 1) { nx /= nl; nz /= nl; px = nx * 0.75 + (-mz * side) * 0.25; pz = nz * 0.75 + (mx * side) * 0.25; }
       }
-      pitch = agl > 900 ? -0.35 : agl < safeAgl + 150 ? 0.38 : (plane.vy > 0 ? 0.4 : -0.3);
+      pitch = agl > 900 ? -0.35 : agl < safeAgl + 150 ? 0.42 : (plane.vy > 0 ? 0.4 : -0.3);
       if (!d.radar && P.irThrottleCut) throttle = 0.6;
-    } else if (!P.beam) {
+    } else if (P.groundBait && !d.lockOnly && ttg > 1.3 && agl > safeAgl + 90) {
+      // dive at the deck in front of the missile; the break (or the floor guard) pulls out at the last moment
+      px = -lx * 0.6 + px * 0.4; pz = -lz * 0.6 + pz * 0.4;
+      pitch = agl > safeAgl + 400 ? -0.42 : -0.18;
+    } else if (P.sunTurn && !d.radar && ttg > 1.8 && fast) {
+      px = SUN_DIR.x; pz = SUN_DIR.z; pitch = 0.62;   // drag the old seeker's line of sight across the sun
+    } else if (d.radar && P.dragFirst && (d.silent || ttg > 6)) {
+      px = -lx; pz = -lz; pitch = lowEnough ? 0.02 : -0.12;   // turn cold: the Fox-3 has to chase, the launcher may lose the datalink
+    } else if (P.mode === "turn") {
+      pitch = plane.vy > 0 ? 0.3 : -0.2;              // beam rider: sustained hard turn out of the launcher's beam
+    } else if (P.mode === "tail") {
       px = -lx; pz = -lz;                             // runs tail-on (wrong vs radar, so-so vs IR)
       pitch = d.radar ? -0.1 : 0.05;
     } else if (!d.radar && P.coldFar && ttg > 5) {
@@ -3402,8 +3768,8 @@ export function attachHeavyAir(app, server, db = null) {
     return { aim: normalize3(px, pitch, pz), throttle };
   }
 
-  /** Missile offence: picks IR / radar for the situation, decides when to shoot, and keeps a semi-active missile illuminated.
-   *  Returns an aim vector while it is supporting a semi-active missile (null otherwise). */
+  /** Missile offence: picks IR / radar for the situation, decides when to shoot, and keeps guiding missiles that need the launcher
+   *  (SARH illumination, beam riders, datalink until pitbull). Returns an aim vector while supporting (null otherwise). */
   function botMissileOffence(match, plane, ai, def, now) {
     if (plane.onGround || ai.phase === "takeoff") return null;
     const ask = ai.atkSkill ?? 0.45;
@@ -3420,6 +3786,7 @@ export function attachHeavyAir(app, server, db = null) {
         const T = ai.targetId ? match.planes.get(ai.targetId) : null;
         if (T && T.alive) {
           const irDef = MISSILE_TYPES[plane.irType];
+          const radDef = MISSILE_TYPES[plane.radarType];
           const dx = T.x - plane.x, dy = T.y - plane.y, dz = T.z - plane.z;
           const dist = Math.hypot(dx, dy, dz) || 1;
           const tb = getPlaneBasis(T.q);
@@ -3428,30 +3795,36 @@ export function attachHeavyAir(app, server, db = null) {
           let want = "ir";
           if (dist > irDef.maxRange * 0.85) want = "radar";
           if (!irDef.allAspect && tail < 0.2 && dist > 600) want = "radar";
-          if (tAgl < 150 && dist < irDef.maxRange) want = "ir";
+          if (tAgl < ((radDef.multipathSens || 1) > 1 ? 260 : 150) && dist < irDef.maxRange) want = "ir";
           if (Math.random() > 0.55 + 0.4 * ask && plane.missileMode) want = plane.missileMode;   // lazy: does not switch
           plane.missileMode = want;
         }
       } else plane.missileMode = hasIr ? "ir" : "radar";
     }
 
-    // 2) a semi-active missile of ours in the air needs the launcher's radar on the target
+    // 2) a missile of ours that still needs our radar: SARH / beam rider for the whole flight, active / term until pitbull
     let support = null;
     let sm = null;
     for (const m of match.missiles) {
       if (m.ownerId !== plane.id || m.guidance !== "radar" || !m.targetId) continue;
       const illum = m.mDef?.illum || "semi";
-      if (illum === "active") continue;
+      const needs = m.phase === "beam" || m.phase === "datalink" ||
+        (illum === "semi" && (m.phase === "seeker" || m.phase === "memory"));
+      if (!needs) continue;
       const T = match.planes.get(m.targetId);
       if (!T || !T.alive) continue;
-      if (illum === "term" && Math.hypot(T.x - m.x, T.y - m.y, T.z - m.z) <= 1600) continue;   // gone active: on its own now
       sm = m; break;
     }
     if (sm) {
       if (ai.supportMissileId !== sm.id) {
         ai.supportMissileId = sm.id;
-        ai.supportForget = Math.random() < (1 - ask) * 0.35;                 // forgets the missile needs guiding
-        ai.crank = 0.12 + Math.random() * 0.3 + (Math.random() < (1 - ask) * 0.4 ? 0.4 : 0);   // too much crank drops the target out of the cone
+        const beamRider = sm.phase === "beam";
+        const fox3 = (sm.mDef?.illum || "semi") === "active";
+        ai.supportForget = Math.random() < (1 - ask) * (fox3 ? 0.45 : 0.3);     // forgets the missile needs guiding
+        const mistake = Math.random() < (1 - ask) * 0.4;                          // too much crank drops the target out of the cone
+        ai.crank = beamRider ? Math.random() * 0.08 + (mistake ? 0.3 : 0)
+          : fox3 ? 0.35 + Math.random() * 0.45 + (mistake ? 0.5 : 0)
+          : 0.12 + Math.random() * 0.3 + (mistake ? 0.4 : 0);
       }
       if (!ai.supportForget) {
         const T = match.planes.get(sm.targetId);
@@ -3478,23 +3851,30 @@ export function attachHeavyAir(app, server, db = null) {
     }
     if (now - ai.lockedSince < ai.trigDelay) return support;
 
+    const B = mDef.brain || {};
     const dx = T.x - plane.x, dy = T.y - plane.y, dz = T.z - plane.z;
     const dist = Math.hypot(dx, dy, dz) || 1;
     const ux = dx / dist, uy = dy / dist, uz = dz / dist;
     const closing = (plane.vx - T.vx) * ux + (plane.vy - T.vy) * uy + (plane.vz - T.vz) * uz;
-    // effective range: a head-on target runs into the missile, a fleeing one makes it chase (sloppy "eager" pilots fire at max range)
+    // effective range: a head-on target runs into the missile, a fleeing one makes it chase. Dumb pursuit missiles want to be
+    // fired close and from behind; datalink missiles can be lobbed further. Sloppy "eager" pilots fire at max range anyway.
     let frac = (mDef.guidance === "ir" ? 0.5 : 0.55) + clamp(closing / 700, -0.15, 0.4);
-    frac = ai.shotStyle === "eager" ? 1.0 : clamp(frac, 0.35, 0.9);
+    if (B.nav === "pursuit") frac -= 0.08;
+    if (B.pitbull) frac += 0.08;
+    frac = ai.shotStyle === "eager" ? 1.0 : clamp(frac, 0.35, 0.92);
     if (dist > mDef.maxRange * frac) return support;
 
     if (ai.shotStyle !== "eager" && ai.disciplined) {
-      if (match.missiles.some((m) => m.ownerId === plane.id && m.targetId === T.id)) return support;    // one is already on its way
-      if (mDef.guidance === "ir" && now < (T.flareActiveUntil || 0)) return support;                    // wait for the flares to burn out
-      if (mDef.guidance === "radar") {
+      if (match.missiles.some((m) => m.ownerId === plane.id && m.targetId === T.id && m.phase)) return support;   // one is already on its way
+      if (mDef.guidance === "ir") {
+        if (now < (T.flareActiveUntil || 0)) return support;                                            // wait for the flares to burn out
+        if (B.sunDeg && sunGlare(match, ux, uy, uz, B.sunDeg * 1.6) > 0) return support;               // target near the sun
+      } else {
         const radial = Math.abs(T.vx * ux + T.vy * uy + T.vz * uz);
         if (radial < RADAR_NOTCH_SPEED * 1.15 && dist > 900) return support;                             // target is beaming: wait
         const tAgl = T.y - sampleSurfaceHeight(T.x, T.z, mapId);
-        if (tAgl < 120 && dist > 1500) return support;                                                   // clutter would eat the shot
+        const lowLimit = (mDef.multipathSens || 1) > 1 ? 220 : 110;
+        if (tAgl < lowLimit && dist > 1500) return support;                                              // clutter would eat the shot
       }
     }
     if (launchMissile(match, plane, now)) {
@@ -3524,11 +3904,22 @@ export function attachHeavyAir(app, server, db = null) {
     // ---- Defensive reactions to the missile alarm and the radar-lock warning (human-like delay, not every bot reacts) ----
     // Each bot has its own defensive skill: nobody is a pro. Skill sets the reaction delay, the chance to notice at all, how
     // accurately the beam is flown, whether it picks the right manoeuvre and how sensibly it spends flares / chaff.
-    if (ai.defSkill === undefined) ai.defSkill = 0.2 + Math.random() * 0.55;      // 0.2 (sloppy) .. 0.75 (good, never perfect)
+    // average-player spread: mostly 0.35..0.6, a few sloppy (0.25) or quite good (0.7) pilots - nobody is a pro
+    if (ai.defSkill === undefined) ai.defSkill = 0.25 + ((Math.random() + Math.random()) * 0.5) * 0.45;
     if (ai.atkSkill === undefined) ai.atkSkill = clamp(ai.defSkill + (Math.random() - 0.5) * 0.3, 0.15, 0.8);
     const sk = ai.defSkill;
     let defend = null;
-    const tm = plane.threatMissile;
+    let tm = plane.threatMissile;
+    // a Fox-3 on datalink is silent: the pilot only knows if he saw the launch (smoke trail / RWR launch cue / wingman call)
+    const st = !tm ? plane.silentThreat : null;
+    if (st) {
+      if (ai.silentId !== st.id) {
+        ai.silentId = st.id;
+        ai.silentAware = Math.random() < 0.35 + 0.45 * sk;
+        ai.silentAt = now + 600 + (1 - sk) * 1500 + Math.random() * 800;
+      }
+      if (ai.silentAware && now >= ai.silentAt) tm = Object.assign({}, st, { silent: true });
+    }
     if (tm) {
       // a NEW missile (or the first one) re-rolls the whole defensive plan: every threat is a fresh chance to get it right or wrong
       if (!ai.warnSince || ai.warnMissileId !== tm.id) {
@@ -3539,11 +3930,11 @@ export function attachHeavyAir(app, server, db = null) {
           ai.warnReacts = Math.random() < 0.6 + 0.35 * sk;                         // sloppy pilots sometimes never notice the warner
           ai.warnDelay = 350 + (1 - sk) * 1000 + Math.random() * 500;
         } else ai.warnDelay = 150 + Math.random() * 300;                          // already defending: the next missile is noticed fast
-        ai.defPlan = planMissileDefence(sk, tm.radar);
+        ai.defPlan = planMissileDefence(sk, tm);
         ai.cmUsed = 0; ai.nextCmAt = 0;
       }
       if (ai.warnReacts && now - ai.warnSince >= ai.warnDelay) {
-        defend = { x: tm.x, y: tm.y, z: tm.z, vx: tm.vx, vy: tm.vy, vz: tm.vz, radar: tm.radar, dist: tm.dist, ttg: tm.ttg, plan: ai.defPlan };
+        defend = { x: tm.x, y: tm.y, z: tm.z, vx: tm.vx, vy: tm.vy, vz: tm.vz, radar: tm.radar, dist: tm.dist, ttg: tm.ttg, plan: ai.defPlan, silent: !!tm.silent };
       }
     } else {
       ai.warnSince = 0;
@@ -3551,7 +3942,8 @@ export function attachHeavyAir(app, server, db = null) {
       if (now >= (ai.nextRwrCheckAt || 0)) {
         ai.nextRwrCheckAt = now + 200;
         const lk = computeRwrLocks(match, plane);
-        const solid = lk ? lk.find((l) => l[1] >= 2) : null;
+        // a solid lock, or (with a Fox-3 on its way that the pilot did not see) the launcher's radar still tracking him
+        const solid = lk ? lk.find((l) => l[1] >= (plane.silentThreat ? 1 : 2)) : null;
         ai.lockBrg = solid ? solid[0] : null;
       }
       if (ai.lockBrg !== null && ai.lockBrg !== undefined) {
@@ -3559,7 +3951,7 @@ export function attachHeavyAir(app, server, db = null) {
           ai.lockSince = now;
           ai.lockReacts = Math.random() < 0.3 + 0.5 * sk;                          // a lock is only a warning: many bots ignore it
           ai.lockDelay = 600 + (1 - sk) * 900 + Math.random() * 600;
-          ai.lockPlan = planMissileDefence(sk, true);
+          ai.lockPlan = planMissileDefence(sk, { radar: true });
           ai.lockPlan.cmN = 0;                                                     // no missile yet: nothing to spend chaff on
         }
         const sinceReact = now - ai.lockSince - ai.lockDelay;
@@ -3575,7 +3967,7 @@ export function attachHeavyAir(app, server, db = null) {
     // Countermeasures, timed off the missile warner's time-to-go. The plan (rolled per missile) decides when the first one goes,
     // how many and how far apart: good pilots release just before the missile arrives and add one at the break; sloppy ones dump
     // them far too early, too late, all at once, or forget them. Flares only fool IR; chaff only helps against radar (mostly when beaming).
-    if (tm && defend && !defend.lockOnly && plane.flares > 0 && now >= (ai.nextCmAt || 0)) {
+    if (tm && defend && !defend.lockOnly && !defend.silent && plane.flares > 0 && now >= (ai.nextCmAt || 0)) {
       const P = defend.plan;
       const used = ai.cmUsed || 0;
       const inRange = tm.radar ? (tm.dist < 3400 && tm.dist > 300) : tm.dist > 120;
@@ -4469,17 +4861,29 @@ export function attachHeavyAir(app, server, db = null) {
       let b = Math.atan2(dx, dz) * 57.29578; if (b < 0) b += 360;
       found.set(e.id, { state: e.lockState >= 3 ? 2 : 1, d, b: Math.round(b) });
     }
-    // Semi-active missiles in flight: the launcher keeps illuminating me
+    // Radar missiles in flight: SARH / beam riders / mid-course "term" missiles -> the launcher keeps illuminating me.
+    // Active missiles are silent on datalink; after pitbull their own seeker shows up (from the missile's direction).
     for (const m of match.missiles) {
       if (m.guidance !== "radar" || m.targetId !== me.id || m.team === me.team) continue;
       const illum = m.mDef?.illum || "semi";
-      if (illum === "active") continue;
-      const e = match.planes.get(m.ownerId);
-      if (!e || !e.alive) continue;
-      const dx = e.x - me.x, dz = e.z - me.z;
-      const d = Math.hypot(dx, dz, e.y - me.y);
+      let src = null;
+      let state = 2;
+      if ((illum === "active" || illum === "term") && (m.phase === "seeker" || m.phase === "search" || m.phase === "memory")) src = m;
+      else if (illum === "active" && m.phase === "datalink" && m.dlLink) {
+        // the launcher's radar is still tracking me to feed the datalink: shows as "tracked", not as a missile
+        const e = match.planes.get(m.ownerId);
+        if (e && e.alive) { src = e; state = 1; }
+      }
+      else if (illum !== "active" && (m.phase === "seeker" || m.phase === "memory" || m.phase === "beam" || m.phase === "datalink")) {
+        const e = match.planes.get(m.ownerId);
+        if (e && e.alive) src = e;
+      }
+      if (!src) continue;
+      const dx = src.x - me.x, dz = src.z - me.z;
+      const d = Math.hypot(dx, dz, src.y - me.y);
       let b = Math.atan2(dx, dz) * 57.29578; if (b < 0) b += 360;
-      found.set(e.id, { state: 2, d, b: Math.round(b) });
+      const key = src === m ? `m${m.id}` : src.id;
+      if (!found.has(key) || found.get(key).state < state) found.set(key, { state, d, b: Math.round(b) });
     }
     if (found.size === 0) return null;
     return Array.from(found.values())
