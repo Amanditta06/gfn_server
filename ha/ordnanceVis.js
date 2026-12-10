@@ -102,7 +102,9 @@ function stationFrame(meshObj, aircraftId) {
   const half = wi?.half || (spec.wing?.span ? spec.wing.span / 2 : 4.5);
   const L = spec.L || 10;
   const bodyHalf = spec.k === "j" ? Math.max(0.42, (spec.fw || 1.6) * 0.28) : Math.max(0.4, (spec.fh || 1.2) * 0.5);
-  return { wi, half, wingY: wi?.y ?? spec.wing?.y ?? 0, wingZ: wi?.z ?? 0, L, bodyHalf, thick: spec.wing?.th ?? 0.3, bi: !!spec.bi };
+  const bodyW = Math.max(0.35, (spec.fw || 1.4) * 0.5);                 // half width of the fuselage (sideways station offsets)
+  const bodyBottom = Math.max(0.4, (spec.fh || 1.2) * 0.5 * 0.92);       // depth of the belly below the thrust axis
+  return { wi, half, wingY: wi?.y ?? spec.wing?.y ?? 0, wingZ: wi?.z ?? 0, L, bodyHalf, bodyW, bodyBottom, jet: spec.k === "j", thick: spec.wing?.th ?? 0.3, bi: !!spec.bi, swing: meshObj.swingPivots || null };
 }
 function wingSegAt(fr, x) {
   const segs = fr.wi?.segs;
@@ -133,32 +135,55 @@ export function buildOrdnance(meshObj, aircraftId, ld, ids, def) {
     if (!id) continue;
     const geo = ch === "b" ? bombGeo(id) : missileGeo(id);
     const d = geo.userData.d, len = geo.userData.len;
-    let x = 0, y, z;
-    if (s.zone === "wing") {
-      const ax = s.lat * fr.half;
-      const seg = wingSegAt(fr, ax);
+    const kind = s.kind || "pylon";
+    let x = 0, y, z, onPivot = null, rail = false;
+    if (s.zone === "wing" && kind === "swivel" && fr.swing) {
+      // swivelling pylon on the moving outer panel: it hangs from the pivot group, so it swings with the wing, and turns back
+      // against the sweep every frame (updateOrdnance) so the store keeps pointing into the airflow (Tornado / Su-24)
+      const pv = s.side < 0 ? fr.swing.left : fr.swing.right;
+      const along = Math.max(0.6, (fr.half - Math.abs(pv.position.x)) * Math.min(1, s.lat) * 1.1);   // lat = how far out along the moving panel
+      onPivot = pv;
+      x = -s.side * along;
+      y = -fr.thick * 0.5 - 0.30 - d * 0.5;
+      z = -0.35;
+    } else if (s.zone === "wing" && kind === "glove") {
+      // fixed glove / wing-root station, right beside the fuselage
+      const gx = fr.swing ? Math.abs(fr.swing.left.position.x) * (0.62 + s.lat * 1.2) : Math.max(fr.bodyW + 0.45, s.lat * fr.half);
+      const seg = wingSegAt(fr, gx);
+      x = -s.side * gx;
+      // hangs below the glove, clear of the intakes / nacelles beside it
+      y = Math.min(seg.y - seg.thick * 0.5 - 0.30, -fr.bodyBottom * 0.85 - 0.18) - d * 0.5;
+      z = seg.z + 0.25;
+    } else if (s.zone === "wing") {
+      const ax = kind === "tip" ? fr.half + d * 0.5 + 0.04 : s.lat * fr.half;
+      const seg = wingSegAt(fr, Math.min(ax, fr.half));
       x = -s.side * ax;                                              // left wing (side -1) is +X
-      y = seg.y - seg.thick * 0.5 - 0.30 - d * 0.5 - (fr.bi ? 1.2 : 0);
+      if (kind === "tip") { y = seg.y; rail = true; }                 // wing-tip launch rail: no pylon, level with the tip
+      else if (kind === "over") { y = seg.y + seg.thick * 0.5 + 0.18 + d * 0.5; rail = true; }   // over-wing rail (Jaguar)
+      else y = seg.y - seg.thick * 0.5 - 0.30 - d * 0.5 - (fr.bi ? 1.2 : 0);
       z = seg.z;
     } else {
-      y = fr.wingY - fr.bodyHalf - 0.30 - d * 0.5;
-      z = fr.wingZ + (s.zOff || 0) * fr.L * 0.32;
+      const side = Math.abs(s.bx || 0) > 0.4;                         // stations on the lower fuselage corners sit a bit higher
+      x = -(s.bx || 0) * fr.bodyW;
+      const belly = fr.jet ? -fr.bodyBottom : Math.min(fr.wingY - fr.bodyHalf, -fr.bodyBottom);
+      y = belly * (side ? 0.82 : 1) - (side ? 0.1 : 0.26) - d * 0.5;
+      z = fr.wingZ + (s.zOff || 0) * fr.L * 0.6;
     }
     // never hang below the runway: the lowest point of the store stays >= 0.28 m above the ground while parked (struts compressed ~0.14 m);
     // when the airframe is low the store is tucked up against its pylon instead (at most 0.28 m closer than normal)
-    {
+    if (!onPivot && !rail) {
       if (!geo.boundingBox) geo.computeBoundingBox();
       const yMin = -gearWheelH(aircraftId) + 0.42 - geo.boundingBox.min.y;      // lowest point incl. the fins
       if (y < yMin && !globalThis.__NO_ORD_CLAMP) y = Math.min(yMin, y + 0.28);
     }
     const holder = new THREE.Group();
     holder.position.set(x, y, z);
-    const pylon = new THREE.Mesh(pylonGeo, MAT); pylon.position.y = 0.10; pylon.scale.set(1, 0.55 + d * 0.5, 0.8);
     const body = new THREE.Mesh(geo, MAT);
-    holder.add(pylon, body);
+    if (!rail) { const pylon = new THREE.Mesh(pylonGeo, MAT); pylon.position.y = 0.10; pylon.scale.set(1, 0.55 + d * 0.5, 0.8); holder.add(pylon); }
+    holder.add(body);
     holder.userData = { zone: s.zone, side: s.side };
-    group.add(holder);
-    items.push({ i, node: holder, side: s.side, zone: s.zone, vis: true, len });
+    (onPivot || group).add(holder);
+    items.push({ i, node: holder, side: s.side, zone: s.zone, fixed: !!s.fixed, pivot: onPivot, vis: true, len });
   }
   if (!items.length) return null;
   const parent = meshObj.lod?.holder || meshObj.root;
@@ -170,12 +195,14 @@ export function buildOrdnance(meshObj, aircraftId, ld, ids, def) {
 export function updateOrdnance(h, mask, wingLOk, wingROk) {
   if (!h) return;
   for (const it of h.items) {
-    const v = ((mask >> it.i) & 1) === 1 && (it.side === 0 || (it.side < 0 ? wingLOk : wingROk));
+    const v = ((mask >> it.i) & 1) === 1 && (it.side === 0 || it.fixed || (it.side < 0 ? wingLOk : wingROk));
     if (v !== it.vis) { it.vis = v; it.node.visible = v; }
+    if (it.pivot) it.node.rotation.y = -it.pivot.rotation.y;          // swivelling pylon: stays aligned with the airflow
   }
 }
 
 export function removeOrdnance(h) {
   if (!h) return;
   if (h.group.parent) h.group.parent.remove(h.group);
+  for (const it of h.items) if (it.pivot && it.node.parent) it.node.parent.remove(it.node);   // stores hung on a swing-wing panel
 }
