@@ -68,7 +68,7 @@ function stnSyncWings(plane) {
   for (let i = 0; i < a.length; i++) {
     const ch = a[i]; if (ch === ".") continue;
     const s = stns[i];
-    if (s.zone !== "wing" || !((s.side < 0 && lostL) || (s.side > 0 && lostR))) continue;
+    if (s.zone !== "wing" || s.fixed || !((s.side < 0 && lostL) || (s.side > 0 && lostR))) continue;   // glove stations sit on the fixed wing root
     a[i] = "."; changed = true;
     if (ch === "b") plane.bombs = Math.max(0, (plane.bombs || 0) - 1);
     else if (ch === "i") plane.irCount = Math.max(0, (plane.irCount || 0) - 1);
@@ -169,6 +169,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "particleFx.js",
   "structTex.js",
   "payload.js",
+  "payloadReal.js",
   "ordnanceVis.js",
   "quality.js",
   "keybinds.js",
