@@ -137,7 +137,7 @@ export function createNavalHud(opts) {
         <b>Mouse</b> FREE AIM: the crosshair is where the camera looks (water, ship, land or sky) — the guns solve bearing and elevation themselves<br>
         <b>1-5</b> select weapon (main / secondary / light-AA / torpedoes / missiles) &nbsp; <b>LMB</b> / <b>Space</b> fire the selected one<br>
         <b>6</b> repair kit &nbsp; <b>7</b> water pump (press to use; they do not change your weapon)<br>
-        <b>V</b> next ammunition type &nbsp; <b>R</b> reload the selected battery (belts / drums) &nbsp; <b>T</b> torpedoes &nbsp; <b>G</b> missiles (locks the ship under the sight)<br><b>AA battery</b>: with the sight in the sky the nearest target to the sight is selected for you<br>
+        <b>V</b> next ammunition type &nbsp; <b>R</b> reload the selected battery (belts / drums) &nbsp; <b>T</b> torpedoes &nbsp; <b>G</b> missiles (locks the ship under the sight; hold the fire button = continuous launch)<br><b>AA battery</b>: with the sight in the sky the nearest target to the sight is selected for you<br>
         <b>F</b> rearm / repair at your base or at a point your team captured<br>
         <b>RMB / Shift</b> (hold) sniper zoom &nbsp; <b>Wheel</b> camera distance &nbsp; <b>Esc</b> menu
       </div>
