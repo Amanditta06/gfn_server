@@ -6,7 +6,7 @@
 // Local frame: +z = bow, +x = PORT (same as the server), y up, y = 0 at the waterline.
 // =========================================================================
 import * as THREE from "three";
-import { hullHW, deckY, mountDims, torpDims } from "./shipLayout.js";
+import { hullHW, deckY, mountDims, torpDims, isPomPom } from "./shipLayout.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -515,10 +515,120 @@ function buildBoat(C, s) {                                                   // 
     for (const dz of [-1.5, 1.6]) { A.box(M.dk, 0.55, -0.7, dz, 0.07, 1.8, 0.07); A.box(M.dk, -0.55, -0.7, dz, 0.07, 1.8, 0.07); }
   });
 }
-function buildVLS(C, s) {
-  const { A, M } = C, nx = Math.max(2, Math.floor(s.hw * 2 / 0.9)), nz = Math.max(2, Math.floor(s.len / 0.9));
-  A.bx(M.vls, -s.hw, s.hw, s.base + 0.1, s.base + 0.38, s.z - s.len / 2, s.z + s.len / 2);
-  for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) A.box(M.vlsCell, (a - (nx - 1) / 2) * 0.9, s.base + 0.4, s.z + (b - (nz - 1) / 2) * 0.9, 0.62, 0.04, 0.62);
+// ---- SAM launchers: one model per real launcher family (see samLaunchers() in shipLayout.js) -----------------------------------------------
+function missileAt(A, M, x, y, z, len, r, o = {}) {                                  // a missile lying along +z (nose forward), centred on (x, y, z)
+  const bl = len * 0.84, nl = len - bl;
+  A.cylZ(M.wh, x, y, z - len / 2 + bl / 2, r, bl, 8);
+  A.cylZ(M.steel, x, y, z - len / 2 + bl + nl / 2, r, nl, 8, r * 0.1);
+  const fz = z - len / 2 + len * 0.1, fw = r * 3.4;
+  A.box(M.dk, x, y, fz, fw, r * 0.12, len * 0.1); A.box(M.dk, x, y, fz, r * 0.12, fw, len * 0.1);
+  if (o.boost) for (const [bx, by] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) A.cylZ(M.wh, x + bx * r * 1.3, y + by * r * 1.3, z - len / 2 + len * 0.2, r * 0.62, len * 0.4, 6, r * 0.4);
+}
+function armLauncher(A, M, z0, base, hw, len, o, n) {                                   // blockhouse (the magazine's roof) + one or two rail arms with a missile each
+  const ml = Math.min(o.ml, len * 0.82), sc = ml / o.ml, mr = Math.max(0.08, o.mr * Math.max(0.6, sc));
+  const sp = n === 2 ? clamp(mr * 2.9 + 0.35, 0.6, hw * 0.55) : 0;
+  const bw = Math.min(hw * 1.9, Math.max(1.9, (n === 2 ? sp * 2 : 0) + mr * 5 + 0.9)), bh = 1.3 + mr * 2.2, y0 = base + 0.1;
+  const zb = z0 - ml * 0.42, bl = ml * 0.52;
+  A.cyl(M.dk, 0, y0, zb + bl / 2, bw * 0.58, bw * 0.6, 0.2, 14);                      // training ring
+  if (o.drum) A.cyl(M.up, 0, y0 + 0.2, zb + bl / 2, bw * 0.46, bw * 0.5, bh * 1.2, 14);
+  else {
+    A.bx(M.up, -bw / 2, bw / 2, y0 + 0.2, y0 + 0.2 + bh, zb, zb + bl);
+    A.bx(M.dk, -bw / 2 * 0.96, bw / 2 * 0.96, y0 + 0.2 + bh, y0 + 0.2 + bh + 0.1, zb + 0.05, zb + bl - 0.05);
+  }
+  const ry = y0 + 0.2 + bh * 0.82;                                                       // rail height
+  const xs = n === 2 ? [-sp, sp] : [0];
+  for (const x of xs) {
+    A.box(M.dk, x, ry, zb + bl * 0.5 + ml * 0.3, 0.26, 0.3, ml * 0.95);                // the arm
+    A.box(M.dk, x, ry - bh * 0.4, zb + bl + 0.12, 0.5, bh * 0.8, 0.35);                // support under the arm's front end
+    missileAt(A, M, x, ry + 0.15 + mr, zb + bl * 0.5 + ml * 0.3 + ml * 0.04, ml, mr, { boost: o.boost });
+  }
+  if (o.big) for (const x of xs) A.box(M.steel, x, ry - 0.12, zb + bl * 0.5 + ml * 0.3, mr * 2.4, 0.08, ml * 0.8);   // heavier cradle for the big Talos
+}
+function quadLauncher(A, M, z0, base, o) {                                               // Seacat GWS 20: four missiles on a square frame
+  const y0 = base + 0.1;
+  A.cyl(M.dk, 0, y0, z0, 0.62, 0.78, 1.0, 10);
+  A.with({ y: y0 + 1.35, z: z0, rx: -0.38 }, () => {
+    A.box(M.dk, 0, 0, 0.1, 1.5, 0.1, 1.3); A.box(M.dk, 0, 0, 0.1, 0.1, 1.5, 1.3);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) { A.box(M.steel, sx * 0.4, sy * 0.4 - 0.12, 0.1, 0.08, 0.06, 1.3); missileAt(A, M, sx * 0.4, sy * 0.4, 0.15, 1.5, 0.095); }
+  });
+}
+function boxLauncher(A, M, z0, base, hw, o) {                                            // Mk 29 / GWS 25 / HQ-7: a box of canisters, front face a grid of cells
+  const y0 = base + 0.1, cell = Math.min(0.62, (hw * 1.8 - 0.2) / o.cols), bw = o.cols * cell + 0.22, bh = o.rows * cell + 0.22, bl = o.ml + 0.35;
+  A.cyl(M.dk, 0, y0, z0, 0.85, 1.05, 0.7, 10);
+  A.with({ y: y0 + 0.7 + bh * 0.5, z: z0 - 0.3, rx: -0.42 }, () => {
+    A.box(M.dk, 0, 0, 0, bw, bh, bl); A.box(M.up, 0, bh / 2 + 0.02, 0, bw * 0.96, 0.05, bl * 0.9);
+    for (const sx of [-1, 1]) A.box(M.steel, sx * (bw / 2 + 0.02), 0, -bl * 0.1, 0.05, bh * 0.8, bl * 0.4);
+    for (let a = 0; a < o.cols; a++) for (let b = 0; b < o.rows; b++) A.box(M.vlsCell, (a - (o.cols - 1) / 2) * cell, (b - (o.rows - 1) / 2) * cell, bl / 2 + 0.02, cell * 0.84, cell * 0.84, 0.05);
+  });
+}
+function ramLauncher(A, M, z0, base, o) {                                                // RAM Mk 49 / HQ-10: a rotating box with a grid of round tubes
+  const y0 = base + 0.1, p = 0.2, bw = o.cols * p + 0.3, bh = o.rows * p + 0.3, bl = 1.5;
+  A.cyl(M.dk, 0, y0, z0, 0.6, 0.78, 0.9, 10);
+  A.with({ y: y0 + 0.9 + bh * 0.5, z: z0, rx: -0.3 }, () => {
+    A.box(M.up, 0, 0, 0, bw, bh, bl); A.box(M.dk, 0, 0, -bl * 0.45, bw * 1.06, bh * 1.06, 0.3);
+    for (let a = 0; a < o.cols; a++) for (let b = 0; b < o.rows; b++) A.cylZ(M.vlsCell, (a - (o.cols - 1) / 2) * p, (b - (o.rows - 1) / 2) * p, bl / 2 + 0.01, p * 0.42, 0.06, 7);
+  });
+}
+function rotaryHatches(A, M, z0, base, hw, len, o) {                                     // S-300F "Fort" / Kinzhal: round hatches over revolver magazines
+  const y0 = base + 0.1, rh = clamp(Math.min(o.r, hw * 0.46), 0.4, 1.0), pitch = rh * 2.28;
+  const cols = Math.max(1, Math.min(2, Math.floor(hw * 2 / pitch))), rows = Math.max(1, Math.min(o.rows, Math.floor(len / pitch)));
+  A.bx(M.vls, -cols * pitch / 2, cols * pitch / 2, y0, y0 + 0.08, z0 - rows * pitch / 2, z0 + rows * pitch / 2);
+  for (let a = 0; a < cols; a++) for (let b = 0; b < rows; b++) {
+    const x = (a - (cols - 1) / 2) * pitch, z = z0 + (b - (rows - 1) / 2) * pitch;
+    A.cyl(M.steel, x, y0 + 0.06, z, rh, rh * 0.96, 0.1, 14);
+    A.cyl(M.vlsCell, x, y0 + 0.16, z, rh * 0.84, rh * 0.84, 0.02, 14);
+    A.box(M.steel, x, y0 + 0.19, z, rh * 1.5, 0.02, 0.07); A.box(M.steel, x, y0 + 0.19, z, 0.07, 0.02, rh * 1.5);
+  }
+}
+function pantsirLauncher(A, M, z0, base) {                                               // Pantsir-M: a turret with two boxes of 6 missile tubes and a tracking radar
+  const y0 = base + 0.1;
+  A.cyl(M.dk, 0, y0, z0, 0.85, 1.0, 0.7, 12);
+  A.cyl(M.up, 0, y0 + 0.7, z0, 0.9, 0.85, 0.8, 12);
+  for (const sx of [-1, 1]) A.with({ x: sx * 1.05, y: y0 + 1.3, z: z0, rx: -0.3 }, () => {
+    A.box(M.dk, 0, 0, 0, 0.8, 1.0, 1.7);
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 3; b++) A.cylZ(M.vlsCell, (a - 0.5) * 0.36, (b - 1) * 0.3, 0.86, 0.13, 0.06, 7);
+  });
+  A.box(M.dk, 0, y0 + 1.9, z0 + 0.1, 0.9, 0.7, 0.6); A.cylZ(M.steel, 0, y0 + 1.9, z0 + 0.45, 0.32, 0.08, 10);
+}
+function manpadPosts(A, M, z0, base, hw) {                                               // Stinger / Strela: a couple of pedestal-mounted tube clusters and a locker
+  const y0 = base + 0.1, x0 = Math.min(1.3, hw * 0.55);
+  A.box(M.dk, 0, y0 + 0.4, z0, 1.0, 0.8, 0.7);
+  for (const sx of [-1, 1]) {
+    A.cyl(M.dk, sx * x0, y0, z0, 0.16, 0.22, 1.0, 8);
+    A.with({ x: sx * x0, y: y0 + 1.2, z: z0, rx: -0.75 }, () => { for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { A.cylZ(M.tube, a * 0.1, b * 0.1, 0.1, 0.065, 1.5, 6); A.cylZ(M.tubeCap, a * 0.1, b * 0.1, 0.86, 0.06, 0.06, 6); } A.box(M.dk, 0, 0, -0.35, 0.4, 0.4, 0.3); });
+  }
+}
+function vlsBlock(A, M, z0, base, hw, len) {                                             // flush hatches in 8-cell modules, hinge strip on every cover
+  const pitch = 0.88, nx = Math.max(2, Math.floor(hw * 2 / pitch)), nz = Math.max(2, Math.floor(len / pitch));
+  const gap = 0.16, grp = 4, groups = Math.ceil(nz / grp), tz = nz * pitch + (groups - 1) * gap, y0 = base + 0.1;
+  A.bx(M.vls, -hw, hw, y0, y0 + 0.28, z0 - len / 2, z0 + len / 2);
+  for (let b = 0; b < nz; b++) {
+    const z = z0 + (b - (nz - 1) / 2) * pitch + (Math.floor(b / grp) - (groups - 1) / 2) * gap;
+    for (let a = 0; a < nx; a++) {
+      const x = (a - (nx - 1) / 2) * pitch;
+      A.box(M.vlsCell, x, y0 + 0.3, z, 0.64, 0.04, 0.64);
+      A.box(M.steel, x, y0 + 0.33, z - 0.3, 0.64, 0.025, 0.06);
+    }
+  }
+}
+const SAM_WEIGHT = { vls: 3, arm1: 2.2, arm2: 2.6, quad: 1.1, box: 1.5, ram: 1.2, rotary: 2.6, pantsir: 1.4, manpad: 1 };
+function buildSamLaunchers(C, s) {
+  const { A, M } = C, ks = s.kinds && s.kinds.length ? s.kinds : [{ k: "vls" }];
+  const wsum = ks.reduce((a, k) => a + (SAM_WEIGHT[k.k] || 1), 0);
+  let zc = s.z - s.len / 2;
+  for (const k of ks) {
+    const len = s.len * (SAM_WEIGHT[k.k] || 1) / wsum, z0 = zc + len / 2; zc += len;
+    let base = s.base; for (let q = 0; q <= 4; q++) base = Math.max(base, deckY(C.def, z0 - len / 2 + len * q / 4) - 0.1);     // the foredeck rises towards the bow: never bury the launcher
+    if (k.k === "arm1") armLauncher(A, M, z0, base, s.hw, len, k, 1);
+    else if (k.k === "arm2") armLauncher(A, M, z0, base, s.hw, len, k, 2);
+    else if (k.k === "quad") quadLauncher(A, M, z0, base, k);
+    else if (k.k === "box") boxLauncher(A, M, z0, base, s.hw, k);
+    else if (k.k === "ram") ramLauncher(A, M, z0, base, k);
+    else if (k.k === "rotary") rotaryHatches(A, M, z0, base, s.hw, len, k);
+    else if (k.k === "pantsir") pantsirLauncher(A, M, z0, base);
+    else if (k.k === "manpad") manpadPosts(A, M, z0, base, s.hw);
+    else vlsBlock(A, M, z0, base, s.hw, len);
+  }
 }
 // ---- small deck fittings ----------------------------------------------------------------------------------------------------------------------
 function deckDetails(C) {
@@ -595,26 +705,56 @@ function deckDetails(C) {
 }
 
 // ---- gun mounts ----------------------------------------------------------------------------------------------------------------------------------
-function barrelPattern(nb, gap, bR) {                                         // barrel centres (x,y) in the cradle plane
+function barrelPattern(nb, gap, bR, grid = false) {                           // barrel centres (x,y) in the cradle plane
   if (nb <= 3) return Array.from({ length: nb }, (_, k) => [(k - (nb - 1) / 2) * gap, 0]);
   if (nb === 4) return [[-gap * 0.5, -gap * 0.5], [gap * 0.5, -gap * 0.5], [-gap * 0.5, gap * 0.5], [gap * 0.5, gap * 0.5]];
+  if (grid || nb === 8) { const cols = Math.ceil(nb / 2), out = []; for (let k = 0; k < nb; k++) out.push([((k % cols) - (cols - 1) / 2) * gap, (Math.floor(k / cols) - 0.5) * gap * 1.1]); return out; }   // 2 rows of nb/2 (pom-pom)
   const rr = bR * 2.1 + 0.05; return Array.from({ length: nb }, (_, k) => [Math.cos(k / nb * PI * 2) * rr, Math.sin(k / nb * PI * 2) * rr]);
+}
+// real barrel length: calibre-length from the gun's model name (5in/38, 130 mm/70, L/60, 76/62 ...) or a typical value for its calibre; the visible part is ~82 % of it
+function boreLen(m, def) {
+  const mod = (m.stats && m.stats.model) || "", cal = m.cal;
+  let n = 0;
+  const r = /\b(?:cm|mm|in)\s*\/\s*(\d{2})\b(?!\.)/.exec(mod) || /\b\d{2,3}\/(\d{2})\b/.exec(mod) || /\bL\/(\d{2})\b/.exec(mod);
+  if (r) n = +r[1];
+  if (!(n >= 20 && n <= 90)) {
+    n = cal <= 15 ? 80 : cal <= 26 ? 65 : cal <= 50 ? 60 : cal <= 60 ? 70 : cal <= 80 ? 50 : cal <= 135 ? 45 : cal <= 160 ? 50 : 55;
+    if (def.year < 1925) n *= 0.85;
+  }
+  if (isPomPom(cal, m.barrels)) n = 40;                                        // the 2-pdr was a short, light tube
+  return clamp(cal * n / 1000 * 0.82, 0.8, 11);
 }
 function buildMount(C, m, i) {
   const { A, M, def, look, ud, mountsRoot, paint } = C;
   const d = mountDims(m.cal, m.barrels), s = m.scale ?? 1;
   const w = d.w * s, h = d.h * s, big = d.big, mid = d.mid, nb = m.barrels, modern = look.modern;
-  const ciws = nb >= 6 && m.cal <= 40, heavy = m.cal >= 150;
+  const pom = isPomPom(m.cal, nb), ciws = nb >= 6 && m.cal <= 40 && !pom, heavy = m.cal >= 150;
+  const westCiws = ciws && def.nation !== "ussr" && def.nation !== "china";
   const rise = m.y - m.base + 0.3;
-  const drumR = ciws ? w * 0.4 : big ? w * 0.56 : mid ? w * 0.5 : w * 0.34;
+  const drumR = pom ? w * 0.34 : ciws ? w * 0.4 : big ? w * 0.56 : mid ? w * 0.5 : w * 0.34;
   A.cyl(M.up, m.x, m.base - 0.3, m.z, drumR * 1.04, drumR, rise, 12);          // barbette / pedestal (stays still)
   const pv = new THREE.Group(); pv.position.set(m.x, m.y, m.z);
   const Tb = new Acc();                                                         // everything that turns with the gun house
   let trY, trZ;
-  if (ciws) {
+  if (pom) {                                                                    // octuple pom-pom: an armoured platform, open at the back, a sloped front shield, ammunition bins
+    Tb.bx(M.dk, -w * 0.5, w * 0.5, 0, h * 0.22, -w * 0.5, w * 0.42);
+    Tb.loft(M.up, [[-w * 0.5, h * 0.22, w * 0.30], [w * 0.5, h * 0.22, w * 0.30], [w * 0.5, h * 0.22, w * 0.42], [-w * 0.5, h * 0.22, w * 0.42]],
+                  [[-w * 0.44, h * 0.92, w * 0.18], [w * 0.44, h * 0.92, w * 0.18], [w * 0.44, h * 0.92, w * 0.28], [-w * 0.44, h * 0.92, w * 0.28]]);       // the shield
+    for (const sx of [-1, 1]) {
+      Tb.bx(M.up, sx * w * 0.5 - (sx > 0 ? 0.12 : 0), sx * w * 0.5 + (sx < 0 ? 0.12 : 0), h * 0.22, h * 0.78, -w * 0.5, w * 0.3);                             // side plates
+      Tb.box(M.steel, sx * w * 0.3, h * 0.5, -w * 0.28, w * 0.2, h * 0.28, w * 0.26);                                                                     // ammunition hoppers
+    }
+    Tb.box(M.dk, 0, h * 0.4, -w * 0.38, w * 0.5, h * 0.2, w * 0.18);
+    trY = h * 0.56; trZ = w * 0.22;
+  } else if (ciws) {
     Tb.cyl(M.wh, 0, 0, 0, w * 0.46, w * 0.5, h * 0.5, 12);
-    Tb.sph(M.wh, 0, h * 0.5, 0, w * 0.47, 12, 5, 1, 0.8, 1);
-    Tb.box(M.blk, 0, h * 0.62, w * 0.42, w * 0.34, w * 0.3, 0.12);
+    if (westCiws) {                                                             // Phalanx / Goalkeeper: the radome on top of the barrel housing
+      Tb.sph(M.wh, 0, h * 0.5, 0, w * 0.47, 12, 5, 1, 0.8, 1);
+      Tb.box(M.blk, 0, h * 0.62, w * 0.42, w * 0.34, w * 0.3, 0.12);
+    } else {                                                                    // AK-630 / Type 730 / 1130: a squat turret with a sloped roof and a sighting box
+      Tb.loft(M.up, ringXZ(h * 0.5, -w * 0.46, w * 0.46, w * 0.46), ringXZ(h * 0.78, -w * 0.36, w * 0.3, w * 0.34));
+      Tb.box(M.dk, w * 0.34, h * 0.82, -w * 0.05, w * 0.3, h * 0.22, w * 0.4);
+    }
     trY = h * 0.62; trZ = w * 0.4;
   } else if (big) {
     const hz0 = w * 0.55, hz1 = w * 0.5, hwB = w * (heavy ? 0.5 : 0.46);
@@ -641,19 +781,21 @@ function buildMount(C, m, i) {
     trY = h * 0.62; trZ = w * 0.22;
   }
   Tb.build(pv);
-  const bLen = d.bLen * s, bR = d.bR * Math.sqrt(s), gap = clamp(w * 0.55 / Math.max(1, nb), bR * 2.6, 1.3);
+  const bLen = boreLen(m, def) * s, bR = d.bR * Math.sqrt(s);
+  const gap0 = pom ? 0.34 : nb === 4 && !big && !mid ? clamp(w * 0.3, bR * 4.6, 0.9) : clamp(w * 0.55 / Math.max(1, nb), bR * 2.6, 1.3);
   const trun = new THREE.Group(); trun.position.set(0, trY, trZ);
   const brl = new THREE.Group();
-  const Bb = new Acc(), pat = barrelPattern(nb, gap * (nb > 3 && !ciws ? 0.62 : 1), bR);
+  const Bb = new Acc(), pat = barrelPattern(nb, gap0 * (nb > 3 && !ciws && !pom && (big || mid) ? 0.62 : 1), bR, pom);
   const bm = ciws ? M.steel : M.gun;
   for (const [bx, by] of pat) {
-    const r = ciws ? bR * 0.55 : bR;
-    Bb.cylZ(bm, bx, by, (bLen - 0.5) / 2, r, bLen + 0.5, 7);
-    if (big && !ciws) { Bb.cylZ(bm, bx, by, bLen * 0.55, r * 1.3, bLen * 0.1, 7); Bb.cylZ(bm, bx, by, bLen - bLen * 0.03, r * 1.4, bLen * 0.07, 7); }   // bore evacuator + muzzle brake
-    else if (mid && !ciws) Bb.cylZ(bm, bx, by, bLen - 0.12, r * 1.3, 0.24, 7);                                                                       // flash hider
-    if (!big && !ciws) Bb.cylZ(bm, bx, by, bLen * 0.28, r * 1.45, bLen * 0.16, 7);                                                                  // cooling jacket
+    const r = ciws ? bR * 0.55 : bR, tp = big || mid;
+    if (tp) Bb.cylZ(bm, bx, by, (bLen - 0.5) / 2, r * 1.12, bLen + 0.5, 8, r * 0.74);                                                                  // tapered tube
+    else Bb.cylZ(bm, bx, by, (bLen - 0.5) / 2, r, bLen + 0.5, 7);
+    if (big && !ciws) { Bb.cylZ(bm, bx, by, bLen * 0.55, r * 1.3, bLen * 0.07, 7); Bb.cylZ(bm, bx, by, bLen - bLen * 0.03, r * 1.2, bLen * 0.06, 7); }   // bore evacuator + muzzle brake
+    else if (mid && !ciws) Bb.cylZ(bm, bx, by, bLen - 0.12, r * 1.1, 0.24, 7);                                                                       // flash hider
+    if (!big && !mid && !ciws) Bb.cylZ(bm, bx, by, bLen * (pom ? 0.18 : 0.28), r * 1.45, bLen * (pom ? 0.3 : 0.16), 7);                              // cooling jacket
   }
-  if (nb > 1 && !ciws && (big || mid)) Bb.box(M.dk, 0, 0, 0.1, gap * (nb - 1) + bR * 3.4, bR * 3.2, 0.5);                                           // the cradle that holds the barrels
+  if (nb > 1 && !ciws && (big || mid || pom)) Bb.box(M.dk, 0, 0, 0.1, gap0 * (pom ? 3 : nb - 1) + bR * 3.4, (pom ? gap0 * 1.1 : 0) + bR * 3.2, 0.5);   // the cradle that holds the barrels
   if (big && !ciws) Bb.cylZ(M.dk, 0, 0, 0.1, bR * 2.0, 0.5, 8);
   Bb.build(brl);
   trun.add(brl); pv.add(trun);
@@ -745,7 +887,7 @@ export function buildShipModel(def, opts = {}) {
     else if (s.t === "exhaust") { A.loft(M.blk, ringXZ(s.base, s.z - 0.55, s.z + 0.55, 0.34), ringXZ(s.base + 0.55, s.z - 0.5, s.z + 0.35, 0.28)); }
     else if (s.t === "helideck") buildHelideck(C, s);
     else if (s.t === "boat") buildBoat(C, s);
-    else if (s.t === "vls") buildVLS(C, s);
+    else if (s.t === "vls") buildSamLaunchers(C, s);
   }
   // pedestal / conning tower between the bridge roof and the foot of the mast (the plan's "stem")
   if (plan.mast && plan.mast.stem > 0.2 && C.bridgeT) {
