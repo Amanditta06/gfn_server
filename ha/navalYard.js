@@ -87,7 +87,17 @@ const CSS = `
 #haYard .ny-load.on{display:flex}
 /* ---- tech tree window ---- */
 #nyTree,#nyPay{position:fixed;inset:0;z-index:40;background:rgba(5,9,17,.84);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:14px;font-family:'Segoe UI',system-ui,sans-serif;color:#e2e8f0}
-#nyPay{z-index:70;background:rgba(2,6,23,.78)}
+#nyPay{z-index:70;background:transparent;backdrop-filter:none;pointer-events:none;justify-content:flex-end;align-items:stretch;padding:12px 14px}
+#nyPay .pm-card{pointer-events:auto}
+#haYard.pay-open .ny-top,#haYard.pay-open .ny-mid,#haYard.pay-open .ny-dock{visibility:hidden}
+#nyPay .pm-fit{border-color:rgba(250,204,21,.45);background:rgba(40,32,8,.45)}
+#nyPay .pm-fit .ln{font-size:.7rem;line-height:1.35;color:#e2e8f0}
+#nyPay .pm-fit .ln b{color:#fde68a}
+#nyPay .pm-sv{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#nyPay .pm-name{width:100%;box-sizing:border-box;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.45);border-radius:6px;padding:6px 8px;font:inherit;font-size:.76rem;outline:none}
+#nyPay .pm-name:focus{border-color:#38bdf8}
+#nyPay .pm-miss{font-size:.66rem;color:#fca5a5;font-weight:700}
+#nyPay .pm-flash{color:#4ade80!important;font-weight:800}
 #nyTree.hidden,#nyPay.hidden{display:none}
 #nyTree .tt-win{width:1380px;max-width:97vw;height:91vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 28px 80px rgba(0,0,0,.78)}
 #nyTree .tt-head{padding:11px 16px;border-bottom:1px solid rgba(148,163,184,.22);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:rgba(15,23,42,.94)}
@@ -121,7 +131,7 @@ const CSS = `
 #nyTreeHover .th-a{color:#fde68a;font-weight:700;line-height:1.32;font-size:.68rem}
 #nyTree .tt-node .tt-act{align-self:flex-start;margin-top:2px}
 /* ---- payload window ---- */
-#nyPay .pm-card{width:min(1240px,100%);height:min(880px,100%);max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;background:rgba(8,13,26,.97);border:1px solid rgba(148,163,184,.35);border-radius:12px;box-shadow:0 20px 70px rgba(0,0,0,.65);overflow:hidden}
+#nyPay .pm-card{width:min(1000px,100%);height:100%;max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;background:rgba(8,13,26,.97);border:1px solid rgba(148,163,184,.35);border-radius:12px;box-shadow:0 20px 70px rgba(0,0,0,.65);overflow:hidden}
 #nyPay .pm-head{flex:0 0 auto;display:flex;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid rgba(148,163,184,.25);flex-wrap:wrap}
 #nyPay .pm-title{font-weight:900;letter-spacing:.12em;font-size:.95rem;color:#f8fafc}
 #nyPay .pm-body{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:10px 14px;overflow:hidden}
@@ -223,7 +233,7 @@ export function createShipyard(deps) {
   let maps = [{ id: "random", name: "Random sea" }], mapId = "random", queueState = null;
   let treeOpen = false, payOpen = false, skinsOpen = false, flagsOpen = false;
   // ---- 3D preview
-  let renderer = null, scene = null, camera = null, water = null, waterBase = null, shipRoot = null, shownId = null, shownKey = "", t = 0, quay = null;
+  let renderer = null, scene = null, camera = null, water = null, waterBase = null, shipRoot = null, shownId = null, shownKey = "", t = 0, quay = null, payShift = 0;
   const previewFlag = {};            // shipId -> flag code being previewed on a hull the player does not own yet ("" = none); absent = the equipped flag
   const previewSkin = {};            // shipId -> skinId being previewed ("" = stock paint); absent = the equipped skin
   let orbYaw = 0.9, orbPitch = 0.2, orbDist = 80, orbTarget = 80, dragging = false, lastX = 0, lastY = 0, idle = 0, rtW = 0, rtH = 0;
@@ -234,7 +244,7 @@ export function createShipyard(deps) {
   const sp = () => { const p = prof(); return p.ships || { unlocked: [], researched: [], researchXp: {}, researchTargets: {}, broken: {}, selected: null, stats: {} }; };
   const isDev = () => !!prof().isDev;
   const owned = (id) => sp().unlocked.includes(id);
-  const itemSp = () => { const s = sp(); return { itemTargets: s.itemTargets || {}, itemXp: s.itemXp || {}, itemUnlocked: s.itemUnlocked || {}, itemOwned: s.itemOwned || {}, loadouts: s.loadouts || {} }; };
+  const itemSp = () => { const s = sp(); return { itemTargets: s.itemTargets || {}, itemXp: s.itemXp || {}, itemUnlocked: s.itemUnlocked || {}, itemOwned: s.itemOwned || {}, loadouts: s.loadouts || {}, savedLoadouts: s.savedLoadouts || {} }; };
   const send = (o) => { try { return D.send && D.send(o); } catch (e) { return false; } };
   function stateOf(def) {
     const s = sp();
@@ -673,19 +683,43 @@ export function createShipyard(deps) {
   }
 
   // ------------------------------------------------------------------ payload window -------------------------------------------------------
-  function openPay() { payOpen = true; document.getElementById("nyPay").classList.remove("hidden"); renderPay(); }
-  function closePay() { payOpen = false; document.getElementById("nyPay").classList.add("hidden"); }
-  function saveLoadout(def, lo) {
+  function openPay() { closeSkins(); closeFlags(); payOpen = true; document.getElementById("nyPay").classList.remove("hidden"); if (root) root.classList.add("pay-open"); renderPay(); }
+  function closePay() { payOpen = false; const e = document.getElementById("nyPay"); if (e) e.classList.add("hidden"); if (root) root.classList.remove("pay-open"); }
+  let payFlashT = 0;
+  const payNoteText = (have) => (have ? "Changes are saved at once and apply to your next battle." : "You do not own this ship yet — you can already research and buy its equipment.");
+  function flashPay(msg) {                                                         // a visible confirmation in the window header
+    const n = document.getElementById("nyPayNote"); if (!n) return;
+    n.textContent = "✔ " + msg; n.classList.add("pm-flash");
+    clearTimeout(payFlashT); payFlashT = setTimeout(() => { const e = document.getElementById("nyPayNote"); if (e) { e.classList.remove("pm-flash"); e.textContent = payNoteText(owned(curDef().id)); } }, 3200);
+  }
+  function saveLoadout(def, lo, msg) {
     const clean = sanitizeLoadout(itemSp(), def, lo, isDev());
     const s = sp(); if (s.loadouts) s.loadouts[def.id] = clean;           // instant feedback; the server answers with the real profile
     send({ type: "nv_save_loadout", shipId: def.id, loadout: clean });
     renderPay(); renderPayPanel(); renderCard(); showShip(def.id);
+    flashPay(msg || "Payload equipped — it applies to your next battle");
+  }
+  const MAX_SAVED = 8;
+  function storePayload(shipId, slot, name, l) {                          // saved payload slots (like the aircraft's); the server keeps the real copy
+    const s = sp(); if (!s.savedLoadouts) s.savedLoadouts = {};
+    const list = s.savedLoadouts[shipId] || (s.savedLoadouts[shipId] = []);
+    if (!(slot >= 0 && slot < list.length)) slot = list.length;
+    if (slot >= MAX_SAVED) return false;
+    const nm = String(name || "").replace(/<[^>]*>/g, "").replace(/[<>&"'`\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 24) || (list[slot] && list[slot].name) || `Payload ${slot + 1}`;
+    list[slot] = { name: nm, lo: JSON.parse(JSON.stringify(l)) };
+    send({ type: "nv_save_payload", shipId, slot, name: nm, loadout: l });
+    return true;
+  }
+  function deletePayload(shipId, slot) {
+    const s = sp(), list = s.savedLoadouts && s.savedLoadouts[shipId]; if (!list || !list[slot]) return;
+    list.splice(slot, 1); if (!list.length) delete s.savedLoadouts[shipId];
+    send({ type: "nv_delete_payload", shipId, slot });
   }
   function renderPay() {
     if (!payOpen) return;
     const hull = curDef(), s = sp(), is = itemSp(), dev = isDev(), have = owned(hull.id), def = viewDef(hull);
     document.getElementById("nyPayName").textContent = def.name.toUpperCase();
-    document.getElementById("nyPayNote").textContent = have ? "Changes are saved at once and apply to your next battle." : "You do not own this ship yet — you can already research and buy its equipment.";
+    document.getElementById("nyPayNote").textContent = payNoteText(have);
     document.getElementById("nyPaySilver").textContent = `${fmt(prof().credits || 0)} SILVER`;
     const items = listShipItems(def), lo = currentLoadout(def);
     const ownedIds = (group) => items.filter((i) => i.kind === "ammo" && i.group === group && isShipItemOwned(is, def, i, dev)).map((i) => i.id);
@@ -704,9 +738,49 @@ export function createShipyard(deps) {
     const nOpt = {}; for (const i of items) { const k = i.kind + ":" + i.group; nOpt[k] = (nOpt[k] || 0) + 1; }
     const hasShellChoice = ammoGroups(def).some((gr) => nOpt["ammo:" + gr.group] > 1);
     if (!hasShellChoice) for (let i = presets.length - 1; i >= 0; i--) if (presets[i].name === "ALL-ROUNDER" || presets[i].name === "ARMOUR HUNTER") presets.splice(i, 1);     // nothing to choose: do not offer it
+    // what is equipped right now (and which preset / saved payload it is)
+    const sigOf = (x) => JSON.stringify(sanitizeLoadout(is, def, x, dev)), curSig = sigOf(lo);
+    const rkP = items.find((i) => i.key === "mod:repair"), pkP = items.find((i) => i.key === "mod:pump");
+    const ownRep = isShipItemOwned(is, def, rkP, dev), ownPump = isShipItemOwned(is, def, pkP, dev);
+    for (const p of presets) { p.sig = sigOf(p.lo); p.need = []; if (p.name === "DAMAGE CONTROL") { if (!ownRep) p.need.push("repair kits"); if (!ownPump) p.need.push("water pump"); } }
+    const findIt = (list, kind, id, slot) => list.find((i) => (kind === "refit" ? i.kind === "refit" && i.slot === slot && i.id === id : i.key === itemKey(kind, id)));
+    const itemName = (kind, id, slot) => { const it = findIt(items, kind, id, slot); return it ? it.name : String(id); };
+    const fit = [];
+    for (const sl of refitSlots(hull)) { const c = (lo.refit && lo.refit[sl.id]) || "stock"; if (c !== "stock") fit.push(`<div class="ln"><b>${esc(sl.title)}</b> — ${esc(itemName("refit", c, sl.id))}</div>`); }
+    for (const gr of ammoGroups(def)) fit.push(`<div class="ln"><b>${gr.group === "main" ? "Main" : "Secondary"} ${gr.cal} mm</b> — ${(lo.ammo[gr.group] || []).map((id, i) => `${i + 1}. ${esc(ammoName(id))}`).join(" • ") || "—"}</div>`);
+    if (def.weapons.torp && lo.torp) fit.push(`<div class="ln"><b>Torpedoes</b> — ${esc(itemName("torp", lo.torp))}</div>`);
+    if (def.weapons.asm && def.weapons.asm.length && lo.asm) fit.push(`<div class="ln"><b>Missiles</b> — ${esc(itemName("asm", lo.asm))}</div>`);
+    if (lo.radar) fit.push(`<div class="ln"><b>Radar</b> — ${esc(itemName("radar", lo.radar))}</div>`);
+    fit.push(`<div class="ln"><b>Damage control</b> — ${lo.repair ? "🔧 repair kits ×10" : "no repair kits"} • ${lo.pump ? "💧 water pump" : "no pump"}</div>`);
+    const loShort = (l) => {
+      const hv = variantDef(hull, (l && l.refit) || {}), its = listShipItems(hv), nm = (kind, id, slot) => { const it = findIt(its, kind, id, slot); return it ? it.name : String(id); };
+      const out = [];
+      for (const [slot, id] of Object.entries((l && l.refit) || {})) out.push(nm("refit", id, slot));
+      for (const gr of ammoGroups(hv)) { const ids = (l.ammo && l.ammo[gr.group]) || []; if (ids.length) out.push(`${gr.group === "main" ? "M" : "S"}: ${ids.map(ammoName).join("/")}`); }
+      if (hv.weapons.torp && l.torp) out.push(nm("torp", l.torp));
+      if (hv.weapons.asm && hv.weapons.asm.length && l.asm) out.push(nm("asm", l.asm));
+      if (l.repair) out.push("🔧"); if (l.pump) out.push("💧");
+      return out.join(" • ");
+    };
+    const saved = (is.savedLoadouts[hull.id] || []).filter((e) => e && e.lo);
     const pe = document.getElementById("nyPayPresets");
-    pe.innerHTML = presets.map((p, i) => `<div class="pm-box"><div style="font-weight:900;font-size:.8rem">${p.name}</div><div class="ny-line ny-muted">${p.desc}</div><button class="ny-btn sm blue" data-p="${i}" ${have ? "" : "disabled"}>Apply</button></div>`).join("");
+    const oldIn = pe.querySelector("#nyPayNewName"), keepName = oldIn ? oldIn.value : "", keepFocus = !!oldIn && document.activeElement === oldIn;
+    pe.innerHTML = `<div class="pm-box pm-fit"><div style="font-weight:900;font-size:.78rem;color:#facc15">⚓ EQUIPPED NOW</div>${fit.join("")}</div>`
+      + presets.map((p, i) => { const eq = p.sig === curSig, lock = p.need.length > 0;
+        return `<div class="pm-box"><div style="font-weight:900;font-size:.8rem">${p.name}${eq && !lock ? ' <span class="ny-badge green" style="font-size:.58rem">EQUIPPED</span>' : ""}</div><div class="ny-line ny-muted">${p.desc}</div>${lock ? `<div class="pm-miss">Needs ${p.need.join(" + ")} — research and buy it in the items column.</div>` : ""}<button class="ny-btn sm ${eq && !lock ? "green" : "blue"}" data-p="${i}" ${!have || eq || lock ? "disabled" : ""}>${lock ? "🔒 Locked" : eq ? "✔ Equipped" : "Equip"}</button></div>`; }).join("")
+      + `<div class="pm-h" style="margin-top:4px">MY SAVED PAYLOADS <span class="ny-muted" style="font-weight:700">(${saved.length} / ${MAX_SAVED})</span></div>`
+      + (saved.length ? saved.map((e, i) => { const eq = sigOf(e.lo) === curSig, diff = sigOf(e.lo) !== JSON.stringify(e.lo);
+          return `<div class="pm-box ${eq ? "own" : ""}"><div style="font-weight:900;font-size:.8rem">${esc(e.name)}${eq ? ' <span class="ny-badge green" style="font-size:.58rem">EQUIPPED</span>' : ""}</div><div class="ny-line ny-muted">${esc(loShort(e.lo)) || "Standard fit"}</div>${diff ? '<div class="pm-miss">Some of its items are no longer available.</div>' : ""}<div class="pm-sv"><button class="ny-btn sm blue" data-sveq="${i}" ${!have || eq ? "disabled" : ""}>${eq ? "✔ Equipped" : "Equip"}</button><button class="ny-btn sm" data-svow="${i}" ${have ? "" : "disabled"} title="Replace this slot with what is equipped now">Overwrite</button><button class="ny-btn sm red" data-svdel="${i}" title="Delete this saved payload">🗑</button></div></div>`; }).join("")
+        : `<div class="ny-line ny-muted">Nothing saved yet — set up your fit below (or pick a preset), then save it here to load it again with one click.</div>`)
+      + `<div class="pm-box"><input class="pm-name" id="nyPayNewName" maxlength="24" placeholder="Name this payload…" ${have && saved.length < MAX_SAVED ? "" : "disabled"}><button class="ny-btn sm green" id="nyPayNewSave" ${have && saved.length < MAX_SAVED ? "" : "disabled"}>💾 Save what is equipped now</button>${saved.length >= MAX_SAVED ? '<div class="pm-miss">Slots full — delete one first.</div>' : ""}</div>`;
     pe.querySelectorAll("[data-p]").forEach((b) => { b.onclick = () => saveLoadout(def, presets[Number(b.dataset.p)].lo); });
+    pe.querySelectorAll("[data-sveq]").forEach((b) => { b.onclick = () => saveLoadout(def, saved[Number(b.dataset.sveq)].lo, `“${saved[Number(b.dataset.sveq)].name}” equipped — it applies to your next battle`); });
+    pe.querySelectorAll("[data-svow]").forEach((b) => { b.onclick = () => { const i = Number(b.dataset.svow); if (storePayload(hull.id, i, saved[i].name, lo)) { renderPay(); flashPay(`“${saved[i].name}” overwritten with the equipped fit`); } }; });
+    pe.querySelectorAll("[data-svdel]").forEach((b) => { b.onclick = () => { const i = Number(b.dataset.svdel), nm = saved[i].name; deletePayload(hull.id, i); renderPay(); flashPay(`“${nm}” deleted`); }; });
+    const nameIn = pe.querySelector("#nyPayNewName"), saveBtn = pe.querySelector("#nyPayNewSave");
+    if (nameIn && keepName) { nameIn.value = keepName; if (keepFocus) { try { nameIn.focus(); nameIn.setSelectionRange(keepName.length, keepName.length); } catch (e) { /* ignore */ } } }
+    if (nameIn) { nameIn.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter" && saveBtn) saveBtn.click(); }); nameIn.addEventListener("keyup", (e) => e.stopPropagation()); }
+    if (saveBtn) saveBtn.onclick = () => { const nm = (nameIn && nameIn.value) || ""; if (storePayload(hull.id, saved.length, nm, lo)) { renderPay(); flashPay(`Payload “${(sp().savedLoadouts[hull.id] || []).slice(-1)[0].name}” saved`); } };
     // custom
     const ce = document.getElementById("nyPayCustom"), parts = [];
     for (const sl of refitSlots(hull)) {                                              // modular armament: only what this hull really could carry
@@ -855,6 +929,12 @@ export function createShipyard(deps) {
     tickShipSkins(t);
     tickShipFlags(t);
     resizeView();
+    {                                                                            // payload drawer open: slide the ship into the free area on the left
+      const cardW = Math.min(1000, rtW - 28), want = payOpen && rtW > 900 ? (rtW - (rtW - cardW - 28)) / 2 / rtW : 0;
+      payShift += (want - payShift) * Math.min(1, dt * 7);
+      if (Math.abs(payShift) > 0.002) camera.setViewOffset(rtW, rtH, payShift * rtW, 0, rtW, rtH);
+      else if (camera.view && camera.view.enabled) camera.clearViewOffset();
+    }
     if (!dragging && idle > 2.5) orbYaw += dt * 0.22;
     orbDist += (orbTarget - orbDist) * Math.min(1, dt * 6);
     const R = orbDist, cy = Math.cos(orbPitch), tgtY = (SHIPS[shownId] ? SHIPS[shownId].freeboard + 2 : 4);
