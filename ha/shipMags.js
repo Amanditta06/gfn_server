@@ -1,8 +1,7 @@
 // =========================================================================
 // ha/shipMags.js — HEAVY AIR Naval: magazines ("pentes") of the automatic weapons. Pure data, shared by the server (fire control) and the client (unit circles).
 // A mount of calibre < 76 mm holds a limited number of READY rounds (belt / drum / clip rack / ready box). When the last one is fired the gun must be reloaded
-// (the circle turns red, a yellow sweep shows the reload). Guns of 76 mm and above are fed from the magazine below by hoists: slow heavy turrets (< 12 rpm) have no ready-round limit, only their
-// firing cycle (the circle refills during the cycle); fast automatic main/secondary guns (>= 12 rpm per barrel) have a finite ready drum like the small guns.  Numbers are approximate real values (rounds PER BARREL unless "perMount").
+// (the circle turns red, a yellow sweep shows the reload). Guns of 76 mm and above are fed from the magazine below by hoists: single-shot guns (<= 60 rpm per barrel) have no magazine at all, only their firing cycle (the circle turns red while they reload); automatic guns (> 60 rpm per barrel) have a finite ready drum.  Numbers are approximate real values (rounds PER BARREL unless "perMount").
 //   cal: [rounds per barrel, reload seconds]
 // =========================================================================
 const PER_BARREL = {
@@ -22,12 +21,14 @@ const PER_BARREL = {
 const AA_HEAVY = [[76, 20, 8.0], [88, 16, 8.0], [105, 14, 9.0], [130, 10, 10.0], [999, 8, 10.0]];
 export function magOf(m, year = 1940) {
   const cal = m.cal, bar = Math.max(1, m.barrels || 1);
+  // SINGLE-SHOT guns (one round per barrel per firing cycle, <= 60 rpm per barrel: every big gun, the dual-purpose 5"/38, old 3"/47 mm ...) have NO magazine:
+  // the unit circle goes fully red while the gun reloads and green again when it is ready. Only automatic weapons (> 60 rpm per barrel) have a ready-round magazine.
+  const rof = (m.stats && m.stats.rof) || 0;
+  if (rof > 0 && rof <= 60) return null;
   if (cal >= 76) {
     if (cal <= 76.5 && year >= 1960) return { mag: 80, reload: 10.0 };                     // OTO Melara 76/62 Compact: 80-round ready drum (any battery)
     if (m.group === "aa") { const r = AA_HEAVY.find((q) => cal <= q[0]); return { mag: r[1] * bar, reload: r[2] }; }
-    // fast-firing automatic MAIN / SECONDARY guns (127 mm Mk45, 130 mm AK-130, 100 mm Mk-8 ...): finite ready rounds in the drum / hoist ring, then a reload.
-    // ready rounds per barrel = about one minute of fire (rpm), clamped 12..60;  reload = 6 s + calibre/25.  Slow heavy turrets (< 12 rpm) are fed with no limit.
-    const rof = (m.stats && m.stats.rof) || 0;
+    // fast-firing automatic MAIN / SECONDARY guns (> 60 rpm per barrel): finite ready rounds in the drum / hoist ring, then a reload.
     if (rof >= 12) return { mag: Math.round(Math.max(12, Math.min(60, rof)) * bar), reload: Math.round((6 + cal / 25) * 10) / 10 };
     return null;
   }
