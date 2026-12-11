@@ -220,6 +220,9 @@ export function createNavalClient(deps) {
         x: 0, z: 0, hdg: 0, sx: 0, sz: 0, shdg: 0, su: 0, sr: 0, hp: r.mhp || def.maxHp, flags: 0, alive: false, seen: false, snapAt: 0, aimX: 0, aimZ: 0, raimX: 0, raimZ: 0,
         thr: 0, rud: 0, roll: 0, sinkT: -1, sinkSign: 1, yaw: def.mounts.map((m) => m.center), rc: def.mounts.map(() => 0), smokeAcc: 0, fireAcc: 0, u: 0, r: 0, shotAt: 0
       };
+      // the highest point of this hull (masthead / radar / funnel top) above the waterline, measured on the real model: the camera seat is placed just above it
+      v.top = def.freeboard + def.length * 0.085;
+      try { root.updateMatrixWorld(true); const bb = new THREE.Box3().setFromObject(root); if (Number.isFinite(bb.max.y) && bb.max.y > 1.5) v.top = bb.max.y; } catch (e) { /* the formula above stays */ }
       M.ships.set(r.idx, v);
     }
     M.myVis = M.ships.get(M.myIdx) || null;
@@ -805,6 +808,8 @@ export function createNavalClient(deps) {
     if (M.air) for (const p of M.air) { if (p && p.alive && p.team !== M.team) test(p.x, p.y, p.z, p.name || "aircraft", true, -1); }
     return best;
   }
+  // camera tuning: lift = liftMax * (1 - e^(-(d - liftFrom) / liftScale)): ~12 m at 1 km, 22 m at 2 km, 36 m at 4 km, 45 m at 8 km, 51 m at the horizon (was 4.9 / 11.7 / 24.7 / 49 / 70 m)
+  const CAM = { seatAbove: 2.2, seatBack: 0.03, seatBackMax: 9, liftMax: 52, liftScale: 3200, liftFrom: 200, maxD: 16000, skyFade: 0.55, tau: 0.55, upRate: 16, downRate: 28 };
   function updateCamera(dt) {
     const me = M.myVis;
     const alive = me && me.alive;
@@ -816,8 +821,8 @@ export function createNavalClient(deps) {
     // ship can be seen from every side, while the crosshair stays in the middle of the screen and is NOT tied to the ship.
     const fx = M.lastFocus.x, fz = M.lastFocus.z;
     const back = M.camDist;                                                                  // wheel: horizontal distance camera -> pivot
-    const topY = def.freeboard + def.length * 0.085;                                         // roughly the masthead
-    const seatH = topY + 4 + clamp(back * 0.05, 0, 16) - sn * 3;                              // the pivot rides this far above the water ("a little higher than the ship")
+    const topY = (M.myVis && M.myVis.top) || (def.freeboard + def.length * 0.085);          // the highest point of the hull (measured on the model)
+    const seatH = topY + CAM.seatAbove + clamp(back * CAM.seatBack, 0, CAM.seatBackMax) - sn * 1.5;     // the base height of the camera: a little above the highest point of the ship
     // position only: the pivot follows the ship with a small delay, so the camera moves smoothly (the view direction is never delayed)
     if (!M.piv || Math.hypot(fx - M.piv.x, fz - M.piv.z) > 260) M.piv = { x: fx, z: fz };
     const kp = 1 - Math.exp(-dt / 0.42);
@@ -828,7 +833,7 @@ export function createNavalClient(deps) {
     let cx = M.piv.x - hx * back, cz = M.piv.z - hz * back;
     let cy = M.waterY + seatH - spn * back * 0.6;                                              // looking up lowers the camera a little, looking down raises it: the ship stays in frame
     if (M.shake > 0.001) { cx += rr(5) * M.shake; cy += rr(2.5) * M.shake; cz += rr(5) * M.shake; M.shake *= Math.exp(-dt * 4.5); }
-    if (cy < M.waterY + 4) cy = M.waterY + 4;
+    cy = Math.max(cy, M.waterY + topY + 1.2);                                                 // never below the top of the ship, whatever the pitch
     // (camera position is stored after the dynamic lift below)
     // the sight: ray from the BASE camera along the view direction the mouse set (this is what the player is aiming at)
     const a = computeAim(cx, cy, cz, dxv, dyv, dzv);
@@ -845,10 +850,12 @@ export function createNavalClient(deps) {
     // then re-aimed at the very same point, so the crosshair keeps pointing exactly where the player is aiming. Smoothed, and no lift for the sky.
     // the point the crosshair hits counts wherever it is: a ship, the land, or the WATER SURFACE (the further out on the sea, the higher the camera). Aiming at the
     // horizon / the sky is "very far water" (full lift), which then fades out as the sight climbs into the sky.
-    let aimD = Math.hypot(a.x - cx, a.z - cz), skyK = 1;
-    if (a.sky) { aimD = 30000; skyK = clamp(1 - Math.max(0, M.camPitch) / 0.16, 0, 1); }
-    const liftT = clamp((aimD - 250) * 0.0065, 0, 70) * skyK * (1 - 0.35 * sn);
-    M.lift += (liftT - M.lift) * (1 - Math.exp(-dt / 0.45));
+    // The lift is a SATURATING curve of the distance (it climbs fast over the first kilometres and flattens out), the distance is capped (the horizon / sky counts as
+    // CAM.maxD, so there is no jump when the sight crosses the horizon) and the camera moves at a limited speed: it never leaps.
+    let aimD = Math.min(Math.hypot(a.x - cx, a.z - cz), CAM.maxD), skyK = 1;
+    if (a.sky) { aimD = CAM.maxD; const q = clamp(Math.max(0, M.camPitch) / CAM.skyFade, 0, 1); skyK = 1 - q * q * (3 - 2 * q); }
+    const liftT = CAM.liftMax * (1 - Math.exp(-Math.max(0, aimD - CAM.liftFrom) / CAM.liftScale)) * skyK * (1 - 0.35 * sn);
+    { const want = (liftT - M.lift) * (1 - Math.exp(-dt / CAM.tau)), lim = (want >= 0 ? CAM.upRate : CAM.downRate) * dt; M.lift += clamp(want, -lim, lim); }
     let ddx = dxv, ddy = dyv, ddz = dzv;
     if (M.lift > 0.01) {
       cy += M.lift;
