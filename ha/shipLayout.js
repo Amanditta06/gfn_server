@@ -28,15 +28,53 @@ export function deckY(def, z) {                                                 
 }
 
 // ---------------------------------------------------------------- mount dimensions (same numbers in the server layout and in the models) ------
+export const isPomPom = (cal, barrels) => barrels === 8 && cal >= 37 && cal <= 45;                        // Vickers 2-pdr octuple mounting (HMS Belfast & co)
 export function mountDims(cal, barrels = 1) {
   const big = cal >= 100, mid = cal >= 57;
   let w = clamp((cal * 0.028 + 0.5) * (barrels >= 3 ? 1.28 : barrels === 2 ? 1.0 : 0.86), 1.0, 9.6);    // gun house width: 127 mm twin ~4 m, 203 mm triple ~7.7 m
+  let h = clamp(cal * 0.0095 + 0.75, 0.9, 3.0);
   if (barrels >= 6) w = clamp(1.5 + cal * 0.02, 1.7, 2.6);                                                // close-in weapon systems (Phalanx, AK-630, Type 730/1130): a drum
-  const h = clamp(cal * 0.0095 + 0.75, 0.9, 3.0);
+  if (isPomPom(cal, barrels)) { w = 2.7; h = 2.0; }                                                       // the 8-barrel pom-pom (2 x 4 barrels): a big open-backed box, not a drum
   const bLen = clamp(cal * (big ? 0.032 : mid ? 0.036 : 0.045) + (big ? 0 : 0.4), 0.9, 12);               // barrel length beyond the gun house (real L/45..L/55 barrels)
   const bR = clamp(cal * 0.00085 + 0.03, 0.05, 0.34);
   const bArc = clamp(cal * (big ? 0.0125 : mid ? 0.0160 : 0.022), 0.9, 15) * 1.15;                              // reach used to cut the fire arcs (kept from the first naval release: arcs are game-play)
   return { w, h, r: w * 0.60, bLen, bArc, bR, big, mid };
+}
+// ---------------------------------------------------------------- SAM launchers: what each missile system really sat on --------------------------------------
+// k: arm1 (single-arm rail launcher on a blockhouse: Mk 13, 3S-90), arm2 (twin-arm: Mk 12 / Mk 26 / Sea Dart / Sea Slug / Volna / Osa-M), quad (Seacat), box (8/6-cell
+// canister box: Mk 29 Sea Sparrow, GWS 25 Sea Wolf, HQ-7), ram (21/24-tube RAM / HQ-10 launcher), rotary (S-300F / Kinzhal revolver hatches), pantsir, manpad, vls (Mk 41 & co)
+// ml / mr: real missile length / radius in metres
+export function samLaunchers(def) {
+  const y = def.year, out = [], seen = new Set();
+  const VLS = { k: "vls" };
+  for (const s of def.weapons.sam) {
+    let k;
+    switch (s.type) {
+      case "tartar": k = { k: "arm1", ml: 4.6, mr: 0.17 }; break;
+      case "sm1": k = { k: "arm1", ml: 4.6, mr: 0.17 }; break;
+      case "talos": k = { k: "arm2", ml: 9.8, mr: 0.38, big: 1 }; break;
+      case "sm2": k = y < 1988 ? { k: "arm2", ml: 4.7, mr: 0.17 } : VLS; break;
+      case "seaslug": k = { k: "arm2", ml: 6.1, mr: 0.2, boost: 1 }; break;
+      case "seadart": k = { k: "arm2", ml: 4.4, mr: 0.21 }; break;
+      case "volna": k = { k: "arm2", ml: 5.8, mr: 0.17 }; break;
+      case "osam": k = { k: "arm2", ml: 3.2, mr: 0.105, drum: 1 }; break;
+      case "shtil": k = { k: "arm1", ml: 5.5, mr: 0.2 }; break;
+      case "seacat": k = { k: "quad", ml: 1.5, mr: 0.095 }; break;
+      case "seasparrow": k = y < 1990 ? { k: "box", cols: 4, rows: 2, ml: 3.7, mr: 0.1 } : VLS; break;
+      case "seawolf": k = y < 1985 ? { k: "box", cols: 3, rows: 2, ml: 2.0, mr: 0.1 } : VLS; break;
+      case "hq7": k = { k: "box", cols: 4, rows: 2, ml: 2.2, mr: 0.08 }; break;
+      case "ram": k = { k: "ram", cols: 7, rows: 3 }; break;
+      case "hq10": k = { k: "ram", cols: 6, rows: 4 }; break;
+      case "s300f": k = { k: "rotary", rows: 6, r: 0.95 }; break;
+      case "kinzhal": k = { k: "rotary", rows: 4, r: 0.62 }; break;
+      case "pantsir": k = { k: "pantsir" }; break;
+      case "stinger": case "strela": k = { k: "manpad" }; break;
+      default: k = VLS;
+    }
+    const key = k.k + (k.cols || "") + (k.ml || "");
+    if (!seen.has(key)) { seen.add(key); out.push(k); }
+  }
+  return out;
 }
 export function torpDims(T, cls) {
   const tl = clamp(T.cal * 0.0125, 4.2, 8.0), tr = clamp(T.cal * 0.00055, 0.2, 0.34);
@@ -75,6 +113,11 @@ function structurePlan(def) {
     out.mast = { z: L * 0.04, x: 0, base: deckY(def, z) + cabH + 0.2, h: modern ? 4.2 : 3.4, stem: 0 };
     out.deckH = cabH;
     for (const sx of [-1, 1]) { S.push({ t: "exhaust", x: sx * B * 0.36, z: -L * 0.40, base: deckY(def, -L * 0.4) - 0.2 }); O.push({ kind: "rect", x: sx * B * 0.36, z: -L * 0.40, hx: 0.34, hz: 0.55, top: deckY(def, -L * 0.4) + 0.5 }); }
+    if (def.weapons.sam.length) {                                                      // missile boat with a SAM (RAM / Pantsir / Strela / Stinger): the launcher stands on the afterdeck
+      const hwv = Math.min(1.5, B * 0.2), lv = Math.min(4.2, L * 0.09), vz = -L * 0.23;
+      S.push({ t: "vls", x: 0, z: vz, len: lv, hw: hwv, base: deckY(def, vz) - 0.1, kinds: samLaunchers(def) });
+      O.push({ kind: "rect", x: 0, z: vz, hx: hwv, hz: lv / 2, top: deckY(def, vz) + 0.3 });
+    }
     return out;
   }
   const deckH = clamp(L * 0.022, 2.3, 3.7);                                           // one real deck of superstructure
@@ -126,7 +169,7 @@ function structurePlan(def) {
   }
   if (def.weapons.sam.length || def.weapons.asm.length > 0 && modern) {      // vertical launch cell block just in front of the bridge
     const vlen = Math.max(3.4, L * 0.07), vz = bz + bl / 2 + 0.03 * L + vlen / 2;
-    if (def.weapons.sam.length) { S.push({ t: "vls", x: 0, z: vz, len: vlen, hw: Math.max(1.6, B * 0.17), base: deckY(def, vz) - 0.1 }); O.push({ kind: "rect", x: 0, z: vz, hx: Math.max(1.6, B * 0.17), hz: vlen / 2, top: deckY(def, vz) + 0.3 }); out.vls = { z: vz }; }
+    if (def.weapons.sam.length) { S.push({ t: "vls", x: 0, z: vz, len: vlen, hw: Math.max(1.6, B * 0.17), base: deckY(def, vz) - 0.1, kinds: samLaunchers(def) }); O.push({ kind: "rect", x: 0, z: vz, hx: Math.max(1.6, B * 0.17), hz: vlen / 2, top: deckY(def, vz) + 0.3 }); out.vls = { z: vz }; }
   }
   return out;
 }
