@@ -355,15 +355,15 @@ export function createNavalModule(ctx) {
     if (lockIdx >= 0) { for (const o of match.ships.values()) if (o.netIdx === lockIdx && o.alive && o.team !== e.team && Math.hypot(o.st.x - e.st.x, o.st.z - e.st.z) <= spec.range * 1.05) tgt = o; }
     if (!tgt) tgt = targetNear(match, e, e.aimX, e.aimZ, spec.range * 1.05);
     if (!tgt) return false;
-    const salvo = Math.min(e.asmLeft, 2);
+    const salvo = 1;                                              // one missile per launch: they can be fired one after another, no waiting for a reload
     const tv = velOf(tgt);
     for (let i = 0; i < salvo; i++) {
-      const m = { id: nextProjId++, owner: e.id, team: e.team, tid: tgt.id, x: e.st.x, z: e.st.z, y: 18, hdg: e.st.hdg + (i ? 0.1 : -0.1), v: spec.speed, dmg: missileDamage(typeId), warhead: spec.warhead, dist: 0, range: spec.range * 1.5, age: 0, name: spec.name,
+      const m = { id: nextProjId++, owner: e.id, team: e.team, tid: tgt.id, x: e.st.x, z: e.st.z, y: 18, hdg: e.st.hdg + (e.asmLeft % 2 ? 0.08 : -0.08), v: spec.speed, dmg: missileDamage(typeId), warhead: spec.warhead, dist: 0, range: spec.range * 1.5, age: 0, name: spec.name,
         type: typeId, spec, seek: false, lockId: null, fixX: tgt.st.x, fixZ: tgt.st.z, fixVx: tv.x, fixVz: tv.z, fixT: 0, fixAt: 0 };
       match.missiles.push(m);
       match.ev.push(["ms", m.id, r1(m.x), r1(m.z), r2(m.hdg), r1(m.v), e.netIdx, tgt.netIdx, typeId]);
     }
-    e.asmLeft -= salvo; e.asmCd = e.def.weapons.asmReload || 7;
+    e.asmLeft -= salvo; e.asmCd = e.def.weapons.asmReload;
     e.revealUntil = Math.max(e.revealUntil, now + 5000);
     return true;
   }
@@ -595,6 +595,18 @@ export function createNavalModule(ctx) {
     return Math.min(8, s);
   }
   const spottedBy = (e, team, now) => e.spotUntil[team] > now;
+  /** Does this missile's seeker pick the ship out? Decided ONCE per (missile, ship). Big ships are almost always found; PT boats and other small craft
+   *  give a tiny return in the clutter and are mostly ignored - the missile then flies on and misses (nothing makes it hit afterwards). */
+  function seekerSees(m, o) {
+    if (!m.sees) m.sees = new Map();
+    let v = m.sees.get(o.id);
+    if (v === undefined) {
+      const len = o.def.length, bonus = m.spec.guid === "ir" ? 0.1 : 0;
+      const p = clamp((len - 22) / 70 + bonus, 0.04, 0.96);
+      v = rnd() < p; m.sees.set(o.id, v);
+    }
+    return v;
+  }
   function stepMissiles(match, now, dt) {
     const FIX_EVERY = 3.5;
     for (let i = match.missiles.length - 1; i >= 0; i--) {
@@ -611,11 +623,13 @@ export function createNavalModule(ctx) {
       // ---- terminal seeker
       let locked = null;
       if (dPt < sp.seekR * 1.15 || m.seek) {
+        if (!m.seek && tgt0 && tgt0.alive && !seekerSees(m, tgt0)) m.hdg += (rnd() < 0.5 ? -1 : 1) * (0.03 + 0.07 * rnd());      // the seeker never found the aimed ship: the missile goes past the dead-reckoned point
         m.seek = true;
         let bs = 1e9;
         for (const o of match.ships.values()) {
           if (!o.alive || o.team === m.team) continue;
           const d = Math.hypot(o.st.x - m.x, o.st.z - m.z); if (d > sp.seekR * 1.25) continue;
+          if (!seekerSees(m, o)) continue;                      // too small / too low a return: the seeker ignores it (the missile may fly past, like the real ones do)
           const ang = Math.abs(wrapPi(Math.atan2(o.st.x - m.x, o.st.z - m.z) - m.hdg)); if (ang > sp.cone * (m.lockId === o.id ? 1.6 : 1)) continue;
           const sc = ang + d / 20000 - (m.lockId === o.id ? 0.2 : 0) - (o.id === m.tid ? 0.04 : 0);
           if (sc < bs) { bs = sc; locked = o; }
@@ -638,9 +652,15 @@ export function createNavalModule(ctx) {
       if (near && near.alive) {
         const d = Math.hypot(near.st.x - m.x, near.st.z - m.z), reach = 2200 * (m.y > 60 ? 1.35 : 1);
         if (d < reach) {
-          let sc = aaScoreOf(near);
-          for (const o of match.ships.values()) if (o.alive && o.team === near.team && o !== near && Math.hypot(o.st.x - near.st.x, o.st.z - near.st.z) < 1400) sc += aaScoreOf(o) * 0.5;
-          if (rnd() < clamp(0.035 * sc * sp.aaK, 0, 0.5) * dt * 2.2) { match.ev.push(["mx", m.id, r1(m.x), r1(m.z)]); match.missiles.splice(i, 1); continue; }
+          // close-in defence: ONE roll per missile when it enters the defended zone (the old per-tick chance shot down 95 % of the missiles aimed at any
+          // modern ship). The chance is capped, so a salvo always has a real chance to get through; a kill happens at a random point of the final approach.
+          if (m.aaDie === undefined) {
+            let sc = aaScoreOf(near);
+            for (const o of match.ships.values()) if (o.alive && o.team === near.team && o !== near && Math.hypot(o.st.x - near.st.x, o.st.z - near.st.z) < 1400) sc += aaScoreOf(o) * 0.5;
+            const pk = clamp(0.07 * sc * sp.aaK, 0, 0.58);
+            m.aaDie = rnd() < pk ? reach * (0.12 + 0.7 * rnd()) : -1;
+          }
+          if (m.aaDie >= 0 && d <= m.aaDie) { match.ev.push(["mx", m.id, r1(m.x), r1(m.z)]); match.missiles.splice(i, 1); continue; }
         }
       }
       // ---- impact: the first enemy ship on its path
@@ -1065,7 +1085,7 @@ export function createNavalModule(ctx) {
       // missiles
       if (e.asmLeft > 0 && e.asmCd <= 0 && now >= ai.nextAsmAt && def.weapons.asm.length) {
         const spec = asmSpecOf(e);
-        if (dT < spec.range * 0.92 && dT > 1400) { e.aimX = tgt.st.x; e.aimZ = tgt.st.z; if (fireMissile(match, e, now)) ai.nextAsmAt = now + 3500 + rnd() * 3500; }
+        if (dT < spec.range * 0.92 && dT > 1400) { e.aimX = tgt.st.x; e.aimZ = tgt.st.z; if (fireMissile(match, e, now)) { ai.asmShots = (ai.asmShots || 0) + 1; if (ai.asmShots < 2) ai.nextAsmAt = now + 900; else { ai.asmShots = 0; ai.nextAsmAt = now + 3500 + rnd() * 3500; } } }
       }
     } else { inp.ax = st.x + Math.sin(st.hdg) * 3000; inp.az = st.z + Math.cos(st.hdg) * 3000; }
     if (ai.rsGoal) { const z = ai.rsGoal; gx = z.x; gz = z.z; if (Math.hypot(z.x - st.x, z.z - st.z) < z.r * 0.85) thr = 0.15; }     // a retreating ship does not hunt
