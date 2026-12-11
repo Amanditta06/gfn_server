@@ -6,6 +6,7 @@
 // =========================================================================
 import { SHIP_ROWS } from "./shipData.js";
 import { SHIP_BALANCE } from "./shipBalance.js";
+import { realGun } from "./shipGunsReal.js";
 import { layoutMounts, mountDims } from "./shipLayout.js";
 import { dragK, solveElevation } from "./ballistics.js";
 import { TORPEDO_TYPES, torpedoStats, AShM_TYPES, missileDamage, RADAR_TYPES, radarOptions, defaultRadarId, WEAPON_SCALE } from "./shipWeapons.js";
@@ -71,17 +72,18 @@ function lookupRow(table, cal) {
   return best;
 }
 const ELEV_CACHE = new Map();
-export function gunStats(cal, year = 1940) {
+export function gunStats(cal, year = 1940, nation = null) {
   const r = lookupRow(GUN_TABLE, cal);
-  let rof = r[1];
+  let rof = r[1], model = "";
   if (year >= 1960 && MODERN_ROF[Math.round(r[0])] !== undefined) rof = MODERN_ROF[Math.round(r[0])];
   else if (year >= 1960 && cal <= 130 && cal >= 70) rof = Math.max(rof, 25);
+  if (nation) { const rg = realGun(cal, year, nation); if (rg) { rof = rg.rof; model = rg.model; } }          // gun batteries: the real weapon's sustained rate of fire (shipGunsReal.js)
   const shellKg = 1.2e-5 * Math.pow(r[0], 3);
   const k = dragK(r[0]), ck = `${r[0]}|${r[2]}|${r[3]}`;
   let el = ELEV_CACHE.get(ck);
   if (!el) { const sol = solveElevation(r[2], k, r[3] * 1.03, 0, -0.09, 0.9); el = { elMax: Math.min(0.9, sol.el + 0.012) }; ELEV_CACHE.set(ck, el); }
   return {
-    cal, rof, muzzleV: r[2], range: r[3], traverse: r[4], sigma: r[5], shellKg, k, elMin: -0.09, elMax: el.elMax,
+    cal, rof, model, muzzleV: r[2], range: r[3], traverse: r[4], sigma: r[5], shellKg, k, elMin: -0.09, elMax: el.elMax,
     elevRate: Math.max(0.10, 0.30 - r[0] * 0.0008),                    // rad/s the barrels can be raised / lowered (about 17 deg/s for light guns, 12 for heavy ones)
     dmgHE: Math.max(3, Math.round(shellKg * 14)),          // blast damage of a direct HE hit (before armour)
     penHE: Math.round(r[0] * 0.2),                          // mm
@@ -149,10 +151,11 @@ export function buildMounts(def) {
   const mounts = [];
   const W = def.weapons;
   const mkStats = (cal) => gunStats(cal, def.year);
+  const mkGunStats = (cal) => gunStats(cal, def.year, def.nation);                   // gun batteries: real rate of fire
   const pushList = (list, kind, statsFor, aaFor) => {
     for (const m of list) mounts.push({ idx: mounts.length, kind, group: kind === "light" ? "aa" : kind, cal: statsFor(m).cal, barrels: statsFor(m).barrels, stats: statsFor(m).stats, aa: aaFor(m), x: m.x, y: m.y, z: m.z, base: m.base, r: m.r, scale: m.scale ?? 1, center: m.center, half: m.half });
   };
-  const gunInfo = (m) => { const g = W.guns[m.gi]; return { cal: g.cal, barrels: g.barrels, stats: mkStats(g.cal) }; };
+  const gunInfo = (m) => { const g = W.guns[m.gi]; return { cal: g.cal, barrels: g.barrels, stats: mkGunStats(g.cal) }; };
   const aaInfo = (m) => { const a = W.aa[m.ai]; return { cal: a.cal, barrels: a.barrels, stats: mkStats(a.cal) }; };
   const gAA = (m) => { const g = W.guns[m.gi]; return (g.dp || (g.cal <= 76 && def.year >= 1960)) ? aaStats(g.cal, def.year) : null; };
   pushList(def.layout.main, "main", gunInfo, gAA);
@@ -200,7 +203,7 @@ function buildShip(nation, row, idx) {
     armorText: armor ? `${armor} mm` : "none", armStr: arm, row
   };
   // ---- weapons ----
-  const guns = w.guns.map((g, i) => ({ ...g, i, ...gunStats(g.cal, year) }));
+  const guns = w.guns.map((g, i) => ({ ...g, i, ...gunStats(g.cal, year, nation) }));
   const aa = w.aa.map((a, i) => ({ ...a, i, ...aaStats(a.cal, year) }));
   // dual purpose guns also act as AA (bigger damage, slower rate)
   const dpAA = guns.filter((g) => g.dp || (g.cal <= 76 && year >= 1960)).map((g) => ({ ...aaStats(g.cal, year), cal: g.cal, barrels: g.barrels, mounts: g.mounts, rof: g.rof * 0.7, dp: true, i: -1 }));
@@ -230,7 +233,7 @@ function buildShip(nation, row, idx) {
 
 function armamentText(def) {
   const parts = [];
-  for (const g of def.weapons.guns) parts.push(`${g.mounts * g.barrels}× ${g.cal} mm${g.dp ? " DP" : ""}`);
+  for (const g of def.weapons.guns) parts.push(`${g.mounts * g.barrels}× ${g.cal} mm${g.dp ? " DP" : ""} (${g.model ? g.model + ", " : ""}${Math.round(g.rof * 10) / 10} rpm per gun)`);
   for (const a of def.weapons.aa) parts.push(`${a.mounts * a.barrels}× ${a.cal} mm AA`);
   if (def.weapons.torp) parts.push(`${def.weapons.torp.tubes}× ${def.weapons.torp.cal} mm torp (${def.weapons.torp.name})`);
   for (const m of def.weapons.asm) parts.push(`${m.count}× ${AShM_TYPES[m.type].name}`);
