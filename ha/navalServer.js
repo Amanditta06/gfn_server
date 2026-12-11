@@ -1037,13 +1037,13 @@ export function createNavalModule(ctx) {
     if (!near.length) return { h: desired, slow: false };
     const u0 = Math.max(Math.abs(st.u), def.maxSpeed * clamp(thr, 0.15, 0.6));
     // cost of a heading = how deep the predicted path of this ship sinks into the safety circle of the others (the other ship keeps its course and speed)
+    const nb = near.map((o) => { const v = velOf(o); return { x: o.st.x, z: o.st.z, vx: v.x, vz: v.z, sep: (def.length + o.def.length) * 0.5 * 0.72 + 22 }; });     // computed once, not per candidate heading
     const cost = (h) => {
       const hx = Math.sin(h) * u0, hz = Math.cos(h) * u0; let c = 0;
-      for (const o of near) {
-        const v = velOf(o), sep = (def.length + o.def.length) * 0.5 * 0.72 + 22;
+      for (const o of nb) {
         for (let t = 2; t <= 20; t += 2) {
-          const dx = o.st.x + v.x * t - (st.x + hx * t), dz = o.st.z + v.z * t - (st.z + hz * t);
-          const pen = sep - Math.hypot(dx, dz); if (pen > 0) c += (pen / sep) * (pen / sep) * (1.4 - t / 20);
+          const dx = o.x + o.vx * t - (st.x + hx * t), dz = o.z + o.vz * t - (st.z + hz * t), d2 = dx * dx + dz * dz;
+          if (d2 < o.sep * o.sep) { const pen = 1 - Math.sqrt(d2) / o.sep; c += pen * pen * (1.4 - t / 20); }
         }
       }
       return c;
