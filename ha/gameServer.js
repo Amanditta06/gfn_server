@@ -192,6 +192,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "shipItems.js",
   "shipWeapons.js",
   "shipFlood.js",
+  "shipModules.js",
   "navalFx.js",
   "modeSelect.js",
   "navalYard.js",
