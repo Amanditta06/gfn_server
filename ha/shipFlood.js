@@ -53,6 +53,36 @@ export function hullArmourAt(def, localZ, y) {
   return { mm: pl + belt * 0.14, zone: "ends" };
 }
 
+// ------------------------------------------------------------------ ricochet -----------------------------------------------------------------------
+/** cosine of the angle between the flight path and the normal of the plate that is hit (1 = square on, 0 = grazing) */
+export function impactCos(def, p) {
+  const endOn = Math.abs(p.localZ) > def.length * 0.5 * 0.9;
+  let cos = endOn ? Math.abs(p.dir[2]) : Math.abs(p.dir[0]);
+  if (p.y > def.freeboard * 0.9) cos = Math.max(cos, Math.abs(p.dir[1]));            // deck / roof: plunging fire meets a horizontal plate
+  return clamp(cos, 0.04, 1);
+}
+/**
+ * Chance that a shell glances off the plate instead of biting (no damage worth the name, no hole).
+ * It grows with the OBLIQUITY (angle between the flight path and the plate normal: an enemy that is angled to the shooter shows plates at a steep angle),
+ * and it shrinks when the calibre is big compared with the plate (overmatch: a 127 mm shell bites a 12 mm plate at almost any angle, a 40 mm one
+ * bounces off a 100 mm belt as soon as it is angled).  AP shells are the ones that skip; contact-fuzed HE mostly bursts on the plate, so much less.
+ * p = { cal, ap, pen, vr, dir: [dx,dy,dz] unit velocity in the SHIP frame, localZ, y }.   returns { p, deg, ov }
+ */
+export function ricochetChance(def, p) {
+  const A = hullArmourAt(def, p.localZ, p.y);
+  const cos = impactCos(def, p);
+  const deg = Math.acos(cos) * 180 / Math.PI;
+  const t = Math.max(3, A.mm);
+  const ov = p.cal / t;                                                              // overmatch: calibre against plate thickness
+  const th0 = clamp(58 + 13 * Math.log2(Math.max(0.08, ov)), 22, 80);               // obliquity where the skipping starts
+  const x = clamp((deg - th0) / 24, 0, 1);
+  let pr = 0.9 * Math.pow(x, 1.2);
+  const m = (p.pen * Math.pow(clamp(p.vr ?? 1, 0.3, 1.05), 1.35)) / (t / cos);       // penetration margin along the slanted path
+  if (m > 2.5) pr *= 0.35; else if (m < 0.7) pr = Math.min(0.95, pr * 1.25);
+  if (!p.ap) pr *= 0.45;
+  return { p: pr, deg, ov };
+}
+
 // ------------------------------------------------------------------ penetration -> hole -----------------------------------------------------
 /**
  * Does this shell open the hull, and how big is the hole?
@@ -78,7 +108,6 @@ function holeFromHit2(def, p, rnd) {
   const penNow = p.pen * Math.pow(clamp(p.vr ?? 1, 0.3, 1.05), 1.35);
   const sBase = Math.pow(p.cal / 100, 1.7);
   if (p.ap) {
-    if (cos < 0.34 && p.cal < 14.3 * A.mm) return { ricochet: true };               // glancing blow on a plate the shell cannot overmatch
     const m = penNow / thick;
     if (m >= 1) return { s: sBase * 0.8 * clamp(0.78 + 0.2 * (m - 1), 0.78, 1.3), y: p.y, zone: A.zone, thick, margin: m, partial: false };
     if (m >= 0.72 && rnd() < 0.45 * (m - 0.72) / 0.28) return { s: sBase * 0.2, y: p.y, zone: A.zone, thick, margin: m, partial: true };    // plates sprung, seams open
