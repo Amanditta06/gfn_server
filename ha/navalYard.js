@@ -118,7 +118,6 @@ const CSS = `
 #nyTreeHover .th-g span{color:#94a3b8;font-size:.62rem;display:block}#nyTreeHover .th-g b{font-size:.74rem}
 #nyTreeHover .th-a{color:#fde68a;font-weight:700;line-height:1.32;font-size:.68rem}
 #nyTree .tt-node .tt-act{align-self:flex-start;margin-top:2px}
-@media (max-width:1050px){#nyTree .tt-body{grid-template-columns:1fr 1fr}}
 /* ---- payload window ---- */
 #nyPay .pm-card{width:min(1240px,100%);height:min(880px,100%);max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;background:rgba(8,13,26,.97);border:1px solid rgba(148,163,184,.35);border-radius:12px;box-shadow:0 20px 70px rgba(0,0,0,.65);overflow:hidden}
 #nyPay .pm-head{flex:0 0 auto;display:flex;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid rgba(148,163,184,.25);flex-wrap:wrap}
@@ -132,7 +131,60 @@ const CSS = `
 #nyPay .pm-box.own{border-color:rgba(74,222,128,.5)}
 #nyPay label.pm-chk{display:flex;align-items:center;gap:7px;font-size:.74rem;font-weight:700}
 @media (max-width:900px){#nyPay .pm-body{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overflow-y:auto;align-content:start}#nyPay .pm-col{overflow:visible}}
-@media (max-width:900px){#haYard .ny-mid{flex-direction:column;overflow:auto;pointer-events:auto}#haYard .ny-card,#haYard .ny-rcol{width:auto;max-width:none}}
+/* ---- skins window ---- */
+#nySkins{position:fixed;z-index:35;right:14px;top:12px;bottom:12px;width:min(390px,calc(100vw - 28px));display:flex;flex-direction:column;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;color:#e2e8f0;background:rgba(8,13,26,.96);border:1px solid rgba(148,163,184,.4);border-radius:12px;box-shadow:0 20px 70px rgba(0,0,0,.65)}
+#nySkins.hidden{display:none}
+#nySkins .sk-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.25)}
+#nySkins .sk-title{font-weight:900;letter-spacing:.1em;font-size:.86rem;color:#f8fafc}
+#nySkins .sk-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 12px 14px;display:flex;flex-direction:column;gap:6px}
+#nySkins .sk-note{font-size:.66rem;color:#94a3b8;line-height:1.35}
+#nySkins .sk-sec{font-size:.64rem;font-weight:900;letter-spacing:.1em;color:#94a3b8;margin-top:4px}
+/* scrollbars that can actually be seen (the thin transparent ones hid the lower part of the panels) */
+#haYard ::-webkit-scrollbar,#nyTree ::-webkit-scrollbar,#nyPay ::-webkit-scrollbar,#nySkins ::-webkit-scrollbar{width:9px;height:9px}
+#haYard ::-webkit-scrollbar-thumb,#nyTree ::-webkit-scrollbar-thumb,#nyPay ::-webkit-scrollbar-thumb,#nySkins ::-webkit-scrollbar-thumb{background:#64748b;border-radius:6px;border:2px solid rgba(8,13,26,.9)}
+#haYard ::-webkit-scrollbar-track,#nyTree ::-webkit-scrollbar-track,#nyPay ::-webkit-scrollbar-track,#nySkins ::-webkit-scrollbar-track{background:rgba(15,23,42,.6)}
+#haYard .ny-card,#haYard .ny-side,#nyTree .tt-body,#nyPay .pm-col,#nySkins .sk-body,#nyStrip{scrollbar-width:auto;scrollbar-color:#64748b rgba(15,23,42,.6)}
+#haYard .ny-card,#haYard .ny-side{overscroll-behavior:contain}
+/* ---- every resolution shows everything ---- */
+/* low windows: tighter bars, panels scroll inside the space that is left */
+@media (max-height:820px){
+ #haYard{padding:30px 10px 8px;gap:6px}
+ #haYard .ny-top{padding:6px 10px}
+ #haYard .ny-hint{display:none}
+ #haYard .ny-dock{padding:6px 10px;gap:5px}
+ .ny-own{flex-basis:168px;padding:5px 8px;gap:2px}
+ #nyStrip{min-height:0}
+ #haYard .ny-card{padding:8px 10px;gap:5px}
+ #haYard .ny-side{padding:8px 10px;gap:5px}
+ #nyTree{padding:8px}#nyTree .tt-win{height:calc(100vh - 16px);max-width:99vw}
+ #nyPay{padding:8px}
+}
+@media (max-height:640px){
+ #haYard .ny-rcol>div:last-child{display:none}
+ #haYard .ny-logo{font-size:.95rem}
+ .ny-own .c{display:none}
+ #haYard .ny-filters{gap:4px}
+ .ny-chip{padding:2px 6px;font-size:.62rem}
+}
+/* really small windows: the whole yard scrolls, panels take their full height */
+@media (max-height:520px),(max-width:900px){
+ #haYard{overflow-y:auto;overflow-x:hidden;pointer-events:auto;justify-content:flex-start;-webkit-overflow-scrolling:touch}
+ #haYard canvas.ny-view{position:fixed}
+ #haYard .ny-mid{flex:none;min-height:0;overflow:visible;align-items:flex-start;pointer-events:none}
+ #haYard .ny-card{max-height:none;overflow:visible;align-self:flex-start}
+ #haYard .ny-rcol{max-height:none}
+ #haYard .ny-side{max-height:none;overflow:visible}
+ #haYard>*{flex-shrink:0}
+ #haYard .ny-dock{flex:none}
+ #haYard .ny-rcol>div:last-child{display:block}
+}
+@media (max-width:900px){
+ #haYard .ny-mid{flex-direction:column;align-items:stretch;min-height:240px}
+ #haYard .ny-card,#haYard .ny-rcol{width:auto;max-width:none}
+ #haYard .ny-card,#haYard .ny-side{pointer-events:auto}
+}
+@media (max-width:1050px){#nyTree .tt-body{grid-template-columns:1fr 1fr}}
+@media (max-width:640px){#nyTree .tt-body{grid-template-columns:1fr}#nySkins{left:8px;right:8px;width:auto}}
 `;
 
 const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -143,7 +195,7 @@ export function createShipyard(deps) {
   let root = null, view = null, built = false, open = false;
   let dockNation = "all", dockCls = "all", dockTier = 0, treeNation = "usa", treePick = null, previewId = null;
   let maps = [{ id: "random", name: "Random sea" }], mapId = "random", queueState = null;
-  let treeOpen = false, payOpen = false;
+  let treeOpen = false, payOpen = false, skinsOpen = false;
   // ---- 3D preview
   let renderer = null, scene = null, camera = null, water = null, waterBase = null, shipRoot = null, shownId = null, shownKey = "", t = 0, quay = null;
   const previewSkin = {};            // shipId -> skinId being previewed ("" = stock paint); absent = the equipped skin
@@ -232,6 +284,10 @@ export function createShipyard(deps) {
         <div class="pm-col"><div class="pm-h">ITEMS — UNLOCK WITH XP, THEN BUY WITH SILVER</div><div id="nyPayItems" style="display:flex;flex-direction:column;gap:6px"></div></div>
       </div></div>`;
     document.body.appendChild(pay);
+    const skw = document.createElement("div"); skw.id = "nySkins"; skw.className = "hidden";
+    skw.innerHTML = `<div class="sk-head"><span class="sk-title">🎨 SKINS — <span id="nySkinsName">SHIP</span></span><button class="ny-btn red xs" id="nySkinsClose">✕ Close</button></div><div class="sk-body" id="nySkinsBody"></div>`;
+    document.body.appendChild(skw);
+    skw.querySelector("#nySkinsClose").onclick = () => closeSkins();
 
     q("#nyModeBtn").onclick = () => { if (D.onBack) D.onBack(); };
     q("#nyQueueBtn").onclick = () => { if (D.onQueue) D.onQueue(mapId); };
@@ -242,7 +298,7 @@ export function createShipyard(deps) {
     q("#nyTreeBtn").onclick = () => openTree();
     tree.querySelector("#nyTreeClose").onclick = () => closeTree();
     pay.querySelector("#nyPayClose").onclick = () => closePay();
-    window.addEventListener("keydown", (e) => { if (!open) return; if (e.code === "Escape") { if (payOpen) closePay(); else if (treeOpen) closeTree(); } });
+    window.addEventListener("keydown", (e) => { if (!open) return; if (e.code === "Escape") { if (payOpen) closePay(); else if (treeOpen) closeTree(); else if (skinsOpen) closeSkins(); } });
     fillMaps();
 
     // orbit preview
@@ -312,16 +368,16 @@ export function createShipyard(deps) {
         else if (!k || skinOwned(def.id, k)) btn = `<button class="ny-btn xs blue" data-act="eq">EQUIP</button>`;
         else btn = `<button class="ny-btn xs amber" data-act="buy">${fmt(price)}</button>`;
       }
-      return `<div data-skin="${k}" title="${esc(note)}" style="display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:6px;cursor:pointer;border:1px solid ${shown === k ? "#38bdf8" : "rgba(148,163,184,.18)"};background:${shown === k ? "rgba(14,165,233,.14)" : "rgba(15,23,42,.35)"}">
-        <span style="width:30px;height:16px;border-radius:3px;flex:none;border:1px solid rgba(255,255,255,.25);background:${sw}"></span>
-        <span style="flex:1;font-size:.70rem;font-weight:800;line-height:1.1">${esc(name)}${tag ? ` <span class="ny-badge ${tag === "SCI-FI" ? "blue" : ""}" style="font-size:.55rem;padding:1px 4px">${tag}</span>` : ""}</span>${btn}</div>`;
+      return `<div data-skin="${k}" title="${esc(note)}" style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;border:1px solid ${shown === k ? "#38bdf8" : "rgba(148,163,184,.18)"};background:${shown === k ? "rgba(14,165,233,.14)" : "rgba(15,23,42,.35)"}">
+        <span style="width:46px;height:22px;border-radius:4px;flex:none;border:1px solid rgba(255,255,255,.25);background:${sw}"></span>
+        <span style="flex:1;font-size:.76rem;font-weight:800;line-height:1.15">${esc(name)}<span class="ny-muted" style="display:block;font-size:.62rem;font-weight:600">${esc(note)}</span>${tag ? ` <span class="ny-badge ${tag === "SCI-FI" ? "blue" : ""}" style="font-size:.55rem;padding:1px 4px">${tag}</span>` : ""}</span>${btn}</div>`;
     };
     let h = row("", "Factory paint", "", "linear-gradient(90deg,#7f8c96,#4f5a63)", 0, "Stock nation paint");
     for (const k of SHIP_SKINS) {
       const sw = k.kind === "scifi" ? `linear-gradient(90deg,${k.c[0]},${k.glow} 50%,${k.glow2 || k.c[2]})` : `linear-gradient(90deg,${k.c[1]},${k.c[0]} 40%,${k.c[2]})`;
       h += row(k.id, k.name, k.kind === "scifi" ? "SCI-FI" : "CAMO", sw, skinPrice(def, k), k.note);
     }
-    return `<div class="ny-muted" style="font-size:.66rem;font-weight:900;letter-spacing:.08em">SKINS${own ? "" : " (preview)"}</div><div style="display:flex;flex-direction:column;gap:3px;max-height:150px;overflow-y:auto;padding-right:2px">${h}</div>`;
+    return h;
   }
   function renderCard() {
     const box = q("#nyCard"), def = curDef(); if (!def) { box.innerHTML = ""; return; }
@@ -350,13 +406,29 @@ export function createShipyard(deps) {
       </div>
       <div class="ny-track"><i style="width:${barPct(def.freeboard, maxHpAll)}%"></i></div><div class="ny-track"><i style="width:${barPct(def.firepower, maxFp)}%;background:#f59e0b"></i></div>
       <div class="ny-line">${(def.pros || []).map((p) => `<span class="ny-pro">▲ ${esc(p)}</span>`).join("<br>")}${def.pros && def.pros.length && def.cons && def.cons.length ? "<br>" : ""}${(def.cons || []).map((p) => `<span class="ny-con">▼ ${esc(p)}</span>`).join("<br>")}</div>
-      ${skinsHtml(def, state)}
+      <button class="ny-btn sm" id="nySkinsBtn" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>🎨 SKINS — <span style="color:#7dd3fc">${esc(skinLabel(def))}</span></span><span class="ny-muted">${skinInfo(def).own}/${skinInfo(def).total} ▸</span></button>
       <div style="display:flex;gap:6px">${act}</div>
       ${researchBox(def)}`;
     const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
     on("#nySelBtn", () => send({ type: "nv_select_ship", shipId: def.id }));
     on("#nyBuyBtn", () => send({ type: "nv_buy_ship", shipId: def.id }));
     on("#nyRepBtn", () => send({ type: "nv_repair_ship", shipId: def.id }));
+    on("#nySkinsBtn", () => { if (skinsOpen) closeSkins(); else openSkins(); });
+    on("#nyOpenTreeBtn", () => { treeNation = def.nation; treePick = def.id; openTree(); });
+    renderSkins();
+  }
+  // ------------------------------------------------------------------ skins window (own panel, never cut off by the card) ------------
+  const skinLabel = (def) => { const k = shownSkin(def.id); const sk = k && SKIN_BY_ID[k]; return sk ? sk.name : "Factory paint"; };
+  function openSkins() { skinsOpen = true; document.getElementById("nySkins").classList.remove("hidden"); renderSkins(); }
+  function closeSkins() { skinsOpen = false; const e = document.getElementById("nySkins"); if (e) e.classList.add("hidden"); }
+  function renderSkins() {
+    if (!skinsOpen) return;
+    const def = curDef(), win = document.getElementById("nySkins"); if (!def || !win) return;
+    const state = stateOf(def), own = state === "sel" || state === "owned" || state === "broken";
+    document.getElementById("nySkinsName").textContent = def.name.toUpperCase();
+    const box = document.getElementById("nySkinsBody");
+    const keep = box.scrollTop;
+    box.innerHTML = `<div class="sk-note">${own ? "Click a skin to preview it on the ship. EQUIP applies it in battle; BUY costs Silver and is kept for this hull." : "You do not own this ship yet — you can preview the skins; buying and equipping needs the hull."}</div>` + skinsHtml(def, state);
     box.querySelectorAll("[data-skin]").forEach((row) => {
       const k = row.dataset.skin;
       row.onclick = () => { previewSkin[def.id] = k; showShip(def.id); renderCard(); };
@@ -368,7 +440,7 @@ export function createShipyard(deps) {
         showShip(def.id); renderCard();
       };
     });
-    on("#nyOpenTreeBtn", () => { treeNation = def.nation; treePick = def.id; openTree(); });
+    box.scrollTop = keep;
   }
 
   // ------------------------------------------------------------------ payload panel (right) ------------------------------------------------
@@ -731,7 +803,7 @@ export function createShipyard(deps) {
       renderAll();
       try { if (D.dockSettings) D.dockSettings(q("#nyCtl")); } catch (e) { /* ignore */ }
     },
-    hide() { open = false; if (root) { root.classList.add("hidden"); closeTree(); closePay(); } },
+    hide() { open = false; if (root) { root.classList.add("hidden"); closeTree(); closePay(); closeSkins(); } },
     refresh() { if (open) renderAll(); },
     isOpen: () => open,
     frame,
