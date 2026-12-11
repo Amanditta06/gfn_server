@@ -328,7 +328,7 @@ export function createNavalClient(deps) {
         if (best >= 0) v.rc[best] = 1;
         if (now - (M.lastShotSfx.get(owner) || 0) > (cal >= 57 ? 90 : 160)) {
           M.lastShotSfx.set(owner, now);
-          try { SFX.playAt("cannon", x, y, z, clamp(0.28 + cal / 190, 0.3, 1)); } catch (err) { /* ignore */ }
+          try { SFX.playAt(cal >= 76 ? "cannon" : "mg", x, y, z, cal >= 76 ? clamp(0.28 + cal / 190, 0.3, 1) : clamp(0.45 + cal / 110, 0.5, 0.85)); } catch (err) { /* ignore */ }
           const f = Math.hypot(vx, vy, vz) || 1;
           if (Math.hypot(x - M.camPos.x, z - M.camPos.z) < 6500) M.fx.muzzle(x, y, z, vx / f, vy / f, vz / f, cal);
         }
