@@ -176,7 +176,7 @@ export function createNavalModule(ctx) {
       damageBy: new Map(), lastHurtAt: 0, settled: false, spawnShield: 0, ai: null, skin: (o.skin && SKIN_BY_ID[o.skin]) ? o.skin : ""
     };
     if (e.isBot) {
-      const sk = 0.38 + rnd() * 0.34;                         // intermediate players: never perfect
+      const sk = 0.30 + rnd() * 0.32;                         // intermediate players: never perfect
       e.ai = { skill: sk, hunter: def.cls === "pt" && (def.hasTorp || def.hasAsm) && (o.slot % 2 === 0), torpRunner: def.cls === "dd" && def.hasTorp && rnd() < 0.7, phase: rnd() * 20, avoidSign: rnd() < 0.5 ? 1 : -1, spotAt: 0, reverseUntil: 0, navX: 0, navZ: 0, targetId: null, retargetAt: 0, errX: 0, errZ: 0, errAt: 0, zigAt: 0, zigSign: rnd() < 0.5 ? -1 : 1, burstUntil: 0, pauseUntil: 0, spot: -1, nextTorpAt: 0, nextAsmAt: 0, lastHp: e.hp, evadeUntil: 0, reactAt: 0 };
     }
     return e;
@@ -994,6 +994,7 @@ export function createNavalModule(ctx) {
         const sc = -d - (o.hp / o.maxHp) * 500 + (o.id === ai.targetId ? 450 : 0) + (o.def.cls === "pt" && def.mainCal >= 100 ? -250 : 0) + (ai.hunter && def.hasTorp && o.def.cls !== "pt" ? 1500 : 0);
         if (sc > bs) { bs = sc; best = o; }
       }
+      if ((best ? best.id : null) !== ai.targetId) ai.fireFrom = now + 1400 + rnd() * 2000;        // a human crew needs a moment to settle on a new target
       ai.targetId = best ? best.id : null; tgt = best;
     }
     // ---- capture spot
@@ -1052,15 +1053,15 @@ export function createNavalModule(ctx) {
       lp = leadPoint(st.x, st.z, tgt.st.x, tgt.st.z, tv.x * under, tv.z * under, v);
       if (now >= ai.errAt) {
         ai.errAt = now + 900 + rnd() * 900;
-        const mag = (1.15 - ai.skill) * (10 + Math.min(dT, 9000) * 0.012) * (1 + 1.1 * Math.pow(1 - aspectOf(st.x, st.z, tgt), 1.5));     // an angled / end-on target is harder to hit
+        const dk = Math.min(dT, 10000) / 1000, mag = (1.2 - ai.skill) * (16 + dk * 12 + dk * dk * 6) * (1 + 1.1 * Math.pow(1 - aspectOf(st.x, st.z, tgt), 1.5));     // an angled / end-on target is harder to hit
         ai.errX = gauss() * mag; ai.errZ = gauss() * mag;
       }
       inp.ax = lp.x + ai.errX; inp.az = lp.z + ai.errZ;
       // burst / pause rhythm
-      if (now >= ai.burstUntil && now >= ai.pauseUntil) { ai.burstUntil = now + 2000 + rnd() * 3200; ai.pauseUntil = ai.burstUntil + 600 + rnd() * 1500; }
-      const bursting = now < ai.burstUntil;
-      inp.b1 = bursting && dT <= rng1 * 0.96;
-      inp.b2 = bursting && rng2 > 0 && dT <= rng2 * 0.96;
+      if (now >= ai.burstUntil && now >= ai.pauseUntil) { ai.burstUntil = now + 1800 + rnd() * 2600; ai.pauseUntil = ai.burstUntil + 1500 + rnd() * 2300; }
+      const bursting = now < ai.burstUntil && now >= (ai.fireFrom || 0);
+      inp.b1 = bursting && dT <= rng1 * 0.85;
+      inp.b2 = bursting && rng2 > 0 && dT <= rng2 * 0.85;
       // movement
       if (def.cls === "pt") {
         const T = def.weapons.torp ? torpStatsOf(e) : null, hasMis = e.asmLeft > 0;
@@ -1069,7 +1070,7 @@ export function createNavalModule(ctx) {
           gx = tp.x; gz = tp.z; thr = 1;
           if (dT < Math.min(T.range * 0.5, 1700) && now >= ai.nextTorpAt) {
             const rel = wrapPi(Math.atan2(tp.x - st.x, tp.z - st.z) - st.hdg);
-            if (Math.abs(rel) < 0.09) { const ax = e.input.ax, az = e.input.az; e.input.ax = tp.x; e.input.az = tp.z; e.aimX = tp.x; e.aimZ = tp.z; if (fireTorpedoes(match, e, now)) ai.nextTorpAt = now + 6000; e.input.ax = ax; e.input.az = az; }
+            if (Math.abs(rel) < 0.09) { const ax = e.input.ax, az = e.input.az; e.input.ax = tp.x; e.input.az = tp.z; e.aimX = tp.x; e.aimZ = tp.z; if (fireTorpedoes(match, e, now)) ai.nextTorpAt = now + 9000; e.input.ax = ax; e.input.az = az; }
           }
         } else if (hasMis && dT < 8500) {
           const want = (asmSpecOf(e).range) * 0.8;
@@ -1092,16 +1093,17 @@ export function createNavalModule(ctx) {
           const a = Math.atan2(tgt.st.x - st.x, tgt.st.z - st.z) + side * 0.75;
           gx = st.x + Math.sin(a) * 1500; gz = st.z + Math.cos(a) * 1500; thr = 1;
         }
-        if (T && e.torpLoaded > 0 && now >= ai.nextTorpAt && dT > 900 && dT < T.range * 0.85) {
+        if (T && e.torpLoaded > 0 && now >= ai.nextTorpAt && dT > 900 && dT < T.range * 0.7) {
           const tp = leadStraight(st.x, st.z, tgt, T.speed);
+          { const eps = gauss() * (1.25 - ai.skill) * 0.04, cs = Math.cos(eps), sn = Math.sin(eps), rx = tp.x - st.x, rz = tp.z - st.z; tp.x = st.x + rx * cs + rz * sn; tp.z = st.z - rx * sn + rz * cs; }      // the torpedo solution is never exact
           const rel = wrapPi(Math.atan2(tp.x - st.x, tp.z - st.z) - st.hdg);
-          if (Math.abs(rel) > 0.5 && Math.abs(rel) < 2.6) { e.aimX = tp.x; e.aimZ = tp.z; const ax = inp.ax, az = inp.az; inp.ax = tp.x; inp.az = tp.z; if (fireTorpedoes(match, e, now)) ai.nextTorpAt = now + 7000 + rnd() * 5000; inp.ax = ax; inp.az = az; }
+          if (Math.abs(rel) > 0.5 && Math.abs(rel) < 2.6) { e.aimX = tp.x; e.aimZ = tp.z; const ax = inp.ax, az = inp.az; inp.ax = tp.x; inp.az = tp.z; if (fireTorpedoes(match, e, now)) ai.nextTorpAt = now + 12000 + rnd() * 8000; inp.ax = ax; inp.az = az; }
         }
       }
       // missiles
       if (e.asmLeft > 0 && e.asmCd <= 0 && now >= ai.nextAsmAt && def.weapons.asm.length) {
         const spec = asmSpecOf(e);
-        if (dT < spec.range * 0.92 && dT > 1400) { e.aimX = tgt.st.x; e.aimZ = tgt.st.z; if (fireMissile(match, e, now)) { ai.asmShots = (ai.asmShots || 0) + 1; if (ai.asmShots < 2) ai.nextAsmAt = now + 900; else { ai.asmShots = 0; ai.nextAsmAt = now + 3500 + rnd() * 3500; } } }
+        if (dT < spec.range * 0.8 && dT > 1400) { e.aimX = tgt.st.x; e.aimZ = tgt.st.z; if (fireMissile(match, e, now)) { ai.asmShots = (ai.asmShots || 0) + 1; if (ai.asmShots < 2 && rnd() < 0.35) ai.nextAsmAt = now + 2500; else { ai.asmShots = 0; ai.nextAsmAt = now + 14000 + rnd() * 10000; } } }
       }
     } else { inp.ax = st.x + Math.sin(st.hdg) * 3000; inp.az = st.z + Math.cos(st.hdg) * 3000; }
     if (ai.rsGoal) { const z = ai.rsGoal; gx = z.x; gz = z.z; if (Math.hypot(z.x - st.x, z.z - st.z) < z.r * 0.85) thr = 0.15; }     // a retreating ship does not hunt
@@ -1153,7 +1155,7 @@ export function createNavalModule(ctx) {
       const mg = m._mg;
       if (mg) {                                                   // magazine: reload when empty; a half-empty magazine is topped up slowly when the gun is idle
         if (ms.rt > 0) { ms.rt -= dt; if (ms.rt <= 0) { ms.rt = 0; ms.mag = mg.mag; } }
-        else if (ms.mag < mg.mag && now - ms.lastFire > 2500) ms.mag = Math.min(mg.mag, ms.mag + mg.mag / (mg.reload * 3) * dt);
+        else if (ms.mag < mg.mag && now - ms.lastFire > Math.max(2500, (m.perSalvo || 0) * 1700)) ms.mag = Math.min(mg.mag, ms.mag + mg.mag / (mg.reload * 3) * dt);
       }
       const ctl = human ? m.group === inp.g : true;
       const pos = mountWorld(e, m), my = match.waterY + m.y;
