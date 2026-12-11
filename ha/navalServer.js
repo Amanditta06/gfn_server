@@ -68,6 +68,8 @@ export function calcShipResearchEfficiency(src, tgt) {
   else if (td < -1) { eff *= 0.72; notes.push("Lower tier penalty"); }
   return { eff: Number(Math.max(0.05, eff).toFixed(2)), reason: notes.length ? notes.join(" • ") : "Optimal line match" };
 }
+export const MAX_SAVED_PAYLOADS = 8;
+const payloadName = (n, i = 0) => { const t = String(n == null ? "" : n).replace(/<[^>]*>/g, "").replace(/[<>&"'`\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 24); return t || `Payload ${i + 1}`; };
 // Called from normalizeProfile(): keeps the naval part of the account valid (never touches the aircraft part).
 export function normalizeShipProfile(pr, isDev) {
   if (!pr.ships || typeof pr.ships !== "object") pr.ships = {};
@@ -109,6 +111,13 @@ export function normalizeShipProfile(pr, isDev) {
   for (const id of Object.keys(sp.flagEq)) { const k = sp.flagEq[id]; if (!ok(id) || typeof k !== "string" || (k !== "" && !isFlagCode(k))) delete sp.flagEq[id]; }
   for (const id of Object.keys(sp.itemTargets)) if (!ok(id)) delete sp.itemTargets[id];
   for (const id of Object.keys(sp.loadouts)) if (!ok(id)) delete sp.loadouts[id];
+  // saved payloads (like the aircraft's): savedLoadouts { shipId: [{ name, lo }] } (<= MAX_SAVED_PAYLOADS per ship, every loadout re-sanitized)
+  if (!sp.savedLoadouts || typeof sp.savedLoadouts !== "object" || Array.isArray(sp.savedLoadouts)) sp.savedLoadouts = {};
+  for (const id of Object.keys(sp.savedLoadouts)) {
+    if (!ok(id) || !Array.isArray(sp.savedLoadouts[id])) { delete sp.savedLoadouts[id]; continue; }
+    sp.savedLoadouts[id] = sp.savedLoadouts[id].filter((e) => e && typeof e === "object").slice(0, MAX_SAVED_PAYLOADS).map((e, i) => ({ name: payloadName(e.name, i), lo: sanitizeLoadout(sp, SHIPS[id], e.lo, isDev) }));
+    if (!sp.savedLoadouts[id].length) delete sp.savedLoadouts[id];
+  }
   return sp;
 }
 
@@ -1557,6 +1566,22 @@ export function createNavalModule(ctx) {
         if (!d || !sp.unlocked.includes(id)) return;
         if (busyReason(s) && s.navalMatchId) return toast(s, "You cannot change the payload during a match.", "#fb7185");
         sp.loadouts[id] = sanitizeLoadout(sp, d, msg.loadout, isDev); markDirty(); syncProfile(s); return;
+      }
+      case "nv_save_payload": {                                         // store a fit in a slot of this ship (slot >= length: a new one)
+        const id = String(msg.shipId || ""), d = SHIPS[id];
+        if (!d || !sp.unlocked.includes(id)) return;
+        const list = sp.savedLoadouts[id] || (sp.savedLoadouts[id] = []);
+        let slot = Math.floor(Number(msg.slot)); if (!Number.isFinite(slot) || slot < 0 || slot >= list.length) slot = list.length;
+        if (slot >= MAX_SAVED_PAYLOADS) return toast(s, `You can keep ${MAX_SAVED_PAYLOADS} saved payloads per ship — delete one first.`, "#fb7185");
+        const keep = list[slot] ? list[slot].name : null;
+        list[slot] = { name: payloadName(msg.name || keep, slot), lo: sanitizeLoadout(sp, d, msg.loadout, isDev) };
+        markDirty(); syncProfile(s); return toast(s, `Payload "${list[slot].name}" saved.`, "#4ade80");
+      }
+      case "nv_delete_payload": {
+        const id = String(msg.shipId || ""), list = sp.savedLoadouts[id], slot = Math.floor(Number(msg.slot));
+        if (!Array.isArray(list) || !(slot >= 0 && slot < list.length)) return;
+        list.splice(slot, 1); if (!list.length) delete sp.savedLoadouts[id];
+        markDirty(); syncProfile(s); return;
       }
       case "nv_torp": case "nv_missile": {
         const match = s.navalMatchId ? matches.get(s.navalMatchId) : null; if (!match || !match.live) return;
