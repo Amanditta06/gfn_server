@@ -210,8 +210,8 @@ function buildShip(nation, row, idx) {
     asm: w.asm.map((m) => ({ ...m, ...AShM_TYPES[m.type], damage: missileDamage(m.type) })),
     sam: w.sam.map((m) => ({ ...m, ...SAM_TYPES[m.type] }))
   };
-  // missiles per class: salvo reload (s) between launches
-  def.weapons.asmReload = 7;
+  // missiles cannot be reloaded by hand: only a short gap between two launches (so a click is never two launches), then fire at will
+  def.weapons.asmReload = 0.45;
   def.mainCal = guns.length ? Math.max(...guns.map((g) => g.cal)) : 0;
   def.mainGuns = guns.length ? guns.slice().sort((a, b) => b.cal - a.cal)[0] : null;
   def.hasTorp = !!def.weapons.torp;
