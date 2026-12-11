@@ -189,7 +189,7 @@ export function createNavalModule(ctx) {
   function newMountState(m, def) {
     if (m._mg === undefined) m._mg = magOf(m, def.year);
     const mg = m._mg;
-    return { yaw: m.center, el: 0, cd: 0.4 + rnd() * 0.8, mag: mg ? mg.mag : 0, rt: 0, lastFire: 0 };
+    return { yaw: m.center, el: 0, cd: 0.8, mag: mg ? mg.mag : 0, rt: 0, lastFire: 0 };
   }
 
   function makeShip(match, o) {
@@ -200,7 +200,7 @@ export function createNavalModule(ctx) {
       st: createShipState(def, 0, 0, 0), hp: def.maxHp, maxHp: def.maxHp, creditLeft: def.maxHp * 1.4, alive: false, spawned: false, respawnAt: 0, waitingDeploy: !o.isBot, clientLoaded: !!o.isBot,
       input: { thr: 0, rud: 0, ax: 0, ay: 0, az: 0, sk: false, g: "main", f: false, b1: false, b2: false }, aimX: 0, aimZ: 0, loadout: o.loadout || botLoadout(def), ammoSel: { main: 0, sec: 0 }, torpType: null, fl: createFlood(def), foundAt: 0, lastAtk: null, lastAtkAt: 0, rng1: rangeOf(def, 1), rng2: rangeOf(def, 2), lastShotAt: 0, lastRam: 0,
       mounts: def.mounts.map((m) => newMountState(m, def)),
-      torpLoaded: def.weapons.torp ? def.weapons.torp.tubes : 0, torpTimer: 0,
+      torpLoaded: def.weapons.torp ? def.weapons.torp.tubes : 0, torpTimer: 0, torpQ: [],
       asmLeft: def.weapons.asm.reduce((n, m) => n + m.count, 0), asmCd: 0, asmType: def.weapons.asm.length ? def.weapons.asm[0].type : null, radarId: def.radarId, spotUntil: { blue: 0, red: 0 }, revealUntil: 0, deadAt: 0,
       rsCd: {}, rs: null, kills: 0, deaths: 0, assists: 0, dmgDealt: 0, kindDmg: {}, torpFired: 0, torpHits: 0, matchRawXp: 0, matchSilver: 0, captureTicks: 0,
       damageBy: new Map(), lastHurtAt: 0, settled: false, spawnShield: 0, ai: null, skin: (o.skin && SKIN_BY_ID[o.skin]) ? o.skin : "", flag: isFlagCode(o.flag) ? o.flag : ""
@@ -226,7 +226,7 @@ export function createNavalModule(ctx) {
     }
     e.st = createShipState(e.def, pos.x, pos.z, base.h);
     e.hp = e.maxHp; e.creditLeft = e.maxHp * 1.4; e.alive = true; e.spawned = true; e.waitingDeploy = false; e.spawnShield = now + 4000;
-    e.torpLoaded = e.def.weapons.torp ? e.def.weapons.torp.tubes : 0; e.torpTimer = 0;
+    e.torpLoaded = e.def.weapons.torp ? e.def.weapons.torp.tubes : 0; e.torpTimer = 0; e.torpQ = [];
     e.asmLeft = e.def.weapons.asm.reduce((n, m) => n + m.count, 0); e.asmCd = 0;
     e.mounts = e.def.mounts.map((m) => newMountState(m, e.def));
     e.input = { thr: 0, rud: 0, ax: pos.x + Math.sin(base.h) * 3000, ay: match.waterY + 3, az: pos.z + Math.cos(base.h) * 3000, sk: false, g: e.input.g || "main", f: false, b1: false, b2: false };
@@ -364,7 +364,8 @@ export function createNavalModule(ctx) {
     }
     e.torpLoaded -= n; e.torpFired += n;
     e.revealUntil = Math.max(e.revealUntil, now + 3500);
-    if (e.torpTimer <= 0) e.torpTimer = T.reload;
+    (e.torpQ || (e.torpQ = [])).push({ t: T.reload, n });                                    // every salvo reloads on its own clock (firing again never shortens or lengthens an earlier reload)
+    e.torpTimer = Math.min(...e.torpQ.map((q) => q.t));
     return true;
   }
 
@@ -889,7 +890,7 @@ export function createNavalModule(ctx) {
     if (now - e.rs.t0 < R.channelSec * 1000) return;
     // done: torpedoes + missiles back to full, a part of the hit points repaired
     const W = e.def.weapons;
-    if (W.torp) { e.torpLoaded = W.torp.tubes; e.torpTimer = 0; }
+    if (W.torp) { e.torpLoaded = W.torp.tubes; e.torpTimer = 0; e.torpQ = []; }
     e.asmLeft = W.asm.reduce((n, m) => n + m.count, 0); e.asmCd = 0;
     for (let i = 0; i < e.mounts.length; i++) { const g = e.def.mounts[i]._mg; if (g) { e.mounts[i].mag = g.mag; e.mounts[i].rt = 0; } }
     resupplyFlood(e.fl, 0.5, 0.4);                                   // the repair teams seal half of the holes, the pumps take 40 % of the water out
@@ -1292,17 +1293,22 @@ export function createNavalModule(ctx) {
       ms.yaw = wrapPi(ms.yaw + clamp(wrapPi(desired - ms.yaw), -rate, rate));
       const er = st.elevRate * dt;
       ms.el += clamp(elT - ms.el, -er, er);
-      if (!live || !e.alive || !(ctl || atg) || !inArc || ms.cd > 1e-4 || ms.rt > 0 || e.fl.mods[mi].dead) continue;          // (1e-4: float dust must not cost a whole tick, it made fast guns stutter)
+      if (!live || !e.alive || !(ctl || atg) || !inArc || ms.rt > 0 || e.fl.mods[mi].dead) continue;
       if (ctl && !(human ? (inp.f || now < (inp.fireUntil || 0)) : (m.battery === 1 ? inp.b1 : inp.b2))) continue;
       if (R < 70 && !(ctl && inp.sk)) continue;
-      if (Math.abs(wrapPi(rel - ms.yaw)) > (m.cal >= 100 ? (ctl ? 0.05 : 0.025) : (ctl ? 0.20 : 0.08))) continue;      // automatic fire waits until the mount is really on the target
-      if (Math.abs(ms.el - elT) > (m.cal >= 100 ? (ctl ? 0.006 : 0.0012) : 0.03)) continue;
-      const shell = shellOf(st, ammoOf(e, m));
-      fireMount(match, e, m, ms, pos, theta, Math.min(R, 1e6), shell, now, ctl ? 0 : atg.err, ctl ? 1 : AUTO_SIGMA_K, m.cal < 100 ? elT : null);
-      ms.cd += m.perSalvo;
-      if (ms.cd < -dt) ms.cd = 0;
-      if (mg) { ms.mag -= (m.agg || m.barrels || 1); ms.lastFire = now; if (ms.mag <= 0.01) { ms.mag = 0; ms.rt = mg.reload; } }
-      e.lastShotAt = now;
+      const aimed = !(Math.abs(wrapPi(rel - ms.yaw)) > (m.cal >= 100 ? (ctl ? 0.05 : 0.025) : (ctl ? 0.20 : 0.08))) && !(Math.abs(ms.el - elT) > (m.cal >= 100 ? (ctl ? 0.006 : 0.0012) : 0.03));      // automatic fire waits until the mount is really on the target
+      const go = () => {
+        const shell = shellOf(st, ammoOf(e, m));
+        fireMount(match, e, m, ms, pos, theta, Math.min(R, 1e6), shell, now, ctl ? 0 : atg.err, ctl ? 1 : AUTO_SIGMA_K, m.cal < 100 ? elT : null);
+        ms.cd += m.perSalvo;
+        if (ms.cd < -dt) ms.cd = 0;
+        if (mg) { ms.mag -= (m.agg || m.barrels || 1); ms.lastFire = now; if (ms.mag <= 0.01) { ms.mag = 0; ms.rt = mg.reload; } }
+        e.lastShotAt = now;
+      };
+      // every gun reloads and fires on its own clock: a gun that is ready shoots even while its neighbours are still reloading or still training.
+      // (all guns start with the same cooldown, so a battery that is aimed together fires together)
+      if (ms.cd > 1e-4 || !aimed) continue;
+      go();
     }
   }
   // automatic close defence: the nearest enemy inside the reach of this battery (and inside the arc of the mount). The smaller the target, the worse the aim
@@ -1432,7 +1438,11 @@ export function createNavalModule(ctx) {
       stepWeapons(match, e, now, dt, live);
       if (live) { flooding(match, e, now, dt); if (e.isBot && e.alive) botMaintenance(match, e, now); stepResupply(match, e, now); }
       const T = e.def.weapons.torp;
-      if (T && e.torpLoaded < T.tubes && e.torpTimer > 0) { e.torpTimer -= dt; if (e.torpTimer <= 0) { e.torpLoaded = Math.min(T.tubes, tubesAlive(e.def, e.fl.mods)); e.torpTimer = 0; } }
+      if (T && e.torpQ && e.torpQ.length) {
+        for (const q of e.torpQ) q.t -= dt;
+        if (e.torpQ.some((q) => q.t <= 0)) { for (const q of e.torpQ) if (q.t <= 0) e.torpLoaded = Math.min(T.tubes, tubesAlive(e.def, e.fl.mods), e.torpLoaded + q.n); e.torpQ = e.torpQ.filter((q) => q.t > 0); }
+        e.torpTimer = e.torpQ.length ? Math.min(...e.torpQ.map((q) => q.t)) : 0;
+      }
       if (e.asmCd > 0) e.asmCd -= dt;
     }
     // dead ships keep their turrets / bodies still, nothing to step
