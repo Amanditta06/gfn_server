@@ -854,8 +854,14 @@ export function createNavalClient(deps) {
     // horizon / the sky is "very far water" (full lift), which then fades out as the sight climbs into the sky.
     // The lift is a SATURATING curve of the distance (it climbs fast over the first kilometres and flattens out), the distance is capped (the horizon / sky counts as
     // CAM.maxD, so there is no jump when the sight crosses the horizon) and the camera moves at a limited speed: it never leaps.
-    let aimD = Math.min(Math.hypot(a.x - cx, a.z - cz), CAM.maxD), skyK = 1;
-    if (a.sky) { aimD = CAM.maxD; const q = clamp(Math.max(0, M.camPitch) / CAM.skyFade, 0, 1); skyK = 1 - q * q * (3 - 2 * q); }
+    // SHIPS DO NOT COUNT: when the sight is on a ship the lift ignores the ship and uses the point where the same sight line meets the SEA (or the horizon), so
+    // enemy ships coming closer / going away never move the camera. Water, land and the sky work as before. (The air-defence assist below does not touch the lift.)
+    let aimD = Math.min(Math.hypot(a.x - cx, a.z - cz), CAM.maxD), skyK = 1, liftSky = a.sky;
+    if (a.kind === 2 && !a.sky) {
+      if (dyv < -1e-4) aimD = Math.min(((M.waterY - cy) / dyv) * cp, CAM.maxD);            // horizontal distance to the sea under the sight line
+      else liftSky = true;                                                                  // looking level / upwards at a ship: horizon
+    }
+    if (liftSky) { aimD = CAM.maxD; const q = clamp(Math.max(0, M.camPitch) / CAM.skyFade, 0, 1); skyK = 1 - q * q * (3 - 2 * q); }
     const liftT = CAM.liftMax * (1 - Math.exp(-Math.max(0, aimD - CAM.liftFrom) / CAM.liftScale)) * skyK * (1 - 0.35 * sn);
     { const want = (liftT - M.lift) * (1 - Math.exp(-dt / CAM.tau)), lim = (want >= 0 ? CAM.upRate : CAM.downRate) * dt; M.lift += clamp(want, -lim, lim); }
     let ddx = dxv, ddy = dyv, ddz = dzv;
