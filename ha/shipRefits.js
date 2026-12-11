@@ -23,7 +23,16 @@ const aaOf = (tk) => tk.map(P).filter((p) => p && p.k === "A");
 const sumBarrels = (list) => list.reduce((n, p) => n + p.b * p.m, 0);
 const hasT = (tk) => tk.some((t) => t[0] === "T");
 const hasCIWS = (tk) => tk.some((t) => { const p = P(t); return p && p.k === "A" && p.b >= 6; });
-const addTok = (tk, t) => [...tk, t];
+// adding a gun / AA mount of a kind the ship already has makes ONE group (e.g. 5 + 2 twin 40 mm = 7 twin 40 mm): separate groups of the same weapon were all laid out
+// over the same wished spots, so the new mounts piled up beside the old ones (and beside the main turrets)
+const addTok = (tk, t) => {
+  const q = P(t);
+  if (q && (q.k === "A" || q.k === "G")) {
+    const i = tk.findIndex((x) => { const p = P(x); return p && p.k === q.k && p.cal === q.cal && p.b === q.b && p.d === q.d; });
+    if (i >= 0) { const o = P(tk[i]), out = tk.slice(); out[i] = `${q.k}${q.cal}x${q.b}x${o.m + q.m}${q.d ? "d" : ""}`; return out; }
+  }
+  return [...tk, t];
+};
 const dropIf = (tk, f) => tk.filter((t) => !f(t, P(t)));
 const mapTok = (tk, f) => tk.map((t) => { const p = P(t); return p ? f(t, p) : t; });
 
