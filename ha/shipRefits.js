@@ -37,13 +37,14 @@ function aaSlot(def, tk) {
   if (WEST.has(nat)) {
     if (mg.length && def.year >= 1930) opts.push({ id: "oerlikon", name: "20 mm Oerlikon replace the machine guns", desc: "The wartime standard: the .50 / .303 mountings are exchanged for single Oerlikon 20 mm cannon.",
       make: (t) => { const n = sumBarrels(mg); return addTok(dropIf(t, (x, p) => p && p.k === "A" && p.cal <= 12.7), aTok(20, 1, Math.max(2, Math.min(12, Math.round(n * 0.75))))); } });
-    if (m20 >= 4) opts.push({ id: "bofors", name: "Twin 40 mm Bofors replace Oerlikons", desc: "1943-44 refit: groups of three single 20 mm guns give way to power-operated twin 40 mm Bofors (or the British equivalent).",
-      make: (t) => { const k = Math.max(1, Math.floor(m20 / 3)); let left = k * 3; const out = []; for (const x of t) { const p = P(x); if (p && p.k === "A" && p.cal === 20 && left > 0) { const take = Math.min(left, p.m * p.b); left -= take; const rest = p.m * p.b - take; if (rest > 0) out.push(aTok(20, 1, rest)); } else out.push(x); } return addTok(out, aTok(40, 2, k)); } });
+    if (m20 >= 4) opts.push({ id: "bofors", name: "Twin 40 mm Bofors replace Oerlikons", desc: "1943-44 refit: ALL the single / twin 20 mm guns are taken off; one power-operated twin 40 mm Bofors (or the British equivalent) takes the place of every three of them.",
+      make: (t) => { const k = def.cls === "pt" ? 1 : Math.max(1, Math.ceil(m20 / 3)); return addTok(dropIf(t, (x, p) => p && p.k === "A" && p.cal === 20), aTok(40, 2, k)); } });
     if (def.cls !== "pt" && def.year >= 1911 && def.year <= 1945 && sumBarrels(aa.filter((p) => p.cal <= 20)) < 4 && !aa.some((p) => p.cal === 40)) opts.push({ id: "addlight", name: "Light AA added (20 mm Oerlikons)", desc: "Old hulls received single Oerlikons on bridge wings and amidships once the air threat was clear.",
       make: (t) => addTok(t, aTok(20, 1, def.cls === "ca" ? 8 : 4)) });
   } else if (nat === "germany") {
-    if (o20.length) opts.push({ id: "vierling", name: "2 cm Flakvierling 38 quad mounts", desc: "Single / twin 2 cm guns replaced by the four-barrel Flakvierling.",
-      make: (t) => { const n = Math.max(1, Math.ceil(m20 / 3)); return addTok(dropIf(t, (x, p) => p && p.k === "A" && p.cal === 20), aTok(20, 4, n)); } });
+    const small20 = o20.filter((p) => p.b < 4), n20 = small20.reduce((n, p) => n + p.m * p.b, 0);                          // quads (Flakvierling) are already what this option gives
+    if (small20.length) opts.push({ id: "vierling", name: "2 cm Flakvierling 38 quad mounts", desc: "Every single / twin 2 cm gun is taken off; one four-barrel Flakvierling takes the place of every three of them.",
+      make: (t) => { const n = Math.max(1, Math.ceil(n20 / 3)); return addTok(dropIf(t, (x, p) => p && p.k === "A" && p.cal === 20 && p.b < 4), aTok(20, 4, n)); } });
     if (def.cls !== "pt" && def.year >= 1936) opts.push({ id: "flak42", name: "3.7 cm Flak M42 twin added", desc: "A twin 3.7 cm gun on the new stabilised mount.", make: (t) => addTok(t, aTok(37, 2, def.cls === "ca" ? 2 : 1)) });
     if (def.cls === "pt" && def.year >= 1942) opts.push({ id: "flak37", name: "3.7 cm gun aft", desc: "The late S-boats carried a 3.7 cm gun on the afterdeck.", make: (t) => (t.some((x) => /^A37x/.test(x)) ? t : addTok(t, aTok(37, 1, 1))) });
   } else if (nat === "japan") {
