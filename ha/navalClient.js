@@ -134,7 +134,7 @@ export function createNavalClient(deps) {
       case "nv_msg": if (M) hud.pushFeed(msg.text, msg.color); return true;
       case "nv_sunk": if (M) { M.sunkBy = msg.by; M.tickets = msg.tickets; } return true;
       case "nv_respawn": if (M) { M.thrIdx = M.zeroIdx; M.hadAlive = true; } return true;
-      case "nv_denied": if (M) toast(msg.what === "torp" ? "Torpedoes: not loaded, or the target is outside the firing arc (PT: ahead; ships: broadside)." : "Missiles: no enemy ship in range / launchers empty / reloading.", "#facc15"); return true;
+      case "nv_denied": if (M) { if (msg.what === "missile") M.asmHold = false; } if (M) toast(msg.what === "torp" ? "Torpedoes: not loaded, or the target is outside the firing arc (PT: ahead; ships: broadside)." : "Missiles: no enemy ship near the sight inside the missile range, or the launchers are empty.", "#facc15"); return true;
       case "nv_match_end": if (M) endMatch(msg); return true;
       case "nv_left": {
         const err = msg.error;
@@ -439,16 +439,17 @@ export function createNavalClient(deps) {
   }
   function selectGroup(id) {
     if (!isLive() || !M.slots.some((s) => s.id === id && !s.use)) return;
-    if (M.grp !== id) { M.grp = id; M.fire1 = false; sendInput(true); }
+    if (M.grp !== id) { M.grp = id; M.fire1 = false; M.asmHold = false; sendInput(true); }
   }
   function useModule(id) { if (isLive()) send({ type: "nv_use", item: id }); }
   function fireSelected() {                                                 // torpedoes / missiles: one launch per click; guns fire while the button is held
     if (M.grp === "torp") send({ type: "nv_torp", ax: Math.round(M.aimX), az: Math.round(M.aimZ) });
-    else if (M.grp === "asm") send({ type: "nv_missile", ax: Math.round(M.aimX), az: Math.round(M.aimZ), lock: M.lockIdx });
+    else if (M.grp === "asm") { sendMissile(); M.asmHold = true; M.asmNext = performance.now() + 520; }     // hold the button / key: missiles keep leaving, one after another
     else { M.fire1 = true; M.fireOffAt = 0; M.fireSeq = ((M.fireSeq | 0) + 1) & 0xffff; sendInput(true); }     // a click is sent AT ONCE (and counted: a very short click still makes the server fire)
   }
   // releasing the trigger: keep the request alive a few frames so a quick tap is never shorter than one network update
-  function releaseFire() { if (M && M.fire1) M.fireOffAt = performance.now() + 110; }
+  function sendMissile() { send({ type: "nv_missile", ax: Math.round(M.aimX), az: Math.round(M.aimZ), lock: M.lockIdx }); }
+  function releaseFire() { if (M) { M.asmHold = false; if (M.fire1) M.fireOffAt = performance.now() + 110; } }
   function cycleAmmo() {
     const g = M.grp;
     const l = M.me && M.me.am && M.me.am[g];
@@ -885,7 +886,7 @@ export function createNavalClient(deps) {
     const fl = mm.fl || null;
     if (W.torp) rows.push({ k: "Torpedoes", v: `${mm.tl != null ? mm.tl : W.torp.tubes}/${W.torp.tubes}${mm.tt > 0 ? ` • ${Math.ceil(mm.tt)} s` : ""}`, c: (mm.tl === 0 ? "bad" : (mm.tt > 0 ? "cd" : "rdy")) });
     const nA = W.asm.reduce((n, a) => n + a.count, 0);
-    if (nA > 0) rows.push({ k: "Missiles", v: `${mm.ml != null ? mm.ml : nA}/${nA}${mm.mc > 0 ? ` • ${Math.ceil(mm.mc)} s` : ""}`, c: (mm.ml === 0 ? "bad" : (mm.mc > 0 ? "cd" : "rdy")) });
+    if (nA > 0) rows.push({ k: "Missiles", v: `${mm.ml != null ? mm.ml : nA}/${nA}${mm.mc > 1.5 ? ` • ${Math.ceil(mm.mc)} s` : ""}`, c: (mm.ml === 0 ? "bad" : (mm.mc > 1.5 ? "cd" : "rdy")) });
     if (fl) {
       const holes = fl.h.reduce((a, b) => a + b, 0);
       const alivePr = fl.p.toString(2).split("1").length - 1;
@@ -902,7 +903,7 @@ export function createNavalClient(deps) {
       const o = { key: s.key, name: s.name, icon: s.icon, sel: !s.use && M.grp === s.id, sub: "", state: "rdy", prog: 0 };
       if (s.kind === "gun") o.sub = s.id === "aa" ? `${M.groupCal[s.id]} mm` : `${M.groupCal[s.id]} mm • ${ammoName(s.id)}`;
       else if (s.id === "torp") { const tl = mm.tl != null ? mm.tl : W.torp.tubes; o.sub = `${tl}/${W.torp.tubes}`; if (tl === 0) o.state = "bad"; else if (mm.tt > 0) { o.state = "cd"; o.sub += ` • ${Math.ceil(mm.tt)}s`; } }
-      else if (s.id === "asm") { const ml = mm.ml != null ? mm.ml : nA; o.sub = `${ml}/${nA}`; if (ml === 0) o.state = "bad"; else if (mm.mc > 0) { o.state = "cd"; o.sub += ` • ${Math.ceil(mm.mc)}s`; } }
+      else if (s.id === "asm") { const ml = mm.ml != null ? mm.ml : nA; o.sub = `${ml}/${nA}`; if (ml === 0) o.state = "bad"; else if (mm.mc > 1.5) { o.state = "cd"; o.sub += ` • ${Math.ceil(mm.mc)}s`; } }
       else if (s.id === "repair") {
         if (!md[0]) { o.state = "off"; o.sub = "not fitted"; }
         else { const kits = fl ? fl.k : 5; o.sub = `${kits} left`; if (fl && fl.rp >= 0) { o.state = "run"; o.prog = fl.rp / 100; o.sub = `repairing ${fl.rp}%`; } else if (kits <= 0) o.state = "bad"; }
@@ -928,7 +929,7 @@ export function createNavalClient(deps) {
         const T = W.torp, tl = mm.tl != null ? mm.tl : T.tubes, pr = mm.tt > 0 ? clamp(1 - mm.tt / Math.max(1, T.reload), 0, 1) * 100 : -1;
         for (let i = 0; i < T.tubes; i++) units.push(i < tl ? { s: 0, p: -1 } : { s: 100, p: pr });
       } else if (alive && g === "asm" && nA > 0) {
-        const ml = mm.ml != null ? mm.ml : nA, pr = mm.mc > 0 ? clamp(1 - mm.mc / Math.max(1, W.asmReload || 7), 0, 1) * 100 : -1;
+        const ml = mm.ml != null ? mm.ml : nA, pr = mm.mc > 1.5 ? clamp(1 - mm.mc / Math.max(1, W.asmReload || 7), 0, 1) * 100 : -1;
         for (let i = 0; i < nA; i++) units.push(i < ml ? { s: 0, p: -1 } : { s: 100, p: i === ml ? pr : -1 });
       }
       hud.setUnits(units, key + ":" + units.length);
@@ -1063,6 +1064,7 @@ export function createNavalClient(deps) {
     tickShipSkins(M.t);
     if (!M.loadedSent && M.frames > 4) { M.loadedSent = true; send({ type: "nv_client_loaded" }); }
     if (M.myVis && !M.myVis.alive) M.rudStage = 0;
+    if (M.asmHold && M.grp === "asm" && nowMs >= (M.asmNext || 0)) { M.asmNext = nowMs + 520; sendMissile(); }
     if (M.fire1 && M.fireOffAt && nowMs >= M.fireOffAt) { M.fire1 = false; M.fireOffAt = 0; sendInput(true); }
     if (!M.ended) { M.rud = currentRudder(); sendInput(false); }
     for (const v of M.ships.values()) updateShip(v, dt, nowMs);
