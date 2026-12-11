@@ -16,7 +16,7 @@ import { SHIP_SKINS, SKIN_BY_ID, skinPrice } from "./shipSkins.js";
 import { magOf } from "./shipMags.js";
 import { elevTable, elevFromTable, solveElevation, stepShell, penFactor } from "./ballistics.js";
 import {
-  createFlood, stepFlood, addHole, addTorpedoHole, holeFromHit, torpedoHoleSize, maybeBreakProp, propsAlive, startKit, startPump, canUseKit, canUsePump, rearmFlood, resupplyFlood, deckFrac, missileHoleSize, snapFlood, FLOOD
+  createFlood, stepFlood, addHole, addTorpedoHole, holeFromHit, ricochetChance, impactCos, torpedoHoleSize, maybeBreakProp, propsAlive, startKit, startPump, canUseKit, canUsePump, rearmFlood, resupplyFlood, deckFrac, missileHoleSize, snapFlood, FLOOD
 } from "./shipFlood.js";
 import {
   ensureShipItemProfile, defaultLoadout, sanitizeLoadout, botLoadout, shellOf, listShipItems, findShipItem, isShipItemUnlocked, isShipItemOwned, applyShipItemXp, AMMO_TYPES
@@ -424,10 +424,17 @@ export function createNavalModule(ctx) {
     markDirty();
   }
 
+  /** unit flight direction of a shell in the SHIP frame (x port, z bow) */
+  function dirInShip(s, t) {
+    const vh = Math.hypot(s.vx, s.vy, s.vz) || 1, sh = Math.sin(t.st.hdg), ch = Math.cos(t.st.hdg);
+    return [(s.vx * ch - s.vz * sh) / vh, s.vy / vh, (s.vx * sh + s.vz * ch) / vh];
+  }
   function hitDamage(shell, tgt, hit) {
     const d = tgt.def;
     const superstructure = hit.hFrac > 0.58;
-    const armor = d.armor * (superstructure ? 0.3 : 1);
+    // an angled plate is thicker along the shell's path: the armour counts for more the more the target is angled to the shooter
+    const cosN = impactCos(d, { localZ: hit.localZ, y: hit.y, dir: dirInShip(shell, tgt) });
+    const armor = d.armor * (superstructure ? 0.3 : 1) * Math.min(2.4, Math.pow(1 / cosN, 0.85));
     let dmg = shell.dmg, k;
     if (shell.ap) {
       k = armourDamageMult(shell.pen, armor, "ap");
@@ -455,6 +462,12 @@ export function createNavalModule(ctx) {
     if (pb >= 0) match.ev.push(["pb", t.netIdx, pb]);
     return h ? 0 : -1;
   }
+  /** angled targets bounce shells: roll the ricochet for a shell that reached the hull (see ricochetChance in shipFlood.js) */
+  function ricochetRoll(t, s, hit) {
+    const vh = Math.hypot(s.vx, s.vy, s.vz) || 1, dir = dirInShip(s, t);
+    const rc = ricochetChance(t.def, { cal: s.cal, ap: s.ap, pen: s.pen0, vr: vh / s.v0, dir, localZ: hit.localZ, localX: hit.localX, y: hit.y });
+    return rnd() < rc.p;
+  }
   function stepShells(match, now, dt) {
     const Wy = match.waterY;
     const alive = [];
@@ -472,8 +485,9 @@ export function createNavalModule(ctx) {
         if (!hit) continue;
         const r = hitDamage(s, t, hit);
         const hx = ox + (s.x - ox) * hit.t, hy = oy + (s.y - oy) * hit.t, hz = oz + (s.z - oz) * hit.t;
-        const fk = floodHit(match, t, s, hit, hy, now);
-        if (fk === 6) r.dmg = Math.round(r.dmg * 0.25);                                   // ricochet: a glancing blow off the plating
+        const ric = now >= t.spawnShield && ricochetRoll(t, s, hit);
+        const fk = ric ? 6 : floodHit(match, t, s, hit, hy, now);
+        if (fk === 6) r.dmg = Math.round(r.dmg * 0.15);                                   // ricochet: a glancing blow off the plating, no hole
         const dealt = damageShip(match, t, owner, r.dmg, now, "gun");
         if (dealt > 0 && owner) { t.lastAtk = owner.id; t.lastAtkAt = now; }
         match.ev.push(["ht", r1(hx), r1(hy), r1(hz), fk === 6 ? 6 : (r.k < 0.1 ? 3 : (r.crit ? 4 : (s.cal >= 100 ? 2 : 1))), s.cal, t.netIdx, s.id]);
@@ -597,12 +611,14 @@ export function createNavalModule(ctx) {
   const spottedBy = (e, team, now) => e.spotUntil[team] > now;
   /** Does this missile's seeker pick the ship out? Decided ONCE per (missile, ship). Big ships are almost always found; PT boats and other small craft
    *  give a tiny return in the clutter and are mostly ignored - the missile then flies on and misses (nothing makes it hit afterwards). */
+  /** 1 = the target shows its broadside to (fx,fz), 0 = it is bow-on / stern-on (the narrowest, hardest target) */
+  function aspectOf(fx, fz, t) { return Math.abs(Math.sin(wrapPi(t.st.hdg - Math.atan2(t.st.x - fx, t.st.z - fz)))); }
   function seekerSees(m, o) {
     if (!m.sees) m.sees = new Map();
     let v = m.sees.get(o.id);
     if (v === undefined) {
       const len = o.def.length, bonus = m.spec.guid === "ir" ? 0.1 : 0;
-      const p = clamp((len - 22) / 70 + bonus, 0.04, 0.96);
+      const p = clamp((len - 22) / 70 + bonus, 0.04, 0.96) * (0.72 + 0.28 * aspectOf(m.x, m.z, o));        // a ship seen end-on returns less: harder for the seeker to pick out
       v = rnd() < p; m.sees.set(o.id, v);
     }
     return v;
@@ -1036,7 +1052,7 @@ export function createNavalModule(ctx) {
       lp = leadPoint(st.x, st.z, tgt.st.x, tgt.st.z, tv.x * under, tv.z * under, v);
       if (now >= ai.errAt) {
         ai.errAt = now + 900 + rnd() * 900;
-        const mag = (1.15 - ai.skill) * (10 + Math.min(dT, 9000) * 0.012);
+        const mag = (1.15 - ai.skill) * (10 + Math.min(dT, 9000) * 0.012) * (1 + 1.1 * Math.pow(1 - aspectOf(st.x, st.z, tgt), 1.5));     // an angled / end-on target is harder to hit
         ai.errX = gauss() * mag; ai.errZ = gauss() * mag;
       }
       inp.ax = lp.x + ai.errX; inp.az = lp.z + ai.errZ;
