@@ -185,6 +185,7 @@ const ALLOWED_CLIENT_FILES = new Set([
   "shipRefits.js",
   "shipSkinPaint.js",
   "shipFlags.js",
+  "shipGunsReal.js",
   "shipFlagMesh.js",
   "ballistics.js",
   "shipLayout.js",
