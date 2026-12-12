@@ -1,7 +1,7 @@
 // =========================================================================
 // ha/studioScene.js — HEAVY AIR "Cinema Studio": the pure scene engine (no DOM, no three.js, no audio).
 //
-// A scene is plain JSON: a map + weather, up to MAX_ENT vehicles (aircraft / ships) that follow routes, timed actions (guns, missiles, flares, explosions ...),
+// A scene is plain JSON: a map + weather + time of day, up to MAX_ENT vehicles (aircraft / ships) that follow routes, timed actions (guns, missiles, flares, explosions ...),
 // up to 3 cameras (free keyframes / follow-and-alternate / orbit) and a cut list that says which camera is live when.
 //
 // EVERYTHING that moves is simulated with the game's OWN physics, driven by a bot-like pilot:
@@ -10,7 +10,7 @@
 //   * ships    : navalPhysics.js stepShipKinematics (engine telegraph, rudder, turning circle, speed bleed, shoals) + the sea field of the map.
 // The whole scene is pre-simulated at 30 Hz into tracks, so the film is a pure function of the clock T: scrub, rewind, edit and replay freely.
 // =========================================================================
-import { AIRCRAFT, MAPS, getMapDef, sampleSurfaceHeight, stepFlightKinematics, quatFromHeading, quatNormalize, HA_CONFIG } from "./catalog.js";
+import { AIRCRAFT, MAPS, getMapDef, sampleSurfaceHeight, stepFlightKinematics, quatFromHeading, quatNormalize, HA_CONFIG, TIME_OF_DAY } from "./catalog.js";
 import { SHIPS } from "./ships.js";
 import { createCombat, bombFall, MISSILE_SPEED as MSP } from "./studioCombat.js";
 import { createShipState, stepShipKinematics, getSeaField, mapHasSea, toKnots } from "./navalPhysics.js";
@@ -55,7 +55,7 @@ export function newCamera(i) {
     orbit: { ent: null, radius: 90, height: 25, speed: 12, start: 0 } };
 }
 export function newScene(mapId = "midway_atoll") {
-  return { v: STUDIO_VERSION, name: "Nova cena", map: mapId, weather: "clear", duration: 30, loop: false, fadeIn: 0.6, fadeOut: 0.6, letterbox: 0,
+  return { v: STUDIO_VERSION, name: "Nova cena", map: mapId, weather: "clear", time: "noon", duration: 30, loop: false, fadeIn: 0.6, fadeOut: 0.6, letterbox: 0,
     ents: [], cams: [newCamera(0), newCamera(1), newCamera(2)], cuts: [{ t: 0, cam: 0, trans: "cut", dur: 0.5 }], actions: [] };
 }
 export function newEntity(kind, type, x, z, hdgDeg = 0) {
@@ -106,6 +106,7 @@ export function sanitizeScene(src) {
   s.name = String(src.name || "Cena").slice(0, 60);
   s.map = MAPS[src.map] ? src.map : s.map;
   s.weather = WEATHERS.includes(src.weather) ? src.weather : "clear";
+  s.time = typeof src.time === "string" && TIME_OF_DAY[src.time] ? src.time : "noon";      // scenes saved before the time of day existed play at noon
   s.duration = clamp(num(src.duration, 30), 2, MAX_DURATION);
   s.loop = Boolean(src.loop);
   s.fadeIn = clamp(num(src.fadeIn, 0.6), 0, 5); s.fadeOut = clamp(num(src.fadeOut, 0.6), 0, 5); s.letterbox = clamp(num(src.letterbox, 0), 0, 0.2);
