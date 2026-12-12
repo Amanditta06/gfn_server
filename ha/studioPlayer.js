@@ -22,7 +22,7 @@ export function createStudioPlayer({ world, SFX, engineProfile, createFx } = {})
   const makeFx = createFx || createNavalFx;
   const scene3 = world.getScene();
   let S = null, sim = null, resolved = null;
-  let mapId = null, weather = null, fx = null, wl = 0;
+  let mapId = null, weather = null, tod = null, fx = null, wl = 0;
   const V = new Map();                         // entity id -> runtime vehicle
   const planes = [], frame = { st: 0, planes, missiles: [], events: [], bases: undefined };
   const camOut = { x: 0, y: 200, z: 0, lx: 0, ly: 100, lz: 100, roll: 0, fov: 55 };
@@ -77,10 +77,10 @@ export function createStudioPlayer({ world, SFX, engineProfile, createFx } = {})
   }
 
   function ensureWorld(scene) {
-    if (mapId !== scene.map || weather !== scene.weather) {
+    if (mapId !== scene.map || weather !== scene.weather || tod !== (scene.time || "noon")) {
       const mapChanged = mapId !== scene.map;
-      world.setMap(scene.map, scene.weather);
-      mapId = scene.map; weather = scene.weather; wl = waterLevel(scene.map);
+      world.setMap(scene.map, scene.weather, scene.time || "noon");
+      mapId = scene.map; weather = scene.weather; tod = scene.time || "noon"; wl = waterLevel(scene.map);
       if (mapChanged) { if (fx) { try { fx.dispose(); } catch (e) { /* ignore */ } fx = null; } try { fx = makeFx(scene3, { waterY: wl }); } catch (e) { console.warn("[studio] naval fx unavailable", e); fx = null; } }
       hardReset();
     }
@@ -472,7 +472,7 @@ export function createStudioPlayer({ world, SFX, engineProfile, createFx } = {})
     try { world.setDebugCamera(null); world.resetMatch(); } catch (e) { /* ignore */ }
     debugSet = false; silence();
     try { shellGeo.dispose(); bombGeo.dispose(); misGeo.dispose(); noseGeo.dispose(); } catch (e) { /* ignore */ }
-    S = null; sim = null; mapId = null; weather = null;
+    S = null; sim = null; mapId = null; weather = null; tod = null;
   }
 
   return { setScene, seek, step, dispose, rebuildMarkers: buildMarkers, setMarkersEnabled, silence,
