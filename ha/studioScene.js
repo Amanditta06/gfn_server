@@ -10,7 +10,7 @@
 //   * ships    : navalPhysics.js stepShipKinematics (engine telegraph, rudder, turning circle, speed bleed, shoals) + the sea field of the map.
 // The whole scene is pre-simulated at 30 Hz into tracks, so the film is a pure function of the clock T: scrub, rewind, edit and replay freely.
 // =========================================================================
-import { AIRCRAFT, MAPS, getMapDef, sampleSurfaceHeight, stepFlightKinematics, quatFromHeading, quatNormalize, HA_CONFIG, TIME_OF_DAY } from "./catalog.js";
+import { AIRCRAFT, MAPS, getMapDef, sampleSurfaceHeight, stepFlightKinematics, quatFromHeading, quatNormalize, quatMultiply, quatFromAxisAngle, quatRotateVec, HA_CONFIG, TIME_OF_DAY } from "./catalog.js";
 import { SHIPS } from "./ships.js";
 import { createCombat, bombFall, MISSILE_SPEED as MSP } from "./studioCombat.js";
 import { createShipState, stepShipKinematics, getSeaField, mapHasSea, toKnots } from "./navalPhysics.js";
@@ -122,6 +122,10 @@ export function sanitizeScene(src) {
       hdg: num(e.hdg, 0) % 360, spd: clamp(num(e.spd, lim.max * 0.6), 0, e.kind === "air" ? lim.dive : lim.max), t0: clamp(num(e.t0, 0), 0, MAX_DURATION), loop: Boolean(e.loop),
       route: (Array.isArray(e.route) ? e.route.slice(0, MAX_WP) : []).filter((w) => w && typeof w === "object").map((w) => cleanWp(w, e.kind, lim)) };
     if (e.thr0 != null && Number.isFinite(e.thr0)) o.thr0 = clamp(e.thr0, 0, 1);
+    if (e.kind === "air") {                                                    // starting attitude (degrees): pitch + = nose up, roll + = right wing down. Ships: heading only
+      if (Number.isFinite(e.pitch) && e.pitch) o.pitch = clamp(e.pitch, -89, 89);
+      if (Number.isFinite(e.roll) && e.roll) { let r = e.roll % 360; if (r > 180) r -= 360; if (r <= -180) r += 360; o.roll = r; }
+    }
     if (e.ai && typeof e.ai === "object" && (e.ai.mode === "attack" || e.ai.mode === "chase")) o.ai = cleanAi(e.ai, e.kind);
     s.ents.push(o);
   }
@@ -162,9 +166,14 @@ export function sceneFromJSON(text) { return sanitizeScene(JSON.parse(text)); }
 
 // ------------------------------------------------------------------------------------------------ vehicles: the real physics, driven like a bot
 // A flight state with every field stepFlightKinematics reads, initialised like the server's airborne spawn.
-export function makeFlightState(def, x, y, z, hdgRad, speed, throttle, gearDown = false) {
-  const fx = Math.sin(hdgRad), fz = Math.cos(hdgRad);
-  return { x, y, z, vx: fx * speed, vy: 0, vz: fz * speed, q: quatNormalize(quatFromHeading(hdgRad)), throttle, onGround: false, landStatus: "air", gearDown, gearRetractable: !(def.shape === "biplane" || def.shape === "triplane"),
+export function makeFlightState(def, x, y, z, hdgRad, speed, throttle, gearDown = false, pitchRad = 0, rollRad = 0) {
+  // attitude = heading (about +y), then pitch (nose up = a NEGATIVE turn about the body x axis, +x = left wing), then roll (about the nose, + = right wing down)
+  let q = quatFromHeading(hdgRad);
+  if (pitchRad) q = quatMultiply(q, quatFromAxisAngle(1, 0, 0, -pitchRad));
+  if (rollRad) q = quatMultiply(q, quatFromAxisAngle(0, 0, 1, rollRad));
+  q = quatNormalize(q);
+  const f = quatRotateVec(q, 0, 0, 1);                                        // the aircraft starts flying along its nose
+  return { x, y, z, vx: f.x * speed, vy: f.y * speed, vz: f.z * speed, q, throttle, onGround: false, landStatus: "air", gearDown, gearRetractable: !(def.shape === "biplane" || def.shape === "triplane"),
     angVel: { p: 0, r: 0, y: 0 }, engSide: 0, parts: { wingL: 100, wingR: 100, tail: 100, engine: 100 }, fires: { wingL: 0, wingR: 0, tail: 0, engine: 0 }, flapStage: 0, flapL: 0, flapR: 0, flapBrokenL: false, flapBrokenR: false,
     abOn: false, brk: 0, wbk: 0, noseOver: 0, noseOverT: 0, tipStress: 0, propBroken: false, tipLuck: 1, cobraT: 0, cobraCool: 0, touchT: 0, liftGrace: 0, stalling: 0, stallDropSign: 1, manualRollBlend: 0,
     gForce: 1, gBlack: 0, gRed: 0, glocTimer: 0, peakG: 1, bombs: 0, gunMassKg: 0, input: null };
@@ -183,7 +192,7 @@ function makeAir(ent, scene, N, warn, view, combat) {
   const def = AIRCRAFT[ent.type], lim = speedLimits("air", ent.type);
   const route = ent.route, hdg0 = ent.hdg * D2R;
   const tr = trackAlloc(N, true); tr.t0 = ent.t0; tr.kind = "air"; tr.crashAt = -1; tr.crashKind = "";
-  const st = makeFlightState(def, ent.x, ent.y, ent.z, hdg0, clamp(ent.spd, 0, lim.dive), ent.thr0 != null ? ent.thr0 : clamp(ent.spd / lim.max, 0.2, 1), false);
+  const st = makeFlightState(def, ent.x, ent.y, ent.z, hdg0, clamp(ent.spd, 0, lim.dive), ent.thr0 != null ? ent.thr0 : clamp(ent.spd / lim.max, 0.2, 1), false, (ent.pitch || 0) * D2R, (ent.roll || 0) * D2R);
   st.gearDown = !st.gearRetractable;                                                   // fixed-gear airframes always have the wheels out, like in a match
   let wi = 0, thrI = st.throttle, stallRun = 0, stallWarned = false, lastN = N, done = false;
   // Engine / speed orders: the vehicle starts with the entity's own setting; each waypoint's setting takes effect AFTER it is captured, and the
