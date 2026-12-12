@@ -6,14 +6,18 @@
 // Everything is local to the browser: it never sends anything to the server. Waypoints, routes and camera markers exist ONLY in the editor views;
 // the program view and the recording mode never draw them (and "Marcações" hides them in the editor too).
 // =========================================================================
-import { AIRCRAFT, MAPS, WEATHER, TIME_LIST, getMapDef, sampleTerrainHeight } from "./catalog.js";
+import { AIRCRAFT, MAPS, WEATHER, TIME_LIST, HA_CONFIG, getMapDef, sampleTerrainHeight } from "./catalog.js";
 import { SHIPS, SHIP_LIST } from "./ships.js";
+import { getSeaField, shipMargin } from "./navalPhysics.js";
 import * as SC from "./studioScene.js";
 import { createStudioPlayer } from "./studioPlayer.js";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const LS_SCENES = "haStudioScenes_v1", LS_AUTO = "haStudioAuto_v1";
+const LS_SCENES = "haStudioScenes_v1", LS_AUTO = "haStudioAuto_v1", LS_CAMSPD = "haStudioCamSpd_v1";
+// free-camera speed steps (m/s): the - / + buttons and the [ ] keys walk this list, the mouse wheel changes it smoothly. Shift = x4, hold C = x0.25 (precision)
+const CAM_SPD_STEPS = [2, 5, 10, 20, 35, 50, 75, 100, 150, 200, 300, 500, 800, 1200, 2000, 3500, 6000];
+const CAM_SPD_MIN = 2, CAM_SPD_MAX = 6000;
 const NAT = { usa: "🇺🇸 EUA", germany: "🇩🇪 Alemanha", ussr: "🇷🇺 URSS", britain: "🇬🇧 Reino Unido", japan: "🇯🇵 Japão", china: "🇨🇳 China", france: "🇫🇷 França", italy: "🇮🇹 Itália", sweden: "🇸🇪 Suécia", israel: "🇮🇱 Israel" };
 const ACT_LABEL = { fire: "🔫 Tiro (canhões)", missile: "🚀 Míssil", flare: "✨ Flares", blast: "💥 Explosão no mapa", destroy: "☠ Destruir veículo", burn: "🔥 Incêndio / fumaça", bomb: "💣 Bomba(s)" };
 const ACT_COL = { fire: "#fbbf24", missile: "#f87171", flare: "#fde68a", blast: "#fb923c", destroy: "#ef4444", burn: "#f97316", bomb: "#a3e635" };
@@ -167,6 +171,7 @@ export function createCinemaStudio(deps = {}) {
       <button class="b sm ${st.marks ? "on" : ""}" data-a="marks" title="Mostra / esconde waypoints, rotas e marcações de câmera (tecla H). Na vista PROGRAMA e na gravação nunca aparecem.">👁 Marcações</button>
       <button class="b sm ${st.showMap ? "on" : ""}" data-a="map" title="Mapa 2D">🗺 Mapa</button>
       <button class="b sm" data-a="undo" title="Ctrl+Z">↶</button><button class="b sm" data-a="redo" title="Ctrl+Y">↷</button>
+      <span class="chip" title="Velocidade da câmera livre (m/s). Botões - / +, teclas [ e ], ou roda do mouse. Shift = 4x mais rápido, segurar C = 4x mais lento.">🎥 <button class="b sm" data-a="camspd" data-v="-1">−</button><input type="number" data-a="camspdin" id="stCamSpd" value="${Math.round(st.fly.spd)}" min="${CAM_SPD_MIN}" max="${CAM_SPD_MAX}" step="1" style="width:62px">m/s<button class="b sm" data-a="camspd" data-v="1">+</button></span>
       <span style="flex:1"></span>
       <button class="b grn" data-a="rec" title="Esconde TODA a interface e toca a cena do início ao fim (contagem de 3 s) para você gravar a tela. ESC cancela.">⏺ MODO GRAVAÇÃO</button>
       <button class="b red" data-a="close">✕ Sair</button>`;
@@ -259,6 +264,7 @@ export function createCinemaStudio(deps = {}) {
       <div class="row r2"><button class="b ${k === "air" ? "on" : ""}" data-a="newkind" data-v="air">✈ Avião</button><button class="b ${k === "ship" ? "on" : ""}" data-a="newkind" data-v="ship">🚢 Navio</button></div>
       <div class="row r2">${field("Nação", `<select data-a="newnat">${nats.map((n) => opt(n, st.newNat, NAT[n] || n)).join("")}</select>`)}${field("Modelo", `<select data-a="newtype">${types.map((d) => opt(d.id, st.newType, `T${d.tier} ${d.name}`)).join("")}</select>`)}</div>
       <div class="row r2"><button class="b grn" data-a="place" title="Clique no mapa para posicionar">📍 Posicionar no mapa</button><button class="b" data-a="addcenter">Adicionar no centro</button></div>
+      <button class="b" data-a="addcam" style="width:100%" title="${k === "air" ? "O avião nasce exatamente na posição da câmera, com o rumo, a arfagem e a rolagem dela." : "O navio nasce na linha do mar, embaixo da câmera, apontando para onde ela olha (só o rumo)."}">🎥 Adicionar na posição da câmera</button>
       ${k === "ship" && !MAPS[s.map].waterLevel && MAPS[s.map].waterLevel !== 0 ? `<div class="warn">Este mapa não tem mar: escolha um mapa 🌊 para usar navios.</div>` : ""}</div>`;
     const list = `<div class="box"><h4>VEÍCULOS</h4>${s.ents.length ? s.ents.map((e) => `<div class="li ${st.sel && st.sel.type === "ent" && st.sel.id === e.id ? "sel" : ""}" data-a="selent" data-id="${e.id}"><span class="dot" style="background:${teamCol(e.team)}"></span><span class="nm">${e.kind === "air" ? "✈" : "🚢"} ${esc(entName(e))}</span><span class="mut">${e.route.length} wp</span></div>`).join("") : `<div class="mut">Nenhum veículo ainda.</div>`}</div>`;
     const e = selEnt();
@@ -285,6 +291,7 @@ export function createCinemaStudio(deps = {}) {
       ${field("Modelo", `<select data-f="ent|${id}|type">${typesAll.map((d) => opt(d.id, e.type, `T${d.tier} ${d.name}`)).join("")}</select>`)}
       <div class="row r3">${field("X (m)", num(`ent|${id}|x`, e.x, 'step="50"'))}${field("Z (m)", num(`ent|${id}|z`, e.z, 'step="50"'))}${e.kind === "air" ? field("Altitude (m)", num(`ent|${id}|y`, e.y, 'step="50"')) : field("Aparece em (s)", num(`ent|${id}|t0`, e.t0, 'step="0.5" min="0"'))}</div>
       <div class="row r3">${field("Rumo (°)", num(`ent|${id}|hdg`, e.hdg, 'step="5"'))}${field(`Vel. inicial (${u})`, num(`ent|${id}|spd`, disp(e.spd), `step="10" min="0" max="${disp(e.kind === "air" ? lim.dive : lim.max)}"`))}${e.kind === "air" ? field("Aparece em (s)", num(`ent|${id}|t0`, e.t0, 'step="0.5" min="0"')) : `<label>&nbsp;<span class="mut">máx ${disp(lim.max)} ${u}</span></label>`}</div>
+      ${e.kind === "air" ? `<div class="row r2">${field("Arfagem inicial (°, + = nariz p/ cima)", num(`ent|${id}|pitch`, e.pitch || 0, 'step="5" min="-89" max="89"'))}${field("Rolagem inicial (°, + = asa direita p/ baixo)", num(`ent|${id}|roll`, e.roll || 0, 'step="5" min="-180" max="180"'))}</div>` : ""}
       <div class="row r2">${field("Motor inicial % (vazio = automático p/ vel.)", `<input type="number" data-f="ent|${id}|thr0" value="${e.thr0 != null ? Math.round(e.thr0 * 100) : ""}" min="0" max="100" step="5" placeholder="auto">`)}<label>&nbsp;<span class="mut">Cada waypoint muda o motor/velocidade DEPOIS de capturado, de forma gradual.</span></label></div>
       ${e.kind === "air" ? `<div class="mut">Limites reais: máx ${disp(lim.max)} ${u} (mergulho ${disp(lim.dive)}) · stall ≈ ${disp(lim.stall)} ${u}. Abaixo do stall ou subindo reto com pouca potência o avião ESTOLA, como na partida.</div>` : `<div class="mut">Máx ${disp(lim.max)} ${u}. A velocidade real segue aceleração, leme e círculo de giro do navio.</div>`}
       <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-f="ent|${id}|loop" ${e.loop ? "checked" : ""}>repetir a rota em loop</label></div>
@@ -368,7 +375,7 @@ export function createCinemaStudio(deps = {}) {
     if (st.tool === "wp") h = "➕ <b>Waypoints:</b> clique no mapa para adicionar à rota do veículo selecionado. Esc volta a selecionar.";
     else if (st.tool === "place") h = "📍 Clique no mapa para posicionar o veículo. Esc cancela.";
     else if (st.tool === "pick") h = "🎯 Clique no mapa para escolher o ponto.";
-    else if (st.view === "free") h = "Vista livre: <b>botão direito + mouse</b> gira, <b>WASD / Q E</b> move (Shift acelera, roda = velocidade). Posicione e use <b>🔑 Key</b>.";
+    else if (st.view === "free") h = `Vista livre: <b>botão direito + mouse</b> gira, <b>WASD / Q E</b> move a <b>${Math.round(st.fly.spd)} m/s</b> (<b>[ ]</b> / roda = velocidade, Shift = 4x, segurar <b>C</b> = devagar). Posicione e use <b>🔑 Key</b>.`;
     else if (st.view === "prog") h = "Vista PROGRAMA = exatamente o que a gravação mostra (sem marcações).";
     hintEl.innerHTML = h; hintEl.style.display = h && !st.rec ? "block" : "none";
   }
@@ -452,6 +459,30 @@ export function createCinemaStudio(deps = {}) {
     if (st.newKind === "ship" && st.scene.map && !(MAPS[st.scene.map].waterLevel != null)) { toast("Este mapa não tem mar.", "#fbbf24"); }
     const e = SC.newEntity(st.newKind, st.newType, x, z, 0); st.scene.ents.push(e); st.sel = { type: "ent", id: e.id }; st.tab = "ents"; commit(); return entById(e.id);
   }
+  /** new vehicle at the camera on screen (free view, or the camera being previewed): aircraft take its position and its whole attitude
+   *  (heading, pitch, roll); ships sit on the sea under it and only take the heading. */
+  function addEntityAtCamera() {
+    const c = viewCam(st.T); if (!c) return;
+    const dx = c.lx - c.x, dy = c.ly - c.y, dz = c.lz - c.z, hl = Math.hypot(dx, dz);
+    const yawDeg = Math.round(((Math.atan2(dx, dz) * 180 / Math.PI) % 360 + 360) % 360 * 10) / 10;
+    const pitchDeg = Math.round(Math.atan2(dy, hl || 1e-6) * 180 / Math.PI * 10) / 10;
+    const half = HA_CONFIG.mapHalfSize, x = Math.round(clamp(c.x, -half, half)), z = Math.round(clamp(c.z, -half, half));
+    if (st.newKind === "ship") {
+      try { const f = getSeaField(st.scene.map), d = SHIPS[st.newType]; if (f && d && f.dist(x, z) < shipMargin(d)) toast("A câmera está sobre terra ou água rasa: o navio pode ficar encalhado.", "#fbbf24"); } catch (e) { /* ignore */ }
+    }
+    const e = addEntity(x, z); if (!e) return;
+    e.hdg = yawDeg;
+    if (e.kind === "air") {
+      let y = c.y;
+      const ground = Math.max(sampleTerrainHeight(x, z, st.scene.map), getMapDef(st.scene.map).waterLevel != null ? getMapDef(st.scene.map).waterLevel : -1e9);
+      if (y < ground + 15) { y = ground + 30; toast("A câmera estava rente ao chão: o avião foi colocado 30 m acima do terreno.", "#fbbf24"); }
+      e.y = Math.round(y);
+      e.pitch = Math.max(-89, Math.min(89, pitchDeg));
+      e.roll = Math.round(-(c.roll || 0) * 10) / 10;                     // camera roll + = the image banks left; aircraft roll + = right wing down
+    }
+    commit(); renderPanel();
+    toast(e.kind === "air" ? `Avião na câmera: rumo ${e.hdg}°, arfagem ${e.pitch || 0}°, rolagem ${e.roll || 0}°, ${e.y} m.` : `Navio na câmera: rumo ${e.hdg}°.`, "#86efac");
+  }
   const lastSpeedFor = (e) => (e.route.length ? e.route[e.route.length - 1].spd : e.spd);
   function addWaypoint(e, x, z) {
     if (e.route.length >= SC.MAX_WP) { toast("Máximo de waypoints.", "#fbbf24"); return; }
@@ -517,6 +548,8 @@ export function createCinemaStudio(deps = {}) {
       case "newkind": st.newKind = v; st.newNat = ""; st.newType = ""; renderPanel(); break;
       case "place": if (st.newType) { st.tool = "place"; st.showMap = true; renderPanel(); } break;
       case "addcenter": addEntity(st.mapView.cx, st.mapView.cz); break;
+      case "addcam": addEntityAtCamera(); break;
+      case "camspd": stepCamSpeed(parseFloat(v) || 1); break;
       case "selent": st.sel = { type: "ent", id }; st.tab = "ents"; renderPanel(); drawAll(); break;
       case "delent": st.sel = { type: "ent", id }; deleteSelection(); break;
       case "dup": { const e = entById(id); if (e && st.scene.ents.length < SC.MAX_ENT) { const c = JSON.parse(JSON.stringify(e)); c.id = "e" + Math.random().toString(36).slice(2, 8); c.x += 200; c.z += 200; c.route.forEach((w) => { w.x += 200; w.z += 200; }); st.scene.ents.push(c); st.sel = { type: "ent", id: c.id }; commit(); } break; }
@@ -547,6 +580,19 @@ export function createCinemaStudio(deps = {}) {
     else if (a === "loop") { st.scene.loop = t.checked; commit({ panel: false }); }
     else if (a === "newnat") { st.newNat = t.value; st.newType = ""; renderPanel(); }
     else if (a === "newtype") st.newType = t.value;
+    else if (a === "camspdin") { const v = parseFloat(t.value); if (Number.isFinite(v)) setCamSpeed(v); else t.value = Math.round(st.fly.spd); }
+  }
+  // ---- free-camera speed
+  function setCamSpeed(v) {
+    st.fly.spd = clamp(v, CAM_SPD_MIN, CAM_SPD_MAX);
+    try { localStorage.setItem(LS_CAMSPD, String(st.fly.spd)); } catch (e) { /* ignore */ }
+    const inp = topEl && topEl.querySelector("#stCamSpd"); if (inp && document.activeElement !== inp) inp.value = Math.round(st.fly.spd);
+    updateHint();
+  }
+  function stepCamSpeed(dir) {
+    const s = st.fly.spd;
+    let v = dir > 0 ? CAM_SPD_STEPS.find((q) => q > s * 1.001) : CAM_SPD_STEPS.slice().reverse().find((q) => q < s * 0.999);
+    setCamSpeed(v != null ? v : (dir > 0 ? CAM_SPD_MAX : CAM_SPD_MIN));
   }
   function flyFrom(o) {
     st.fly.x = o.x; st.fly.y = o.y; st.fly.z = o.z; const dx = o.lx - o.x, dy = o.ly - o.y, dz = o.lz - o.z;
@@ -788,7 +834,9 @@ export function createCinemaStudio(deps = {}) {
     else if (c === "KeyZ" && (ev.ctrlKey || ev.metaKey)) doUndo(ev.shiftKey);
     else if (c === "KeyY" && (ev.ctrlKey || ev.metaKey)) doUndo(true);
     else if (c === "Escape") { if (st.tool !== "select") { st.tool = "select"; renderPanel(); } else st.sel = null; }
-    else if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ShiftLeft", "ShiftRight"].includes(c)) { st.keys.add(c); }
+    else if (["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyC", "ShiftLeft", "ShiftRight"].includes(c)) { st.keys.add(c); }
+    else if (c === "BracketLeft" || c === "Minus" || c === "NumpadSubtract") stepCamSpeed(-1);
+    else if (c === "BracketRight" || c === "Equal" || c === "NumpadAdd") stepCamSpeed(1);
     else handled = false;
     if (handled) ev.preventDefault();
     drawTimeline();
@@ -800,9 +848,9 @@ export function createCinemaStudio(deps = {}) {
   }
   function onVpMove(ev) { const d = st.dragging; if (!d || d.kind !== "look") return; st.fly.yaw -= (ev.clientX - d.x) * 0.0032; st.fly.pitch = clamp(st.fly.pitch - (ev.clientY - d.y) * 0.0032, -1.5, 1.5); d.x = ev.clientX; d.y = ev.clientY; }
   function onVpUp() { if (st.dragging && st.dragging.kind === "look") st.dragging = null; }
-  function onVpWheel(ev) { if (!active || st.rec || ev.target.closest("#haStudio")) return; st.fly.spd = clamp(st.fly.spd * (ev.deltaY < 0 ? 1.2 : 0.83), 10, 6000); }
+  function onVpWheel(ev) { if (!active || st.rec || ev.target.closest("#haStudio")) return; setCamSpeed(st.fly.spd * (ev.deltaY < 0 ? 1.2 : 0.83)); }
   function updateFly(dt) {
-    if (st.view !== "free" || st.rec) return; const k = st.keys; const d = flyDir(), sp = st.fly.spd * (k.has("ShiftLeft") || k.has("ShiftRight") ? 4 : 1) * dt;
+    if (st.view !== "free" || st.rec) return; const k = st.keys; const d = flyDir(), sp = st.fly.spd * (k.has("ShiftLeft") || k.has("ShiftRight") ? 4 : 1) * (k.has("KeyC") ? 0.25 : 1) * dt;
     const rx = Math.cos(st.fly.yaw), rz = -Math.sin(st.fly.yaw);       // right-hand vector in the ground plane (world: +x is the left of a +z-facing viewer)
     let mx = 0, my = 0, mz = 0;
     if (k.has("KeyW")) { mx += d.x; my += d.y; mz += d.z; } if (k.has("KeyS")) { mx -= d.x; my -= d.y; mz -= d.z; }
@@ -866,6 +914,7 @@ export function createCinemaStudio(deps = {}) {
   function open() {
     if (active) return; build();
     active = true; root.style.display = ""; fxRoot.style.display = "";
+    try { const v = parseFloat(localStorage.getItem(LS_CAMSPD)); if (Number.isFinite(v)) st.fly.spd = clamp(v, CAM_SPD_MIN, CAM_SPD_MAX); } catch (e) { /* ignore */ }
     player = createStudioPlayer({ world, SFX, engineProfile });
     let start = null; try { const a = localStorage.getItem(LS_AUTO); if (a) start = JSON.parse(a); } catch (e) { start = null; }
     if (!start || !Array.isArray(start.ents)) { start = SC.newScene("midway_atoll"); }
