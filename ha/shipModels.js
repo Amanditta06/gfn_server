@@ -6,6 +6,7 @@
 // Local frame: +z = bow, +x = PORT (same as the server), y up, y = 0 at the waterline.
 // =========================================================================
 import * as THREE from "three";
+import { Q } from "./quality.js";
 import { hullHW, deckY, mountDims, torpDims, isPomPom, bbSpec } from "./shipLayout.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -56,6 +57,224 @@ function hullMaterial(paint) {
   hullTexCache.set(paint.hull, m);
   return m;
 }
+// ------------------------------------------------------------------ plating textures: superstructure (cabins, bridge, deckhouses, turrets, funnels) and decks ----------
+// The lofted parts carry no UVs, so these materials are BOX-MAPPED in the shader from the OBJECT-space position (the pattern stays glued to the ship while it rolls,
+// walls get (horizontal, height), roofs / decks get (x, z)). Each surface kind is one RGB data texture: R = paint tone (divided by its average, so the ship keeps its
+// colour), G = height (bump: weld beads, rivets, the "hungry horse" dishing of the plates between the frames, non-skid grain, the caulked seams of a planked deck),
+// B = rust. Close up the bump gives real relief; far away it fades to the plain paint (no shimmer, same silhouette colour).
+const PT_N = () => ((Q.mapTex || 1024) >= 1280 ? 1024 : 512);
+const ptTex = new Map();
+function ptRng(seed) { let s = seed >>> 0 || 1; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
+function ptLayers(n) {                                                       // three grey canvases: tone (128 = average), height (128 = flat), rust (0 = none)
+  const mk = (fill) => { const c = document.createElement("canvas"); c.width = c.height = n; const g = c.getContext("2d"); g.fillStyle = fill; g.fillRect(0, 0, n, n); return g; };
+  return { T: mk("rgb(128,128,128)"), H: mk("rgb(128,128,128)"), R: mk("rgb(0,0,0)") };
+}
+const ptGrey = (v, a = 1) => `rgba(${v | 0},${v | 0},${v | 0},${a})`;
+function ptLine(g, x0, y0, x1, y1, w, col) { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+function ptWrapRect(g, n, x, y, w, h) { for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) if (x + ox < n && x + ox + w > 0 && y + oy < n && y + oy + h > 0) g.fillRect(x + ox, y + oy, w, h); }
+function ptBlob(g, n, x, y, r, col0, col1) {                                 // soft round stain, wrapped across the tile edges
+  for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) {
+    const cx = x + ox, cy = y + oy; if (cx + r < 0 || cx - r > n || cy + r < 0 || cy - r > n) continue;
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r); gr.addColorStop(0, col0); gr.addColorStop(1, col1); g.fillStyle = gr; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+}
+function ptStreak(g, n, x, y, w, len, rgb, a) {                              // a run-down streak (canvas down = world down), fading out
+  const gr = g.createLinearGradient(0, y, 0, y + len); gr.addColorStop(0, `rgba(${rgb},${a})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; ptWrapRect(g, n, x - w / 2, y, w, len);
+}
+// pack the three layers into one texture; extra(h, i, x, y) can add analytic relief; the height gets a 1-texel blur so the bump is smooth
+function ptPack(L, n, extra, noiseT, noiseH, seed) {
+  const R = ptRng(seed), t = L.T.getImageData(0, 0, n, n).data, hD = L.H.getImageData(0, 0, n, n).data, r = L.R.getImageData(0, 0, n, n).data;
+  const h = new Float32Array(n * n), tmp = new Float32Array(n * n);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) h[i] = hD[i * 4] + (extra ? extra(x, y) : 0) + (R() - 0.5) * noiseH;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x; tmp[i] = (h[y * n + ((x + n - 1) % n)] + h[i] * 2 + h[y * n + ((x + 1) % n)]) * 0.25; }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = y * n + x; h[i] = (tmp[((y + n - 1) % n) * n + x] + tmp[i] * 2 + tmp[((y + 1) % n) * n + x]) * 0.25; }
+  const cv = document.createElement("canvas"); cv.width = cv.height = n;
+  const g = cv.getContext("2d"), img = g.createImageData(n, n), o = img.data;
+  let sum = 0;
+  for (let i = 0; i < n * n; i++) {
+    const tv = clamp(t[i * 4] + (R() - 0.5) * noiseT, 1, 255);
+    o[i * 4] = tv; o[i * 4 + 1] = clamp(h[i], 0, 255); o[i * 4 + 2] = r[i * 4]; o[i * 4 + 3] = 255; sum += tv;
+  }
+  g.putImageData(img, 0, 0);
+  return { cv, avg: sum / (n * n) / 255 };
+}
+// --- walls: welded (or riveted) steel plates on vertical frames ---
+function ptWall(n, riv) {
+  const L = ptLayers(n), R = ptRng(riv ? 4711 : 1307), k = n / 9.6, rowH = 2.4 * k, rows = 4;    // tile = 9.6 m; plate rows 2.4 m high (one deck)
+  for (let i = 0; i < 260; i++) { const v = R() < 0.5 ? 255 : 0; ptBlob(L.T, n, R() * n, R() * n, (0.4 + R() * 2.2) * k, ptGrey(v, 0.035 + R() * 0.05), ptGrey(v, 0)); }   // paint mottling / touch-ups
+  const seamsV = [];
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * rowH, m = 4 + Math.floor(R() * 2); let x = R() * n * 0.2;
+    const xs = []; for (let j = 0; j < m; j++) { xs.push(x); x += n / m * (0.8 + R() * 0.4); }
+    for (let j = 0; j < m; j++) {                                            // per-plate tone (each plate was painted / touched up separately)
+      const a = xs[j], b = j + 1 < m ? xs[j + 1] : xs[0] + n, v = R() < 0.5 ? 255 : 0;
+      L.T.fillStyle = ptGrey(v, 0.02 + R() * 0.045); ptWrapRect(L.T, n, a, y0, b - a, rowH);
+      seamsV.push([a, y0]);
+    }
+  }
+  const bead = Math.max(1.4, 0.016 * k);
+  for (let r = 0; r <= rows; r++) {                                          // horizontal seams (one per deck level): grime collects on the lap, runs down below it
+    const y = r * rowH;
+    if (r > 0) { const gr = L.T.createLinearGradient(0, y - 0.35 * k, 0, y); gr.addColorStop(0, ptGrey(0, 0)); gr.addColorStop(1, ptGrey(0, 0.16)); L.T.fillStyle = gr; L.T.fillRect(0, y - 0.35 * k, n, 0.35 * k); }
+    ptLine(L.T, 0, y, n, y, bead * 2.2, ptGrey(70, 0.55)); ptLine(L.H, 0, y, n, y, bead * 2.4, ptGrey(205)); ptLine(L.H, 0, y + bead * 1.6, n, y + bead * 1.6, bead, ptGrey(150));
+  }
+  for (const [x, y0] of seamsV) for (const ox of [-n, 0, n]) {              // vertical butt seams
+    ptLine(L.T, x + ox, y0, x + ox, y0 + rowH, bead * 1.8, ptGrey(78, 0.5)); ptLine(L.H, x + ox, y0, x + ox, y0 + rowH, bead * 2, ptGrey(200));
+  }
+  if (riv) {                                                                 // riveted ship: double rows of round heads along every seam
+    const pitch = 0.085 * k, rr = Math.max(1.1, 0.012 * k);
+    const dot = (x, y) => { L.H.fillStyle = ptGrey(240); L.H.beginPath(); L.H.arc(x, y, rr, 0, 6.2832); L.H.fill(); L.T.fillStyle = ptGrey(96, 0.35); L.T.fillRect(x - rr * 0.4, y + rr * 0.5, rr * 0.8, rr); };
+    for (let r = 0; r < rows; r++) for (const dy of [-0.045, 0.045]) for (let x = 0; x < n; x += pitch) dot(x, (r * rowH + dy * k + n) % n);
+    for (const [x, y0] of seamsV) for (const dx of [-0.045, 0.045]) for (let y = y0 + pitch; y < y0 + rowH - pitch * 0.5; y += pitch) dot((x + dx * k + n) % n, y);
+  }
+  for (let i = 0; i < 150; i++) {                                            // rain grime: long faint dark streaks below the seams
+    const y = Math.floor(R() * rows) * rowH + bead, x = R() * n;
+    ptStreak(L.T, n, x, y, (0.03 + R() * 0.16) * k, (0.4 + R() * 1.9) * k, "20,22,24", 0.05 + R() * 0.12);
+  }
+  for (let i = 0; i < 46; i++) {                                             // rust: weeping from a seam or a fitting, a few blooms
+    const s = seamsV[Math.floor(R() * seamsV.length)], onV = R() < 0.5;
+    const x = onV ? s[0] + (R() - 0.5) * 0.06 * k : R() * n, y = onV ? s[1] + R() * rowH : Math.floor(R() * rows) * rowH + bead;
+    const w = (0.012 + R() * 0.035) * k, len = (0.25 + R() * 1.3) * k;
+    ptBlob(L.R, n, x, y, w * 1.6, ptGrey(255, 0.55), ptGrey(255, 0)); ptStreak(L.R, n, x, y, w, len, "255,255,255", 0.25 + R() * 0.4);
+  }
+  for (let i = 0; i < 220; i++) {                                            // chipped paint: tiny pits with a fleck of rust, scuffs a shade lighter
+    const x = R() * n, y = R() * n, s = (0.006 + R() * 0.02) * k;
+    L.H.fillStyle = ptGrey(100); L.H.fillRect(x, y, s, s * (0.6 + R()));
+    if (R() < 0.35) { L.R.fillStyle = ptGrey(255, 0.7); L.R.fillRect(x, y, s, s); } else { L.T.fillStyle = ptGrey(255, 0.12); L.T.fillRect(x - s, y, s * 3, s * 0.8); }
+  }
+  // the frames behind the plating (every 0.6 m) make each plate dish in slightly between them ("hungry horse" look) — strongest mid-row
+  const fr = 0.6 * k;
+  return ptPack(L, n, (x, y) => -26 * Math.sin(Math.PI * ((x % fr) / fr)) * (0.55 + 0.45 * Math.sin(Math.PI * ((y % rowH) / rowH))), 5, 4, 99);
+}
+// --- roofs / deck steel: welded plates with a non-skid grain, scuffs and puddle stains ---
+function ptNonSkid(n, plateW, plateL, tileM, seed) {
+  const L = ptLayers(n), R = ptRng(seed), k = n / tileM, bead = Math.max(1.3, 0.014 * k);
+  for (let i = 0; i < 180; i++) { const v = R() < 0.55 ? 255 : 0; ptBlob(L.T, n, R() * n, R() * n, (0.3 + R() * 1.8) * k, ptGrey(v, 0.03 + R() * 0.05), ptGrey(v, 0)); }
+  for (let i = 0; i < 40; i++) ptBlob(L.T, n, R() * n, R() * n, (0.4 + R() * 1.2) * k, ptGrey(10, 0.05 + R() * 0.05), ptGrey(10, 0));       // dried puddles / oil
+  const cols = Math.round(tileM / plateW), rows = Math.round(tileM / plateL);
+  for (let c = 0; c <= cols; c++) { const x = c * n / cols; ptLine(L.T, x, 0, x, n, bead * 2, ptGrey(70, 0.45)); ptLine(L.H, x, 0, x, n, bead * 2, ptGrey(196)); }
+  for (let c = 0; c < cols; c++) for (let r = 0; r <= rows; r++) {
+    const x0 = c * n / cols, y = (r + (c % 2) * 0.5) * n / rows;                                                                             // staggered butts
+    ptLine(L.T, x0, y, x0 + n / cols, y, bead * 2, ptGrey(70, 0.45)); ptLine(L.H, x0, y, x0 + n / cols, y, bead * 2, ptGrey(196));
+    if (R() < 0.45) { ptBlob(L.R, n, x0 + R() * n / cols, y, (0.03 + R() * 0.12) * k, ptGrey(255, 0.55), ptGrey(255, 0)); }
+  }
+  for (let i = 0; i < 26; i++) {                                             // worn walkways: lighter, smoother scuff bands
+    const x = R() * n, y = R() * n, w = (0.3 + R() * 0.6) * k, l = (1 + R() * 3) * k;
+    L.T.fillStyle = ptGrey(255, 0.035 + R() * 0.035); ptWrapRect(L.T, n, x, y, w, l);
+  }
+  return ptPack(L, n, null, 9, 34, seed + 7);
+}
+// --- planked wood deck (teak / hinoki): planks run fore-and-aft (canvas y = ship z), caulked seams, staggered butts ---
+function ptWood(n) {
+  const L = ptLayers(n), R = ptRng(2024), cols = 40, pw = n / cols, caulk = Math.max(1.6, pw * 0.09);
+  for (let c = 0; c < cols; c++) {
+    const x0 = c * pw; let y = R() * n * 0.6; const plen = n * (0.5 + R() * 0.25);
+    for (let seg = 0; y < n * 1.6; seg++) {
+      const v = R() < 0.5 ? 255 : 0, a = 0.04 + R() * 0.12, h0 = 128 + (R() - 0.5) * 16;
+      L.T.fillStyle = ptGrey(v, a); ptWrapRect(L.T, n, x0, y, pw, plen);
+      L.H.fillStyle = ptGrey(h0); ptWrapRect(L.H, n, x0 + caulk * 0.5, y, pw - caulk, plen);
+      for (let gi = 0; gi < 7; gi++) {                                        // grain: long thin wavering lines along the plank
+        const gx = x0 + caulk + R() * (pw - caulk * 2), dark = R() < 0.6;
+        L.T.strokeStyle = ptGrey(dark ? 30 : 255, 0.06 + R() * 0.08); L.T.lineWidth = 0.6 + R() * 1.1; L.T.beginPath();
+        for (let t = 0; t <= 8; t++) { const yy = y + plen * t / 8, xx = gx + Math.sin(t * 1.3 + gi) * pw * 0.05; if (t === 0) L.T.moveTo(xx, ((yy % n) + n) % n); else L.T.lineTo(xx, ((yy % n) + n) % n); }
+        L.T.stroke();
+      }
+      if (R() < 0.25) ptBlob(L.T, n, x0 + R() * pw, y + R() * plen, pw * (0.12 + R() * 0.2), ptGrey(25, 0.45), ptGrey(25, 0));                       // knot
+      for (const by of [y + pw * 0.35, y + plen - pw * 0.35]) for (const bx of [x0 + pw * 0.3, x0 + pw * 0.7]) { L.T.fillStyle = ptGrey(255, 0.22); L.T.beginPath(); L.T.arc(bx, ((by % n) + n) % n, pw * 0.07, 0, 6.2832); L.T.fill(); }   // bungs over the bolts
+      const yb = ((y % n) + n) % n;
+      L.T.fillStyle = ptGrey(18, 0.9); L.T.fillRect(x0, yb - caulk * 0.5, pw, caulk); L.H.fillStyle = ptGrey(40); L.H.fillRect(x0, yb - caulk * 0.5, pw, caulk);   // butt joint
+      y += plen;
+    }
+    L.T.fillStyle = ptGrey(18, 0.92); L.T.fillRect(x0 - caulk * 0.5, 0, caulk, n); L.H.fillStyle = ptGrey(36); L.H.fillRect(x0 - caulk * 0.5, 0, caulk, n);     // caulked seam (pitch)
+    if (c === 0) { L.T.fillRect(n - caulk * 0.5, 0, caulk, n); L.H.fillRect(n - caulk * 0.5, 0, caulk, n); }
+  }
+  for (let i = 0; i < 70; i++) { const v = R() < 0.6 ? 255 : 0; ptBlob(L.T, n, R() * n, R() * n, (0.05 + R() * 0.2) * n, ptGrey(v, 0.04 + R() * 0.05), ptGrey(v, 0)); }   // sun bleaching / scrubbing
+  return ptPack(L, n, (x) => { const f = (x % pw) / pw; return 7 * Math.sin(Math.PI * f); }, 8, 5, 77);   // a slight crown on every plank
+}
+function ptTexture(kind) {                                                   // cached THREE texture + its tone average (null when there is no canvas)
+  let e = ptTex.get(kind);
+  if (e !== undefined) return e;
+  e = null;
+  try {
+    const n = PT_N();
+    const r = kind === "wallR" ? ptWall(n, true) : kind === "wallW" ? ptWall(n, false) : kind === "roof" ? ptNonSkid(n, 2.4, 3.6, 7.2, 311)
+      : kind === "deckS" ? ptNonSkid(n, 2.0, 6.0, 12, 913) : ptWood(n);
+    const t = new THREE.CanvasTexture(r.cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
+    if (THREE.NoColorSpace !== undefined) t.colorSpace = THREE.NoColorSpace;      // data, not colour
+    t.needsUpdate = true;
+    e = { t, avg: r.avg };
+  } catch (err) { e = null; }
+  ptTex.set(kind, e);
+  return e;
+}
+const PT_VS_COMMON = "\nvarying vec3 vHsP;";
+const PT_VS_BEGIN = "\nvHsP = transformed;";
+const PT_FS_COMMON = `
+varying vec3 vHsP;
+uniform sampler2D tHsSide; uniform sampler2D tHsTop;
+uniform vec3 uHsS;          // wall tile (m), roof tile across (x), roof tile along (z)
+uniform vec4 uHsK;          // bump strength, rust strength, wall tone average, roof tone average
+uniform vec3 uHsRust;
+vec3 hsPerturb(vec3 sp, vec3 sn, vec2 dH) {
+  vec3 sx = normalize(dFdx(sp)), sy = normalize(dFdy(sp));
+  vec3 r1 = cross(sy, sn), r2 = cross(sn, sx);
+  float det = dot(sx, r1);
+  return normalize(abs(det) * sn - sign(det) * (dH.x * r1 + dH.y * r2));
+}`;
+const PT_FS_MAP = `
+  vec3 hsN = abs(normalize(cross(dFdx(vHsP), dFdy(vHsP))));
+  bool hsTop = hsN.y > 0.72;
+  vec3 hsA = texture2D(tHsTop, vHsP.xz / uHsS.yz).rgb;
+  vec3 hsB = texture2D(tHsSide, (hsN.x > hsN.z ? vHsP.zy : vHsP.xy) / uHsS.x).rgb;
+  vec3 hsT = hsTop ? hsA : hsB;
+  float hsDist = length(vViewPosition);
+  float hsNear = 1.0 - smoothstep(300.0, 1100.0, hsDist);
+  diffuseColor.rgb *= mix(1.0, hsT.r / (hsTop ? uHsK.w : uHsK.z), hsNear);
+  float hsRust = clamp(hsT.b * uHsK.y * hsNear, 0.0, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uHsRust * (0.55 + 0.7 * hsT.r), hsRust);
+  vec2 hsD = vec2(dFdx(hsT.g), dFdy(hsT.g)) * uHsK.x * (1.0 - smoothstep(50.0, 420.0, hsDist));`;
+const PT_FS_ROUGH = "\nroughnessFactor = clamp(roughnessFactor + hsRust * 0.12, 0.04, 1.0);";
+const PT_FS_NORMAL = "\nnormal = hsPerturb(-vViewPosition, normal, hsD);";
+// MeshStandardMaterial with the plating patch. A subclass (not an onBeforeCompile closure) so material.clone() — used by the ship skins — keeps the texture.
+class PlateMaterial extends THREE.MeshStandardMaterial {
+  constructor(params) { super(params); this.hsU = null; }
+  copy(src) { super.copy(src); this.hsU = src.hsU || null; return this; }
+  onBeforeCompile(sh) {
+    if (!this.hsU) return;
+    Object.assign(sh.uniforms, this.hsU);
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>" + PT_VS_COMMON).replace("#include <begin_vertex>", "#include <begin_vertex>" + PT_VS_BEGIN);
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>" + PT_FS_COMMON)
+      .replace("#include <map_fragment>", "#include <map_fragment>" + PT_FS_MAP)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>" + PT_FS_ROUGH)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>" + PT_FS_NORMAL);
+  }
+  customProgramCacheKey() { return this.hsU ? "haPlate1" : ""; }
+}
+// side / top: texture kinds; bump, rust: strengths. Same colour = same role for the skins (shipSkinPaint matches materials by their colour).
+const plateCache = new Map();
+function plateMat(color, side, top, rough = 0.86, metal = 0.12, double = false, bump = 3.0, rust = 0.85) {
+  const key = `${color}_${side}_${top}_${rough}_${metal}_${double}`;
+  let m = plateCache.get(key);
+  if (m) return m;
+  const S = ptTexture(side), T = ptTexture(top);
+  if (!S || !T) { m = mat(color, rough, metal, double); plateCache.set(key, m); return m; }
+  m = new PlateMaterial({ color, roughness: rough, metalness: metal, flatShading: true, side: double ? THREE.DoubleSide : THREE.FrontSide });
+  const tile = (k) => (k === "wood" ? [6, 12] : k === "deckS" ? [12, 12] : [7.2, 7.2]);
+  const tt = tile(top);
+  m.hsU = {
+    tHsSide: { value: S.t }, tHsTop: { value: T.t },
+    uHsS: { value: new THREE.Vector3(9.6, tt[0], tt[1]) },
+    uHsK: { value: new THREE.Vector4(bump, rust, S.avg, T.avg) },
+    uHsRust: { value: new THREE.Color(0x6b3a1c) }
+  };
+  plateCache.set(key, m);
+  return m;
+}
+const wallKind = (def) => ((def.year || 1945) < 1950 ? "wallR" : "wallW");     // riveted plating up to the end of the war era, welded after
+const deckMat = (paint) => (isWoodDeck(paint.deck) ? plateMat(paint.deck, "wallW", "wood", 0.95, 0.05, true, 2.6, 0) : plateMat(paint.deck, "wallW", "deckS", 0.95, 0.05, true, 2.0, 0.5));
+const isWoodDeck = (c) => (((c >> 16) & 255) - (c & 255)) > 18;          // warm brown deck colour = planked (the battleship specs); grey = painted steel
 const MAT_GUN = () => mat(0x2d343b, 0.6, 0.45);
 const MAT_TUBE = () => mat(0x39424a, 0.65, 0.4);
 const MAT_GLASS = () => mat(0x1b2733, 0.3, 0.2);
@@ -132,7 +351,7 @@ function hullMeshes(def, paint) {
       quad(ri, p0, q0, q1, p1);
     }
   }
-  const deck = meshFrom(dp, di, mat(paint.deck, 0.95, 0.05, true));
+  const deck = meshFrom(dp, di, deckMat(paint));
   const rim = meshFrom(rp, ri, mat(paint.accent, 0.85, 0.1, true));
   return [hullLo, hullUp, deck, rim];
 }
@@ -922,8 +1141,8 @@ export function buildShipModel(def, opts = {}) {
   const teamMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
   ud.teamMats.push(teamMat);
   const M = {
-    up: mat(paint.upper), dk: mat(paint.dark, 0.9), ac: mat(paint.accent, 0.7, 0.2), gl: MAT_GLASS(), blk: MAT_SMOKE_STACK(), wh: mat(0xdfe6ea, 0.55, 0.1),
-    deck: mat(paint.deck, 0.95, 0.05, true), steel: mat(0x39424a, 0.6, 0.4), org: mat(0xc9692a, 0.8), red: mat(0x9a3b32, 0.7), gun: MAT_GUN(), tube: MAT_TUBE(),
+    up: plateMat(paint.upper, wallKind(def), "roof"), dk: plateMat(paint.dark, wallKind(def), "roof", 0.9), ac: mat(paint.accent, 0.7, 0.2), gl: MAT_GLASS(), blk: MAT_SMOKE_STACK(), wh: mat(0xdfe6ea, 0.55, 0.1),
+    deck: deckMat(paint), steel: mat(0x39424a, 0.6, 0.4), org: mat(0xc9692a, 0.8), red: mat(0x9a3b32, 0.7), gun: MAT_GUN(), tube: MAT_TUBE(),
     tubeCap: mat(0x1d2429, 0.7, 0.4), panel: mat(0x27323d, 0.45, 0.35), panelEdge: mat(0x56677a, 0.6, 0.3), vls: mat(0x20262c, 0.7, 0.3), vlsCell: mat(0x59636b), team: teamMat
   };
   const A = new Acc(), sup = new THREE.Group(); body.add(sup);
