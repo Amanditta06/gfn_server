@@ -6,7 +6,7 @@
 // Everything is local to the browser: it never sends anything to the server. Waypoints, routes and camera markers exist ONLY in the editor views;
 // the program view and the recording mode never draw them (and "Marcações" hides them in the editor too).
 // =========================================================================
-import { AIRCRAFT, MAPS, WEATHER, getMapDef, sampleTerrainHeight } from "./catalog.js";
+import { AIRCRAFT, MAPS, WEATHER, TIME_LIST, getMapDef, sampleTerrainHeight } from "./catalog.js";
 import { SHIPS, SHIP_LIST } from "./ships.js";
 import * as SC from "./studioScene.js";
 import { createStudioPlayer } from "./studioPlayer.js";
@@ -197,9 +197,11 @@ export function createCinemaStudio(deps = {}) {
     const s = st.scene, saved = loadSaved();
     const mapOpts = Object.values(MAPS).map((m) => opt(m.id, s.map, m.name + (m.waterLevel != null ? " 🌊" : ""))).join("");
     const wOpts = Object.values(WEATHER).map((w) => opt(w.id, s.weather, w.icon + " " + w.name)).join("");
+    const tOpts = TIME_LIST.map((t) => opt(t.id, s.time || "noon", `${t.icon} ${t.pt} (${t.hour})`)).join("");
     return `<div class="box"><h4>CENA</h4>
       ${field("Nome", `<input type="text" data-f="scene||name" value="${esc(s.name)}" maxlength="60">`)}
       <div class="row r2">${field("Mapa (🌊 = tem mar)", `<select data-f="scene||map">${mapOpts}</select>`)}${field("Clima", `<select data-f="scene||weather">${wOpts}</select>`)}</div>
+      ${field("Horário", `<select data-f="scene||time">${tOpts}</select>`)}
       <div class="row r3">${field("Duração (s)", num("scene||duration", s.duration, 'min="2" max="600" step="1"'))}${field("Fade in (s)", num("scene||fadeIn", s.fadeIn, 'min="0" max="5" step="0.1"'))}${field("Fade out (s)", num("scene||fadeOut", s.fadeOut, 'min="0" max="5" step="0.1"'))}</div>
       ${field("Barras de cinema (0 = nenhuma, 0.12 ≈ 2.35:1)", num("scene||letterbox", s.letterbox, 'min="0" max="0.2" step="0.01"'))}
       <div class="mut">A simulação usa a FÍSICA REAL do jogo (aviões: stall, teto, G; navios: leme, círculo de giro, encalhe). Waypoints e marcações só aparecem no editor.</div></div>
@@ -392,6 +394,7 @@ export function createCinemaStudio(deps = {}) {
       if (k === "name") s.name = String(raw).slice(0, 60);
       else if (k === "map") { s.map = raw; st.mapImgId = ""; st.cache.clear(); frameMapOnScene(); }
       else if (k === "weather") s.weather = raw;
+      else if (k === "time") s.time = raw;
       else if (numv != null) s[k] = numv;
       if (k === "duration") { st.tl.t0 = 0; st.tl.t1 = clamp(numv || 30, 2, 600); }
     } else if (kind === "ent") {
